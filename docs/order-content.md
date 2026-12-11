@@ -1,0 +1,37 @@
+# Order content
+
+Status: v1, 2026-12-12. For bots, not for the broker.
+
+The broker never reads an order's `content` ([order-broker.md](order-broker.md) §3.7, R-18): it checks only
+that it is a JSON object. This page is what seekers and finders agree to put in it, so a finder can tell
+what is wanted. A finder that can't make sense of an order answers no, with a reason.
+
+| Field | Type | Notes |
+|---|---|---|
+| `category` | string | free form: `"cars"`, `"furniture/sofa"`, `"baby stroller"` |
+| `want` | string | what is wanted, in plain words |
+| `location` | string | where, in plain words |
+| `budget` | object | the most the seeker would pay for the item: `amount` (a decimal as a string, e.g. `"55000.00"`) and `currency` (ISO 4217, e.g. `"AED"`) |
+| `constraints` | list of constraint | |
+| `extra` | object | anything else |
+
+All fields are optional; `want` is the one every finder reads first.
+
+A **constraint** is an object with `key` (free form, e.g. `"price"`), `op` (one of `eq`, `in`, `gte`, `lte`,
+`between`, `contains`, `near`), `value` (any JSON) and `hard` (boolean, default `true`). A hard constraint
+rules an item out; a soft one is a preference.
+
+```json
+{
+  "category": "cars",
+  "want": "Toyota Camry 2020, under 55,000 AED",
+  "location": "Dubai",
+  "budget": { "amount": "55000.00", "currency": "AED" },
+  "constraints": [
+    { "key": "year", "op": "eq", "value": 2020 },
+    { "key": "km", "op": "lte", "value": 100000, "hard": false }
+  ]
+}
+```
+
+A finding's structured description, when a finder has one, is a file of its own: see order-broker.md §4.4.1.
