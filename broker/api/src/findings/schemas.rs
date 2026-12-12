@@ -1,4 +1,4 @@
-use broker_actions::slots::list_findings::WantedFindings;
+use broker_actions::repositories::FindingFilter;
 use broker_domain::order::OrderId;
 use broker_domain::schedule::ScheduleId;
 use serde::Deserialize;
@@ -18,8 +18,8 @@ pub struct FindingsQueryIn {
 }
 
 impl FindingsQueryIn {
-    pub fn wanted(self) -> WantedFindings {
-        WantedFindings {
+    pub fn filter(self) -> FindingFilter {
+        FindingFilter {
             order_id: self.order.map(|order| OrderId::new(order.into_uuid())),
             series: self.series.map(|series| ScheduleId::new(series.into_uuid())),
             finder: self.finder.map(ClientIdIn::into_client_id),

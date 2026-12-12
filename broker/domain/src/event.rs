@@ -3,7 +3,7 @@ use uuid::Uuid;
 use crate::client::ClientId;
 use crate::finder::Finder;
 use crate::order::{Offer, Order, Reservation};
-use crate::schedule::{Schedule, ScheduleId};
+use crate::schedule::Schedule;
 use crate::slot::Slot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,11 +44,7 @@ pub enum Event {
     OfferAnswered(Offer),
     OrderEnded(Order),
     SlotsReserved(Reservation),
-    FindingPosted {
-        slot: Slot,
-        seeker: ClientId,
-        series: Option<ScheduleId>,
-    },
+    FindingPosted { slot: Slot, seeker: ClientId },
     SlotReleased(Slot),
     ScheduleChanged(Schedule),
 }

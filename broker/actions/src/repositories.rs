@@ -34,8 +34,6 @@ pub trait OrderRepository: Send + Sync {
 
     async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 
-    async fn list_ids_in_series(&self, series: ScheduleId) -> Result<Vec<OrderId>, StoreError>;
-
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 }
 
@@ -85,7 +83,7 @@ pub struct SlotFilter {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FindingFilter {
     pub order_id: Option<OrderId>,
-    pub series_orders: Option<Vec<OrderId>>,
+    pub series: Option<ScheduleId>,
     pub finder: Option<ClientId>,
     pub reference: Option<String>,
 }

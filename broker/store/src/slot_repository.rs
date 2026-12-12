@@ -6,6 +6,7 @@ use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::event::Seq;
 use broker_domain::order::{OrderId, Reservation, ReservationId, SlotNumber};
+use broker_domain::schedule::ScheduleId;
 use broker_domain::slot::{Envelope, Slot, SlotEnd, SlotFile, SlotState};
 use sqlx::types::Uuid;
 use sqlx::{Postgres, QueryBuilder};
@@ -34,6 +35,7 @@ struct SlotRow {
     #[sqlx(rename = "ref")]
     reference: Option<String>,
     posted_seq: Option<i64>,
+    series: Option<Uuid>,
 }
 
 impl SlotRow {
@@ -70,6 +72,7 @@ impl SlotRow {
                 at,
                 envelope: Envelope::new(observed_at, title, self.url, self.reference),
                 posted_seq: Seq::new(posted_seq),
+                series: self.series.map(ScheduleId::new),
             }),
             (Some(SlotState::Released), Some(at), None, None, None) => {
                 Some(SlotEnd::Released { at })
@@ -145,7 +148,7 @@ impl PgSlotRepository {
         let envelope = slot.envelope();
         sqlx::query(
             "UPDATE slots SET state = $3, closed_at = $4, observed_at = $5, title = $6, url = $7, \
-             ref = $8, posted_seq = $9 WHERE order_id = $1 AND n = $2",
+             ref = $8, posted_seq = $9, series = $10 WHERE order_id = $1 AND n = $2",
         )
         .bind(slot.order_id().value())
         .bind(slot.n().value() as i64)
@@ -156,6 +159,7 @@ impl PgSlotRepository {
         .bind(envelope.and_then(Envelope::url))
         .bind(envelope.and_then(Envelope::reference))
         .bind(slot.posted_seq().map(|seq| seq.value() as i64))
+        .bind(slot.posted_series().map(|series| series.value()))
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
@@ -224,7 +228,7 @@ impl PgSlotRepository {
 }
 
 const SLOT_COLUMNS: &str = "SELECT order_id, n, holder, reservation, state, reserved_at, closed_at, \
-     observed_at, title, url, ref, posted_seq FROM slots";
+     observed_at, title, url, ref, posted_seq, series FROM slots";
 
 pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(SLOT_COLUMNS);
@@ -232,9 +236,8 @@ pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder
     if let Some(order_id) = filter.order_id {
         query.push(" AND order_id = ").push_bind(order_id.value());
     }
-    if let Some(series_orders) = &filter.series_orders {
-        let ids: Vec<Uuid> = series_orders.iter().map(|order_id| order_id.value()).collect();
-        query.push(" AND order_id = ANY(").push_bind(ids).push(")");
+    if let Some(series) = filter.series {
+        query.push(" AND series = ").push_bind(series.value());
     }
     if let Some(finder) = &filter.finder {
         query.push(" AND holder = ").push_bind(finder.as_str().to_string());

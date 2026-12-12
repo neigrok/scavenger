@@ -14,9 +14,9 @@ pub async fn get_findings(
     QueryIn(query): QueryIn<FindingsQueryIn>,
 ) -> Result<Json<PageOut<SlotOut>>, ApiError> {
     let page = Limits::lists().page(query.offset, query.limit)?;
-    let wanted = query.wanted();
+    let filter = query.filter();
 
-    let findings = ListFindings::new(state.store()).run(wanted, page).await?;
+    let findings = ListFindings::new(state.store()).run(&filter, page).await?;
 
     Ok(Json(PageOut {
         items: findings.value().iter().map(SlotOut::from).collect(),

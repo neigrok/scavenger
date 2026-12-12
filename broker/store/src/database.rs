@@ -766,12 +766,17 @@ mod tests {
         for &order_id in &order_ids {
             make_ready(&pool, order_id, &numbers).await;
         }
+        sqlx::query("UPDATE slots SET series = order_id").execute(&pool).await.unwrap();
         sqlx::query("ANALYZE slots").execute(&pool).await.unwrap();
 
         let filters = [
             FindingFilter::default(),
             FindingFilter {
                 order_id: Some(order_ids[7]),
+                ..FindingFilter::default()
+            },
+            FindingFilter {
+                series: Some(ScheduleId::new(order_ids[7].value())),
                 ..FindingFilter::default()
             },
             FindingFilter {
@@ -802,6 +807,7 @@ mod tests {
             [
                 ["slots_posted_seq_key"],
                 ["findings_by_order"],
+                ["findings_by_series"],
                 ["findings_by_finder"],
                 ["findings_by_ref"]
             ]

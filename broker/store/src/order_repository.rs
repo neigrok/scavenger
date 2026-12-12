@@ -206,19 +206,6 @@ impl OrderRepository for PgOrderRepository {
         self.with_offers(rows).await
     }
 
-    async fn list_ids_in_series(&self, series: ScheduleId) -> Result<Vec<OrderId>, StoreError> {
-        let mut transaction = self.transaction.lock().await?;
-
-        let ids: Vec<Uuid> =
-            sqlx::query_scalar("SELECT id FROM orders WHERE series = $1 ORDER BY position")
-                .bind(series.value())
-                .fetch_all(&mut **transaction)
-                .await
-                .map_err(|error| StoreError::Database(error.into()))?;
-
-        Ok(ids.into_iter().map(OrderId::new).collect())
-    }
-
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError> {
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;

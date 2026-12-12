@@ -8,6 +8,7 @@ use crate::batch::{Batch, Outcome, Write};
 use crate::client::ClientId;
 use crate::event::{Event, Seq};
 use crate::order::{Order, OrderId, OrderState, ReservationId, SlotNumber};
+use crate::schedule::ScheduleId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FileId(Uuid);
@@ -295,6 +296,7 @@ pub enum SlotEnd {
         at: OffsetDateTime,
         envelope: Envelope,
         posted_seq: Seq,
+        series: Option<ScheduleId>,
     },
     Released {
         at: OffsetDateTime,
@@ -386,6 +388,13 @@ impl Slot {
     pub fn posted_seq(&self) -> Option<Seq> {
         match &self.end {
             Some(SlotEnd::Ready { posted_seq, .. }) => Some(*posted_seq),
+            Some(SlotEnd::Released { .. } | SlotEnd::Expired { .. }) | None => None,
+        }
+    }
+
+    pub fn posted_series(&self) -> Option<ScheduleId> {
+        match &self.end {
+            Some(SlotEnd::Ready { series, .. }) => *series,
             Some(SlotEnd::Released { .. } | SlotEnd::Expired { .. }) | None => None,
         }
     }
@@ -563,6 +572,7 @@ impl Slot {
             at: now,
             envelope,
             posted_seq,
+            series: order.series(),
         };
         let ready = Slot {
             end: Some(end),
@@ -574,7 +584,6 @@ impl Slot {
         batch.record(Event::FindingPosted {
             slot: ready.clone(),
             seeker: order.seeker().clone(),
-            series: order.series(),
         });
 
         Ok(Outcome::new(ready, batch))
@@ -952,6 +961,7 @@ mod tests {
                 at: quarter_past,
                 envelope: camry_envelope(),
                 posted_seq: Seq::new(9),
+                series: None,
             }),
             vec![photo.clone()],
         );
@@ -1053,6 +1063,7 @@ mod tests {
                 at: quarter_past,
                 envelope: camry_envelope(),
                 posted_seq: Seq::new(9),
+                series: None,
             }))
             .release(&order, &jane, half_past)
             .err(),
@@ -1148,7 +1159,8 @@ mod tests {
             Some(&SlotEnd::Ready {
                 at: half_past,
                 envelope: camry_envelope(),
-                posted_seq: Seq::new(9)
+                posted_seq: Seq::new(9),
+                series: None
             })
         );
         assert_eq!(batch.writes(), [Write::ChangedSlot(ready.clone())]);
@@ -1157,7 +1169,6 @@ mod tests {
             [Event::FindingPosted {
                 slot: ready.clone(),
                 seeker: client("john-seeker"),
-                series: None
             }]
         );
         assert_eq!(repeated, (ready.clone(), Batch::new()));
