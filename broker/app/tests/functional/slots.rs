@@ -240,7 +240,6 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
         )
         .await;
     let removed_again = broker.send(Method::DELETE, &page_path, "jane-finder", None).await;
-    let stored = broker.stored_files();
 
     let clash = broker
         .upload(
@@ -251,16 +250,33 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
         )
         .await;
     let by_another = broker.upload(&page_path, "joe-finder", None, Body::from("joe's page")).await;
-    broker
-        .send(
-            Method::POST,
-            &format!("{order}/cancel"),
-            "john-seeker",
-            None,
-        )
-        .await;
-    let after_close =
-        broker.upload(&page_path, "jane-finder", None, Body::from("a late page")).await;
+
+    let (chunks, received) = tokio::sync::mpsc::channel::<Bytes>(1);
+    let late_page = Body::from_stream(futures_util::stream::unfold(
+        received,
+        |mut received| async {
+            let chunk = received.recv().await?;
+            Some((Ok::<Bytes, std::io::Error>(chunk), received))
+        },
+    ));
+    let closing_while_streaming = async {
+        chunks.send(Bytes::from("a late ")).await.unwrap();
+        chunks.send(Bytes::from("page")).await.unwrap();
+        broker
+            .send(
+                Method::POST,
+                &format!("{order}/cancel"),
+                "john-seeker",
+                None,
+            )
+            .await;
+        drop(chunks);
+    };
+    let (finished_after_close, ()) = tokio::join!(
+        broker.upload(&page_path, "jane-finder", None, late_page),
+        closing_while_streaming
+    );
+    let stored = broker.stored_files();
 
     assert_eq!(
         [page, first_photo, second_photo],
@@ -322,7 +338,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
     );
     assert_eq!(stored, ["<p>Camry</p>", "first photo", "second photo"]);
     assert_eq!(
-        [clash, by_another, after_close],
+        [clash, by_another, finished_after_close],
         [
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
