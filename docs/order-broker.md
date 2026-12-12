@@ -27,7 +27,8 @@ Everyone can read everything.
 
 **The broker's job:** orders, offers and answers, the active period, slots, findings and their files,
 schedules, the event log, the API and storage. This spec is the broker and its scheduler. Seekers, finders
-and the web UI live beside it in the same repository and reach it only through this API.
+and the web UI live beside it in the same repository and reach it only through this API. The UI is one
+seeker client among the others, `ui-seeker`, with no powers of its own: [ui.md](ui.md) is its spec.
 
 **Not the broker's problem:**
 - **Finders:** how, where, how often and how well they look. How they cope with too many offers. Whether

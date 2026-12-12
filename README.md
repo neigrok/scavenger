@@ -9,6 +9,7 @@ every order, answer and finding. This repository holds all of it.
 docs/                 the contracts every part builds against
   order-broker.md       the broker: orders, offers, slots, findings, events, API
   order-content.md      what seekers put in an order, for finders to read
+  ui.md                 the UI: a seeker console, its pages, how it stays live
 broker/               the order broker, in Rust
   domain/               the rules, pure: orders, offers, slots, schedules
   actions/              one file per action: load through repositories, decide in domain, write
@@ -18,7 +19,7 @@ broker/               the order broker, in Rust
 contract/             plays the broker's contract against a running broker, over HTTP: once, or for days
 finders/              one folder per finder, named after the source it searches
 seekers/              one folder per seeker, named after what it looks for
-ui/                   the web UI
+ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
   compose.yaml          the broker and its Postgres
   compose.test.yaml     a throwaway Postgres for the tests
