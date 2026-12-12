@@ -9,8 +9,8 @@ use crate::routes::inputs::{FindingsQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::finding_card::finding_card;
 use crate::views::layout::{page, read_status};
-use crate::views::links::live_findings_link;
-use crate::views::pager::{Paged, count_line, pager};
+use crate::views::links::{ListLink, live_findings_link};
+use crate::views::pager::{count_line, pager};
 
 pub async fn get_findings(
     State(state): State<UiState>,
@@ -34,6 +34,9 @@ pub async fn get_findings(
         None => Vec::new(),
     };
 
+    let live = followed_log
+        .filter(|_| newest_first.is_newest())
+        .map(|log_id| live_findings_link(&filter, counted.events_seq(), &log_id));
     let empty = match filter.is_empty() {
         true => "No findings yet.",
         false => "No findings match.",
@@ -44,17 +47,17 @@ pub async fn get_findings(
         @if newest_first.is_newest() {
             p.missed hidden {
                 "This page missed a stretch of the log. "
-                a href=(filter.page_link(None)) { "Reload" }
+                a href=(ListLink::findings(&filter).page(None)) { "Reload" }
             }
         }
         section.cards
-            data-live=[newest_first.is_newest().then(|| live_findings_link(&filter, counted.events_seq(), followed_log.as_ref()))]
+            data-live=[live]
             data-live-insert="afterbegin" {
             @for finding in findings.iter().rev() {
                 (finding_card(finding))
             }
         }
-        (pager(&newest_first, &filter))
+        (pager(&newest_first, &ListLink::findings(&filter)))
     };
 
     let status = read_status(broker.connection(), counted.events_seq());

@@ -9,6 +9,7 @@ use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrdersQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::layout::{page, read_status};
+use crate::views::links::ListLink;
 use crate::views::orders::orders_table;
 use crate::views::pager::{count_line, pager};
 
@@ -42,7 +43,7 @@ pub async fn get_orders(
         @if !orders.is_empty() {
             (orders_table(&orders))
         }
-        (pager(&newest_first, &filter))
+        (pager(&newest_first, &ListLink::orders(&filter)))
     };
 
     let status = read_status(broker.connection(), counted.events_seq());

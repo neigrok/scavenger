@@ -23,6 +23,7 @@ pub struct LiveStream {
     stopping: CancellationToken,
     view: Box<dyn LiveView>,
     log_id: Option<LogId>,
+    starts: u64,
     seen: Seq,
     ready: VecDeque<Event>,
     ended: bool,
@@ -37,6 +38,7 @@ impl LiveStream {
         since: Seq,
     ) -> Self {
         let changes = log.changes();
+        let starts = log.starts();
 
         Self {
             log,
@@ -44,6 +46,7 @@ impl LiveStream {
             stopping,
             view,
             log_id,
+            starts,
             seen: since,
             ready: VecDeque::new(),
             ended: false,
@@ -71,7 +74,7 @@ impl LiveStream {
             if let Some(cursor) = self.log.cursor() {
                 let log_id = self.log_id.get_or_insert_with(|| cursor.log_id().clone());
 
-                match self.log.since(self.seen, log_id) {
+                match self.log.since(self.seen, log_id, self.starts) {
                     Since::Missed => {
                         self.ready.push_back(Event::default().event("missed").data("missed"));
                         self.ended = true;

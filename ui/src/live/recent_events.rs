@@ -5,6 +5,7 @@ use crate::broker::log::{Cursor, EventPage, LoggedEvent};
 
 pub struct RecentEvents {
     capacity: usize,
+    starts: u64,
     cursor: Option<Cursor>,
     held_after: Seq,
     events: VecDeque<LoggedEvent>,
@@ -20,6 +21,7 @@ impl RecentEvents {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
+            starts: 0,
             cursor: None,
             held_after: Seq::new(0),
             events: VecDeque::new(),
@@ -30,11 +32,16 @@ impl RecentEvents {
         self.capacity
     }
 
+    pub fn starts(&self) -> u64 {
+        self.starts
+    }
+
     pub fn cursor(&self) -> Option<&Cursor> {
         self.cursor.as_ref()
     }
 
     pub fn start(&mut self, cursor: Cursor) {
+        self.starts += 1;
         self.held_after = cursor.after();
         self.cursor = Some(cursor);
         self.events.clear();
@@ -56,11 +63,11 @@ impl RecentEvents {
         self.cursor = Some(cursor);
     }
 
-    pub fn since(&self, seq: Seq, log_id: &LogId) -> Since {
+    pub fn since(&self, seq: Seq, log_id: &LogId, starts: u64) -> Since {
         let Some(cursor) = &self.cursor else {
             return Since::Events(Vec::new());
         };
-        if cursor.log_id() != log_id || seq < self.held_after {
+        if cursor.log_id() != log_id || starts != self.starts || seq < self.held_after {
             return Since::Missed;
         }
 
@@ -103,38 +110,44 @@ mod tests {
     fn holds_the_latest_events_once_each_and_says_when_a_reader_fell_behind_them() {
         let big_log = LogId::new("big-log".to_string());
         let mut recent = RecentEvents::new(3);
-        let before_start = recent.since(Seq::new(5), &big_log);
+        let before_start = recent.since(Seq::new(5), &big_log, 0);
 
         recent.start(Cursor::new(Seq::new(10), big_log.clone()));
         recent.append(page(&[11, 12], "big-log"));
         recent.append(page(&[12, 13], "big-log"));
-        let held = recent.since(Seq::new(10), &big_log);
+        let held = recent.since(Seq::new(10), &big_log, 1);
         recent.append(page(&[14], "big-log"));
 
         assert_eq!(seqs(before_start), Some(vec![]));
         assert_eq!(seqs(held), Some(vec![11, 12, 13]));
         assert_eq!(
-            seqs(recent.since(Seq::new(11), &big_log)),
+            seqs(recent.since(Seq::new(11), &big_log, 1)),
             Some(vec![12, 13, 14])
         );
-        assert_eq!(seqs(recent.since(Seq::new(10), &big_log)), None);
+        assert_eq!(seqs(recent.since(Seq::new(10), &big_log, 1)), None);
         assert_eq!(recent.cursor(), Some(&Cursor::new(Seq::new(14), big_log)));
     }
 
     #[test]
-    fn a_reader_of_another_log_missed_everything_on_this_one() {
+    fn a_reader_from_before_a_restart_or_of_another_log_missed_what_changed() {
         let big_log = LogId::new("big-log".to_string());
         let new_log = LogId::new("new-log".to_string());
         let mut recent = RecentEvents::new(3);
         recent.start(Cursor::new(Seq::new(10), big_log.clone()));
         recent.append(page(&[11], "big-log"));
 
+        recent.start(Cursor::new(Seq::new(5), big_log.clone()));
+        recent.append(page(&[6], "big-log"));
+        let read_before_the_restart = recent.since(Seq::new(11), &big_log, 1);
+        let read_after_the_restart = recent.since(Seq::new(5), &big_log, 2);
+
         recent.start(Cursor::new(Seq::new(2), new_log.clone()));
         recent.append(page(&[3], "new-log"));
 
-        assert_eq!(seqs(recent.since(Seq::new(11), &big_log)), None);
-        assert_eq!(seqs(recent.since(Seq::new(1), &big_log)), None);
-        assert_eq!(seqs(recent.since(Seq::new(2), &new_log)), Some(vec![3]));
-        assert_eq!(seqs(recent.since(Seq::new(1), &new_log)), None);
+        assert_eq!(seqs(read_before_the_restart), None);
+        assert_eq!(seqs(read_after_the_restart), Some(vec![6]));
+        assert_eq!(seqs(recent.since(Seq::new(6), &big_log, 3)), None);
+        assert_eq!(seqs(recent.since(Seq::new(2), &new_log, 3)), Some(vec![3]));
+        assert_eq!(seqs(recent.since(Seq::new(1), &new_log, 3)), None);
     }
 }

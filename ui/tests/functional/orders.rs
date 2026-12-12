@@ -3,7 +3,8 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use time::macros::datetime;
 use ui::{
-    Answer, ClientId, Envelope, FileName, Offer, OrderEnd, OrderId, Seq, Slot, SlotEnd, StoredFile,
+    Answer, Answered, ClientId, Envelope, FileName, Offer, OrderEnd, OrderId, Seq, Slot, SlotEnd,
+    StoredFile,
 };
 use uuid::uuid;
 
@@ -50,6 +51,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
 
     let listed = get(broker.clone(), "/orders?seeker=ui-seeker").await;
     let refused = get(broker.clone(), "/orders?state=lost&seeker=ui-seeker").await;
+    let mistyped = get(broker.clone(), "/orders?seeker=John%20Doe").await;
 
     assert_eq!(listed.status, StatusCode::OK);
     assert_eq!(
@@ -125,6 +127,13 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         ]
     );
     assert_eq!(
+        (mistyped.status, mistyped.main()[2].as_str()),
+        (
+            StatusCode::BAD_REQUEST,
+            r#"Seeker: "John Doe" isn't a client id: 1 to 64 characters of a-z, 0-9 and -"#
+        )
+    );
+    assert_eq!(
         broker.asked(),
         [
             "orders seeker=ui-seeker offset=0 limit=1",
@@ -151,31 +160,27 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
     let offers = vec![
         Offer::new(
             finder("finder-one"),
-            Answer::Yes,
-            None,
             offered_at,
-            Some(datetime!(2026-01-01 10:01 UTC)),
+            Some(Answered::new(
+                Answer::Yes,
+                None,
+                datetime!(2026-01-01 10:01 UTC),
+            )),
             1,
             1,
         ),
         Offer::new(
             finder("finder-two"),
-            Answer::No,
-            Some("Only sells cars".to_string()),
             offered_at,
-            Some(datetime!(2026-01-01 10:02 UTC)),
+            Some(Answered::new(
+                Answer::No,
+                Some("Only sells cars".to_string()),
+                datetime!(2026-01-01 10:02 UTC),
+            )),
             0,
             0,
         ),
-        Offer::new(
-            finder("finder-three"),
-            Answer::None,
-            None,
-            offered_at,
-            None,
-            0,
-            0,
-        ),
+        Offer::new(finder("finder-three"), offered_at, None, 0, 0),
     ];
 
     let file = |name: &str, media_type: &str| {

@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::broker::findings::FindingFilter;
-use crate::broker::ids::{ClientId, OrderId, ScheduleId};
+use crate::broker::ids::{ClientId, InvalidClientId, OrderId, ScheduleId};
 use crate::broker::orders::{OrderFilter, OrderState};
 use crate::views::trouble::trouble;
 
@@ -116,6 +116,10 @@ pub enum FilterError {
     Series(String),
     #[error("State: {0:?} isn't active, expired or cancelled")]
     State(String),
+    #[error("Finder: {0}")]
+    Finder(InvalidClientId),
+    #[error("Seeker: {0}")]
+    Seeker(InvalidClientId),
 }
 
 impl FindingsQueryIn {
@@ -137,10 +141,13 @@ impl FindingsQueryIn {
             None => None,
         };
 
+        let finder =
+            typed(&self.finder).map(ClientId::typed).transpose().map_err(FilterError::Finder)?;
+
         Ok(FindingFilter::new(
             order,
             series,
-            typed(&self.finder).map(ClientId::new),
+            finder,
             typed(&self.reference),
         ))
     }
@@ -173,11 +180,10 @@ impl OrdersQueryIn {
             None => None,
         };
 
-        Ok(OrderFilter::new(
-            state,
-            typed(&self.seeker).map(ClientId::new),
-            series,
-        ))
+        let seeker =
+            typed(&self.seeker).map(ClientId::typed).transpose().map_err(FilterError::Seeker)?;
+
+        Ok(OrderFilter::new(state, seeker, series))
     }
 }
 

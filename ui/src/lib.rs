@@ -10,7 +10,7 @@ mod ui;
 mod views;
 
 pub use broker::findings::{
-    Envelope, FileDownload, Finding, FindingFilter, FindingPosted, Slot, SlotEnd, StoredFile,
+    Envelope, FileDownload, Finding, FindingFilter, FindingPosted, StoredFile,
 };
 pub use broker::http_broker::HttpBroker;
 pub use broker::ids::{
@@ -18,9 +18,11 @@ pub use broker::ids::{
 };
 pub use broker::log::{Cursor, EventKind, EventPage, LoggedEvent};
 pub use broker::orders::{
-    Answer, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead, OrderState, Summary,
+    Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead,
+    OrderState, Summary,
 };
 pub use broker::port::{Broker, BrokerError, Connection, Listed, Window};
+pub use broker::slots::{Slot, SlotEnd, SlotState};
 pub use clock::{Clock, SystemClock};
 pub use config::{Config, Token};
 pub use live::follower::{FollowedLog, Follower};

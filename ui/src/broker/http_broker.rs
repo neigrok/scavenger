@@ -7,11 +7,12 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
+use crate::broker::findings::{FileDownload, Finding, FindingFilter};
 use crate::broker::ids::{FileName, LogId, OrderId, Seq};
 use crate::broker::log::{Cursor, EventPage};
 use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
 use crate::broker::port::{Broker, BrokerError, Connection, Listed, Window};
+use crate::broker::slots::Slot;
 use crate::broker::wire::{
     EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, SlotIn,
 };
@@ -269,7 +270,7 @@ mod tests {
     use super::*;
     use crate::broker::ids::{ClientId, ScheduleId, Seq};
     use crate::broker::log::EventKind;
-    use crate::broker::orders::{Answer, Content, NewOrder, OrderEnd};
+    use crate::broker::orders::{Answer, Answered, Content, NewOrder, OrderEnd};
 
     async fn findings(
         headers: HeaderMap,
@@ -530,7 +531,7 @@ mod tests {
         let offers: Vec<_> = cancelled
             .offers()
             .iter()
-            .map(|offer| (offer.finder().as_str(), offer.answer(), offer.reason()))
+            .map(|offer| (offer.finder().as_str(), offer.answered().cloned()))
             .collect();
         assert_eq!(
             cancelled.order().content().text(),
@@ -544,7 +545,14 @@ mod tests {
         );
         assert_eq!(
             offers,
-            [("finder-two", Answer::No, Some("Only sells cars"))]
+            [(
+                "finder-two",
+                Some(Answered::new(
+                    Answer::No,
+                    Some("Only sells cars".to_string()),
+                    time::macros::datetime!(2026-01-01 10:02 UTC)
+                ))
+            )]
         );
         assert_eq!(
             (cancelled.summary().no(), cancelled.events_seq()),

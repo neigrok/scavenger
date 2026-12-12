@@ -207,37 +207,37 @@ impl NewOrder {
 #[derive(Clone, Debug)]
 pub struct Offer {
     finder: ClientId,
-    answer: Answer,
-    reason: Option<String>,
     offered_at: OffsetDateTime,
-    answered_at: Option<OffsetDateTime>,
+    answered: Option<Answered>,
     findings: u64,
     slots_open: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    answer: Answer,
+    reason: Option<String>,
+    at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     Yes,
     No,
-    None,
 }
 
 impl Offer {
     pub fn new(
         finder: ClientId,
-        answer: Answer,
-        reason: Option<String>,
         offered_at: OffsetDateTime,
-        answered_at: Option<OffsetDateTime>,
+        answered: Option<Answered>,
         findings: u64,
         slots_open: u64,
     ) -> Self {
         Self {
             finder,
-            answer,
-            reason,
             offered_at,
-            answered_at,
+            answered,
             findings,
             slots_open,
         }
@@ -247,20 +247,12 @@ impl Offer {
         &self.finder
     }
 
-    pub fn answer(&self) -> Answer {
-        self.answer
-    }
-
-    pub fn reason(&self) -> Option<&str> {
-        self.reason.as_deref()
-    }
-
     pub fn offered_at(&self) -> OffsetDateTime {
         self.offered_at
     }
 
-    pub fn answered_at(&self) -> Option<OffsetDateTime> {
-        self.answered_at
+    pub fn answered(&self) -> Option<&Answered> {
+        self.answered.as_ref()
     }
 
     pub fn findings(&self) -> u64 {
@@ -272,12 +264,29 @@ impl Offer {
     }
 }
 
+impl Answered {
+    pub fn new(answer: Answer, reason: Option<String>, at: OffsetDateTime) -> Self {
+        Self { answer, reason, at }
+    }
+
+    pub fn answer(&self) -> Answer {
+        self.answer
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
+    }
+}
+
 impl Answer {
     pub fn name(self) -> &'static str {
         match self {
             Answer::Yes => "yes",
             Answer::No => "no",
-            Answer::None => "none",
         }
     }
 }

@@ -30,12 +30,16 @@ impl FollowedLog {
         self.recent().capacity()
     }
 
+    pub fn starts(&self) -> u64 {
+        self.recent().starts()
+    }
+
     pub fn cursor(&self) -> Option<Cursor> {
         self.recent().cursor().cloned()
     }
 
-    pub fn since(&self, seq: Seq, log_id: &LogId) -> Since {
-        self.recent().since(seq, log_id)
+    pub fn since(&self, seq: Seq, log_id: &LogId, starts: u64) -> Since {
+        self.recent().since(seq, log_id, starts)
     }
 
     pub fn changes(&self) -> watch::Receiver<()> {
@@ -125,12 +129,19 @@ impl Follower {
                 self.log.append(page);
             }
             Err(BrokerError::CursorUnknown { last_seq, log_id }) => {
-                tracing::warn!(
-                    after = cursor.after().value(),
-                    end = last_seq.value(),
-                    log_id = log_id.as_str(),
-                    "the broker's log isn't the one the UI was reading; following it from its end"
-                );
+                match &log_id == cursor.log_id() {
+                    true => tracing::warn!(
+                        after = cursor.after().value(),
+                        end = last_seq.value(),
+                        "the broker's log ends before the UI's cursor; following it from its end"
+                    ),
+                    false => tracing::warn!(
+                        log_id = cursor.log_id().as_str(),
+                        new_log_id = log_id.as_str(),
+                        end = last_seq.value(),
+                        "the broker's log isn't the one the UI was reading; following it from its end"
+                    ),
+                }
                 self.log.start(Cursor::new(last_seq, log_id));
             }
             Err(error) => return Err(error),
@@ -149,11 +160,12 @@ mod tests {
     use super::*;
     use time::macros::datetime;
 
-    use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
+    use crate::broker::findings::{FileDownload, Finding, FindingFilter};
     use crate::broker::ids::{ClientId, FileName, OrderId};
     use crate::broker::log::LoggedEvent;
     use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
     use crate::broker::port::{Connection, Listed, Window};
+    use crate::broker::slots::Slot;
 
     struct ScriptedLog {
         connection: Connection,
@@ -271,7 +283,7 @@ mod tests {
 
         follower.follow().await.unwrap();
         follower.follow().await.unwrap();
-        let before_restart = seqs(log.since(Seq::new(10), &LogId::new("big-log".to_string())));
+        let before_restart = seqs(log.since(Seq::new(10), &LogId::new("big-log".to_string()), 1));
         follower.follow().await.unwrap();
         follower.follow().await.unwrap();
 
@@ -285,11 +297,11 @@ mod tests {
         );
         assert_eq!(before_restart, Some(vec![11, 12]));
         assert_eq!(
-            seqs(log.since(Seq::new(12), &LogId::new("big-log".to_string()))),
+            seqs(log.since(Seq::new(12), &LogId::new("big-log".to_string()), 2)),
             None
         );
         assert_eq!(
-            seqs(log.since(Seq::new(3), &LogId::new("new-log".to_string()))),
+            seqs(log.since(Seq::new(3), &LogId::new("new-log".to_string()), 2)),
             Some(vec![4])
         );
     }

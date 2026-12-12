@@ -1,15 +1,12 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use maud::Markup;
 
-use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{LogId, Seq};
-use crate::broker::log::{EventKind, LoggedEvent};
-use crate::live::live_stream::{LiveStream, LiveView};
+use crate::live::live_stream::LiveStream;
 use crate::routes::inputs::{FindingsQueryIn, QueryIn};
 use crate::ui::UiState;
-use crate::views::finding_card::finding_card;
+use crate::views::finding_card::FindingCards;
 use crate::views::trouble::trouble;
 
 pub async fn get_live_findings(
@@ -41,7 +38,7 @@ pub async fn get_live_findings(
     };
     let log_id = query.log.map(LogId::new);
 
-    let view = Box::new(filter);
+    let view = Box::new(FindingCards::new(filter));
     LiveStream::new(
         state.log().clone(),
         state.stopping().clone(),
@@ -50,17 +47,4 @@ pub async fn get_live_findings(
         Seq::new(since),
     )
     .into_response()
-}
-
-impl LiveView for FindingFilter {
-    fn item(&self, event: &LoggedEvent) -> Option<Markup> {
-        match event.kind() {
-            EventKind::FindingPosted(posted) if self.admits(posted) => {
-                Some(finding_card(&posted.finding(event.seq())))
-            }
-            EventKind::FindingPosted(_) | EventKind::Other(_) | EventKind::Unreadable { .. } => {
-                None
-            }
-        }
-    }
 }

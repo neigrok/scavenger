@@ -1,9 +1,10 @@
 use maud::{Markup, html};
 
 use crate::broker::findings::{Finding, FindingFilter};
+use crate::broker::log::{EventKind, LoggedEvent};
+use crate::live::live_stream::LiveView;
 use crate::views::formats::{readable_size, readable_time, short_id};
-use crate::views::links::{file_link, finder_link, order_link};
-use crate::views::pager::Paged;
+use crate::views::links::{file_link, finder_link, order_link, reference_link};
 
 pub fn finding_card(finding: &Finding) -> Markup {
     let envelope = finding.envelope();
@@ -43,7 +44,7 @@ pub fn finding_card(finding: &Finding) -> Markup {
                     @if let Some(reference) = envelope.reference() {
                         dt { "Ref" }
                         dd {
-                            a href=(FindingFilter::by_reference(reference.to_string()).page_link(None)) {
+                            a href=(reference_link(reference)) {
                                 (reference)
                             }
                         }
@@ -71,6 +72,29 @@ pub fn finding_card(finding: &Finding) -> Markup {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+pub struct FindingCards {
+    filter: FindingFilter,
+}
+
+impl FindingCards {
+    pub fn new(filter: FindingFilter) -> Self {
+        Self { filter }
+    }
+}
+
+impl LiveView for FindingCards {
+    fn item(&self, event: &LoggedEvent) -> Option<Markup> {
+        match event.kind() {
+            EventKind::FindingPosted(posted) if self.filter.admits(posted) => {
+                Some(finding_card(&posted.finding(event.seq())))
+            }
+            EventKind::FindingPosted(_) | EventKind::Other(_) | EventKind::Unreadable { .. } => {
+                None
             }
         }
     }

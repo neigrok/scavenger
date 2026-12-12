@@ -10,10 +10,10 @@ use time::macros::datetime;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use ui::{
-    Answer, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor, Envelope, EventPage,
-    FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed, NewOrder, Offer, Order,
-    OrderEnd, OrderFilter, OrderId, OrderIds, OrderRead, ScheduleId, Seq, Slot, StoredFile,
-    Summary, Ui, Window,
+    Answer, Answered, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor, Envelope,
+    EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed, LogId,
+    NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderIds, OrderRead, ScheduleId, Seq,
+    Slot, StoredFile, Summary, Ui, Window,
 };
 use uuid::Uuid;
 
@@ -131,13 +131,14 @@ impl Broker for FakeBroker {
             });
         };
 
-        let answered = |answer: Answer| {
-            self.offers.iter().filter(|offer| offer.answer() == answer).count() as u64
+        let answered = |answer: Option<Answer>| {
+            let answers = self.offers.iter().map(|offer| offer.answered().map(Answered::answer));
+            answers.filter(|given| *given == answer).count() as u64
         };
         let summary = Summary::new(
-            answered(Answer::Yes),
-            answered(Answer::No),
-            answered(Answer::None),
+            answered(Some(Answer::Yes)),
+            answered(Some(Answer::No)),
+            answered(None),
             self.offers.iter().map(Offer::findings).sum(),
             self.offers.iter().map(Offer::slots_open).sum(),
         );
@@ -466,6 +467,10 @@ pub async fn post(
 
 pub async fn get(broker: Arc<FakeBroker>, path: &str) -> Reply {
     let log = Arc::new(FollowedLog::new(1000));
+    log.start(Cursor::new(
+        Seq::new(500),
+        LogId::new("big-log".to_string()),
+    ));
     let request = Request::get(path).body(Body::empty()).unwrap();
 
     send(broker, log, request).await

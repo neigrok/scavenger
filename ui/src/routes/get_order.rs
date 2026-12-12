@@ -4,16 +4,17 @@ use axum::response::{IntoResponse, Response};
 use maud::html;
 use uuid::Uuid;
 
-use crate::broker::findings::Slot;
 use crate::broker::ids::OrderId;
 use crate::broker::orders::OrderState;
 use crate::broker::port::{BrokerError, Window};
+use crate::broker::slots::Slot;
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{PageQueryIn, PathIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::finding_card::finding_card;
 use crate::views::formats::short_id;
 use crate::views::layout::{page, read_status};
+use crate::views::links::ListLink;
 use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table, state_badge};
 use crate::views::pager::{count_line, pager};
 use crate::views::trouble::trouble;
@@ -70,7 +71,7 @@ pub async fn get_order(
             @if !slots.is_empty() {
                 (slots_table(&slots))
             }
-            (pager(&newest_first, &order_id))
+            (pager(&newest_first, &ListLink::order_slots(order_id)))
         }
     };
 

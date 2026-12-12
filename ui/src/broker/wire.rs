@@ -3,13 +3,14 @@ use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::broker::findings::{Envelope, Finding, FindingPosted, Slot, SlotEnd, StoredFile};
+use crate::broker::findings::{Envelope, Finding, FindingPosted, StoredFile};
 use crate::broker::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{Cursor, EventKind, EventPage, LoggedEvent};
 use crate::broker::orders::{
-    Answer, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
+    Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
 };
 use crate::broker::port::Listed;
+use crate::broker::slots::{Slot, SlotEnd, SlotState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
@@ -247,24 +248,27 @@ impl TryFrom<OfferIn> for Offer {
     type Error = WireError;
 
     fn try_from(offer: OfferIn) -> Result<Self, WireError> {
-        let answer = match offer.answer.as_str() {
-            "yes" => Answer::Yes,
-            "no" => Answer::No,
-            "none" => Answer::None,
-            unknown => {
-                return Err(WireError::Inconsistent(format!(
-                    "{}'s offer has the answer {unknown:?}",
-                    offer.finder
-                )));
-            }
+        let inconsistent = |what: &str| {
+            WireError::Inconsistent(format!(
+                "{}'s offer has the answer {:?} {what}",
+                offer.finder, offer.answer
+            ))
+        };
+
+        let answered = match (offer.answer.as_str(), offer.answered_at, &offer.reason) {
+            ("none", None, None) => None,
+            ("yes", Some(at), _) => Some(Answered::new(Answer::Yes, offer.reason.clone(), at)),
+            ("no", Some(at), _) => Some(Answered::new(Answer::No, offer.reason.clone(), at)),
+            ("none", Some(_), _) => return Err(inconsistent("with an answered_at")),
+            ("none", None, Some(_)) => return Err(inconsistent("with a reason")),
+            ("yes" | "no", None, _) => return Err(inconsistent("without an answered_at")),
+            (_, _, _) => return Err(inconsistent("that isn't yes, no or none")),
         };
 
         Ok(Offer::new(
             ClientId::new(offer.finder),
-            answer,
-            offer.reason,
             offer.offered_at,
-            offer.answered_at,
+            answered,
             offer.findings,
             offer.slots_open,
         ))
@@ -277,27 +281,48 @@ impl TryFrom<SlotIn> for Slot {
     fn try_from(slot: SlotIn) -> Result<Self, WireError> {
         let order_id = slot.order_id;
         let n = slot.n;
-        let inconsistent = |state: &str| {
-            WireError::Inconsistent(format!(
-                "slot {n} of order {order_id} is {state} without the fields that go with it"
-            ))
+        let Some(state) = SlotState::parsed(&slot.state) else {
+            return Err(WireError::Inconsistent(format!(
+                "slot {n} of order {order_id} has the state {:?}, not open, ready, released or expired",
+                slot.state
+            )));
         };
 
-        let end = match (
-            slot.state.as_str(),
-            slot.closed_at,
-            slot.envelope,
-            slot.posted_seq,
-        ) {
-            ("open", None, None, None) => None,
-            ("ready", Some(at), Some(envelope), Some(posted_seq)) => Some(SlotEnd::Ready {
-                at,
-                envelope: Envelope::from(envelope),
-                posted_seq: Seq::new(posted_seq),
-            }),
-            ("released", Some(at), None, None) => Some(SlotEnd::Released { at }),
-            ("expired", Some(at), None, None) => Some(SlotEnd::Expired { at }),
-            (state, ..) => return Err(inconsistent(state)),
+        let end = match (state, slot.closed_at, slot.envelope, slot.posted_seq) {
+            (SlotState::Open, None, None, None) => None,
+            (SlotState::Ready, Some(at), Some(envelope), Some(posted_seq)) => {
+                Some(SlotEnd::Ready {
+                    at,
+                    envelope: Envelope::from(envelope),
+                    posted_seq: Seq::new(posted_seq),
+                })
+            }
+            (SlotState::Released, Some(at), None, None) => Some(SlotEnd::Released { at }),
+            (SlotState::Expired, Some(at), None, None) => Some(SlotEnd::Expired { at }),
+            (state, closed_at, envelope, posted_seq) => {
+                let fields = [
+                    ("closed_at", closed_at.is_some(), state != SlotState::Open),
+                    ("envelope", envelope.is_some(), state == SlotState::Ready),
+                    (
+                        "posted_seq",
+                        posted_seq.is_some(),
+                        state == SlotState::Ready,
+                    ),
+                ];
+                let contradictions: Vec<_> = fields
+                    .iter()
+                    .filter(|(_, present, wanted)| present != wanted)
+                    .map(|(field, present, _)| match present {
+                        true => format!("has a {field}"),
+                        false => format!("has no {field}"),
+                    })
+                    .collect();
+                return Err(WireError::Inconsistent(format!(
+                    "slot {n} of order {order_id} is {} but {}",
+                    state.name(),
+                    contradictions.join(" and ")
+                )));
+            }
         };
         let files = slot.files.into_iter().map(StoredFile::try_from).collect::<Result<_, _>>()?;
 
@@ -320,9 +345,9 @@ impl TryFrom<SlotIn> for Finding {
 
         slot.finding().ok_or_else(|| {
             WireError::Inconsistent(format!(
-                "slot {} is a finding but {}, not ready",
+                "slot {} is listed as a finding but is {}",
                 slot.n(),
-                slot.state_name()
+                slot.state().name()
             ))
         })
     }
@@ -395,5 +420,90 @@ impl TryFrom<StoredFileIn> for StoredFile {
             file.media_type,
             file.size,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn names_what_contradicts_a_slots_or_an_offers_state() {
+        let slot = |state: &str, closed_at: Option<&str>, posted_seq: Option<u64>| {
+            let slot: SlotIn = serde_json::from_value(json!({
+                "order_id": "11111111-1111-1111-1111-111111111111",
+                "n": 3,
+                "holder": "finder-one",
+                "state": state,
+                "files": [],
+                "reserved_at": "2026-01-01T10:00:00Z",
+                "closed_at": closed_at,
+                "envelope": null,
+                "posted_seq": posted_seq,
+            }))
+            .unwrap();
+            Slot::try_from(slot).map(|slot| slot.state().name()).map_err(|error| error.to_string())
+        };
+        let offer = |answer: &str, answered_at: Option<&str>, reason: Option<&str>| {
+            let offer: OfferIn = serde_json::from_value(json!({
+                "finder": "finder-one",
+                "answer": answer,
+                "reason": reason,
+                "offered_at": "2026-01-01T10:00:00Z",
+                "answered_at": answered_at,
+                "findings": 0,
+                "slots_open": 0,
+            }))
+            .unwrap();
+            Offer::try_from(offer)
+                .map(|offer| offer.answered().map(|answered| answered.answer().name()))
+                .map_err(|error| error.to_string())
+        };
+
+        let slots = [
+            slot("released", Some("2026-01-01T10:05:00Z"), None),
+            slot("open", Some("2026-01-01T10:05:00Z"), None),
+            slot("ready", Some("2026-01-01T10:05:00Z"), None),
+            slot("lost", None, None),
+        ];
+        let offers = [
+            offer("no", Some("2026-01-01T10:01:00Z"), Some("Only sells cars")),
+            offer("none", None, None),
+            offer("none", Some("2026-01-01T10:01:00Z"), None),
+            offer("yes", None, None),
+            offer("maybe", None, None),
+        ];
+
+        let order = "11111111-1111-1111-1111-111111111111";
+        assert_eq!(
+            slots,
+            [
+                Ok("released"),
+                Err(format!(
+                    "slot 3 of order {order} is open but has a closed_at"
+                )),
+                Err(format!(
+                    "slot 3 of order {order} is ready but has no envelope and has no posted_seq"
+                )),
+                Err(format!(
+                    "slot 3 of order {order} has the state \"lost\", not open, ready, released or expired"
+                )),
+            ]
+        );
+        assert_eq!(
+            offers,
+            [
+                Ok(Some("no")),
+                Ok(None),
+                Err("finder-one's offer has the answer \"none\" with an answered_at".to_string()),
+                Err("finder-one's offer has the answer \"yes\" without an answered_at".to_string()),
+                Err(
+                    "finder-one's offer has the answer \"maybe\" that isn't yes, no or none"
+                        .to_string()
+                ),
+            ]
+        );
     }
 }

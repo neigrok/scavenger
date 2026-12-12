@@ -1,7 +1,7 @@
 use maud::{Markup, html};
 
-use crate::broker::findings::Slot;
 use crate::broker::orders::{Offer, Order, OrderEnd, OrderState, Summary};
+use crate::broker::slots::Slot;
 use crate::publish_form::{ActiveFor, PublishFormIn};
 use crate::views::formats::{readable_time, short_id};
 use crate::views::layout::page;
@@ -91,10 +91,20 @@ pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
                 @for offer in offers {
                     tr {
                         td { a href=(finder_link(offer.finder())) { (offer.finder().as_str()) } }
-                        td { span.answer.(offer.answer().name()) { (offer.answer().name()) } }
-                        td { (offer.reason().unwrap_or("")) }
-                        td { (readable_time(offer.offered_at())) }
-                        td { (offer.answered_at().map(readable_time).unwrap_or_default()) }
+                        @match offer.answered() {
+                            Some(answered) => {
+                                td { span.answer.(answered.answer().name()) { (answered.answer().name()) } }
+                                td { (answered.reason().unwrap_or("")) }
+                                td { (readable_time(offer.offered_at())) }
+                                td { (readable_time(answered.at())) }
+                            }
+                            None => {
+                                td { span.answer.none { "none" } }
+                                td {}
+                                td { (readable_time(offer.offered_at())) }
+                                td {}
+                            }
+                        }
                         td { (offer.findings()) }
                         td { (offer.slots_open()) }
                     }
@@ -127,7 +137,7 @@ pub fn slots_table(slots: &[Slot]) -> Markup {
                             }
                         }
                         td { a href=(finder_link(slot.holder())) { (slot.holder().as_str()) } }
-                        td { span.state.(slot.state_name()) { (slot.state_name()) } }
+                        td { span.state.(slot.state().name()) { (slot.state().name()) } }
                         td { (readable_time(slot.reserved_at())) }
                         td { (slot.end().map(|end| readable_time(end.at())).unwrap_or_default()) }
                         td.files {

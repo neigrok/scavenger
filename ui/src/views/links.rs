@@ -1,65 +1,68 @@
 use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::orders::OrderFilter;
-use crate::views::pager::Paged;
 
-pub fn link(path: &str, pairs: &[(&'static str, String)]) -> String {
-    let query = form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish();
-    if query.is_empty() {
-        return path.to_string();
-    }
-
-    format!("{path}?{query}")
+pub struct ListLink {
+    path: String,
+    pairs: Vec<(&'static str, String)>,
 }
 
-impl Paged for FindingFilter {
-    fn page_link(&self, upto: Option<u64>) -> String {
-        let mut pairs = self.pairs();
-        pairs.extend(upto.map(|upto| ("upto", upto.to_string())));
+impl ListLink {
+    pub fn new(path: String, pairs: Vec<(&'static str, String)>) -> Self {
+        Self { path, pairs }
+    }
 
-        link("/", &pairs)
+    pub fn findings(filter: &FindingFilter) -> Self {
+        Self::new("/".to_string(), filter.pairs())
+    }
+
+    pub fn orders(filter: &OrderFilter) -> Self {
+        Self::new("/orders".to_string(), filter.pairs())
+    }
+
+    pub fn order_slots(order: OrderId) -> Self {
+        Self::new(order_link(order), Vec::new())
+    }
+
+    pub fn page(&self, upto: Option<u64>) -> String {
+        let upto = upto.map(|upto| ("upto", upto.to_string()));
+        let query = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(self.pairs.iter().chain(upto.iter()))
+            .finish();
+        if query.is_empty() {
+            return self.path.clone();
+        }
+
+        format!("{}?{query}", self.path)
     }
 }
 
-impl Paged for OrderFilter {
-    fn page_link(&self, upto: Option<u64>) -> String {
-        let mut pairs = self.pairs();
-        pairs.extend(upto.map(|upto| ("upto", upto.to_string())));
-
-        link("/orders", &pairs)
-    }
-}
-
-impl Paged for OrderId {
-    fn page_link(&self, upto: Option<u64>) -> String {
-        let pairs: Vec<_> = upto.map(|upto| ("upto", upto.to_string())).into_iter().collect();
-
-        link(&format!("/orders/{}", self.uuid()), &pairs)
-    }
-}
-
-pub fn live_findings_link(filter: &FindingFilter, since: Seq, log_id: Option<&LogId>) -> String {
+pub fn live_findings_link(filter: &FindingFilter, since: Seq, log_id: &LogId) -> String {
     let mut pairs = filter.pairs();
     pairs.push(("since", since.value().to_string()));
-    pairs.extend(log_id.map(|log_id| ("log", log_id.as_str().to_string())));
+    pairs.push(("log", log_id.as_str().to_string()));
 
-    link("/live/findings", &pairs)
+    ListLink::new("/live/findings".to_string(), pairs).page(None)
 }
 
 pub fn finder_link(finder: &ClientId) -> String {
-    FindingFilter::by_finder(finder.clone()).page_link(None)
+    ListLink::findings(&FindingFilter::by_finder(finder.clone())).page(None)
+}
+
+pub fn reference_link(reference: &str) -> String {
+    ListLink::findings(&FindingFilter::by_reference(reference.to_string())).page(None)
 }
 
 pub fn seeker_link(seeker: &ClientId) -> String {
-    OrderFilter::by_seeker(seeker.clone()).page_link(None)
+    ListLink::orders(&OrderFilter::by_seeker(seeker.clone())).page(None)
 }
 
 pub fn series_link(series: ScheduleId) -> String {
-    OrderFilter::by_series(series).page_link(None)
+    ListLink::orders(&OrderFilter::by_series(series)).page(None)
 }
 
 pub fn order_link(order: OrderId) -> String {
-    order.page_link(None)
+    format!("/orders/{}", order.uuid())
 }
 
 pub fn cancel_link(order: OrderId) -> String {
@@ -89,20 +92,20 @@ mod tests {
         );
 
         let links = [
-            FindingFilter::default().page_link(None),
+            ListLink::findings(&FindingFilter::default()).page(None),
             finder_link(&ClientId::new("finder-one".to_string())),
-            by_reference.page_link(Some(40)),
+            ListLink::findings(&by_reference).page(Some(40)),
             live_findings_link(
                 &by_reference,
                 Seq::new(500),
-                Some(&LogId::new("big-log".to_string())),
+                &LogId::new("big-log".to_string()),
             ),
-            cancelled_by_john.page_link(Some(40)),
+            ListLink::orders(&cancelled_by_john).page(Some(40)),
             series_link(ScheduleId::new(uuid!(
                 "44444444-4444-4444-4444-444444444444"
             ))),
             order_link(order),
-            order.page_link(Some(40)),
+            ListLink::order_slots(order).page(Some(40)),
             file_link(order, 3, &name),
         ];
 

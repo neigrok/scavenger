@@ -71,9 +71,22 @@ impl ScheduleId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientId(String);
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0:?} isn't a client id: 1 to 64 characters of a-z, 0-9 and -")]
+pub struct InvalidClientId(String);
+
 impl ClientId {
     pub fn new(id: String) -> Self {
         Self(id)
+    }
+
+    pub fn typed(id: String) -> Result<Self, InvalidClientId> {
+        let allowed = |character: char| matches!(character, 'a'..='z' | '0'..='9' | '-');
+        if id.is_empty() || id.len() > 64 || !id.chars().all(allowed) {
+            return Err(InvalidClientId(id));
+        }
+
+        Ok(Self(id))
     }
 
     pub fn as_str(&self) -> &str {

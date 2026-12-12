@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use reqwest::Url;
 
-use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
+use crate::broker::findings::{FileDownload, Finding, FindingFilter};
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, Seq};
 use crate::broker::log::{Cursor, EventPage};
 use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
+use crate::broker::slots::Slot;
 
 #[async_trait]
 pub trait Broker: Send + Sync {

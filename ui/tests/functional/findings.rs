@@ -56,7 +56,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(
         answer.live().as_deref(),
-        Some("/live/findings?finder=finder-one&since=500")
+        Some("/live/findings?finder=finder-one&since=500&log=big-log")
     );
     assert_eq!(
         broker.asked(),
@@ -240,7 +240,7 @@ async fn older_pages_count_back_from_the_end_the_first_page_saw() {
     assert_eq!(older.pager(), ["/"]);
     assert_eq!(
         (newest.live().as_deref(), older.live()),
-        (Some("/live/findings?since=500"), None)
+        (Some("/live/findings?since=500&log=big-log"), None)
     );
     assert_eq!(
         broker.asked(),
