@@ -110,9 +110,17 @@ impl Limits {
     }
 
     pub fn page(self, offset: Option<u64>, limit: Option<u64>) -> Result<Page, ApiError> {
+        let offset = offset.unwrap_or(0);
+        if offset > i64::MAX as u64 {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!("offset must be at most {}, not {offset}", i64::MAX),
+            ));
+        }
+
         let limit = self.limit(limit)?;
 
-        Ok(Page::new(offset.unwrap_or(0), limit))
+        Ok(Page::new(offset, limit))
     }
 }
 
@@ -121,6 +129,7 @@ mod tests {
     use axum::Router;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
+    use axum::response::IntoResponse;
     use axum::routing::post;
     use axum::{Json, http};
     use http_body_util::BodyExt;
@@ -128,7 +137,7 @@ mod tests {
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use super::JsonBody;
+    use super::{JsonBody, Limits};
     use crate::api_error::ApiError;
     use crate::identity::Clients;
     use crate::router::layered;
@@ -218,6 +227,34 @@ mod tests {
                         "message": "the body breaks a rule: unknown field `colour`, expected `title` at line 1 column 30"
                     })
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_stays_within_its_limits() {
+        let pages = [
+            (None, None),
+            (Some(100), Some(500)),
+            (None, Some(0)),
+            (None, Some(501)),
+            (Some(9_223_372_036_854_775_808), None),
+        ]
+        .map(
+            |(offset, limit)| match Limits::lists().page(offset, limit) {
+                Ok(page) => Ok((page.offset(), page.limit())),
+                Err(error) => Err(error.into_response().status()),
+            },
+        );
+
+        assert_eq!(
+            pages,
+            [
+                Ok((0, 50)),
+                Ok((100, 500)),
+                Err(StatusCode::UNPROCESSABLE_ENTITY),
+                Err(StatusCode::UNPROCESSABLE_ENTITY),
+                Err(StatusCode::UNPROCESSABLE_ENTITY),
             ]
         );
     }

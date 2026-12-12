@@ -12,7 +12,7 @@ pub struct PgFinderRepository {
 }
 
 #[derive(sqlx::FromRow)]
-struct FinderRow {
+pub struct FinderRow {
     id: String,
     title: String,
     description: Option<String>,
@@ -20,29 +20,21 @@ struct FinderRow {
     state: String,
 }
 
-impl FinderRow {
-    fn into_finder(self) -> Result<Finder, StoreError> {
-        let state = match self.state.as_str() {
-            "registered" => FinderState::Registered,
-            "unregistered" => FinderState::Unregistered,
-            _ => {
-                return Err(StoreError::Unreadable {
-                    kind: "finder state",
-                    value: self.state,
-                });
-            }
+impl TryFrom<FinderRow> for Finder {
+    type Error = StoreError;
+
+    fn try_from(row: FinderRow) -> Result<Self, StoreError> {
+        let Some(state) = FinderState::from_name(&row.state) else {
+            return Err(StoreError::Unreadable {
+                kind: "finder state",
+                value: row.state,
+            });
         };
 
-        let profile =
-            Profile::new(self.title, self.description).map_err(|error| StoreError::Unreadable {
-                kind: "finder profile",
-                value: error.to_string(),
-            })?;
-
         Ok(Finder::new(
-            ClientId::new(self.id),
-            profile,
-            self.registered_at,
+            ClientId::new(row.id),
+            Profile::new(row.title, row.description),
+            row.registered_at,
             state,
         ))
     }
@@ -64,7 +56,7 @@ impl PgFinderRepository {
         .bind(finder.profile().title())
         .bind(finder.profile().description())
         .bind(finder.registered_at())
-        .bind(state_name(finder.state()))
+        .bind(finder.state().name())
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
@@ -79,7 +71,7 @@ impl PgFinderRepository {
             .bind(finder.id().as_str())
             .bind(finder.profile().title())
             .bind(finder.profile().description())
-            .bind(state_name(finder.state()))
+            .bind(finder.state().name())
             .execute(&mut **transaction)
             .await
             .map_err(|error| StoreError::Database(error.into()))?;
@@ -101,7 +93,7 @@ impl FinderRepository for PgFinderRepository {
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
 
-        row.map(FinderRow::into_finder).transpose()
+        row.map(Finder::try_from).transpose()
     }
 
     async fn list(
@@ -114,22 +106,15 @@ impl FinderRepository for PgFinderRepository {
         let rows: Vec<FinderRow> = sqlx::query_as(
             "SELECT id, title, description, registered_at, state FROM finders \
              WHERE ($1::text IS NULL OR state = $1) \
-             ORDER BY registered_at, id OFFSET $2 LIMIT $3",
+             ORDER BY position OFFSET $2 LIMIT $3",
         )
-        .bind(state.map(state_name))
+        .bind(state.map(FinderState::name))
         .bind(page.offset() as i64)
         .bind(page.limit() as i64)
         .fetch_all(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
 
-        rows.into_iter().map(FinderRow::into_finder).collect()
-    }
-}
-
-fn state_name(state: FinderState) -> &'static str {
-    match state {
-        FinderState::Registered => "registered",
-        FinderState::Unregistered => "unregistered",
+        rows.into_iter().map(Finder::try_from).collect()
     }
 }

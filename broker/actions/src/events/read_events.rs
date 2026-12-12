@@ -58,14 +58,15 @@ impl<'a> ReadEvents<'a> {
         let log_id = snapshot.log_id();
         let last_seq = snapshot.events_seq();
 
-        if let Some(given) = query.log_id
-            && given != log_id
-        {
-            return Err(ReadEventsError::OtherLog {
-                given,
-                last_seq,
-                log_id,
-            });
+        match query.log_id {
+            Some(given) if given != log_id => {
+                return Err(ReadEventsError::OtherLog {
+                    given,
+                    last_seq,
+                    log_id,
+                });
+            }
+            Some(_) | None => {}
         }
 
         if query.after > last_seq {
@@ -82,21 +83,28 @@ impl<'a> ReadEvents<'a> {
             let events = snapshot.events().list_after(cursor, &query.kinds, query.limit).await?;
             drop(snapshot);
 
-            if let Some(last) = events.last() {
-                let is_full = events.len() as u64 == query.limit;
-                let next_after = if is_full { last.seq() } else { end };
-
-                return Ok(LogPage {
-                    events,
-                    next_after,
-                    log_id,
-                });
+            match events.last().map(StoredEvent::seq) {
+                Some(last) if events.len() as u64 == query.limit => {
+                    return Ok(LogPage {
+                        events,
+                        next_after: last,
+                        log_id,
+                    });
+                }
+                Some(_) => {
+                    return Ok(LogPage {
+                        events,
+                        next_after: end,
+                        log_id,
+                    });
+                }
+                None => {}
             }
 
             cursor = end;
-            let waiting = timeout_at(deadline, self.store.wait_for_events_after(end));
+            let next_event = timeout_at(deadline, self.store.wait_for_events_after(end));
             let woken = tokio::select! {
-                woken = waiting => woken.is_ok(),
+                arrived = next_event => arrived.is_ok(),
                 () = self.shutdown.cancelled() => false,
             };
             if !woken {

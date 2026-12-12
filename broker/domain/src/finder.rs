@@ -17,12 +17,8 @@ pub enum ProfileError {
 }
 
 impl Profile {
-    pub fn new(title: String, description: Option<String>) -> Result<Self, ProfileError> {
-        if !(1..=300).contains(&title.len()) {
-            return Err(ProfileError::TitleLength(title.len()));
-        }
-
-        Ok(Self { title, description })
+    pub fn new(title: String, description: Option<String>) -> Self {
+        Self { title, description }
     }
 
     pub fn title(&self) -> &str {
@@ -38,6 +34,23 @@ impl Profile {
 pub enum FinderState {
     Registered,
     Unregistered,
+}
+
+impl FinderState {
+    pub fn all() -> [FinderState; 2] {
+        [FinderState::Registered, FinderState::Unregistered]
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FinderState::Registered => "registered",
+            FinderState::Unregistered => "unregistered",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<FinderState> {
+        Self::all().into_iter().find(|state| state.name() == name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +97,20 @@ impl Finder {
         id: ClientId,
         profile: Profile,
         now: OffsetDateTime,
-    ) -> Outcome<Finder> {
+    ) -> Result<Outcome<Finder>, ProfileError> {
+        match &existing {
+            Some(finder)
+                if finder.state == FinderState::Registered && finder.profile == profile =>
+            {
+                return Ok(Outcome::new(finder.clone(), Batch::new()));
+            }
+            Some(_) | None => {}
+        }
+
+        if !(1..=300).contains(&profile.title.len()) {
+            return Err(ProfileError::TitleLength(profile.title.len()));
+        }
+
         let Some(finder) = existing else {
             let finder = Finder::new(id, profile, now, FinderState::Registered);
 
@@ -92,12 +118,8 @@ impl Finder {
             batch.write(Write::NewFinder(finder.clone()));
             batch.record(Event::FinderRegistered(finder.clone()));
 
-            return Outcome::new(finder, batch);
+            return Ok(Outcome::new(finder, batch));
         };
-
-        if finder.state == FinderState::Registered && finder.profile == profile {
-            return Outcome::new(finder, Batch::new());
-        }
 
         let registered = Finder {
             profile,
@@ -109,7 +131,7 @@ impl Finder {
         batch.write(Write::ChangedFinder(registered.clone()));
         batch.record(Event::FinderRegistered(registered.clone()));
 
-        Outcome::new(registered, batch)
+        Ok(Outcome::new(registered, batch))
     }
 
     pub fn unregister(self) -> Outcome<Finder> {
@@ -144,20 +166,25 @@ mod tests {
         let jane = ClientId::new("jane-finder".to_string());
         let first_seen = datetime!(2026-01-01 9:00 UTC);
         let later = datetime!(2026-01-02 9:00 UTC);
-        let cars = Profile::new("Cars in Dubai".to_string(), None).unwrap();
-        let sofas =
-            Profile::new("Sofas in Dubai".to_string(), Some("Big sofas".to_string())).unwrap();
+        let cars = Profile::new("Cars in Dubai".to_string(), None);
+        let sofas = Profile::new("Sofas in Dubai".to_string(), Some("Big sofas".to_string()));
 
         let (registered, registration) =
-            Finder::register(None, jane.clone(), cars.clone(), first_seen).into_parts();
+            Finder::register(None, jane.clone(), cars.clone(), first_seen).unwrap().into_parts();
         let (repeated, repeat) =
-            Finder::register(Some(registered.clone()), jane.clone(), cars, later).into_parts();
+            Finder::register(Some(registered.clone()), jane.clone(), cars, later)
+                .unwrap()
+                .into_parts();
         let (changed, change) =
-            Finder::register(Some(repeated), jane.clone(), sofas.clone(), later).into_parts();
+            Finder::register(Some(repeated), jane.clone(), sofas.clone(), later)
+                .unwrap()
+                .into_parts();
         let (gone, leaving) = changed.clone().unregister().into_parts();
         let (still_gone, leaving_again) = gone.clone().unregister().into_parts();
         let (back, returning) =
-            Finder::register(Some(still_gone), jane.clone(), sofas.clone(), later).into_parts();
+            Finder::register(Some(still_gone), jane.clone(), sofas.clone(), later)
+                .unwrap()
+                .into_parts();
 
         let registered_again = Finder::new(
             jane.clone(),
@@ -209,13 +236,24 @@ mod tests {
     }
 
     #[test]
-    fn a_title_fits_in_300_bytes() {
-        let empty = Profile::new(String::new(), None);
-        let longest = Profile::new("a".repeat(300), None);
-        let too_long = Profile::new("a".repeat(301), None);
+    fn a_title_fits_in_300_bytes_when_a_finder_registers() {
+        let jane = ClientId::new("jane-finder".to_string());
+        let now = datetime!(2026-01-01 9:00 UTC);
+        let register = |title: String| {
+            let profile = Profile::new(title, None);
+            let outcome = Finder::register(None, jane.clone(), profile, now)?;
+            Ok(outcome.value().profile().title().len())
+        };
 
-        assert_eq!(empty, Err(ProfileError::TitleLength(0)));
-        assert!(longest.is_ok());
-        assert_eq!(too_long, Err(ProfileError::TitleLength(301)));
+        let titles = [String::new(), "a".repeat(300), "a".repeat(301)].map(register);
+
+        assert_eq!(
+            titles,
+            [
+                Err(ProfileError::TitleLength(0)),
+                Ok(300),
+                Err(ProfileError::TitleLength(301))
+            ]
+        );
     }
 }

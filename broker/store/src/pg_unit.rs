@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use broker_actions::repositories::{EventRepository, FinderRepository};
-use broker_actions::store::{EventEncoder, Snapshot, StoreError, UnitOfWork};
+use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
 use broker_domain::event::{LogId, Seq};
 use time::OffsetDateTime;
-use tokio::sync::watch;
+use tokio::sync::OwnedSemaphorePermit;
 
-use crate::event_log::PgEventLog;
+use crate::event_log::{LogEnd, PgEventLog};
 use crate::event_repository::PgEventRepository;
 use crate::finder_repository::PgFinderRepository;
 use crate::pg_transaction::PgTransaction;
@@ -22,67 +22,58 @@ pub struct PgUnit {
     events: PgEventRepository,
     finders: PgFinderRepository,
     encoder: Arc<dyn EventEncoder>,
-    log_end: Arc<watch::Sender<Seq>>,
+    log_end: LogEnd,
+    permit: Option<OwnedSemaphorePermit>,
 }
 
 impl PgUnit {
     pub async fn read(
         transaction: PgTransaction,
-        now: OffsetDateTime,
+        clock: &dyn Clock,
         encoder: Arc<dyn EventEncoder>,
-        log_end: Arc<watch::Sender<Seq>>,
+        log_end: LogEnd,
     ) -> Result<Self, StoreError> {
         let event_log = PgEventLog::new(transaction.clone());
         let (log_id, events_seq) = event_log.read().await?;
+        log_end.raise(events_seq);
 
-        Ok(Self::new(
+        Ok(Self {
+            event_log,
+            events: PgEventRepository::new(transaction.clone()),
+            finders: PgFinderRepository::new(transaction.clone()),
             transaction,
-            now,
+            now: clock.now(),
             log_id,
             events_seq,
             encoder,
             log_end,
-        ))
+            permit: None,
+        })
     }
 
     pub async fn write(
         transaction: PgTransaction,
-        now: OffsetDateTime,
+        permit: OwnedSemaphorePermit,
+        clock: &dyn Clock,
         encoder: Arc<dyn EventEncoder>,
-        log_end: Arc<watch::Sender<Seq>>,
+        log_end: LogEnd,
     ) -> Result<Self, StoreError> {
         let event_log = PgEventLog::new(transaction.clone());
         let (log_id, events_seq) = event_log.lock().await?;
+        log_end.raise(events_seq);
 
-        Ok(Self::new(
-            transaction,
-            now,
-            log_id,
-            events_seq,
-            encoder,
-            log_end,
-        ))
-    }
-
-    fn new(
-        transaction: PgTransaction,
-        now: OffsetDateTime,
-        log_id: LogId,
-        events_seq: Seq,
-        encoder: Arc<dyn EventEncoder>,
-        log_end: Arc<watch::Sender<Seq>>,
-    ) -> Self {
-        Self {
-            event_log: PgEventLog::new(transaction.clone()),
+        Ok(Self {
+            event_log,
             events: PgEventRepository::new(transaction.clone()),
             finders: PgFinderRepository::new(transaction.clone()),
             transaction,
-            now,
+            now: clock.now(),
             log_id,
             events_seq,
             encoder,
             log_end,
-        }
+            permit: Some(permit),
+        })
     }
 }
 
@@ -128,15 +119,20 @@ impl UnitOfWork for PgUnit {
             self.event_log.advance(last_seq).await?;
         }
 
-        self.transaction.commit().await?;
-        self.log_end.send_if_modified(|log_end| {
-            let moved = *log_end < last_seq;
-            if moved {
-                *log_end = last_seq;
-            }
-            moved
+        let PgUnit {
+            transaction,
+            log_end,
+            permit,
+            ..
+        } = *self;
+        let committed = tokio::spawn(async move {
+            transaction.commit().await?;
+            log_end.raise(last_seq);
+            drop(permit);
+
+            Ok(last_seq)
         });
 
-        Ok(last_seq)
+        committed.await.map_err(|error| StoreError::Database(error.into()))?
     }
 }

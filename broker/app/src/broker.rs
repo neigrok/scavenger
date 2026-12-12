@@ -43,7 +43,7 @@ impl Broker {
 
         let mut terminate = signal(SignalKind::terminate())?;
         let shutdown = self.shutdown.clone();
-        let stopping = async move {
+        let stop_signal = async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = terminate.recv() => {}
@@ -54,7 +54,7 @@ impl Broker {
 
         tracing::info!(listen = %address, version = VERSION, "broker started");
 
-        axum::serve(listener, self.router).with_graceful_shutdown(stopping).await?;
+        axum::serve(listener, self.router).with_graceful_shutdown(stop_signal).await?;
         self.database.close().await;
 
         Ok(())

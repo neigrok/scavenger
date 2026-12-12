@@ -29,6 +29,11 @@ pub struct TestBroker {
 
 impl TestBroker {
     pub async fn new(pool: PgPool) -> Self {
+        sqlx::query("UPDATE event_log SET id = '11111111-1111-4111-8111-111111111111'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
         let clock = Arc::new(FixedClock(datetime!(2026-01-01 9:00 UTC)));
         let database = Database::new(pool, clock, Arc::new(WireEvents)).await.unwrap();
 

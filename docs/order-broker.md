@@ -575,7 +575,7 @@ order or slot also carries its current `state`.
 | `403` | `not_owner` | a seeker changing another seeker's order or schedule |
 | `403` | `not_in_audience` | a finder answering or reserving on an order it has no offer on |
 | `403` | `not_holder` | a finder writing to a slot another finder holds |
-| `404` | `not_found` | the path names something unknown; for a file, only on `GET`, where a deleted file is unknown |
+| `404` | `not_found` | the path names something unknown, or isn't served with this method; for a file, only on `GET`, where a deleted file is unknown |
 | `409` | `id_conflict` | the id is known: with another body, on another order, or for another client |
 | `409` | `order_not_active` | an answer, reservation or cancel on a closed order |
 | `409` | `answer_final` | an answer that differs from the one already given |

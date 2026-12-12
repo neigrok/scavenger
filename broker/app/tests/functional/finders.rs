@@ -78,7 +78,7 @@ async fn a_finder_registers_changes_leaves_and_comes_back(pool: PgPool) {
         )
         .await;
     let fetched = broker.send(Method::GET, "/finders/jane-finder", "john-seeker", None).await;
-    let (_, log) = broker.send(Method::GET, "/events", "john-seeker", None).await;
+    let log = broker.send(Method::GET, "/events", "john-seeker", None).await;
 
     assert_eq!(
         listed,
@@ -95,12 +95,19 @@ async fn a_finder_registers_changes_leaves_and_comes_back(pool: PgPool) {
         )
     );
     assert_eq!(
-        log["events"],
-        json!([
-            { "seq": 1, "type": "finder.registered", "at": "2026-01-01T09:00:00.000Z", "data": jane_with_cars },
-            { "seq": 2, "type": "finder.registered", "at": "2026-01-01T09:00:00.000Z", "data": jane_with_sofas },
-            { "seq": 3, "type": "finder.unregistered", "at": "2026-01-01T09:00:00.000Z", "data": jane_gone },
-            { "seq": 4, "type": "finder.registered", "at": "2026-01-01T09:00:00.000Z", "data": jane_with_sofas },
-        ])
+        log,
+        (
+            StatusCode::OK,
+            json!({
+                "events": [
+                    { "seq": 1, "type": "finder.registered", "at": "2026-01-01T09:00:00.000Z", "data": jane_with_cars },
+                    { "seq": 2, "type": "finder.registered", "at": "2026-01-01T09:00:00.000Z", "data": jane_with_sofas },
+                    { "seq": 3, "type": "finder.unregistered", "at": "2026-01-01T09:00:00.000Z", "data": jane_gone },
+                    { "seq": 4, "type": "finder.registered", "at": "2026-01-01T09:00:00.000Z", "data": jane_with_sofas },
+                ],
+                "next_after": 4,
+                "log_id": "11111111-1111-4111-8111-111111111111"
+            })
+        )
     );
 }

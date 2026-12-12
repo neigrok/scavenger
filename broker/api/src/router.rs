@@ -71,15 +71,18 @@ pub(crate) fn layered(
         TraceLayer::new_for_http().make_span_with(RequestSpan).on_response(RequestFinished);
 
     authenticated
-        .fallback(|method: Method, uri: Uri| async move {
-            ApiError::new(
-                ErrorCode::NotFound,
-                format!("no route for {method} {}", uri.path()),
-            )
-        })
+        .fallback(no_route)
+        .method_not_allowed_fallback(no_route)
         .layer(authentication)
-        .merge(open)
+        .merge(open.method_not_allowed_fallback(no_route))
         .layer(DefaultBodyLimit::max(MAX_JSON_BODY))
         .layer(request_log)
         .with_state(state)
+}
+
+pub async fn no_route(method: Method, uri: Uri) -> ApiError {
+    ApiError::new(
+        ErrorCode::NotFound,
+        format!("no route for {method} {}", uri.path()),
+    )
 }

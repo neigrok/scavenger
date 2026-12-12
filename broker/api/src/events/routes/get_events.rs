@@ -8,13 +8,13 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::events::schemas::{EventsOut, EventsQuery};
+use crate::events::schemas::{EventsOut, EventsQueryIn};
 use crate::inputs::{Limits, QueryIn};
 use crate::router::ApiState;
 
 pub async fn get_events(
     State(state): State<ApiState>,
-    QueryIn(query): QueryIn<EventsQuery>,
+    QueryIn(query): QueryIn<EventsQueryIn>,
 ) -> Result<Json<EventsOut>, ApiError> {
     let kinds = query
         .types

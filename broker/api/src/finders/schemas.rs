@@ -36,7 +36,7 @@ impl From<FinderStateIn> for FinderState {
 }
 
 #[derive(Deserialize)]
-pub struct FindersQuery {
+pub struct FindersQueryIn {
     pub state: Option<FinderStateIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
@@ -53,17 +53,12 @@ pub struct FinderOut {
 
 impl From<&Finder> for FinderOut {
     fn from(finder: &Finder) -> Self {
-        let state = match finder.state() {
-            FinderState::Registered => "registered",
-            FinderState::Unregistered => "unregistered",
-        };
-
         Self {
             id: finder.id().as_str().to_string(),
             title: finder.profile().title().to_string(),
             description: finder.profile().description().map(str::to_string),
             registered_at: wire_time(finder.registered_at()),
-            state,
+            state: finder.state().name(),
         }
     }
 }

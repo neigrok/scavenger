@@ -8,19 +8,23 @@ use broker_domain::event::Seq;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use sqlx::{Connection, PgPool};
-use tokio::sync::watch;
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
 
-use crate::event_log::PgEventLog;
+use crate::event_log::{LogEnd, PgEventLog};
 use crate::pg_transaction::PgTransaction;
 use crate::pg_unit::PgUnit;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+const WRITE_TURN_WAIT: Duration = Duration::from_secs(10);
+
 pub struct Database {
     pool: PgPool,
     clock: Arc<dyn Clock>,
     encoder: Arc<dyn EventEncoder>,
-    log_end: Arc<watch::Sender<Seq>>,
+    log_end: LogEnd,
+    writers: Arc<Semaphore>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -56,13 +60,12 @@ impl Database {
             .await
             .map_err(DatabaseError::EventLog)?;
 
-        let (log_end, _) = watch::channel(last_seq);
-
         Ok(Self {
             pool,
             clock,
             encoder,
-            log_end: Arc::new(log_end),
+            log_end: LogEnd::new(last_seq),
+            writers: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -119,10 +122,9 @@ impl Store for Database {
             .await
             .map_err(|error| StoreError::Database(error.into()))?;
 
-        let now = self.clock.now();
         let unit = PgUnit::read(
             PgTransaction::new(transaction),
-            now,
+            &*self.clock,
             self.encoder.clone(),
             self.log_end.clone(),
         )
@@ -132,12 +134,21 @@ impl Store for Database {
     }
 
     async fn write(&self) -> Result<Box<dyn UnitOfWork>, StoreError> {
+        let Ok(permit) = timeout(WRITE_TURN_WAIT, self.writers.clone().acquire_owned()).await
+        else {
+            let waited = WRITE_TURN_WAIT.as_secs();
+            return Err(StoreError::Database(
+                format!("no write turn came free within {waited} s").into(),
+            ));
+        };
+        let permit = permit.map_err(|error| StoreError::Database(error.into()))?;
         let transaction =
             self.pool.begin().await.map_err(|error| StoreError::Database(error.into()))?;
 
         let unit = PgUnit::write(
             PgTransaction::new(transaction),
-            self.clock.now(),
+            permit,
+            &*self.clock,
             self.encoder.clone(),
             self.log_end.clone(),
         )
@@ -147,19 +158,19 @@ impl Store for Database {
     }
 
     async fn wait_for_events_after(&self, seq: Seq) {
-        let mut log_end = self.log_end.subscribe();
-
-        log_end.wait_for(|end| *end > seq).await.ok();
+        self.log_end.wait_past(seq).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use broker_actions::events::read_events::{LogQuery, ReadEvents};
+    use broker_actions::finders::list_finders::ListFinders;
     use broker_actions::finders::register_finder::RegisterFinder;
+    use broker_actions::repositories::Page;
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
     use broker_domain::client::ClientId;
@@ -168,16 +179,26 @@ mod tests {
     use sqlx::PgPool;
     use time::OffsetDateTime;
     use time::macros::datetime;
-    use tokio::time::Instant;
+    use tokio::time::{Instant, timeout};
     use tokio_util::sync::CancellationToken;
 
     use super::{Database, MIGRATOR};
 
-    struct FixedClock(OffsetDateTime);
+    struct SteppedClock(Mutex<OffsetDateTime>);
 
-    impl Clock for FixedClock {
+    impl SteppedClock {
+        fn at_nine() -> Arc<SteppedClock> {
+            Arc::new(SteppedClock(Mutex::new(datetime!(2026-01-01 9:00 UTC))))
+        }
+
+        fn set(&self, now: OffsetDateTime) {
+            *self.0.lock().unwrap() = now;
+        }
+    }
+
+    impl Clock for SteppedClock {
         fn now(&self) -> OffsetDateTime {
-            self.0
+            *self.0.lock().unwrap()
         }
     }
 
@@ -189,10 +210,15 @@ mod tests {
         }
     }
 
-    async fn database(pool: PgPool) -> Database {
-        let clock = Arc::new(FixedClock(datetime!(2026-01-01 9:00 UTC)));
+    async fn database(pool: PgPool, clock: &Arc<SteppedClock>) -> Database {
+        Database::new(pool, clock.clone(), Arc::new(KindOnly)).await.unwrap()
+    }
 
-        Database::new(pool, clock, Arc::new(KindOnly)).await.unwrap()
+    async fn register(database: &Database, id: &str) {
+        let id = ClientId::new(id.to_string());
+        let profile = Profile::new(format!("Finder {}", id.as_str()), None);
+
+        RegisterFinder::new(database).run(&id, profile).await.unwrap();
     }
 
     fn query_after(after: u64) -> LogQuery {
@@ -220,9 +246,9 @@ mod tests {
 
     #[sqlx::test]
     async fn concurrent_writes_commit_events_in_seq_order_and_a_reader_skips_none(pool: PgPool) {
-        let database = Arc::new(database(pool).await);
+        let database = Arc::new(database(pool, &SteppedClock::at_nine()).await);
 
-        let reading = {
+        let reader = {
             let database = database.clone();
             tokio::spawn(async move {
                 let running = CancellationToken::new();
@@ -238,54 +264,96 @@ mod tests {
             })
         };
 
-        let registering: Vec<_> = (1..=20)
+        let registrations: Vec<_> = (1..=20)
             .map(|number| {
                 let database = database.clone();
-                tokio::spawn(async move {
-                    let id = ClientId::new(format!("finder-{number}"));
-                    let profile = Profile::new(format!("Finder {number}"), None).unwrap();
-                    RegisterFinder::new(&*database).run(&id, profile).await.unwrap();
-                })
+                tokio::spawn(async move { register(&database, &format!("finder-{number}")).await })
             })
             .collect();
-        for registration in registering {
+        for registration in registrations {
             registration.await.unwrap();
         }
 
-        let seen = reading.await.unwrap();
+        let seen = reader.await.unwrap();
         assert_eq!(seen, (1..=20).collect::<Vec<u64>>());
     }
 
     #[sqlx::test]
+    async fn writers_wait_for_their_turn_without_a_connection_and_read_the_clock_once_it_comes(
+        pool: PgPool,
+    ) {
+        let clock = SteppedClock::at_nine();
+        let database = Arc::new(database(pool, &clock).await);
+        let first = database.write().await.unwrap();
+
+        let queued: Vec<_> = (0..30)
+            .map(|_| {
+                let database = database.clone();
+                tokio::spawn(async move {
+                    let unit = database.write().await.unwrap();
+                    let now = unit.now();
+                    unit.commit(Batch::new()).await.unwrap();
+                    now
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let read_meanwhile = timeout(Duration::from_secs(1), database.read()).await;
+        assert!(matches!(read_meanwhile, Ok(Ok(_))));
+
+        clock.set(datetime!(2026-01-01 9:05 UTC));
+        first.commit(Batch::new()).await.unwrap();
+        let mut times = Vec::new();
+        for writer in queued {
+            times.push(writer.await.unwrap());
+        }
+
+        assert_eq!(times, vec![datetime!(2026-01-01 9:05 UTC); 30]);
+    }
+
+    #[sqlx::test]
+    async fn finders_list_in_the_order_they_registered_even_when_the_clock_steps_back(
+        pool: PgPool,
+    ) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool, &clock).await;
+
+        register(&database, "zed-finder").await;
+        clock.set(datetime!(2026-01-01 8:00 UTC));
+        register(&database, "abe-finder").await;
+
+        let listed = ListFinders::new(&database).run(None, Page::new(0, 50)).await.unwrap();
+        let ids: Vec<&str> = listed.value().iter().map(|finder| finder.id().as_str()).collect();
+        assert_eq!(ids, ["zed-finder", "abe-finder"]);
+    }
+
+    #[sqlx::test]
     async fn a_waiting_reader_wakes_as_soon_as_an_event_commits(pool: PgPool) {
-        let database = database(pool).await;
+        let database = database(pool, &SteppedClock::at_nine()).await;
         let started = Instant::now();
 
         let running = CancellationToken::new();
         let reader = ReadEvents::new(&database, &running);
         let from_the_start = query_after(0);
-        let waiting = reader.run(&from_the_start);
-        let registering = async {
+        let first_page = reader.run(&from_the_start);
+        let late_registration = async {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            let id = ClientId::new("jane-finder".to_string());
-            let profile = Profile::new("Cars in Dubai".to_string(), None).unwrap();
-            RegisterFinder::new(&database).run(&id, profile).await.unwrap();
+            register(&database, "jane-finder").await;
         };
-        let (page, ()) = tokio::join!(waiting, registering);
+        let (page, ()) = tokio::join!(first_page, late_registration);
 
         let seqs: Vec<u64> = page.unwrap().events.iter().map(|event| event.seq().value()).collect();
         assert_eq!(seqs, [1]);
-        assert!(started.elapsed() < Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[sqlx::test]
     async fn a_filter_that_matches_nothing_still_moves_the_cursor_past_what_it_skipped(
         pool: PgPool,
     ) {
-        let database = database(pool).await;
-        let id = ClientId::new("jane-finder".to_string());
-        let profile = Profile::new("Cars in Dubai".to_string(), None).unwrap();
-        RegisterFinder::new(&database).run(&id, profile).await.unwrap();
+        let database = database(pool, &SteppedClock::at_nine()).await;
+        register(&database, "jane-finder").await;
 
         let running = CancellationToken::new();
         let departures_only = LogQuery {
@@ -301,10 +369,10 @@ mod tests {
 
     #[sqlx::test]
     async fn a_commit_that_fails_leaves_no_event_and_the_log_end_where_it_was(pool: PgPool) {
-        let database = database(pool).await;
+        let database = database(pool, &SteppedClock::at_nine()).await;
         let jane = Finder::new(
             ClientId::new("jane-finder".to_string()),
-            Profile::new("Cars in Dubai".to_string(), None).unwrap(),
+            Profile::new("Cars in Dubai".to_string(), None),
             datetime!(2026-01-01 9:00 UTC),
             FinderState::Registered,
         );

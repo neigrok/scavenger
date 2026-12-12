@@ -29,6 +29,8 @@ pub struct Clients {
 pub enum ClientsError {
     #[error("client id {0:?} must be 1 to 64 characters of a-z, 0-9 and -")]
     InvalidId(String),
+    #[error("client id {0:?} is reserved: /finders/me names the caller")]
+    ReservedId(String),
     #[error("client {0} is listed twice")]
     DuplicateId(String),
     #[error("the token of client {0} is shorter than 32 characters")]
@@ -47,6 +49,10 @@ impl Clients {
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
             if !id_is_valid {
                 return Err(ClientsError::InvalidId(id.to_string()));
+            }
+
+            if id == "me" {
+                return Err(ClientsError::ReservedId(id.to_string()));
             }
 
             if token.0.chars().count() < 32 {
@@ -157,15 +163,15 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
     }
 }
 
-pub struct Seeker(Client);
+pub struct SeekerCaller(Client);
 
-impl Seeker {
+impl SeekerCaller {
     pub fn client(&self) -> &Client {
         &self.0
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Seeker {
+impl<S: Send + Sync> FromRequestParts<S> for SeekerCaller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
@@ -176,15 +182,15 @@ impl<S: Send + Sync> FromRequestParts<S> for Seeker {
     }
 }
 
-pub struct Finder(Client);
+pub struct FinderCaller(Client);
 
-impl Finder {
+impl FinderCaller {
     pub fn client(&self) -> &Client {
         &self.0
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Finder {
+impl<S: Send + Sync> FromRequestParts<S> for FinderCaller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
@@ -200,13 +206,13 @@ mod tests {
     use axum::Router;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::post;
+    use axum::routing::{get, post};
     use broker_domain::client::{Client, ClientId, Role};
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use super::{Clients, ClientsError, Finder, Seeker, Token};
+    use super::{Clients, ClientsError, FinderCaller, SeekerCaller, Token};
     use crate::router::layered;
     use crate::testing::probe_state;
 
@@ -224,8 +230,9 @@ mod tests {
         .unwrap();
 
         let authenticated = Router::new()
-            .route("/seekers-only", post(|_: Seeker| async {}))
-            .route("/finders-only", post(|_: Finder| async {}));
+            .route("/seekers-only", post(|_: SeekerCaller| async {}))
+            .route("/finders-only", post(|_: FinderCaller| async {}))
+            .route("/read-only", get(|| async {}));
         let open = Router::new().route("/open", post(|| async {}));
 
         layered(authenticated, open, probe_state(clients))
@@ -263,6 +270,12 @@ mod tests {
             Some("Bearer seeker-token-0000000000000000000000"),
         )
         .await;
+        let wrong_method = send(
+            &router,
+            "/read-only",
+            Some("Bearer seeker-token-0000000000000000000000"),
+        )
+        .await;
         let open_route = send(&router, "/open", None).await;
 
         assert_eq!(
@@ -272,6 +285,7 @@ mod tests {
                 unknown,
                 unknown_route,
                 unknown_route_with_token,
+                wrong_method,
                 open_route
             ],
             [
@@ -291,6 +305,10 @@ mod tests {
                 (
                     StatusCode::NOT_FOUND,
                     json!({ "error": "not_found", "message": "no route for POST /nowhere" })
+                ),
+                (
+                    StatusCode::NOT_FOUND,
+                    json!({ "error": "not_found", "message": "no route for POST /read-only" })
                 ),
                 (StatusCode::OK, Value::Null),
             ]
@@ -362,8 +380,12 @@ mod tests {
             ),
         ]);
         let short_token = Clients::new(vec![(Token::new("short".to_string()), finder)]);
+        let named_me = Clients::new(vec![(
+            Token::new("me-token-0000000000000000000000000".to_string()),
+            Client::new(ClientId::new("me".to_string()), Role::Finder),
+        )]);
 
-        let errors = [same_id, same_token, short_token]
+        let errors = [same_id, same_token, short_token, named_me]
             .map(|clients| clients.err().map(|error| error.to_string()));
         assert_eq!(
             errors,
@@ -371,6 +393,7 @@ mod tests {
                 Some(ClientsError::DuplicateId("john-seeker".to_string()).to_string()),
                 Some("clients john-seeker and jane-finder share a token".to_string()),
                 Some("the token of client jane-finder is shorter than 32 characters".to_string()),
+                Some("client id \"me\" is reserved: /finders/me names the caller".to_string()),
             ]
         );
     }

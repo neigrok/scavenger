@@ -33,9 +33,10 @@ The broker stops gracefully on SIGTERM.
 
 ## Clients
 
-Every bot, and anyone calling the broker by hand, is a client in `infra/clients.toml`: an id, a role
-(`seeker` or `finder`) and a token of at least 32 characters. Git ignores the file. Every request except
-`/health` needs `Authorization: Bearer <token>`.
+Every bot, and anyone calling the broker by hand, is a client in `infra/clients.toml`: an id (1 to 64 of
+`a-z`, `0-9` and `-`; `me` is taken by `/finders/me`), a role (`seeker` or `finder`) and a token of at
+least 32 characters. Git ignores the file. Every request except `/health` needs
+`Authorization: Bearer <token>`.
 
 To add a client, add a `[[client]]` entry with a new `openssl rand -hex 32` token, then restart the broker:
 

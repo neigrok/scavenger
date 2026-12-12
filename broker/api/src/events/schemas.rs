@@ -7,7 +7,7 @@ use crate::api_error::{ApiError, ErrorCode};
 use crate::wire::wire_time;
 
 #[derive(Deserialize)]
-pub struct EventsQuery {
+pub struct EventsQueryIn {
     pub after: Option<u64>,
     pub types: Option<String>,
     pub log_id: Option<String>,
