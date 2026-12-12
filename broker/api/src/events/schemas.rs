@@ -1,9 +1,12 @@
 use broker_actions::events::read_events::LogPage;
 use broker_actions::repositories::StoredEvent;
+use broker_domain::order::Order;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use time::OffsetDateTime;
 
 use crate::api_error::{ApiError, ErrorCode};
+use crate::orders::schemas::{OrderOut, SummaryOut};
 use crate::wire::wire_time;
 
 #[derive(Deserialize)]
@@ -62,5 +65,43 @@ impl TryFrom<LogPage> for EventsOut {
             next_after: page.next_after.value(),
             log_id: page.log_id.value().to_string(),
         })
+    }
+}
+
+#[derive(Serialize)]
+pub struct OrderPublishedOut {
+    order: OrderOut,
+    audience: Vec<String>,
+}
+
+impl OrderPublishedOut {
+    pub fn new(order: &Order, at: OffsetDateTime) -> Self {
+        Self {
+            order: OrderOut::new(order, at),
+            audience: order
+                .offers()
+                .iter()
+                .map(|offer| offer.finder().as_str().to_string())
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct OrderEndedOut {
+    order_id: String,
+    state: &'static str,
+    ended_at: Option<String>,
+    summary: SummaryOut,
+}
+
+impl OrderEndedOut {
+    pub fn new(order: &Order, at: OffsetDateTime) -> Self {
+        Self {
+            order_id: order.id().value().to_string(),
+            state: order.state(at).name(),
+            ended_at: order.ended_at(at).map(wire_time),
+            summary: SummaryOut::from(order.summary()),
+        }
     }
 }

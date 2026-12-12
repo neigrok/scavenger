@@ -1,10 +1,15 @@
 use crate::event::Event;
 use crate::finder::Finder;
+use crate::order::{Offer, Order};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
     NewFinder(Finder),
     ChangedFinder(Finder),
+    NewOrder(Order),
+    ChangedOrder(Order),
+    NewOffer(Offer),
+    ChangedOffer(Offer),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

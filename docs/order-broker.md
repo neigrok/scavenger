@@ -459,8 +459,8 @@ log, which identifies the event), `type`, `at` (when it was written) and `data`.
 |---|---|---|
 | `finder.registered` | the finder; written on registering and on every change | anyone |
 | `finder.unregistered` | the finder | anyone |
-| `order.published` | the order, with its audience: the offer | finders |
-| `offer.answered` | `order_id`, `finder`, `answer`, `reason` | seekers |
+| `order.published` | `order`, the order; `audience`, the ids of the finders it is offered to | finders |
+| `offer.answered` | the offer (§4.7) | seekers |
 | `slots.reserved` | `order_id`, `finder`, `reservation`, `numbers` | seekers |
 | `finding.posted` | `order_id`, `n`, `finder`, the envelope, the file list, the order's `seeker` and `series` | seekers |
 | `slot.released` | `order_id`, `n`, `finder` | seekers |
@@ -564,8 +564,9 @@ Ids are unique per kind of object across all clients: an order id another seeker
 
 ### 8.5 Errors
 
-Every error has one body, `{"error": "<code>", "message": "<what was refused and why>"}`. A `409` about an
-order or slot also carries its current `state`.
+Every error has one body, `{"error": "<code>", "message": "<what was refused and why>"}`. An
+`order_not_active` also carries the order's `state`, an `answer_final` the `answer` given, and a `409` about
+a slot the slot's `state`.
 
 | Status | Code | When |
 |---|---|---|
@@ -589,12 +590,13 @@ order or slot also carries its current `state`.
 | `422` | `invalid` | a query parameter out of range, such as `limit` over its maximum |
 | `507` | `disk_full` | an upload that starts below the free-disk floor, or would go below it |
 
-**Order of checks:** `401`, then `403 wrong_role`, then `400` and `413`. Then, for `POST /orders` or a
-reservation whose id is already known, the answer at once: `200` or `409 id_conflict`, checking nothing
-else. Then `404`, `403`, a repeat that changes nothing (`200`), `409`, `422`, `507`. When several `409`s
-apply, a closed order comes first: `order_not_active` before `answer_final` or `needs_yes`. A write to a
-slot answers with the slot's state, and an open slot of a closed order is expired. Uploads add the check
-made when the body is complete (§4.4).
+**Order of checks:** `401`, then `403 wrong_role`, then `400` and `413`, then `422` for a body that can't be
+read as what it should be: an unknown or missing field, or a value of the wrong type or form. Such a body is
+never a repeat. Then, for `POST /orders` or a reservation whose id is already known, the answer at once:
+`200` or `409 id_conflict`, checking nothing else. Then `404`, `403`, a repeat that changes nothing (`200`),
+`409`, `422`, `507`. When several `409`s apply, a closed order comes first: `order_not_active` before
+`answer_final` or `needs_yes`. A write to a slot answers with the slot's state, and an open slot of a closed
+order is expired. Uploads add the check made when the body is complete (§4.4).
 
 ---
 

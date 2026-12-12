@@ -11,7 +11,12 @@ pub enum ErrorCode {
     BadRequest,
     Unauthenticated,
     WrongRole,
+    NotOwner,
+    NotInAudience,
     NotFound,
+    IdConflict,
+    OrderNotActive,
+    AnswerFinal,
     CursorUnknown,
     TooLarge,
     Invalid,
@@ -23,9 +28,14 @@ impl ErrorCode {
         match self {
             ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
             ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
-            ErrorCode::WrongRole => StatusCode::FORBIDDEN,
+            ErrorCode::WrongRole | ErrorCode::NotOwner | ErrorCode::NotInAudience => {
+                StatusCode::FORBIDDEN
+            }
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
-            ErrorCode::CursorUnknown => StatusCode::CONFLICT,
+            ErrorCode::IdConflict
+            | ErrorCode::OrderNotActive
+            | ErrorCode::AnswerFinal
+            | ErrorCode::CursorUnknown => StatusCode::CONFLICT,
             ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -91,7 +101,12 @@ impl IntoResponse for ApiError {
             }
             ErrorCode::BadRequest
             | ErrorCode::WrongRole
+            | ErrorCode::NotOwner
+            | ErrorCode::NotInAudience
             | ErrorCode::NotFound
+            | ErrorCode::IdConflict
+            | ErrorCode::OrderNotActive
+            | ErrorCode::AnswerFinal
             | ErrorCode::CursorUnknown
             | ErrorCode::TooLarge
             | ErrorCode::Invalid

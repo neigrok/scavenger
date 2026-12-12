@@ -3,7 +3,7 @@ use broker_domain::batch::Batch;
 use broker_domain::event::{Event, LogId, Seq};
 use time::OffsetDateTime;
 
-use crate::repositories::{EventRepository, FinderRepository};
+use crate::repositories::{EventRepository, FinderRepository, OrderRepository};
 
 #[async_trait]
 pub trait Store: Send + Sync {
@@ -23,6 +23,8 @@ pub trait Snapshot: Send + Sync {
 
     fn finders(&self) -> &dyn FinderRepository;
 
+    fn orders(&self) -> &dyn OrderRepository;
+
     fn events(&self) -> &dyn EventRepository;
 }
 
@@ -36,7 +38,7 @@ pub trait Clock: Send + Sync {
 }
 
 pub trait EventEncoder: Send + Sync {
-    fn encode(&self, event: &Event) -> String;
+    fn encode(&self, event: &Event, at: OffsetDateTime) -> String;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,11 +53,16 @@ pub enum StoreError {
 pub struct AsOf<T> {
     value: T,
     events_seq: Seq,
+    at: OffsetDateTime,
 }
 
 impl<T> AsOf<T> {
-    pub fn new(value: T, events_seq: Seq) -> Self {
-        Self { value, events_seq }
+    pub fn new(value: T, events_seq: Seq, at: OffsetDateTime) -> Self {
+        Self {
+            value,
+            events_seq,
+            at,
+        }
     }
 
     pub fn value(&self) -> &T {
@@ -64,6 +71,10 @@ impl<T> AsOf<T> {
 
     pub fn events_seq(&self) -> Seq {
         self.events_seq
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
     }
 
     pub fn into_value(self) -> T {

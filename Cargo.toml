@@ -25,7 +25,7 @@ axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 http-body-util = "0.1.5"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "uuid"] }
 subtle = "2.6.1"
 thiserror = "2.0.21"

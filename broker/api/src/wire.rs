@@ -1,5 +1,6 @@
 use serde::Serialize;
 use time::format_description::BorrowedFormatItem;
+use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -13,6 +14,13 @@ pub fn wire_time(time: OffsetDateTime) -> String {
             unreachable!("every OffsetDateTime has the parts of the wire format: {error}")
         }
     }
+}
+
+pub fn parsed_time(text: &str) -> Option<OffsetDateTime> {
+    let time = OffsetDateTime::parse(text, &Rfc3339).ok()?;
+    let utc = time.checked_to_offset(UtcOffset::UTC)?;
+
+    utc.replace_millisecond(utc.millisecond()).ok()
 }
 
 #[derive(Serialize)]

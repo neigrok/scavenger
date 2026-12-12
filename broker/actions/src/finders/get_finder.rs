@@ -17,6 +17,6 @@ impl<'a> GetFinder<'a> {
 
         let finder = snapshot.finders().find(id).await?;
 
-        Ok(finder.map(|finder| AsOf::new(finder, snapshot.events_seq())))
+        Ok(finder.map(|finder| AsOf::new(finder, snapshot.events_seq(), snapshot.now())))
     }
 }

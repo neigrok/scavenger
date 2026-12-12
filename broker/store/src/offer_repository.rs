@@ -1,0 +1,120 @@
+use std::collections::HashMap;
+
+use broker_actions::store::StoreError;
+use broker_domain::client::ClientId;
+use broker_domain::order::{Answer, Answered, Offer, OrderId, Reason};
+use sqlx::types::Uuid;
+use time::OffsetDateTime;
+
+use crate::pg_transaction::PgTransaction;
+
+pub struct PgOfferRepository {
+    transaction: PgTransaction,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct OfferRow {
+    order_id: Uuid,
+    finder: String,
+    offered_at: OffsetDateTime,
+    answer: Option<String>,
+    reason: Option<String>,
+    answered_at: Option<OffsetDateTime>,
+}
+
+impl TryFrom<OfferRow> for Offer {
+    type Error = StoreError;
+
+    fn try_from(row: OfferRow) -> Result<Self, StoreError> {
+        let answered = match (row.answer, row.answered_at) {
+            (Some(answer), Some(at)) => {
+                let Some(answer) = Answer::from_name(&answer) else {
+                    return Err(StoreError::Unreadable {
+                        kind: "answer",
+                        value: answer,
+                    });
+                };
+                Some(Answered::new(answer, row.reason.map(Reason::new), at))
+            }
+            (None, None) => None,
+            (answer, at) => {
+                return Err(StoreError::Unreadable {
+                    kind: "answer with its time",
+                    value: format!("{answer:?} at {at:?}"),
+                });
+            }
+        };
+
+        Ok(Offer::new(
+            OrderId::new(row.order_id),
+            ClientId::new(row.finder),
+            row.offered_at,
+            answered,
+        ))
+    }
+}
+
+impl PgOfferRepository {
+    pub fn new(transaction: PgTransaction) -> Self {
+        Self { transaction }
+    }
+
+    pub async fn insert(&self, offer: &Offer) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        sqlx::query("INSERT INTO offers (order_id, finder, offered_at) VALUES ($1, $2, $3)")
+            .bind(offer.order_id().value())
+            .bind(offer.finder().as_str())
+            .bind(offer.offered_at())
+            .execute(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn update(&self, offer: &Offer) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let answered = offer.answered();
+        sqlx::query(
+            "UPDATE offers SET answer = $3, reason = $4, answered_at = $5 \
+             WHERE order_id = $1 AND finder = $2",
+        )
+        .bind(offer.order_id().value())
+        .bind(offer.finder().as_str())
+        .bind(answered.map(|answered| answered.answer().name()))
+        .bind(answered.and_then(Answered::reason).map(Reason::as_str))
+        .bind(answered.map(Answered::at))
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn list_by_orders(
+        &self,
+        order_ids: &[OrderId],
+    ) -> Result<HashMap<OrderId, Vec<Offer>>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
+        let rows: Vec<OfferRow> = sqlx::query_as(
+            "SELECT order_id, finder, offered_at, answer, reason, answered_at FROM offers \
+             WHERE order_id = ANY($1) ORDER BY offered_at, finder",
+        )
+        .bind(ids)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        let mut offers: HashMap<OrderId, Vec<Offer>> = HashMap::new();
+        for row in rows {
+            let offer = Offer::try_from(row)?;
+            offers.entry(offer.order_id()).or_default().push(offer);
+        }
+
+        Ok(offers)
+    }
+}

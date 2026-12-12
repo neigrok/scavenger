@@ -1,0 +1,238 @@
+use broker_actions::store::AsOf;
+use broker_domain::event::Seq;
+use broker_domain::order::{
+    Answer, Answered, Offer, Order, OrderId, OrderState, OrderTerms, Reason, Summary,
+};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::api_error::{ApiError, ErrorCode};
+use crate::content::{content_out, read_content};
+use crate::wire::{parsed_time, wire_time};
+
+pub fn parsed_order_id(text: &str) -> Option<OrderId> {
+    Uuid::parse_str(text).ok().map(OrderId::new)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrderIn {
+    id: String,
+    active_until: String,
+    content: Box<RawValue>,
+    #[serde(default, rename = "seeker")]
+    _seeker: Option<IgnoredAny>,
+    #[serde(default, rename = "published_at")]
+    _published_at: Option<IgnoredAny>,
+    #[serde(default, rename = "series")]
+    _series: Option<IgnoredAny>,
+    #[serde(default, rename = "state")]
+    _state: Option<IgnoredAny>,
+    #[serde(default, rename = "ended_at")]
+    _ended_at: Option<IgnoredAny>,
+}
+
+impl OrderIn {
+    pub fn id(&self) -> Result<OrderId, ApiError> {
+        let Some(id) = parsed_order_id(&self.id) else {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!("id must be a UUID, not {:?}", self.id),
+            ));
+        };
+
+        Ok(id)
+    }
+
+    pub fn terms(&self) -> Result<OrderTerms, ApiError> {
+        let Some(active_until) = parsed_time(&self.active_until) else {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!(
+                    "active_until must be an RFC 3339 time, like 2026-12-11T18:00:00Z, not {:?}",
+                    self.active_until
+                ),
+            ));
+        };
+        let content = read_content(&self.content)?;
+
+        Ok(OrderTerms::new(active_until, content))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OrderStateIn {
+    Active,
+    Expired,
+    Cancelled,
+}
+
+impl From<OrderStateIn> for OrderState {
+    fn from(state: OrderStateIn) -> Self {
+        match state {
+            OrderStateIn::Active => OrderState::Active,
+            OrderStateIn::Expired => OrderState::Expired,
+            OrderStateIn::Cancelled => OrderState::Cancelled,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct OrdersQueryIn {
+    pub state: Option<OrderStateIn>,
+    pub seeker: Option<String>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum YesNoIn {
+    Yes,
+    No,
+}
+
+impl From<YesNoIn> for Answer {
+    fn from(answer: YesNoIn) -> Self {
+        match answer {
+            YesNoIn::Yes => Answer::Yes,
+            YesNoIn::No => Answer::No,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerIn {
+    pub answer: YesNoIn,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default, rename = "finder")]
+    _finder: Option<IgnoredAny>,
+    #[serde(default, rename = "answered_at")]
+    _answered_at: Option<IgnoredAny>,
+}
+
+impl AnswerIn {
+    pub fn reason(&self) -> Option<Reason> {
+        self.reason.clone().map(Reason::new)
+    }
+}
+
+#[derive(Serialize)]
+pub struct OrderOut {
+    id: String,
+    seeker: String,
+    published_at: String,
+    active_until: String,
+    content: Box<RawValue>,
+    state: &'static str,
+    ended_at: Option<String>,
+}
+
+impl OrderOut {
+    pub fn new(order: &Order, at: OffsetDateTime) -> Self {
+        Self {
+            id: order.id().value().to_string(),
+            seeker: order.seeker().as_str().to_string(),
+            published_at: wire_time(order.published_at()),
+            active_until: wire_time(order.terms().active_until()),
+            content: content_out(order.terms().content()),
+            state: order.state(at).name(),
+            ended_at: order.ended_at(at).map(wire_time),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct OfferOut {
+    order_id: String,
+    finder: String,
+    answer: &'static str,
+    reason: Option<String>,
+    offered_at: String,
+    answered_at: Option<String>,
+}
+
+impl From<&Offer> for OfferOut {
+    fn from(offer: &Offer) -> Self {
+        let answered = offer.answered();
+
+        Self {
+            order_id: offer.order_id().value().to_string(),
+            finder: offer.finder().as_str().to_string(),
+            answer: answered.map_or("none", |answered| answered.answer().name()),
+            reason: answered.and_then(Answered::reason).map(|reason| reason.as_str().to_string()),
+            offered_at: wire_time(offer.offered_at()),
+            answered_at: answered.map(|answered| wire_time(answered.at())),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct SummaryOut {
+    answers: AnswersOut,
+}
+
+#[derive(Serialize)]
+pub struct AnswersOut {
+    yes: usize,
+    no: usize,
+    none: usize,
+}
+
+impl From<Summary> for SummaryOut {
+    fn from(summary: Summary) -> Self {
+        Self {
+            answers: AnswersOut {
+                yes: summary.yes(),
+                no: summary.no(),
+                none: summary.unanswered(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct OrderAsOfOut {
+    order: OrderOut,
+    offers: Vec<OfferOut>,
+    summary: SummaryOut,
+    events_seq: u64,
+}
+
+impl OrderAsOfOut {
+    pub fn new(order: &Order, events_seq: Seq, at: OffsetDateTime) -> Self {
+        Self {
+            order: OrderOut::new(order, at),
+            offers: order.offers().iter().map(OfferOut::from).collect(),
+            summary: SummaryOut::from(order.summary()),
+            events_seq: events_seq.value(),
+        }
+    }
+}
+
+impl From<AsOf<Order>> for OrderAsOfOut {
+    fn from(order: AsOf<Order>) -> Self {
+        OrderAsOfOut::new(order.value(), order.events_seq(), order.at())
+    }
+}
+
+#[derive(Serialize)]
+pub struct OfferAsOfOut {
+    offer: OfferOut,
+    events_seq: u64,
+}
+
+impl From<AsOf<Offer>> for OfferAsOfOut {
+    fn from(offer: AsOf<Offer>) -> Self {
+        Self {
+            offer: OfferOut::from(offer.value()),
+            events_seq: offer.events_seq().value(),
+        }
+    }
+}

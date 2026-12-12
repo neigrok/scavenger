@@ -2,6 +2,8 @@ mod database;
 mod event_log;
 mod event_repository;
 mod finder_repository;
+mod offer_repository;
+mod order_repository;
 mod pg_transaction;
 mod pg_unit;
 

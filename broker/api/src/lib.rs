@@ -1,9 +1,11 @@
 mod api_error;
+mod content;
 mod events;
 mod finders;
 mod health;
 mod identity;
 mod inputs;
+mod orders;
 mod request_log;
 mod router;
 #[cfg(test)]

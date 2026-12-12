@@ -1,0 +1,182 @@
+use async_trait::async_trait;
+use broker_actions::repositories::{OrderFilter, OrderRepository, Page};
+use broker_actions::store::StoreError;
+use broker_domain::client::ClientId;
+use broker_domain::order::{Content, Offer, Order, OrderEnd, OrderId, OrderState, OrderTerms};
+use sqlx::types::Uuid;
+use time::OffsetDateTime;
+
+use crate::offer_repository::PgOfferRepository;
+use crate::pg_transaction::PgTransaction;
+
+pub struct PgOrderRepository {
+    transaction: PgTransaction,
+    offers: PgOfferRepository,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct OrderRow {
+    id: Uuid,
+    seeker: String,
+    published_at: OffsetDateTime,
+    active_until: OffsetDateTime,
+    content: String,
+    content_canonical: String,
+    ended: Option<String>,
+    ended_at: Option<OffsetDateTime>,
+}
+
+impl OrderRow {
+    pub fn into_order(self, offers: Vec<Offer>) -> Result<Order, StoreError> {
+        let ended = self.ended.as_deref().map(OrderState::from_name);
+        let end = match (ended, self.ended_at) {
+            (None, None) => None,
+            (Some(Some(OrderState::Expired)), Some(at)) => Some(OrderEnd::Expired { at }),
+            (Some(Some(OrderState::Cancelled)), Some(at)) => Some(OrderEnd::Cancelled { at }),
+            (_, at) => {
+                return Err(StoreError::Unreadable {
+                    kind: "order end with its time",
+                    value: format!("{:?} at {at:?}", self.ended),
+                });
+            }
+        };
+
+        let content = Content::new(self.content, self.content_canonical);
+
+        Ok(Order::new(
+            OrderId::new(self.id),
+            ClientId::new(self.seeker),
+            self.published_at,
+            OrderTerms::new(self.active_until, content),
+            end,
+            offers,
+        ))
+    }
+}
+
+impl PgOrderRepository {
+    pub fn new(transaction: PgTransaction, offers: PgOfferRepository) -> Self {
+        Self {
+            transaction,
+            offers,
+        }
+    }
+
+    pub async fn insert(&self, order: &Order) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let content = order.terms().content();
+        sqlx::query(
+            "INSERT INTO orders \
+             (id, seeker, published_at, active_until, content, content_canonical) \
+             VALUES ($1, $2, $3, $4, $5::json, $6)",
+        )
+        .bind(order.id().value())
+        .bind(order.seeker().as_str())
+        .bind(order.published_at())
+        .bind(order.terms().active_until())
+        .bind(content.text())
+        .bind(content.canonical())
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn update(&self, order: &Order) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let end = order.end();
+        sqlx::query("UPDATE orders SET ended = $2, ended_at = $3 WHERE id = $1")
+            .bind(order.id().value())
+            .bind(end.map(|end| end.state().name()))
+            .bind(end.map(OrderEnd::at))
+            .execute(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn with_offers(&self, rows: Vec<OrderRow>) -> Result<Vec<Order>, StoreError> {
+        let ids: Vec<OrderId> = rows.iter().map(|row| OrderId::new(row.id)).collect();
+        let mut offers = self.offers.list_by_orders(&ids).await?;
+
+        rows.into_iter()
+            .map(|row| {
+                let order_offers = offers.remove(&OrderId::new(row.id)).unwrap_or_default();
+                row.into_order(order_offers)
+            })
+            .collect()
+    }
+}
+
+#[async_trait]
+impl OrderRepository for PgOrderRepository {
+    async fn find(&self, id: OrderId) -> Result<Option<Order>, StoreError> {
+        let rows: Vec<OrderRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            sqlx::query_as(
+                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                 content_canonical, ended, ended_at FROM orders WHERE id = $1",
+            )
+            .bind(id.value())
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        let orders = self.with_offers(rows).await?;
+
+        Ok(orders.into_iter().next())
+    }
+
+    async fn list(
+        &self,
+        filter: &OrderFilter,
+        now: OffsetDateTime,
+        page: Page,
+    ) -> Result<Vec<Order>, StoreError> {
+        let rows: Vec<OrderRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            sqlx::query_as(
+                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                 content_canonical, ended, ended_at FROM orders \
+                 WHERE ($1::text IS NULL OR seeker = $1) \
+                 AND ($2::text IS NULL OR $2 = CASE \
+                     WHEN ended IS NOT NULL THEN ended \
+                     WHEN active_until <= $3 THEN 'expired' \
+                     ELSE 'active' END) \
+                 ORDER BY position OFFSET $4 LIMIT $5",
+            )
+            .bind(filter.seeker.as_ref().map(ClientId::as_str))
+            .bind(filter.state.map(OrderState::name))
+            .bind(now)
+            .bind(page.offset() as i64)
+            .bind(page.limit() as i64)
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        self.with_offers(rows).await
+    }
+
+    async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError> {
+        let rows: Vec<OrderRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            sqlx::query_as(
+                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                 content_canonical, ended, ended_at FROM orders \
+                 WHERE ended IS NULL AND active_until <= $1 ORDER BY active_until, position",
+            )
+            .bind(now)
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        self.with_offers(rows).await
+    }
+}

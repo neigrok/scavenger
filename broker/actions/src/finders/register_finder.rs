@@ -28,12 +28,13 @@ impl<'a> RegisterFinder<'a> {
     ) -> Result<AsOf<Finder>, RegisterFinderError> {
         let turn = WriteTurn::begin(self.store).await?;
 
+        let now = turn.now();
         let existing = turn.finders().find(id).await?;
-        let registered = Finder::register(existing, id.clone(), profile, turn.now())?;
+        let registered = Finder::register(existing, id.clone(), profile, now)?;
 
         let (finder, batch) = registered.into_parts();
         let events_seq = turn.commit(batch).await?;
 
-        Ok(AsOf::new(finder, events_seq))
+        Ok(AsOf::new(finder, events_seq, now))
     }
 }

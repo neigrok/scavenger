@@ -9,6 +9,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
 use crate::startup_error::StartupError;
+use crate::tick::Tick;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -52,9 +53,12 @@ impl Broker {
             shutdown.cancel();
         };
 
+        let tick = Tick::new(self.database.clone(), self.shutdown.clone());
+        let tick_task = tokio::spawn(tick.run());
         tracing::info!(listen = %address, version = VERSION, "broker started");
 
         axum::serve(listener, self.router).with_graceful_shutdown(stop_signal).await?;
+        tick_task.await.ok();
         self.database.close().await;
 
         Ok(())

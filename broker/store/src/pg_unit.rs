@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use broker_actions::repositories::{EventRepository, FinderRepository};
+use broker_actions::repositories::{EventRepository, FinderRepository, OrderRepository};
 use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
 use broker_domain::event::{LogId, Seq};
@@ -11,6 +11,8 @@ use tokio::sync::OwnedSemaphorePermit;
 use crate::event_log::{LogEnd, PgEventLog};
 use crate::event_repository::PgEventRepository;
 use crate::finder_repository::PgFinderRepository;
+use crate::offer_repository::PgOfferRepository;
+use crate::order_repository::PgOrderRepository;
 use crate::pg_transaction::PgTransaction;
 
 pub struct PgUnit {
@@ -21,6 +23,8 @@ pub struct PgUnit {
     event_log: PgEventLog,
     events: PgEventRepository,
     finders: PgFinderRepository,
+    orders: PgOrderRepository,
+    offers: PgOfferRepository,
     encoder: Arc<dyn EventEncoder>,
     log_end: LogEnd,
     permit: Option<OwnedSemaphorePermit>,
@@ -41,6 +45,11 @@ impl PgUnit {
             event_log,
             events: PgEventRepository::new(transaction.clone()),
             finders: PgFinderRepository::new(transaction.clone()),
+            orders: PgOrderRepository::new(
+                transaction.clone(),
+                PgOfferRepository::new(transaction.clone()),
+            ),
+            offers: PgOfferRepository::new(transaction.clone()),
             transaction,
             now: clock.now(),
             log_id,
@@ -66,6 +75,11 @@ impl PgUnit {
             event_log,
             events: PgEventRepository::new(transaction.clone()),
             finders: PgFinderRepository::new(transaction.clone()),
+            orders: PgOrderRepository::new(
+                transaction.clone(),
+                PgOfferRepository::new(transaction.clone()),
+            ),
+            offers: PgOfferRepository::new(transaction.clone()),
             transaction,
             now: clock.now(),
             log_id,
@@ -94,6 +108,10 @@ impl Snapshot for PgUnit {
         &self.finders
     }
 
+    fn orders(&self) -> &dyn OrderRepository {
+        &self.orders
+    }
+
     fn events(&self) -> &dyn EventRepository {
         &self.events
     }
@@ -106,13 +124,17 @@ impl UnitOfWork for PgUnit {
             match write {
                 Write::NewFinder(finder) => self.finders.insert(finder).await?,
                 Write::ChangedFinder(finder) => self.finders.update(finder).await?,
+                Write::NewOrder(order) => self.orders.insert(order).await?,
+                Write::ChangedOrder(order) => self.orders.update(order).await?,
+                Write::NewOffer(offer) => self.offers.insert(offer).await?,
+                Write::ChangedOffer(offer) => self.offers.update(offer).await?,
             }
         }
 
         let mut last_seq = self.events_seq;
         for event in batch.events() {
             last_seq = Seq::new(last_seq.value() + 1);
-            let data = self.encoder.encode(event);
+            let data = self.encoder.encode(event, self.now);
             self.events.append(last_seq, event.kind(), self.now, &data).await?;
         }
         if last_seq != self.events_seq {

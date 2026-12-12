@@ -170,13 +170,16 @@ mod tests {
     use broker_actions::events::read_events::{LogQuery, ReadEvents};
     use broker_actions::finders::list_finders::ListFinders;
     use broker_actions::finders::register_finder::RegisterFinder;
+    use broker_actions::orders::publish_order::PublishOrder;
     use broker_actions::repositories::Page;
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
     use broker_domain::client::ClientId;
     use broker_domain::event::{Event, EventKind, Seq};
     use broker_domain::finder::{Finder, FinderState, Profile};
+    use broker_domain::order::{Content, OrderId, OrderTerms};
     use sqlx::PgPool;
+    use sqlx::types::Uuid;
     use time::OffsetDateTime;
     use time::macros::datetime;
     use tokio::time::{Instant, timeout};
@@ -202,16 +205,26 @@ mod tests {
         }
     }
 
-    struct KindOnly;
+    struct Labels;
 
-    impl EventEncoder for KindOnly {
-        fn encode(&self, event: &Event) -> String {
-            format!("{{\"type\": \"{}\"}}", event.kind().name())
+    impl EventEncoder for Labels {
+        fn encode(&self, event: &Event, _at: OffsetDateTime) -> String {
+            let subject = match event {
+                Event::FinderRegistered(finder) | Event::FinderUnregistered(finder) => {
+                    finder.id().as_str().to_string()
+                }
+                Event::OrderPublished(order) | Event::OrderEnded(order) => {
+                    order.id().value().as_u128().to_string()
+                }
+                Event::OfferAnswered(offer) => offer.finder().as_str().to_string(),
+            };
+
+            format!("\"{} {subject}\"", event.kind().name())
         }
     }
 
     async fn database(pool: PgPool, clock: &Arc<SteppedClock>) -> Database {
-        Database::new(pool, clock.clone(), Arc::new(KindOnly)).await.unwrap()
+        Database::new(pool, clock.clone(), Arc::new(Labels)).await.unwrap()
     }
 
     async fn register(database: &Database, id: &str) {
@@ -389,5 +402,41 @@ mod tests {
         assert!(committed.is_err());
         assert_eq!(events, []);
         assert_eq!(snapshot.events_seq(), Seq::new(0));
+    }
+
+    #[sqlx::test]
+    async fn a_write_first_ends_every_due_order_earliest_first(pool: PgPool) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool, &clock).await;
+
+        let john = ClientId::new("john-seeker".to_string());
+        for (id, active_until) in [
+            (1, datetime!(2026-01-01 10:00 UTC)),
+            (2, datetime!(2026-01-01 9:30 UTC)),
+        ] {
+            let terms = OrderTerms::new(
+                active_until,
+                Content::new("{}".to_string(), "{}".to_string()),
+            );
+            let order_id = OrderId::new(Uuid::from_u128(id));
+            PublishOrder::new(&database).run(&john, order_id, terms).await.unwrap();
+        }
+
+        clock.set(datetime!(2026-01-01 11:00 UTC));
+        register(&database, "jane-finder").await;
+
+        let snapshot = database.read().await.unwrap();
+        let events = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
+        let labels: Vec<&str> = events.iter().map(|event| event.data()).collect();
+        assert_eq!(
+            labels,
+            [
+                r#""order.published 1""#,
+                r#""order.published 2""#,
+                r#""order.ended 2""#,
+                r#""order.ended 1""#,
+                r#""finder.registered jane-finder""#,
+            ]
+        );
     }
 }

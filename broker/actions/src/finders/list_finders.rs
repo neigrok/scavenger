@@ -21,6 +21,6 @@ impl<'a> ListFinders<'a> {
 
         let finders = snapshot.finders().list(state, page).await?;
 
-        Ok(AsOf::new(finders, snapshot.events_seq()))
+        Ok(AsOf::new(finders, snapshot.events_seq(), snapshot.now()))
     }
 }

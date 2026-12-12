@@ -1,0 +1,42 @@
+use broker_domain::client::ClientId;
+use broker_domain::order::{Order, OrderId, OrderTerms, Publication, PublishError};
+
+use crate::store::{AsOf, Snapshot, Store, StoreError};
+use crate::write_turn::WriteTurn;
+
+pub struct PublishOrder<'a> {
+    store: &'a dyn Store,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PublishOrderError {
+    #[error(transparent)]
+    Publish(#[from] PublishError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl<'a> PublishOrder<'a> {
+    pub fn new(store: &'a dyn Store) -> Self {
+        Self { store }
+    }
+
+    pub async fn run(
+        &self,
+        seeker: &ClientId,
+        id: OrderId,
+        terms: OrderTerms,
+    ) -> Result<AsOf<Publication>, PublishOrderError> {
+        let turn = WriteTurn::begin(self.store).await?;
+
+        let now = turn.now();
+        let existing = turn.orders().find(id).await?;
+        let finders = turn.finders().all().await?;
+        let published = Order::publish(existing, id, seeker.clone(), terms, &finders, now)?;
+
+        let (publication, batch) = published.into_parts();
+        let events_seq = turn.commit(batch).await?;
+
+        Ok(AsOf::new(publication, events_seq, now))
+    }
+}

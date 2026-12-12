@@ -47,8 +47,8 @@ curl http://127.0.0.1:7700/health
 ```
 
 [infra/RUNBOOK.md](infra/RUNBOOK.md) covers clients, upgrades, logs and restarts. So far the broker serves
-`/health`, finders registering (`/finders`) and the event log (`/events`); every route but `/health` needs a
-client's token. The plan is the Windmill tree
+`/health`, finders registering (`/finders`), orders with their offers and answers (`/orders`) and the
+event log (`/events`); every route but `/health` needs a client's token. The plan is the Windmill tree
 [Scavenger · the order broker](https://windmill.works/#/app/t_a229c6035940b807).
 
 ## Check it

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
@@ -15,16 +15,17 @@ use time::OffsetDateTime;
 use time::macros::datetime;
 use tower::ServiceExt;
 
-struct FixedClock(OffsetDateTime);
+struct SteppedClock(Mutex<OffsetDateTime>);
 
-impl Clock for FixedClock {
+impl Clock for SteppedClock {
     fn now(&self) -> OffsetDateTime {
-        self.0
+        *self.0.lock().unwrap()
     }
 }
 
 pub struct TestBroker {
     router: Router,
+    clock: Arc<SteppedClock>,
 }
 
 impl TestBroker {
@@ -34,24 +35,29 @@ impl TestBroker {
             .await
             .unwrap();
 
-        let clock = Arc::new(FixedClock(datetime!(2026-01-01 9:00 UTC)));
-        let database = Database::new(pool, clock, Arc::new(WireEvents)).await.unwrap();
+        let clock = Arc::new(SteppedClock(Mutex::new(datetime!(2026-01-01 9:00 UTC))));
+        let database = Database::new(pool, clock.clone(), Arc::new(WireEvents)).await.unwrap();
 
-        let clients = Clients::new(vec![
-            (
-                Token::new("john-seeker-token-000000000000000000".to_string()),
-                Client::new(ClientId::new("john-seeker".to_string()), Role::Seeker),
-            ),
-            (
-                Token::new("jane-finder-token-000000000000000000".to_string()),
-                Client::new(ClientId::new("jane-finder".to_string()), Role::Finder),
-            ),
-        ])
-        .unwrap();
+        let clients = [
+            ("john-seeker", Role::Seeker),
+            ("mary-seeker", Role::Seeker),
+            ("jane-finder", Role::Finder),
+            ("joe-finder", Role::Finder),
+            ("zoe-finder", Role::Finder),
+        ]
+        .map(|(id, role)| {
+            let token = Token::new(format!("{id}-token-000000000000000000"));
+            (token, Client::new(ClientId::new(id.to_string()), role))
+        });
 
         Self {
-            router: Broker::new(database, clients).router(),
+            router: Broker::new(database, Clients::new(Vec::from(clients)).unwrap()).router(),
+            clock,
         }
+    }
+
+    pub fn set_clock(&self, now: OffsetDateTime) {
+        *self.clock.0.lock().unwrap() = now;
     }
 
     pub async fn send(
@@ -61,22 +67,32 @@ impl TestBroker {
         client: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
+        let (status, text) =
+            self.send_text(method, path, client, body.map(|body| body.to_string())).await;
+
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    pub async fn send_text(
+        &self,
+        method: Method,
+        path: &str,
+        client: &str,
+        body: Option<String>,
+    ) -> (StatusCode, String) {
         let request = Request::builder().method(method).uri(path).header(
             "Authorization",
             format!("Bearer {client}-token-000000000000000000"),
         );
         let request = match body {
-            Some(body) => request
-                .header("Content-Type", "application/json")
-                .body(Body::from(body.to_string())),
+            Some(body) => request.header("Content-Type", "application/json").body(Body::from(body)),
             None => request.body(Body::empty()),
         };
 
         let response = self.router.clone().oneshot(request.unwrap()).await.unwrap();
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
 
-        (status, body)
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
     }
 }

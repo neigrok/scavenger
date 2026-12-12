@@ -11,7 +11,7 @@ use crate::api_error::{ApiError, ErrorCode};
 use crate::identity::{Clients, authenticate};
 use crate::inputs::MAX_JSON_BODY;
 use crate::request_log::{RequestFinished, RequestSpan};
-use crate::{events, finders, health};
+use crate::{events, finders, health, orders};
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -54,8 +54,10 @@ impl ApiState {
 }
 
 pub fn router(state: ApiState) -> Router {
-    let authenticated =
-        Router::new().merge(finders::routes::routes()).merge(events::routes::routes());
+    let authenticated = Router::new()
+        .merge(finders::routes::routes())
+        .merge(orders::routes::routes())
+        .merge(events::routes::routes());
     let open = health::routes::routes();
 
     layered(authenticated, open, state)

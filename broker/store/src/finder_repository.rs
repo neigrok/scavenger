@@ -117,4 +117,17 @@ impl FinderRepository for PgFinderRepository {
 
         rows.into_iter().map(Finder::try_from).collect()
     }
+
+    async fn all(&self) -> Result<Vec<Finder>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let rows: Vec<FinderRow> = sqlx::query_as(
+            "SELECT id, title, description, registered_at, state FROM finders ORDER BY position",
+        )
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        rows.into_iter().map(Finder::try_from).collect()
+    }
 }
