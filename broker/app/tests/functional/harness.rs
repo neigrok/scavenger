@@ -8,7 +8,7 @@ use broker_actions::schedules::run_due_schedules::RunDueSchedules;
 use broker_actions::store::Clock;
 use broker_api::{Clients, Token, WireEvents};
 use broker_domain::client::{Client, ClientId, Role};
-use broker_files::LocalFiles;
+use broker_files::{LocalFiles, VolumeFreeSpace};
 use broker_store::Database;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -70,7 +70,9 @@ impl TestBroker {
         });
 
         let folder = tempfile::tempdir().unwrap();
-        let files = LocalFiles::new(folder.path().to_path_buf(), 0).await.unwrap();
+        let files = LocalFiles::new(folder.path().to_path_buf(), 0, Arc::new(VolumeFreeSpace))
+            .await
+            .unwrap();
         let clients = Clients::new(Vec::from(clients)).unwrap();
 
         Self {

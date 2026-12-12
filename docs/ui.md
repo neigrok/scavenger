@@ -79,20 +79,25 @@ matches (broker §7). An "earlier" link reads the 100 before.
 ## 4. Writes
 
 - Writes are HTML forms posted to the UI, which makes the broker request as `ui-seeker` and then redirects
-  to what changed. The UI accepts a form only from its own pages: a post whose `Origin` isn't the UI's own
-  is refused.
+  to what changed. The UI knows the origins it is served at (`UI_ORIGINS`). It answers no request whose
+  `Host` isn't one of them, `421`, so a page whose name was rebound to this machine reads and writes nothing,
+  and it accepts a form only when its `Origin` is one of them, `403`.
 - **A repeat changes nothing.** The publish form carries the new order's id, made when the form is drawn,
   so a form sent twice repeats the publish instead of doubling it (broker §8.4). After a failure the form
-  keeps its id, since the write may have landed, except after `409 id_conflict`, which means the id is
-  already another order's: then it draws a new one.
+  keeps its id, since the write may have landed, including when the broker can't be reached. A
+  `409 id_conflict` means the id is taken: the UI reads that order, and if it is the UI's, with the same
+  content by meaning, the form was already sent, and the UI shows that order. Its end is not compared: a
+  quick duration counts from each send, so a resend ends later. Otherwise the id is another order's, and
+  the form draws a new one.
 - **A new schedule is made once.** `PUT /schedules/{id}` creates or changes, so the new-schedule form first
   reads its id: if that schedule already exists, the form was already sent, and the UI shows the schedule
   instead of changing it.
 - **Refusals.** The broker's are shown as they came, its error code and message beside the form, with what
-  was typed kept; the UI never rewords them. The UI refuses what it can tell is wrong before asking the
+  was typed kept; the UI never rewords them. A refusal of what was typed keeps the broker's status (`409`,
+  `413`, `422`); any other is a `502`, as in §6. The UI refuses what it can tell is wrong before asking the
   broker, such as content that isn't a JSON object, and says so in its own words, naming the field.
 - **Times are UTC,** shown and entered, and labelled so. `active_until` also takes a few quick durations
-  from now.
+  from now. A form takes up to 4 MiB, room for the broker's 1 MiB of content however it is encoded.
 - Ending a schedule asks once: an ended schedule never runs again.
 
 ## 5. Live
@@ -135,4 +140,5 @@ matches (broker §7). An "earlier" link reads the 100 before.
 - The crate is `ui/`, package `ui`: the app in `lib.rs`, `main.rs` only starts it.
 - It starts from `infra/compose.yaml` as the service `ui`, after the broker is healthy, published on the
   host's `127.0.0.1:7701` only, with the clients file mounted read-only.
-- Its configuration: the broker's URL, the clients file and its client id.
+- Its configuration: the broker's URL, the clients file, its client id, and the origins it is served at,
+  `http://127.0.0.1:7701` and `http://localhost:7701` unless `UI_ORIGINS` names others.

@@ -9,7 +9,7 @@ use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrdersQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::layout::{page, read_status};
-use crate::views::links::ListLink;
+use crate::views::links::{ListLink, new_order_link};
 use crate::views::orders::orders_table;
 use crate::views::pager::{count_line, pager};
 
@@ -55,7 +55,7 @@ fn orders_head(query: &OrdersQueryIn, note: Markup, filtered: bool) -> Markup {
         section.list-head {
             h1 {
                 "Orders"
-                a.action href="/orders/new" { "Publish an order" }
+                a.action href=(new_order_link()) { "Publish an order" }
             }
             (note)
             form.filters method="get" action="/orders" {

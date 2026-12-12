@@ -75,7 +75,7 @@ mod tests {
     use broker_domain::event::Seq;
     use broker_domain::finder::Profile;
     use broker_domain::order::{Answer, Content, OrderId, OrderTerms, ReservationId, SlotNumber};
-    use broker_files::LocalFiles;
+    use broker_files::{LocalFiles, VolumeFreeSpace};
     use broker_store::Database;
     use sqlx::PgPool;
     use sqlx::types::Uuid;
@@ -109,7 +109,11 @@ mod tests {
         let database = Database::new(pool, clock.clone(), Arc::new(WireEvents)).await.unwrap();
         let database = Arc::new(database);
         let folder = tempfile::tempdir().unwrap();
-        let files = Arc::new(LocalFiles::new(folder.path().to_path_buf(), 0).await.unwrap());
+        let files = Arc::new(
+            LocalFiles::new(folder.path().to_path_buf(), 0, Arc::new(VolumeFreeSpace))
+                .await
+                .unwrap(),
+        );
 
         let jane = ClientId::new("jane-finder".to_string());
         let profile = Profile::new("Jane's cars".to_string(), None);

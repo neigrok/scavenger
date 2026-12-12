@@ -12,6 +12,8 @@ pub enum StartupError {
     Logging(#[from] TryInitError),
     #[error("the clients file {path} {reason}")]
     Clients { path: String, reason: String },
+    #[error("UI_ORIGINS: {0} isn't an http or https origin like http://127.0.0.1:7701")]
+    Origin(String),
     #[error("the HTTP client can't be built: {0}")]
     HttpClient(#[from] reqwest::Error),
     #[error("can't listen on {address}: {source}")]

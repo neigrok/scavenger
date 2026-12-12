@@ -1,7 +1,8 @@
-use axum::extract::{Form, FromRequest, FromRequestParts, Path, Query, Request};
+use axum::extract::{Form, FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{HOST, ORIGIN};
 use axum::http::request::Parts;
+use axum::middleware::Next;
 use axum::response::Response;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,6 +12,7 @@ use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, InvalidClientId, OrderId, ScheduleId};
 use crate::broker::orders::{OrderFilter, OrderState};
 use crate::broker::schedules::{ScheduleFilter, ScheduleState};
+use crate::ui::UiState;
 use crate::views::trouble::trouble;
 
 pub struct QueryIn<T>(pub T);
@@ -39,7 +41,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for FormIn<T> {
         match Form::<T>::from_request(request, state).await {
             Ok(Form(value)) => Ok(Self(value)),
             Err(rejection) => Err(trouble(
-                StatusCode::BAD_REQUEST,
+                rejection.status(),
                 "This form can't be read",
                 &rejection.body_text(),
             )),
@@ -47,35 +49,58 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for FormIn<T> {
     }
 }
 
+pub async fn refuse_unknown_hosts(
+    State(state): State<UiState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let host = request.headers().get(HOST).and_then(|value| value.to_str().ok());
+    let origins = state.origins();
+    let heading = "The UI isn't served at this address";
+
+    match host {
+        Some(host) if origins.admits_host(host) => next.run(request).await,
+        Some(host) => {
+            let detail = format!(
+                "{host} isn't one of its origins, which UI_ORIGINS lists: {}",
+                origins.listed()
+            );
+            trouble(StatusCode::MISDIRECTED_REQUEST, heading, &detail)
+        }
+        None => {
+            let detail = format!(
+                "the request names no host; its origins are {}",
+                origins.listed()
+            );
+            trouble(StatusCode::MISDIRECTED_REQUEST, heading, &detail)
+        }
+    }
+}
+
 pub struct SameOrigin;
 
-impl<S: Send + Sync> FromRequestParts<S> for SameOrigin {
+impl FromRequestParts<UiState> for SameOrigin {
     type Rejection = Response;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Response> {
+    async fn from_request_parts(parts: &mut Parts, state: &UiState) -> Result<Self, Response> {
         let origin = parts.headers.get(ORIGIN).and_then(|value| value.to_str().ok());
-        let host = parts.headers.get(HOST).and_then(|value| value.to_str().ok());
-        let refused = |detail: &str| {
-            trouble(
-                StatusCode::FORBIDDEN,
-                "This form didn't come from the UI's own pages",
-                detail,
-            )
-        };
+        let origins = state.origins();
+        let heading = "This form didn't come from the UI's own pages";
 
-        match (origin, host) {
-            (Some(origin), Some(host))
-                if origin == format!("http://{host}") || origin == format!("https://{host}") =>
-            {
-                Ok(SameOrigin)
+        match origin {
+            Some(origin) if origins.admits_origin(origin) => Ok(SameOrigin),
+            Some(origin) => {
+                let detail = format!(
+                    "it was sent from {origin}, and the UI is at {}",
+                    origins.listed()
+                );
+                Err(trouble(StatusCode::FORBIDDEN, heading, &detail))
             }
-            (Some(origin), Some(host)) => Err(refused(&format!(
-                "it was sent from {origin}, and the UI is at {host}"
-            ))),
-            (Some(origin), None) => Err(refused(&format!(
-                "it was sent from {origin} without naming the UI's host"
-            ))),
-            (None, _) => Err(refused("it carries no Origin")),
+            None => Err(trouble(
+                StatusCode::FORBIDDEN,
+                heading,
+                "it carries no Origin",
+            )),
         }
     }
 }

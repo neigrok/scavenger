@@ -43,18 +43,6 @@ impl OrderId {
     }
 }
 
-pub trait OrderIds: Send + Sync {
-    fn new_order_id(&self) -> OrderId;
-}
-
-pub struct RandomOrderIds;
-
-impl OrderIds for RandomOrderIds {
-    fn new_order_id(&self) -> OrderId {
-        OrderId::new(Uuid::new_v4())
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScheduleId(Uuid);
 

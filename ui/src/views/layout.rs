@@ -31,6 +31,15 @@ pub fn page(title: &str, status: Markup, body: Markup) -> Markup {
     }
 }
 
+pub fn connection_status(connection: &Connection) -> Markup {
+    html! {
+        p.status {
+            span { "as " b { (connection.client().as_str()) } }
+            span { (connection.broker()) }
+        }
+    }
+}
+
 pub fn read_status(connection: &Connection, seq: Seq) -> Markup {
     html! {
         p.status {

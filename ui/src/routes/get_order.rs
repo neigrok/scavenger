@@ -5,7 +5,6 @@ use maud::html;
 use uuid::Uuid;
 
 use crate::broker::ids::OrderId;
-use crate::broker::orders::OrderState;
 use crate::broker::port::{BrokerError, Window};
 use crate::broker::slots::Slot;
 use crate::newest_first::NewestFirst;
@@ -46,7 +45,7 @@ pub async fn get_order(
         section.item-head {
             h1 { (title) " " (state_badge(order.state().name())) }
             (order_facts(order))
-            @if order.state() == OrderState::Active && order.seeker() == broker.connection().client() {
+            @if order.is_cancellable_by(broker.connection().client()) {
                 (cancel_button(order))
             }
         }

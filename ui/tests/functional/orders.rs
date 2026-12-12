@@ -3,12 +3,12 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use time::macros::datetime;
 use ui::{
-    Answer, Answered, ClientId, Envelope, FileName, Offer, OrderEnd, OrderId, Seq, Slot, SlotEnd,
-    StoredFile,
+    Answer, Answered, BrokerError, ClientId, Envelope, FileName, Offer, OrderEnd, OrderId, Seq,
+    Slot, SlotEnd, StoredFile,
 };
 use uuid::uuid;
 
-use crate::harness::{FakeBroker, OrderOf, get, post};
+use crate::harness::{FakeBroker, OrderOf, get, get_from_host, post};
 
 #[tokio::test]
 async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
@@ -348,6 +348,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
     assert_eq!(
         broker.asked(),
         [
+            "order 11111111-1111-1111-1111-111111111111",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=1",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=3",
         ]
@@ -398,7 +399,7 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
         &form("55555555-5555-5555-5555-555555555551", red_bicycle, "1h"),
     )
     .await;
-    let sent_again_a_day_later = post(
+    let sent_again_with_another_end = post(
         broker.clone(),
         "/orders",
         ui,
@@ -413,6 +414,36 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
     )
     .await;
 
+    let unreachable = || BrokerError::Unreachable {
+        broker: "http://broker.test/".parse().unwrap(),
+        reason: "connection refused".to_string(),
+    };
+    broker.fail_next(unreachable());
+    let unreached = post(
+        broker.clone(),
+        "/orders",
+        ui,
+        &form("55555555-5555-5555-5555-555555555552", red_bicycle, "1h"),
+    )
+    .await;
+
+    broker.fail_next(BrokerError::Refused {
+        status: StatusCode::CONFLICT,
+        code: "id_conflict".to_string(),
+        message: "order 55555555-5555-5555-5555-555555555552 was published with another body"
+            .to_string(),
+    });
+    broker.fail_next(unreachable());
+    let unread = post(
+        broker.clone(),
+        "/orders",
+        ui,
+        &form("55555555-5555-5555-5555-555555555552", red_bicycle, "1h"),
+    )
+    .await;
+
+    let rebound = get_from_host(broker.clone(), "rebind.attacker.test:7701", "/orders/new").await;
+
     let form_text = |note: &[&str], content: &str| {
         let mut text = vec!["Publish an order"];
         text.extend(note);
@@ -421,14 +452,12 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
             content,
             "Active",
             "for",
-            "—",
-        ]);
-        text.extend([
             "10 minutes",
             "1 hour",
             "1 day",
             "7 days",
-            "or until (UTC)",
+            "until the time below",
+            "until (UTC)",
             "Publish",
         ]);
         text.into_iter().map(str::to_string).collect::<Vec<_>>()
@@ -450,7 +479,8 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
             StatusCode::FORBIDDEN,
             vec![
                 "This form didn't come from the UI's own pages".to_string(),
-                "it was sent from http://shop.test, and the UI is at 127.0.0.1:7701".to_string(),
+                "it was sent from http://shop.test, and the UI is at http://127.0.0.1:7701"
+                    .to_string(),
             ]
         )
     );
@@ -462,7 +492,7 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
         )
     );
     assert_eq!(
-        [&published, &sent_again_a_day_later]
+        [&published, &sent_again_with_another_end]
             .map(|reply| (reply.status, reply.headers["location"].to_str().unwrap())),
         [
             (
@@ -493,11 +523,58 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
         id_input("55555555-5555-5555-5555-555555555552")
     );
     assert_eq!(
+        [&unreached, &unread].map(|reply| (reply.status, reply.main(), reply.inputs())),
+        [&unreached, &unread].map(|_| {
+            (
+                StatusCode::BAD_GATEWAY,
+                form_text(
+                    &["the broker at http://broker.test/ can't be reached: connection refused"],
+                    red_bicycle,
+                ),
+                id_input("55555555-5555-5555-5555-555555555552").to_vec(),
+            )
+        })
+    );
+    assert_eq!(
+        (rebound.status, rebound.main()),
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            vec![
+                "The UI isn't served at this address".to_string(),
+                "rebind.attacker.test:7701 isn't one of its origins, which UI_ORIGINS lists: http://127.0.0.1:7701".to_string(),
+            ]
+        )
+    );
+
+    let publish = |id: &str, until: &str| {
+        format!(r#"publish {id} until {until}: {{"want": "Red bicycle",  "max_price":1.50e3}}"#)
+    };
+    assert_eq!(
         broker.asked(),
         [
-            r#"publish 55555555-5555-5555-5555-555555555551 until 2026-01-01 11:00:00.0 +00:00:00: {"want": "Red bicycle",  "max_price":1.50e3}"#,
-            r#"publish 55555555-5555-5555-5555-555555555551 until 2026-01-02 10:00:00.0 +00:00:00: {"want": "Red bicycle",  "max_price":1.50e3}"#,
-            r#"publish 11111111-1111-1111-1111-111111111111 until 2026-01-01 11:00:00.0 +00:00:00: {"want": "Red bicycle",  "max_price":1.50e3}"#,
+            publish(
+                "55555555-5555-5555-5555-555555555551",
+                "2026-01-01 11:00:00.0 +00:00:00"
+            ),
+            publish(
+                "55555555-5555-5555-5555-555555555551",
+                "2026-01-02 10:00:00.0 +00:00:00"
+            ),
+            "order 55555555-5555-5555-5555-555555555551".to_string(),
+            publish(
+                "11111111-1111-1111-1111-111111111111",
+                "2026-01-01 11:00:00.0 +00:00:00"
+            ),
+            "order 11111111-1111-1111-1111-111111111111".to_string(),
+            publish(
+                "55555555-5555-5555-5555-555555555552",
+                "2026-01-01 11:00:00.0 +00:00:00"
+            ),
+            publish(
+                "55555555-5555-5555-5555-555555555552",
+                "2026-01-01 11:00:00.0 +00:00:00"
+            ),
+            "order 55555555-5555-5555-5555-555555555552".to_string(),
         ]
     );
 }
@@ -541,11 +618,11 @@ async fn cancels_only_the_uis_own_active_orders() {
         &[],
     )
     .await;
-    broker.refuse_next_write(
-        StatusCode::FORBIDDEN,
-        "not_yours",
-        "order 22222222 is manual-seeker's",
-    );
+    broker.fail_next(BrokerError::Refused {
+        status: StatusCode::FORBIDDEN,
+        code: "not_owner".to_string(),
+        message: "order 22222222 is manual-seeker's".to_string(),
+    });
     let refused = post(
         broker.clone(),
         "/orders/22222222-2222-2222-2222-222222222222/cancel",
@@ -572,17 +649,19 @@ async fn cancels_only_the_uis_own_active_orders() {
     assert_eq!(
         (refused.status, refused.main()),
         (
-            StatusCode::FORBIDDEN,
+            StatusCode::BAD_GATEWAY,
             vec![
                 "The broker refused to cancel this order".to_string(),
-                "not_yours order 22222222 is manual-seeker's".to_string(),
+                "not_owner: order 22222222 is manual-seeker's".to_string(),
             ]
         )
     );
     assert_eq!(
         broker.asked(),
         [
+            "order 11111111-1111-1111-1111-111111111111",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=1",
+            "order 22222222-2222-2222-2222-222222222222",
             "slots of 22222222-2222-2222-2222-222222222222 offset=0 limit=1",
             "cancel 11111111-1111-1111-1111-111111111111",
             "cancel 22222222-2222-2222-2222-222222222222",

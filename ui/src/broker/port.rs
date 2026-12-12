@@ -169,3 +169,9 @@ pub enum BrokerError {
         reason: String,
     },
 }
+
+impl BrokerError {
+    pub fn is_refused_as(&self, refused_code: &str) -> bool {
+        matches!(self, BrokerError::Refused { code, .. } if code == refused_code)
+    }
+}

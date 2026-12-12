@@ -1,60 +1,11 @@
 use serde::Deserialize;
 use time::macros::format_description;
-use time::{Duration, OffsetDateTime, PrimitiveDateTime};
+use time::{OffsetDateTime, PrimitiveDateTime};
 use uuid::Uuid;
 
 use crate::broker::ids::OrderId;
 use crate::broker::orders::{Content, InvalidContent, NewOrder};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActiveFor {
-    TenMinutes,
-    OneHour,
-    OneDay,
-    OneWeek,
-}
-
-impl ActiveFor {
-    pub fn all() -> [ActiveFor; 4] {
-        [
-            ActiveFor::TenMinutes,
-            ActiveFor::OneHour,
-            ActiveFor::OneDay,
-            ActiveFor::OneWeek,
-        ]
-    }
-
-    pub fn parsed(value: &str) -> Option<ActiveFor> {
-        Self::all().into_iter().find(|active_for| active_for.value() == value)
-    }
-
-    pub fn value(self) -> &'static str {
-        match self {
-            ActiveFor::TenMinutes => "10m",
-            ActiveFor::OneHour => "1h",
-            ActiveFor::OneDay => "1d",
-            ActiveFor::OneWeek => "7d",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ActiveFor::TenMinutes => "10 minutes",
-            ActiveFor::OneHour => "1 hour",
-            ActiveFor::OneDay => "1 day",
-            ActiveFor::OneWeek => "7 days",
-        }
-    }
-
-    pub fn duration(self) -> Duration {
-        match self {
-            ActiveFor::TenMinutes => Duration::minutes(10),
-            ActiveFor::OneHour => Duration::hours(1),
-            ActiveFor::OneDay => Duration::days(1),
-            ActiveFor::OneWeek => Duration::days(7),
-        }
-    }
-}
+use crate::forms::quick_duration::QuickDuration;
 
 #[derive(Deserialize)]
 pub struct PublishFormIn {
@@ -76,10 +27,10 @@ pub enum PublishFormError {
     ActiveFor(String),
     #[error("Active until: {0:?} isn't a UTC time like 2026-12-31T18:00")]
     ActiveUntil(String),
-    #[error("Active: pick a duration or a time")]
+    #[error("Active until: give the time the order ends")]
     NoEnd,
-    #[error("Active: pick a duration or a time, not both")]
-    BothEnds,
+    #[error("Active: pick \"until the time below\" to end at {0}, or clear the time")]
+    BothEnds(String),
 }
 
 impl PublishFormIn {
@@ -87,7 +38,7 @@ impl PublishFormIn {
         Self {
             id: id.uuid().to_string(),
             content: "{\"want\": \"\"}".to_string(),
-            active_for: ActiveFor::OneHour.value().to_string(),
+            active_for: QuickDuration::OneHour.value().to_string(),
             active_until: String::new(),
         }
     }
@@ -109,7 +60,7 @@ impl PublishFormIn {
             format_description!("[year]-[month]-[day]T[hour]:[minute][optional [:[second]]]");
         let active_until = match (self.active_for.trim(), self.active_until.trim()) {
             ("", "") => return Err(PublishFormError::NoEnd),
-            (active_for, "") => match ActiveFor::parsed(active_for) {
+            (active_for, "") => match QuickDuration::parsed(active_for) {
                 Some(active_for) => now + active_for.duration(),
                 None => return Err(PublishFormError::ActiveFor(active_for.to_string())),
             },
@@ -117,7 +68,7 @@ impl PublishFormIn {
                 Ok(active_until) => active_until.assume_utc(),
                 Err(_) => return Err(PublishFormError::ActiveUntil(active_until.to_string())),
             },
-            (_, _) => return Err(PublishFormError::BothEnds),
+            (_, active_until) => return Err(PublishFormError::BothEnds(active_until.to_string())),
         };
 
         Ok(NewOrder::new(OrderId::new(id), active_until, content))
@@ -165,8 +116,8 @@ mod tests {
             [
                 r#"55555555-5555-5555-5555-555555555555 until 2026-01-01 11:00:00.0 +00:00:00: {"want": "Red bicycle"}"#,
                 r#"55555555-5555-5555-5555-555555555555 until 2026-01-02 18:30:00.0 +00:00:00: {"want": "Red bicycle"}"#,
-                "Active: pick a duration or a time",
-                "Active: pick a duration or a time, not both",
+                "Active until: give the time the order ends",
+                r#"Active: pick "until the time below" to end at 2026-01-02T18:30, or clear the time"#,
                 r#"Active for: "1y" isn't one of the durations offered"#,
                 r#"Active until: "tomorrow" isn't a UTC time like 2026-12-31T18:00"#,
                 "Content is a JSON array, not an object",

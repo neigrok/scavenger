@@ -15,6 +15,14 @@ pub struct Config {
     #[arg(long, env = "UI_LISTEN", default_value = "127.0.0.1:7701")]
     pub listen: SocketAddr,
 
+    #[arg(
+        long,
+        env = "UI_ORIGINS",
+        value_delimiter = ',',
+        default_value = "http://127.0.0.1:7701,http://localhost:7701"
+    )]
+    pub origins: Vec<Url>,
+
     #[arg(long, env = "UI_BROKER", default_value = "http://127.0.0.1:7700")]
     pub broker: Url,
 

@@ -1,3 +1,3 @@
 mod local_files;
 
-pub use local_files::LocalFiles;
+pub use local_files::{FreeSpace, LocalFiles, VolumeFreeSpace};

@@ -189,6 +189,7 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
             "schedules  offset=0 limit=1",
             "schedules  offset=0 limit=2",
             "schedule 44444444-4444-4444-4444-444444444444",
+            "order 22222222-2222-2222-2222-222222222222",
             "orders series=44444444-4444-4444-4444-444444444444 offset=0 limit=1",
             "orders series=44444444-4444-4444-4444-444444444444 offset=0 limit=2",
         ]

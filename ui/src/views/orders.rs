@@ -1,11 +1,15 @@
 use maud::{Markup, html};
 
 use crate::broker::orders::{Offer, Order, OrderEnd, Summary};
+use crate::broker::port::Connection;
 use crate::broker::slots::Slot;
-use crate::publish_form::{ActiveFor, PublishFormIn};
+use crate::forms::publish_order_form::PublishFormIn;
+use crate::forms::quick_duration::QuickDuration;
 use crate::views::formats::{readable_time, short_id, state_badge};
-use crate::views::layout::page;
-use crate::views::links::{cancel_link, finder_link, order_link, schedule_link, seeker_link};
+use crate::views::layout::{connection_status, page};
+use crate::views::links::{
+    cancel_link, finder_link, order_link, publish_link, schedule_link, seeker_link,
+};
 
 pub fn order_end(order: &Order) -> Markup {
     html! {
@@ -156,13 +160,13 @@ pub fn cancel_button(order: &Order) -> Markup {
     }
 }
 
-pub fn publish_page(form: &PublishFormIn, note: Markup) -> Markup {
+pub fn publish_page(connection: &Connection, form: &PublishFormIn, note: Markup) -> Markup {
     let body = html! {
         section.list-head {
             h1 { "Publish an order" }
             (note)
         }
-        form.publish method="post" action="/orders" {
+        form.publish method="post" action=(publish_link()) {
             input type="hidden" name="id" value=(form.id);
             label {
                 "Content, a JSON object, sent as typed"
@@ -173,16 +177,16 @@ pub fn publish_page(form: &PublishFormIn, note: Markup) -> Markup {
                 label {
                     "for"
                     select name="active_for" {
-                        option value="" { "—" }
-                        @for active_for in ActiveFor::all() {
-                            option value=(active_for.value()) selected[form.active_for == active_for.value()] {
-                                (active_for.label())
+                        @for quick in QuickDuration::all() {
+                            option value=(quick.value()) selected[form.active_for == quick.value()] {
+                                (quick.label())
                             }
                         }
+                        option value="" selected[form.active_for.is_empty()] { "until the time below" }
                     }
                 }
                 label {
-                    "or until (UTC)"
+                    "until (UTC)"
                     input type="datetime-local" name="active_until" value=(form.active_until);
                 }
             }
@@ -190,5 +194,5 @@ pub fn publish_page(form: &PublishFormIn, note: Markup) -> Markup {
         }
     };
 
-    page("Publish an order", html! {}, body)
+    page("Publish an order", connection_status(connection), body)
 }

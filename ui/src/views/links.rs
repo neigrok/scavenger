@@ -78,6 +78,14 @@ pub fn order_link(order: OrderId) -> String {
     format!("/orders/{}", order.uuid())
 }
 
+pub fn new_order_link() -> String {
+    "/orders/new".to_string()
+}
+
+pub fn publish_link() -> String {
+    "/orders".to_string()
+}
+
 pub fn cancel_link(order: OrderId) -> String {
     format!("/orders/{}/cancel", order.uuid())
 }

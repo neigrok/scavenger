@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use maud::html;
+use maud::{Markup, html};
 
 use crate::broker::port::BrokerError;
 use crate::views::layout::page;
@@ -14,6 +14,34 @@ pub fn trouble(status: StatusCode, heading: &str, detail: &str) -> Response {
     };
 
     (status, page(heading, html! {}, body)).into_response()
+}
+
+pub fn failure_status(error: &BrokerError) -> StatusCode {
+    match error {
+        BrokerError::Refused { status, .. } => match *status {
+            StatusCode::NOT_FOUND
+            | StatusCode::CONFLICT
+            | StatusCode::PAYLOAD_TOO_LARGE
+            | StatusCode::UNPROCESSABLE_ENTITY => *status,
+            _ => StatusCode::BAD_GATEWAY,
+        },
+        BrokerError::Unreachable { .. }
+        | BrokerError::TokenRefused { .. }
+        | BrokerError::CursorUnknown { .. }
+        | BrokerError::Unreadable { .. } => StatusCode::BAD_GATEWAY,
+    }
+}
+
+pub fn failure_note(error: &BrokerError) -> Markup {
+    match error {
+        BrokerError::Refused { code, message, .. } => {
+            html! { p.problem { code { (code) } " " (message) } }
+        }
+        BrokerError::Unreachable { .. }
+        | BrokerError::TokenRefused { .. }
+        | BrokerError::CursorUnknown { .. }
+        | BrokerError::Unreadable { .. } => html! { p.problem { (error.to_string()) } },
+    }
 }
 
 impl IntoResponse for BrokerError {
@@ -36,7 +64,7 @@ impl IntoResponse for BrokerError {
                 ..
             } => trouble(StatusCode::NOT_FOUND, "Not found", &detail),
             BrokerError::Refused { .. } => {
-                trouble(StatusCode::BAD_GATEWAY, "The broker refused", &detail)
+                trouble(failure_status(&self), "The broker refused", &detail)
             }
             BrokerError::CursorUnknown { .. } => trouble(
                 StatusCode::BAD_GATEWAY,

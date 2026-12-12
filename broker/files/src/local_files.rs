@@ -1,5 +1,6 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use broker_actions::files::{ByteSource, ByteSourceError, FileStore, FileStoreError, NewFile};
@@ -10,9 +11,16 @@ use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+pub trait FreeSpace: Send + Sync {
+    fn bytes_free(&self, root: &Path) -> Result<u64, FileStoreError>;
+}
+
+pub struct VolumeFreeSpace;
+
 pub struct LocalFiles {
     root: PathBuf,
     floor: u64,
+    free_space: Arc<dyn FreeSpace>,
 }
 
 struct LocalStoredFile {
@@ -25,10 +33,23 @@ struct LocalNewFile {
     destination: PathBuf,
     root: PathBuf,
     floor: u64,
+    free_space: Arc<dyn FreeSpace>,
+}
+
+impl FreeSpace for VolumeFreeSpace {
+    fn bytes_free(&self, root: &Path) -> Result<u64, FileStoreError> {
+        let stats = rustix::fs::statvfs(root).map_err(std::io::Error::from)?;
+
+        Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+    }
 }
 
 impl LocalFiles {
-    pub async fn new(root: PathBuf, floor: u64) -> Result<Self, FileStoreError> {
+    pub async fn new(
+        root: PathBuf,
+        floor: u64,
+        free_space: Arc<dyn FreeSpace>,
+    ) -> Result<Self, FileStoreError> {
         let incoming = root.join("incoming");
         match fs::remove_dir_all(&incoming).await {
             Ok(()) => {}
@@ -39,7 +60,11 @@ impl LocalFiles {
         fs::create_dir_all(&incoming).await?;
         fs::create_dir_all(root.join("files")).await?;
 
-        Ok(Self { root, floor })
+        Ok(Self {
+            root,
+            floor,
+            free_space,
+        })
     }
 
     fn destination(&self, key: FileKey) -> PathBuf {
@@ -54,7 +79,7 @@ impl LocalFiles {
 #[async_trait]
 impl FileStore for LocalFiles {
     async fn create(&self, key: FileKey) -> Result<Box<dyn NewFile>, FileStoreError> {
-        let free = free_space(&self.root)?;
+        let free = self.free_space.bytes_free(&self.root)?;
         if free < self.floor {
             return Err(FileStoreError::Full {
                 free,
@@ -71,6 +96,7 @@ impl FileStore for LocalFiles {
             destination: self.destination(key),
             root: self.root.clone(),
             floor: self.floor,
+            free_space: self.free_space.clone(),
         }))
     }
 
@@ -150,7 +176,7 @@ impl ByteSource for LocalStoredFile {
 #[async_trait]
 impl NewFile for LocalNewFile {
     async fn write(&mut self, chunk: &[u8]) -> Result<(), FileStoreError> {
-        let free = free_space(&self.root)?;
+        let free = self.free_space.bytes_free(&self.root)?;
         if free < self.floor.saturating_add(chunk.len() as u64) {
             return Err(FileStoreError::Full {
                 free,
@@ -183,12 +209,6 @@ impl Drop for LocalNewFile {
     }
 }
 
-fn free_space(root: &Path) -> Result<u64, FileStoreError> {
-    let stats = rustix::fs::statvfs(root).map_err(std::io::Error::from)?;
-
-    Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
-}
-
 async fn names_in(folder: &Path) -> Result<Vec<String>, FileStoreError> {
     let mut entries = match fs::read_dir(folder).await {
         Ok(entries) => entries,
@@ -210,7 +230,18 @@ mod tests {
     use broker_domain::slot::{FileId, FileKey};
     use uuid::Uuid;
 
-    use super::{LocalFiles, free_space};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::{FreeSpace, LocalFiles, VolumeFreeSpace};
+
+    struct SteadyFreeSpace(u64);
+
+    impl FreeSpace for SteadyFreeSpace {
+        fn bytes_free(&self, _: &Path) -> Result<u64, FileStoreError> {
+            Ok(self.0)
+        }
+    }
 
     fn key(file: u128) -> FileKey {
         FileKey::new(
@@ -223,7 +254,8 @@ mod tests {
     #[tokio::test]
     async fn a_file_is_kept_and_read_back_once_finished_and_a_dropped_one_leaves_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let files = LocalFiles::new(root.path().to_path_buf(), 0).await.unwrap();
+        let files =
+            LocalFiles::new(root.path().to_path_buf(), 0, Arc::new(VolumeFreeSpace)).await.unwrap();
 
         let mut page = files.create(key(1)).await.unwrap();
         page.write(b"Big ").await.unwrap();
@@ -261,12 +293,19 @@ mod tests {
     #[tokio::test]
     async fn a_file_that_would_take_the_disk_under_its_floor_is_refused() {
         let root = tempfile::tempdir().unwrap();
-        let unreachable_floor = LocalFiles::new(root.path().to_path_buf(), u64::MAX).await.unwrap();
-        let refused_at_start = unreachable_floor.create(key(1)).await.err();
+        let ten_mib_free = Arc::new(SteadyFreeSpace(10 * 1024 * 1024));
+        let floor_above_free = LocalFiles::new(
+            root.path().to_path_buf(),
+            11 * 1024 * 1024,
+            ten_mib_free.clone(),
+        )
+        .await
+        .unwrap();
+        let refused_at_start = floor_above_free.create(key(1)).await.err();
 
-        let free = free_space(root.path()).unwrap();
-        let near_floor =
-            LocalFiles::new(root.path().to_path_buf(), free - 1024 * 1024).await.unwrap();
+        let near_floor = LocalFiles::new(root.path().to_path_buf(), 9 * 1024 * 1024, ten_mib_free)
+            .await
+            .unwrap();
         let mut file = near_floor.create(key(2)).await.unwrap();
         let refused_while_streaming = file.write(&vec![0; 2 * 1024 * 1024]).await.err();
         drop(file);

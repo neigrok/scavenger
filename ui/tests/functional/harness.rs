@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -12,8 +13,8 @@ use tower::ServiceExt;
 use ui::{
     Answer, Answered, AsOf, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor,
     Envelope, EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed,
-    LogId, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderIds, OrderRead, Schedule,
-    ScheduleFilter, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, Window,
+    LogId, NewIds, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderRead, Schedule,
+    ScheduleFilter, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, UiOrigins, Window,
 };
 use uuid::Uuid;
 
@@ -24,8 +25,8 @@ pub struct FakeBroker {
     offers: Vec<Offer>,
     slots: Vec<Slot>,
     schedules: Vec<Schedule>,
-    refusals: Mutex<Vec<BrokerError>>,
-    order_ids: Arc<CountedOrderIds>,
+    failures: Mutex<VecDeque<BrokerError>>,
+    order_ids: Arc<CountedIds>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -41,8 +42,8 @@ impl FakeBroker {
             offers: Vec::new(),
             slots: Vec::new(),
             schedules: Vec::new(),
-            refusals: Mutex::new(Vec::new()),
-            order_ids: Arc::new(CountedOrderIds {
+            failures: Mutex::new(VecDeque::new()),
+            order_ids: Arc::new(CountedIds {
                 made: Mutex::new(0),
             }),
             asked: Mutex::new(Vec::new()),
@@ -72,12 +73,37 @@ impl FakeBroker {
         }
     }
 
-    pub fn refuse_next_write(&self, status: StatusCode, code: &str, message: &str) {
-        self.refusals.lock().unwrap().push(BrokerError::Refused {
-            status,
-            code: code.to_string(),
-            message: message.to_string(),
-        });
+    pub fn fail_next(&self, error: BrokerError) {
+        self.failures.lock().unwrap().push_back(error);
+    }
+
+    fn stored_order(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
+        let orders = self.orders.lock().unwrap();
+        let Some(found) = orders.iter().find(|stored| stored.id() == order) else {
+            return Err(BrokerError::Refused {
+                status: StatusCode::NOT_FOUND,
+                code: "not_found".to_string(),
+                message: format!("no order {}", order.uuid()),
+            });
+        };
+
+        let answered = |answer: Option<Answer>| {
+            let answers = self.offers.iter().map(|offer| offer.answered().map(Answered::answer));
+            answers.filter(|given| *given == answer).count() as u64
+        };
+        let summary = Summary::new(
+            answered(Some(Answer::Yes)),
+            answered(Some(Answer::No)),
+            answered(None),
+            self.offers.iter().map(Offer::findings).sum(),
+            self.offers.iter().map(Offer::slots_open).sum(),
+        );
+        Ok(OrderRead::new(
+            found.clone(),
+            self.offers.clone(),
+            summary,
+            Seq::new(500),
+        ))
     }
 
     pub fn asked(&self) -> Vec<String> {
@@ -131,32 +157,12 @@ impl Broker for FakeBroker {
     }
 
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
-        let orders = self.orders.lock().unwrap();
-        let Some(found) = orders.iter().find(|stored| stored.id() == order) else {
-            return Err(BrokerError::Refused {
-                status: StatusCode::NOT_FOUND,
-                code: "not_found".to_string(),
-                message: format!("no order {}", order.uuid()),
-            });
-        };
+        self.asked.lock().unwrap().push(format!("order {}", order.uuid()));
+        if let Some(failure) = self.failures.lock().unwrap().pop_front() {
+            return Err(failure);
+        }
 
-        let answered = |answer: Option<Answer>| {
-            let answers = self.offers.iter().map(|offer| offer.answered().map(Answered::answer));
-            answers.filter(|given| *given == answer).count() as u64
-        };
-        let summary = Summary::new(
-            answered(Some(Answer::Yes)),
-            answered(Some(Answer::No)),
-            answered(None),
-            self.offers.iter().map(Offer::findings).sum(),
-            self.offers.iter().map(Offer::slots_open).sum(),
-        );
-        Ok(OrderRead::new(
-            found.clone(),
-            self.offers.clone(),
-            summary,
-            Seq::new(500),
-        ))
+        self.stored_order(order)
     }
 
     async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError> {
@@ -166,11 +172,15 @@ impl Broker for FakeBroker {
             order.active_until(),
             order.content().text()
         ));
+        if let Some(failure) = self.failures.lock().unwrap().pop_front() {
+            return Err(failure);
+        }
+
         let mut orders = self.orders.lock().unwrap();
         let published = match orders.iter().find(|stored| stored.id() == order.id()) {
             Some(stored)
                 if stored.active_until() == order.active_until()
-                    && stored.content().text() == order.content().text() =>
+                    && stored.content().same_as(order.content()) =>
             {
                 stored.clone()
             }
@@ -210,11 +220,11 @@ impl Broker for FakeBroker {
 
     async fn cancel(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
         self.asked.lock().unwrap().push(format!("cancel {}", order.uuid()));
-        if let Some(refusal) = self.refusals.lock().unwrap().pop() {
-            return Err(refusal);
+        if let Some(failure) = self.failures.lock().unwrap().pop_front() {
+            return Err(failure);
         }
 
-        self.order(order).await
+        self.stored_order(order)
     }
 
     async fn schedules(
@@ -386,12 +396,12 @@ impl Clock for FixedClock {
     }
 }
 
-pub struct CountedOrderIds {
+pub struct CountedIds {
     made: Mutex<u128>,
 }
 
-impl OrderIds for CountedOrderIds {
-    fn new_order_id(&self) -> OrderId {
+impl NewIds for CountedIds {
+    fn order_id(&self) -> OrderId {
         let mut made = self.made.lock().unwrap();
         *made += 1;
         OrderId::new(Uuid::from_u128(
@@ -516,12 +526,16 @@ pub async fn post(
 }
 
 pub async fn get(broker: Arc<FakeBroker>, path: &str) -> Reply {
+    get_from_host(broker, "127.0.0.1:7701", path).await
+}
+
+pub async fn get_from_host(broker: Arc<FakeBroker>, host: &str, path: &str) -> Reply {
     let log = Arc::new(FollowedLog::new(1000));
     log.start(Cursor::new(
         Seq::new(500),
         LogId::new("big-log".to_string()),
     ));
-    let request = Request::get(path).body(Body::empty()).unwrap();
+    let request = Request::get(path).header("host", host).body(Body::empty()).unwrap();
 
     send(broker, log, request).await
 }
@@ -531,7 +545,7 @@ pub async fn listen(
     path: &str,
     last_event_id: Option<&str>,
 ) -> Vec<Message> {
-    let mut request = Request::get(path);
+    let mut request = Request::get(path).header("host", "127.0.0.1:7701");
     if let Some(last_event_id) = last_event_id {
         request = request.header("last-event-id", last_event_id);
     }
@@ -574,7 +588,16 @@ async fn send(broker: Arc<FakeBroker>, log: Arc<FollowedLog>, request: Request<B
     let stopping = CancellationToken::new();
     stopping.cancel();
     let order_ids = broker.order_ids.clone();
-    let router = Ui::new(broker, log, Arc::new(FixedClock), order_ids, stopping).router();
+    let origins = UiOrigins::new(vec!["http://127.0.0.1:7701".parse().unwrap()]).unwrap();
+    let router = Ui::new(
+        broker,
+        log,
+        Arc::new(FixedClock),
+        order_ids,
+        Arc::new(origins),
+        stopping,
+    )
+    .router();
 
     let response = router.oneshot(request).await.unwrap();
     let status = response.status();

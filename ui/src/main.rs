@@ -6,8 +6,8 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
 use ui::{
-    ClientId, Config, Connection, FollowedLog, HttpBroker, RandomOrderIds, StartupError,
-    SystemClock, Token, Ui,
+    ClientId, Config, Connection, FollowedLog, HttpBroker, RandomIds, StartupError, SystemClock,
+    Token, Ui, UiOrigins,
 };
 
 #[tokio::main]
@@ -28,13 +28,15 @@ async fn main() -> Result<(), StartupError> {
     let token = Token::read(&config.clients, &client)?;
     let broker = HttpBroker::new(Connection::new(config.broker, client), token)?;
 
+    let origins = UiOrigins::new(config.origins)?;
     let log = FollowedLog::new(1000);
 
     Ui::new(
         Arc::new(broker),
         Arc::new(log),
         Arc::new(SystemClock),
-        Arc::new(RandomOrderIds),
+        Arc::new(RandomIds),
+        Arc::new(origins),
         CancellationToken::new(),
     )
     .serve(config.listen)

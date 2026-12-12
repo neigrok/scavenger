@@ -80,9 +80,11 @@ impl Order {
     }
 
     pub fn is_published_from(&self, order: &NewOrder, seeker: &ClientId) -> bool {
-        self.id == order.id()
-            && &self.seeker == seeker
-            && self.content.text() == order.content().text()
+        self.id == order.id() && &self.seeker == seeker && self.content.same_as(order.content())
+    }
+
+    pub fn is_cancellable_by(&self, client: &ClientId) -> bool {
+        self.state() == OrderState::Active && &self.seeker == client
     }
 
     pub fn state(&self) -> OrderState {
@@ -154,7 +156,19 @@ impl Content {
             Some('"') => Err(InvalidContent::NotObject("string")),
             Some('t' | 'f') => Err(InvalidContent::NotObject("boolean")),
             Some('n') => Err(InvalidContent::NotObject("null")),
-            Some(_) | None => Err(InvalidContent::NotObject("number")),
+            Some('-' | '0'..='9') => Err(InvalidContent::NotObject("number")),
+            Some(other) => unreachable!("JSON starts no value with {other:?}"),
+            None => unreachable!("JSON has no empty value"),
+        }
+    }
+
+    pub fn same_as(&self, other: &Content) -> bool {
+        let this = serde_json::from_str::<serde_json::Value>(self.text());
+        let that = serde_json::from_str::<serde_json::Value>(other.text());
+
+        match (this, that) {
+            (Ok(this), Ok(that)) => this == that,
+            (Err(error), _) | (_, Err(error)) => unreachable!("content is JSON: {error}"),
         }
     }
 
@@ -438,6 +452,7 @@ mod tests {
             "\"Red bicycle\"",
             "{\"want\": ",
             "  {\"want\": \"Blue kettle\"}\n",
+            "-1.5",
         ]
         .map(|text| match Content::typed(text.to_string()) {
             Ok(content) => format!("kept {}", content.text()),
@@ -452,7 +467,21 @@ mod tests {
                 "Content is a JSON string, not an object",
                 "Content isn't JSON: EOF while parsing a value at line 1 column 9",
                 "kept {\"want\": \"Blue kettle\"}",
+                "Content is a JSON number, not an object",
             ]
         );
+    }
+
+    #[test]
+    fn content_is_the_same_as_another_that_means_the_same() {
+        let content = |text: &str| Content::typed(text.to_string()).unwrap();
+        let red_bicycle = content(r#"{"want": "Red bicycle", "max": 1500}"#);
+
+        let compared = [
+            red_bicycle.same_as(&content(r#"{"max":1500,"want":"Red bicycle"}"#)),
+            red_bicycle.same_as(&content(r#"{"want": "Blue kettle", "max": 1500}"#)),
+        ];
+
+        assert_eq!(compared, [true, false]);
     }
 }
