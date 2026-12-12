@@ -5,6 +5,7 @@ use broker_domain::client::ClientId;
 use broker_domain::event::{EventKind, Seq};
 use broker_domain::finder::{Finder, FinderState};
 use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId, SlotNumber};
+use broker_domain::schedule::{Schedule, ScheduleId, ScheduleState};
 use broker_domain::slot::{FileKey, Slot, SlotState};
 use time::OffsetDateTime;
 
@@ -83,6 +84,19 @@ pub struct FindingFilter {
     pub order_id: Option<OrderId>,
     pub finder: Option<ClientId>,
     pub reference: Option<String>,
+}
+
+#[async_trait]
+pub trait ScheduleRepository: Send + Sync {
+    async fn find(&self, id: ScheduleId) -> Result<Option<Schedule>, StoreError>;
+
+    async fn list(&self, filter: &ScheduleFilter, page: Page) -> Result<Vec<Schedule>, StoreError>;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScheduleFilter {
+    pub state: Option<ScheduleState>,
+    pub seeker: Option<ClientId>,
 }
 
 #[async_trait]

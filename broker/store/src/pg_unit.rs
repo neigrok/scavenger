@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use broker_actions::repositories::{
-    EventRepository, FinderRepository, OrderRepository, ReservationRepository, SlotFileRepository,
-    SlotRepository,
+    EventRepository, FinderRepository, OrderRepository, ReservationRepository, ScheduleRepository,
+    SlotFileRepository, SlotRepository,
 };
 use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
@@ -18,6 +18,7 @@ use crate::offer_repository::PgOfferRepository;
 use crate::order_repository::PgOrderRepository;
 use crate::pg_transaction::PgTransaction;
 use crate::reservation_repository::PgReservationRepository;
+use crate::schedule_repository::PgScheduleRepository;
 use crate::slot_file_repository::PgSlotFileRepository;
 use crate::slot_repository::PgSlotRepository;
 
@@ -41,6 +42,7 @@ struct PgRepositories {
     reservations: PgReservationRepository,
     slots: PgSlotRepository,
     slot_files: PgSlotFileRepository,
+    schedules: PgScheduleRepository,
 }
 
 impl PgRepositories {
@@ -61,6 +63,7 @@ impl PgRepositories {
             reservations: PgReservationRepository::new(transaction.clone()),
             slots: slots(),
             slot_files: PgSlotFileRepository::new(transaction.clone()),
+            schedules: PgScheduleRepository::new(transaction.clone()),
         }
     }
 }
@@ -147,6 +150,10 @@ impl Snapshot for PgUnit {
         &self.repositories.slot_files
     }
 
+    fn schedules(&self) -> &dyn ScheduleRepository {
+        &self.repositories.schedules
+    }
+
     fn events(&self) -> &dyn EventRepository {
         &self.repositories.events
     }
@@ -177,6 +184,8 @@ impl UnitOfWork for PgUnit {
                     repositories.slot_files.discard(*key, *at).await?
                 }
                 Write::DeletedFile(key) => repositories.slot_files.delete_discarded(*key).await?,
+                Write::NewSchedule(schedule) => repositories.schedules.insert(schedule).await?,
+                Write::ChangedSchedule(schedule) => repositories.schedules.update(schedule).await?,
             }
         }
 

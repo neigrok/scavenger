@@ -7,18 +7,18 @@ use serde_json::{Number, Value};
 
 use crate::api_error::{ApiError, ErrorCode};
 
-pub fn read_content(raw: &RawValue) -> Result<Content, ApiError> {
+pub fn read_content(field: &str, raw: &RawValue) -> Result<Content, ApiError> {
     let value: Value = serde_json::from_str(raw.get()).map_err(|error| {
         ApiError::new(
             ErrorCode::Invalid,
-            format!("content can't be read, counting from its first character: {error}"),
+            format!("{field} can't be read, counting from its first character: {error}"),
         )
     })?;
 
     if !value.is_object() {
         return Err(ApiError::new(
             ErrorCode::Invalid,
-            "content must be a JSON object".to_string(),
+            format!("{field} must be a JSON object"),
         ));
     }
 
@@ -95,7 +95,9 @@ mod tests {
             r#"{"price": -0.0, "want": "Camry"}"#,
             r#"{"price": 0, "want": "Camry"}"#,
         ]
-        .map(|text| read_content(&RawValue::from_string(text.to_string()).unwrap()).unwrap());
+        .map(|text| {
+            read_content("content", &RawValue::from_string(text.to_string()).unwrap()).unwrap()
+        });
 
         let canonicals = sent.each_ref().map(|content| content.canonical());
         assert_eq!(

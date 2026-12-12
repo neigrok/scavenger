@@ -8,6 +8,7 @@ use crate::events::schemas::{
 };
 use crate::finders::schemas::FinderOut;
 use crate::orders::schemas::OfferOut;
+use crate::schedules::schemas::ScheduleOut;
 
 pub struct WireEvents;
 
@@ -31,6 +32,7 @@ impl EventEncoder for WireEvents {
                 serde_json::to_string(&FindingPostedOut::new(slot, seeker))
             }
             Event::SlotReleased(slot) => serde_json::to_string(&SlotReleasedOut::from(slot)),
+            Event::ScheduleChanged(schedule) => serde_json::to_string(&ScheduleOut::from(schedule)),
         };
 
         match data {

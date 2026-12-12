@@ -97,7 +97,7 @@ and the web UI live beside it in the same repository and reach it only through t
 | client id | string, taken from the caller's bearer token: 1 to 64 characters of `a-z`, `0-9` and `-` |
 | string | UTF-8 text without the NUL character (`\u0000`); `content` and `template` may hold any JSON |
 | time | RFC 3339 timestamp. Any offset is accepted; the broker returns UTC with milliseconds, e.g. `2026-12-11T14:07:00.000Z` |
-| duration | ISO 8601 duration in days, hours, minutes and seconds, e.g. `PT3H`, `P1D`. No years or months. |
+| duration | ISO 8601 duration in whole days, hours, minutes and seconds, e.g. `PT3H`, `P1D`. No years, months or weeks. Compared by length and returned in its shortest form: `PT180M` returns as `PT3H`. |
 | slot number | integer from 1, counted per order |
 
 - Fields marked *broker* are set by the broker; a client that sends them has them overwritten. Unknown
@@ -396,11 +396,17 @@ the same path as `POST /orders`, as the schedule's seeker, setting `series`.
 | `id` | id | *path* | from `PUT /schedules/{id}`; not sent in the body |
 | `seeker` | client id | *broker* | owns every order the schedule publishes |
 | `template` | object | yes | the `content` of each order it publishes, checked as an order's would be |
-| `cron` | string | yes | 5 fields, UTC |
+| `cron` | string | yes | 5 fields, UTC; returned as sent, compared by meaning |
 | `active_for` | duration | yes | at least `PT1M`; each order's `active_until` = run time + `active_for` |
 | `state` | `running` · `paused` · `ended` | *broker* | |
 | `current_order` | id | *broker* | the latest order it published |
 | `last_error` | string | *broker* | why the latest run failed; `null` once a run succeeds |
+
+`cron` is the classic five fields, minute hour day-of-month month day-of-week, each a `*`, a number, a
+range `a-b` or a list of them, with an optional step `/n`; months and days of the week also take their
+three-letter English names, and Sunday is 0 or 7. When both day fields are restricted, a day that
+matches either one fires, as in Vixie cron. A cron that names no date that exists, such as `0 0 30 2 *`,
+is refused.
 
 **Runs**
 - At each cron fire time of a running schedule there is one **run**, as one step: if

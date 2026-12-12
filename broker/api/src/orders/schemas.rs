@@ -58,7 +58,7 @@ impl OrderIn {
                 ),
             ));
         };
-        let content = read_content(&self.content)?;
+        let content = read_content("content", &self.content)?;
 
         Ok(OrderTerms::new(active_until, content))
     }

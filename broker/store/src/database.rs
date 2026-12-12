@@ -235,6 +235,7 @@ mod tests {
                 Event::FindingPosted { slot, .. } | Event::SlotReleased(slot) => {
                     slot.holder().as_str().to_string()
                 }
+                Event::ScheduleChanged(schedule) => schedule.id().value().as_u128().to_string(),
             };
 
             format!("\"{} {subject}\"", event.kind().name())

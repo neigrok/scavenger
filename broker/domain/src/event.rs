@@ -3,6 +3,7 @@ use uuid::Uuid;
 use crate::client::ClientId;
 use crate::finder::Finder;
 use crate::order::{Offer, Order, Reservation};
+use crate::schedule::Schedule;
 use crate::slot::Slot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +46,7 @@ pub enum Event {
     SlotsReserved(Reservation),
     FindingPosted { slot: Slot, seeker: ClientId },
     SlotReleased(Slot),
+    ScheduleChanged(Schedule),
 }
 
 impl Event {
@@ -58,6 +60,7 @@ impl Event {
             Event::SlotsReserved(_) => EventKind::SlotsReserved,
             Event::FindingPosted { .. } => EventKind::FindingPosted,
             Event::SlotReleased(_) => EventKind::SlotReleased,
+            Event::ScheduleChanged(_) => EventKind::ScheduleChanged,
         }
     }
 }
@@ -72,10 +75,11 @@ pub enum EventKind {
     SlotsReserved,
     FindingPosted,
     SlotReleased,
+    ScheduleChanged,
 }
 
 impl EventKind {
-    pub fn all() -> [EventKind; 8] {
+    pub fn all() -> [EventKind; 9] {
         [
             EventKind::FinderRegistered,
             EventKind::FinderUnregistered,
@@ -85,6 +89,7 @@ impl EventKind {
             EventKind::SlotsReserved,
             EventKind::FindingPosted,
             EventKind::SlotReleased,
+            EventKind::ScheduleChanged,
         ]
     }
 
@@ -98,6 +103,7 @@ impl EventKind {
             EventKind::SlotsReserved => "slots.reserved",
             EventKind::FindingPosted => "finding.posted",
             EventKind::SlotReleased => "slot.released",
+            EventKind::ScheduleChanged => "schedule.changed",
         }
     }
 

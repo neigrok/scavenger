@@ -9,6 +9,7 @@ mod inputs;
 mod orders;
 mod request_log;
 mod router;
+mod schedules;
 mod slots;
 #[cfg(test)]
 mod testing;
