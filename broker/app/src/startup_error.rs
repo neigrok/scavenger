@@ -33,6 +33,8 @@ pub enum StartupError {
         address: SocketAddr,
         source: io::Error,
     },
+    #[error("can't listen for stop signals: {0}")]
+    StopSignals(io::Error),
     #[error("serving stopped: {0}")]
     Serve(#[from] io::Error),
 }

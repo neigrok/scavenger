@@ -1,12 +1,16 @@
 mod broker;
 mod config;
 mod http_broker;
-mod layout;
+mod newest_first;
 mod routes;
 mod startup_error;
 mod ui;
+mod views;
 
-pub use broker::{Broker, BrokerError, Connection, Seq};
+pub use broker::{
+    Broker, BrokerError, ClientId, Connection, FileDownload, FileName, Finding, FindingFilter,
+    Listed, OrderId, ScheduleId, Seq, Window,
+};
 pub use config::{Config, Token};
 pub use http_broker::HttpBroker;
 pub use startup_error::StartupError;

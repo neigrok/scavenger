@@ -38,17 +38,19 @@ In the order of importance the owner gave them.
 - Every page carries the same header: the pages, the client it acts as, the broker it reached and the
   `events_seq` of its read. Filters and pages live in the URL, so any view can be linked and reloaded.
 - **A finding** shows its envelope (title, `observed_at`, `ref`, `url`), its finder, its order (linked) and
-  its files: a file whose media type is `image/*` shows inline, any other is a link. A slot that isn't ready
-  shows its file names without links: an open slot's files can't be read yet, and a closed one's are gone
-  (broker §4.5).
+  its files: a file whose media type is `image/*` shows inline, any other is a link. Its finder and `ref`
+  link to the findings filtered by them. Its `url` is a link only when it is `http` or `https`; any other is
+  shown as text, since a finder wrote it. A slot that isn't ready shows its file names without links: an open
+  slot's files can't be read yet, and a closed one's are gone (broker §4.5).
 - **Event links:** an order's events link to the order, a slot's to its order, a schedule's to the
   schedule, and a finder's to the findings filtered by that finder.
 
-**Newest first.** Lists page from the end (broker §8.2): the first read's `total` fixes where the list
-ended, and every older page counts back from there, so arrivals never move an item to another page. The
-page links carry that end, so a linked page lists the same items later. What a list holds is fixed this
-way, not how each item stands: every item shows its state as it is now, and a `state` filter can still
-shift pages when items change state.
+**Newest first.** Lists page from the end (broker §8.2). Every list page first reads the count, then the
+page itself. The newest page ends at the count. An older page ends where the page after it began, and its
+link carries that end as `upto`, so arrivals never move an item to another page and a linked page lists the
+same items later. The page is labelled with the count's `events_seq`. What a list holds is fixed this way,
+not how each item stands: every item shows its state as it is now, and a `state` filter can still shift
+pages when items change state.
 
 **The log page** reads the last 100 events from the log's end, without a type filter, and filters by type
 itself: the broker's log is a feed read forward, which waits up to 30 s when nothing after the cursor
@@ -62,10 +64,11 @@ matches (broker §7). An "earlier" link reads the 100 before.
 - **Forms send content as typed.** The UI checks that the typed text is a JSON object and places that text
   into the request body unchanged.
 - **Files are streamed through the UI** from the broker's file read, under `/files/{order}/{n}/{name}`,
-  where `{name}` takes the rest of the path, each segment percent-encoded. The UI passes the broker's
-  `Content-Type`, `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and
-  `Content-Disposition: attachment` on unchanged, so a finder's page can't run as the UI (broker §4.5). An
-  `<img>` ignores `attachment`, so images still show inline.
+  where `{name}` takes the rest of the path, each segment percent-encoded. The UI sends the broker's
+  `Content-Type` and length, and sets `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`
+  and `Content-Disposition: attachment` itself: the files are served from the UI's own origin, so keeping a
+  finder's page from running as the UI is the UI's job, whatever the broker sends. An `<img>` ignores
+  `attachment`, so images still show inline. A ready slot's files never change, so browsers keep them.
 
 ## 4. Writes
 
@@ -106,6 +109,9 @@ matches (broker §7). An "earlier" link reads the 100 before.
 - **Unreachable:** the page says the broker at its URL can't be reached, and why, and the UI keeps
   serving. It recovers by itself once the broker answers.
 - **The token is refused:** the page says the broker refuses `ui-seeker`'s token.
+- **Not found:** a read the broker answers with `404` is the UI's `404`, with the broker's code and message.
+  Any other failure is a `502`: the UI built the request, so the browser isn't to blame.
+- A page whose read failed shows the failure instead of the header's read label: there is no read to label.
 
 ## 7. Running it
 

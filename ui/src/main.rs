@@ -4,7 +4,7 @@ use clap::Parser;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
-use ui::{Config, Connection, HttpBroker, StartupError, Token, Ui};
+use ui::{ClientId, Config, Connection, HttpBroker, StartupError, Token, Ui};
 
 #[tokio::main]
 async fn main() -> Result<(), StartupError> {
@@ -20,9 +20,9 @@ async fn main() -> Result<(), StartupError> {
         .finish()
         .try_init()?;
 
-    let token = Token::read(&config.clients, &config.client)?;
-    let connection = Connection::new(config.broker, config.client);
-    let broker = HttpBroker::new(connection.clone(), token)?;
+    let client = ClientId::new(config.client);
+    let token = Token::read(&config.clients, &client)?;
+    let broker = HttpBroker::new(Connection::new(config.broker, client), token)?;
 
-    Ui::new(connection, Arc::new(broker)).serve(config.listen).await
+    Ui::new(Arc::new(broker)).serve(config.listen).await
 }

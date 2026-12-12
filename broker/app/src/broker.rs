@@ -60,7 +60,7 @@ impl Broker {
             .await
             .map_err(|source| StartupError::Listen { address, source })?;
 
-        let mut terminate = signal(SignalKind::terminate())?;
+        let mut terminate = signal(SignalKind::terminate()).map_err(StartupError::StopSignals)?;
         let shutdown = self.shutdown.clone();
         let stop_signal = async move {
             tokio::select! {

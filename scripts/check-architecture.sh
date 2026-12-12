@@ -22,9 +22,9 @@ violations=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --argj
   | ($package.manifest_path | part) as $part
   | (
       ( $package.dependencies[]
-        | select(.name as $name | $parts | has($name))
+        | select(.path != null)
         | select($parts[.name] != $part)
-        | "\($package.name) in \($part)/ depends on \(.name) in \($parts[.name])/, but parts talk to each other over HTTP only" ),
+        | "\($package.name) in \($part)/ depends on \(.name) in \($parts[.name])/ (\(.kind // "normal")), but parts talk to each other over HTTP only" ),
       ( $rules.broker[$package.name] as $allowed
         | if $allowed != null then
             ( $package.dependencies[]

@@ -117,3 +117,168 @@ dd {
   max-width: 48rem;
   overflow-wrap: anywhere;
 }
+
+.findings-head {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.findings-head h1 {
+  margin: 0;
+}
+
+.count {
+  margin: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.filters label {
+  display: grid;
+  gap: 0.2rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+input,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.filters input {
+  width: 13rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 0.9rem;
+}
+
+.filters button {
+  padding: 0.4rem 0.9rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+
+.filters a {
+  padding: 0.4rem 0;
+  color: var(--muted);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 1rem;
+}
+
+.finding {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.gallery {
+  position: relative;
+}
+
+.photo-count {
+  position: absolute;
+  right: 0.6rem;
+  bottom: 0.6rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+
+.photos {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  background: var(--line);
+  scroll-snap-type: x mandatory;
+}
+
+.photos img {
+  flex: 0 0 100%;
+  height: 14rem;
+  object-fit: cover;
+  scroll-snap-align: start;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.about {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem 1rem;
+}
+
+.about h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.observed {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.facts {
+  gap: 0.2rem 1rem;
+  font-size: 0.88rem;
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.files {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0.6rem 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  font-size: 0.88rem;
+}
+
+.files a {
+  overflow-wrap: anywhere;
+}
+
+.file-meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.pager {
+  display: flex;
+  margin-top: 1.5rem;
+}
+
+.pager .older {
+  margin-left: auto;
+}
