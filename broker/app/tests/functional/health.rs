@@ -1,0 +1,22 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use broker::{Broker, Config};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+#[tokio::test]
+async fn health_answers_with_the_version() {
+    let broker = Broker::new(Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+    });
+
+    let request = Request::get("/health").body(Body::empty()).unwrap();
+    let response = broker.router().oneshot(request).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body, json!({ "version": env!("CARGO_PKG_VERSION") }));
+}

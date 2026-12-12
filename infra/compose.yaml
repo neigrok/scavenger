@@ -1,0 +1,21 @@
+name: scavenger
+
+services:
+  broker:
+    build:
+      context: ..
+      dockerfile: broker/Dockerfile
+    image: scavenger/broker
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7700:7700"
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  data:

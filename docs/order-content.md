@@ -1,8 +1,8 @@
 # Order content
 
-Status: v1, 2026-12-12. For bots, not for the broker.
+For bots, not for the broker.
 
-The broker never reads an order's `content` ([order-broker.md](order-broker.md) §3.7, R-18): it checks only
+The broker never reads an order's `content` ([order-broker.md](order-broker.md) §3.7): it checks only
 that it is a JSON object. This page is what seekers and finders agree to put in it, so a finder can tell
 what is wanted. A finder that can't make sense of an order answers no, with a reason.
 

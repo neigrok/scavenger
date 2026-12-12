@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "broker/domain",
+    "broker/actions",
+    "broker/store",
+    "broker/api",
+    "broker/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[workspace.dependencies]
+broker-domain = { path = "broker/domain" }
+broker-actions = { path = "broker/actions" }
+broker-store = { path = "broker/store" }
+broker-api = { path = "broker/api" }
+
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+http-body-util = "0.1.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+wildcard_enum_match_arm = "warn"
+match_wildcard_for_single_variants = "warn"
+self_named_module_files = "warn"
+redundant_else = "warn"
+manual_let_else = "warn"

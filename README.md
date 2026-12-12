@@ -36,8 +36,22 @@ Cargo.toml            the Rust workspace: the broker and every Rust bot
 ## Run it
 
 ```
-docker compose -f infra/compose.yaml up -d
+docker compose -f infra/compose.yaml up -d --build
+curl http://127.0.0.1:7700/health
 ```
 
-Not built yet: the plan is the Windmill tree
+[infra/RUNBOOK.md](infra/RUNBOOK.md) covers upgrades, logs and restarts. The broker answers `/health` and
+nothing else yet: the plan is the Windmill tree
 [Scavenger · the order broker](https://windmill.works/#/app/t_a229c6035940b807).
+
+## Check it
+
+```
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+scripts/check-architecture.sh
+```
+
+CI runs the same four on every push. The last one fails when a dependency points the wrong way: a bot on a
+broker crate, `domain` on anything that does IO, or a broker crate out of its order.

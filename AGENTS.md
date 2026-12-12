@@ -78,6 +78,26 @@ good:
     self.batch.update(&updated);
     Ok(updated)
 
+Entity fields are private: read them through getters named after the field (no `get_` prefix), change them through methods. struct update syntax and field assignment stay inside the entity
+bad
+```rust
+Record {
+    next_run_at: compute_next_run(record.schedule(), now),
+    ..record
+}
+```
+good
+```rust
+impl Record {
+    pub fn with_next_run_at(self, next_run_at: OffsetDateTime) -> Self {
+        Self {
+            next_run_at,
+            ..self
+        }
+    }
+}
+```
+
 use constructors on entities instead of helper functions
 implement `From<Entity>` for the Out type if you convert entity to the response type
 When working with API endpoints, for models that come in name them with In suffix, for outgoing name with Out suffix.
@@ -87,7 +107,7 @@ good `let derived_rows = DerivedRows::new(...);`
 Avoid using variable names with geurnd
 Take concrete types in signatures (`&[T]`, `&str`, `&HashMap<K, V>`), not generic ones like `impl IntoIterator<Item = T>`, `AsRef<str>` or `impl Into<String>`
 Match enums exhaustively, without a `_` arm, so a new variant breaks the build. Use `unreachable!` in paths that are not expected to exist
-`unwrap()`/`expect()` only in tests and startup, everywhere else return the error with `?`
+`unwrap()`/`expect()` only in tests, everywhere else return the error with `?`. `main` returns `Result` too
 use `entry(key).or_default()` over get-then-insert
 Dont write doc comments (`///`) or multiline commentaries.
 Avoid deriving data traits (`Clone`, `PartialEq`, `Serialize`, `Deserialize`) for types that primary purpose is not data transfer like services or repositories
@@ -112,7 +132,10 @@ No rollbacks. Migrations are forward-only, don't write down migrations
 
 ## Testing
 
-Unit tests live in `#[cfg(test)] mod tests` of the module they test. Functional tests live in tests/ as one crate whose layout mirrors project layout — each top-level file in tests/ is a separate binary to build.
+Unit tests live in `#[cfg(test)] mod tests` at the bottom of the module they test
+The app lives in src/lib.rs, main.rs only starts it — tests/ can only reach a library crate
+Functional tests live in tests/ as one crate (tests/api/main.rs) whose layout mirrors the routes — each top-level file in tests/ is a separate binary to build
+Name tests after the behavior they pin, without `test_` prefix
 In tests prefer full assertions against text (for example csv), rather than partial assertions like `assert!(response.text().contains("field"))`.
 For assertions on json responses compare the whole body with `assert_eq!(body, json!({...}))`. Make generated values (ids, timestamps) deterministic through injected fakes rather than matching them loosely
 If you need an assertion on a list, map it to the fields that matter and compare the whole list, like `assert_eq!(titles, ["Big task", "Small task"])`
@@ -132,8 +155,8 @@ bad
 let loaded_date = datetime!(2025-01-31 0:00 UTC);
 let british_run = processing_run_factory().entity_id(10).build();
 let mexican_run = processing_run_factory().entity_id(20).build();
-let british_salary = payroll_transaction_factory().processing_run_id(british_run.id).build();
-let mexican_salary = payroll_transaction_factory().processing_run_id(mexican_run.id).build();
+let british_salary = payroll_transaction_factory().processing_run_id(british_run.id()).build();
+let mexican_salary = payroll_transaction_factory().processing_run_id(mexican_run.id()).build();
 repositories.processing_run_repo.add_all(&[&british_run, &mexican_run]);
 repositories.payroll_transaction_repo.add_all(&[&british_salary, &mexican_salary]);
 ```
@@ -146,8 +169,8 @@ let british_run = processing_run_factory().entity_id(10).build();
 let mexican_run = processing_run_factory().entity_id(20).build();
 repositories.processing_run_repo.add_all(&[&british_run, &mexican_run]);
 
-let british_salary = payroll_transaction_factory().processing_run_id(british_run.id).build();
-let mexican_salary = payroll_transaction_factory().processing_run_id(mexican_run.id).build();
+let british_salary = payroll_transaction_factory().processing_run_id(british_run.id()).build();
+let mexican_salary = payroll_transaction_factory().processing_run_id(mexican_run.id()).build();
 repositories.payroll_transaction_repo.add_all(&[&british_salary, &mexican_salary]);
 ```
 
@@ -191,23 +214,11 @@ if !is_valid(value) {
 vec![]
 ```
 
-you can't use struct update syntax or assign entity fields outside the entity, create a method
-
-bad
+when the early return unwraps a value - use `let ... else`
 ```rust
-Record {
-    next_run_at: compute_next_run(&record.schedule, now),
-    ..record
-}
-```
-
-good
-```rust
-impl Record {
-    pub fn with_next_run_at(self, next_run_at: OffsetDateTime) -> Self {
-        Self { next_run_at, ..self }
-    }
-}
+let Some(order) = self.order_repo.find(order_id)? else {
+    return Ok(());
+};
 ```
 
 don't extract a shared function just because two callers need the same short sequence of repo calls — duplicate that; centralize only the part that's a real reusable capability
@@ -219,7 +230,7 @@ fn load_group_items(
     parent_repo: &dyn ParentRepository,
     item_repo: &dyn ItemRepository,
 ) -> Result<Vec<Item>, RepositoryError> {
-    let group_ids = parent_repo.find_ids_by_group(parent.group_id)?;
+    let group_ids = parent_repo.find_ids_by_group(parent.group_id())?;
     item_repo.find_by_parents(&group_ids)
 }
 
@@ -229,19 +240,17 @@ let items = load_group_items(&parent, &*self.parent_repo, &*self.item_repo)?;
 
 good — each caller does its own two-line lookup inline; the part that's genuinely reusable (joining items to their relations) lives as a method on the repository, not a one-off helper
 ```rust
-let group_ids = self.parent_repo.find_ids_by_group(parent.group_id)?;
+let group_ids = self.parent_repo.find_ids_by_group(parent.group_id())?;
 let items = self.item_repo.find_by_parents(&group_ids)?;
 ...
-let (related_items, relations) = self.item_repo.find_with_related_items(&items)?; // real capability, lives on the repo
+// real capability, lives on the repo
+let (related_items, relations) = self.item_repo.find_with_related_items(&items)?;
 ```
 
 prefer mulitline explicit expressions over brackets 
 bad
 ```rust
-let (base_state, current_state) = (
-    base.state_of(&reference),
-    current.state_of(&reference),
-);
+let (base_state, current_state) = (base.state_of(&reference), current.state_of(&reference));
 ```
 
 good
@@ -250,7 +259,7 @@ let base_state = base.state(&reference);
 let current_state = current.state(&reference);
 ```
 
-Keep multiline expressions or multiple calls in 1 line if it's a fluent design
+Keep a fluent chain as one expression, don't break it into variables. rustfmt keeps it on one line while it fits (`chain_width = 100`)
 
 Assign temp values to variables, don't save on names
 ```rust
@@ -258,12 +267,12 @@ let affected = self.row_repo.find_affected(
     &employee_ids
         .iter()
         .copied()
-        .chain(producing.iter().filter_map(|adjustment| adjustment.from_employee_id))
+        .chain(producing.iter().filter_map(|adjustment| adjustment.from_employee_id()))
         .collect(),
     &changed
         .iter()
-        .filter_map(|adjustment| adjustment.grant_id)
-        .chain(producing.iter().filter_map(|adjustment| adjustment.grant_id))
+        .filter_map(|adjustment| adjustment.grant_id())
+        .chain(producing.iter().filter_map(|adjustment| adjustment.grant_id()))
         .collect(),
 )?;
 ```
@@ -290,21 +299,53 @@ let derived_rows = DerivedRows::new(...);
 let parts = derived_rows.change_for(&affected, &stored_parts);
 ```
 
-use pattern matching where applicable over other approaches. for example in the action result handling
+use `match` over `if let` chains and `is_some()` + `unwrap()`. where clippy asks for `if let`, `?` or a combinator - follow clippy. for example in the action result handling: each action error maps to ApiError once with a match, the route itself uses `?`
 good:
 ```rust
-let result = SomeAction::new(repositories).run(principal, params);
-
-match result {
-    Ok(value) => Ok(Json(SomeOut::from(value))),
-    Err(SomeError::NotFound(id)) => Err(ApiError::not_found(format!("unknown id: {id}"))),
-    Err(SomeError::Invalid(error)) => Err(ApiError::unprocessable(error.to_string())),
+impl From<SomeError> for ApiError {
+    fn from(error: SomeError) -> Self {
+        match error {
+            SomeError::NotFound(id) => ApiError::not_found(format!("unknown id: {id}")),
+            SomeError::Invalid(reason) => ApiError::unprocessable(reason.to_string()),
+        }
+    }
 }
+```
+```rust
+let value = SomeAction::new(repositories).run(principal, params)?;
+
+Ok(Json(SomeOut::from(value)))
 ```
 
 ## Workflow & Tooling
 
 Use cargo. Keep `cargo fmt` and `cargo clippy --all-targets -- -D warnings` clean
+Lints back the rules above, set them up with the crate
+
+rustfmt.toml
+```toml
+chain_width = 100
+```
+
+Cargo.toml
+```toml
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+wildcard_enum_match_arm = "warn"
+match_wildcard_for_single_variants = "warn"
+self_named_module_files = "warn"
+redundant_else = "warn"
+manual_let_else = "warn"
+redundant_test_prefix = "warn"
+```
+
+clippy.toml
+```toml
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+```
+
 Stage your changes when you're done with the phase (or iteration)
 
 ## Operations

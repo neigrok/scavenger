@@ -1,0 +1,14 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "domain takes the time it is given" },
+    { path = "std::time::Instant::now", reason = "domain takes the time it is given" },
+    { path = "std::env::var", reason = "domain reads no environment" },
+    { path = "time::OffsetDateTime::now_utc", reason = "domain takes the time it is given", allow-invalid = true },
+    { path = "uuid::Uuid::new_v4", reason = "domain takes the ids it is given", allow-invalid = true },
+]
+disallowed-types = [
+    { path = "std::fs::File", reason = "domain does no IO" },
+    { path = "std::net::TcpStream", reason = "domain does no IO" },
+]

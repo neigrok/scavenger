@@ -1,0 +1,20 @@
+use std::io;
+use std::net::SocketAddr;
+
+use tracing_subscriber::filter::FromEnvError;
+use tracing_subscriber::util::TryInitError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartupError {
+    #[error("RUST_LOG can't be read: {0}")]
+    LogFilter(#[from] FromEnvError),
+    #[error("logging can't start: {0}")]
+    Logging(#[from] TryInitError),
+    #[error("can't listen on {address}: {source}")]
+    Listen {
+        address: SocketAddr,
+        source: io::Error,
+    },
+    #[error("serving stopped: {0}")]
+    Serve(#[from] io::Error),
+}

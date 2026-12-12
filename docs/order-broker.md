@@ -1,7 +1,5 @@
 # Order broker
 
-Status: **draft for approval**, v6, 2026-12-12. It is v5 (2026-12-11) with the owner's rulings R-1 to R-25
-and the fixes from an independent review; §12 lists each one and where it lands.
 The broker is written in Rust. This spec is language-neutral: every message is JSON over HTTP.
 
 ```
@@ -29,7 +27,7 @@ Everyone can read everything.
 
 **The broker's job:** orders, offers and answers, the active period, slots, findings and their files,
 schedules, the event log, the API and storage. This spec is the broker and its scheduler. Seekers, finders
-and the web UI live beside it in the same repository and reach it only through this API (R-1, R-4, R-24).
+and the web UI live beside it in the same repository and reach it only through this API.
 
 **Not the broker's problem:**
 - **Finders:** how, where, how often and how well they look. How they cope with too many offers. Whether
@@ -39,7 +37,7 @@ and the web UI live beside it in the same repository and reach it only through t
   seen, including across the orders of one schedule.
 - **Content:** the broker never interprets an order's content or a finding's files. It reads only ids,
   identities, times, envelopes and links between objects.
-- **Money:** the broker neither limits nor records what anyone spends (R-14).
+- **Money:** the broker neither limits nor records what anyone spends.
 
 ---
 
@@ -64,14 +62,14 @@ and the web UI live beside it in the same repository and reach it only through t
 
 1. **Every order closes**: at `active_until`, or earlier if its seeker cancels it. An order whose
    `active_until` has passed is closed, whether or not the broker has written its end yet. A closed order
-   never changes: no answer, reservation, upload, ready, release or cancel is accepted on it (R-13). Its
-   slots close with it: a slot not marked ready expires, and its files are deleted (R-15). An order with
+   never changes: no answer, reservation, upload, ready, release or cancel is accepted on it. Its
+   slots close with it: a slot not marked ready expires, and its files are deleted. An order with
    nobody in its audience still closes.
-2. **One action is atomic** (R-8). A request applies whole or not at all. Reserving several slots is one
+2. **One action is atomic**. A request applies whole or not at all. Reserving several slots is one
    action; so is ending an order with its slots, and a schedule's run that cancels one order and publishes
    the next.
 3. **Idempotent writes.** An order and a reservation of slots carry a client-chosen id. Sending one again
-   returns the object as it is now and changes nothing; the same id with a different body is refused (R-6).
+   returns the object as it is now and changes nothing; the same id with a different body is refused.
    A schedule's id is in its path: `PUT /schedules/{id}` creates it or changes it. Every other write is safe
    to repeat too: §8.4 gives each one's answer to a repeat.
 4. **One ordered event log, at least once.** Every client reads the same global log after its own cursor.
@@ -82,7 +80,7 @@ and the web UI live beside it in the same repository and reach it only through t
    schedule can cancel or change it.
 6. **Durability.** All state survives a process crash and a clean restart, including when each order
    closes. Orders that closed while the broker was down are ended on startup. Findings, their files and
-   events are kept forever, and nothing is retracted (R-17). A write answered with success has been flushed
+   events are kept forever, and nothing is retracted. A write answered with success has been flushed
    to disk (§9), and no record ever refers to a file that isn't fully on disk.
 7. **No interpretation.** Content, meaning an order's `content` and every file, is stored and returned
    untouched.
@@ -123,7 +121,7 @@ and the web UI live beside it in the same repository and reach it only through t
 | `state` | `active` · `expired` · `cancelled` | *broker* | judged by the clock (§5.2) |
 | `ended_at` | time | *broker* | `active_until` for an expired order, the time of the cancel for a cancelled one |
 
-`content` is one opaque object (R-18). The broker checks only that it is a JSON object, stores the JSON text
+`content` is one opaque object. The broker checks only that it is a JSON object, stores the JSON text
 as it arrived and returns it exactly so: key order, number formatting and all. The conventions bots share
 for it are in [order-content.md](order-content.md).
 
@@ -135,7 +133,7 @@ for it are in [order-content.md](order-content.md).
 }
 ```
 
-Orders can't be edited. To change one, its seeker cancels it and publishes another (R-23).
+Orders can't be edited. To change one, its seeker cancels it and publishes another.
 
 Reading an order, `GET /orders/{id}`, answers with
 `{"order": …, "offers": […], "summary": …, "events_seq": …}`: the order, every offer on it (§4.7), and its
@@ -150,7 +148,7 @@ no, the summary shows it, so the seeker knows the order was turned down rather t
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `answer` | `yes` · `no` | yes | final: it never changes once given |
-| `reason` | string | for `no` | free text, shown to seekers: why not, or anything worth saying with a yes (R-19) |
+| `reason` | string | for `no` | free text, shown to seekers: why not, or anything worth saying with a yes |
 | `finder` | client id | *broker* | |
 | `answered_at` | time | *broker* | |
 
@@ -158,10 +156,10 @@ no, the summary shows it, so the seeker knows the order was turned down rather t
 { "answer": "no", "reason": "I only cover Abu Dhabi" }
 ```
 
-- **One answer per offer, and it is final** (R-9). An offer is one order and one finder, so an answer needs
+- **One answer per offer, and it is final**. An offer is one order and one finder, so an answer needs
   no id of its own. Sending an identical answer again returns it and changes nothing; any other answer gets
   `409 answer_final`.
-- Only a finder with an offer on the order may answer (`403 not_in_audience`, R-12), and only while the
+- Only a finder with an offer on the order may answer (`403 not_in_audience`), and only while the
   order is active (`409 order_not_active`).
 - A yes is a promise to look, not a claim to have anything. Only a finder that answered yes can reserve
   slots.
@@ -169,12 +167,12 @@ no, the summary shows it, so the seeker knows the order was turned down rather t
 ### 4.4 Findings arrive in three phases: reserve, upload, ready
 
 Collecting a finding's files can take long (a page, its photos, a PDF), so a finder delivers each finding
-through a slot it reserves first (R-15). Every phase needs the order to be active.
+through a slot it reserves first. Every phase needs the order to be active.
 
 1. **Reserve.** `POST /orders/{id}/slots` with `{"id": <reservation id>, "count": <1–1000>}`. A finder that
    answered yes gets `count` new slot numbers, the next ones of the order's counter (1, 2, 3… across all
-   its finders), each an open slot it holds. All the numbers or none (R-8). A repeat of the reservation
-   returns the same numbers, even after the order has closed (R-16).
+   its finders), each an open slot it holds. All the numbers or none. A repeat of the reservation
+   returns the same numbers, even after the order has closed.
 2. **Upload.** `PUT /orders/{id}/slots/{n}/files/{name}` with the bytes as the body and the media type in
    `Content-Type`. A slot is a folder: any number of files, of any media type and size, streamed. Until the
    slot is ready, a file can be replaced (`PUT` again) or deleted (`DELETE`).
@@ -183,10 +181,10 @@ through a slot it reserves first (R-15). Every phase needs the order to be activ
    in the slot.
 
 A finder that won't fill a slot **releases** it: `POST /orders/{id}/slots/{n}/release`. Its files are
-deleted, and its number is never handed out again (R-16). Only the holder uploads into, readies or releases
+deleted, and its number is never handed out again. Only the holder uploads into, readies or releases
 a slot (`403 not_holder`).
 
-When the order closes, every open slot expires and its files are deleted (R-15). Reads judge this by the
+When the order closes, every open slot expires and its files are deleted. Reads judge this by the
 clock too: an open slot of a closed order reads as `expired`.
 
 **Slot** (the broker's record)
@@ -326,7 +324,7 @@ A file is served once its slot is ready, at `GET /orders/{id}/slots/{n}/files/{n
   step. No event announces these offers. Instead, the answer to `PUT /finders/me`, like `GET /finders/{id}`,
   lists `active_offers`, the ids of every active order the finder has an offer on, with the `events_seq` of
   that same moment. A finder that registers late, or restarts without its cursor, reads those orders and
-  follows the log from `events_seq`, so it misses nothing in between (R-5).
+  follows the log from `events_seq`, so it misses nothing in between.
 - **Unregistering** stops new offers only. The finder's existing offers stay: it can still answer them and
   fill its slots until their orders close. Registering again keeps them too. A finder is never deleted.
 
@@ -379,7 +377,7 @@ stateDiagram-v2
 - **Ending is one step.** The broker writes an order's end within about a second of `active_until`, or at
   startup if it was down. In one step, its open slots expire and `order.ended` is written with the order's
   final `state`, `ended_at` and summary. An expired order's `ended_at` is its `active_until`, however late
-  the broker gets to it (R-13). The files of the expired slots are deleted once that step is written.
+  the broker gets to it. The files of the expired slots are deleted once that step is written.
 - **Cancel.** `POST /orders/{id}/cancel`, by the order's seeker. Cancelling a cancelled order changes nothing
   (`200`). Cancelling an expired one is refused (`409 order_not_active`), even before its end is written.
 
@@ -387,7 +385,7 @@ stateDiagram-v2
 
 ## 6. Scheduler
 
-The scheduler is a module inside the broker (R-3). It shares the broker's database and publishes through
+The scheduler is a module inside the broker. It shares the broker's database and publishes through
 the same path as `POST /orders`, as the schedule's seeker, setting `series`.
 
 **Schedule**
@@ -397,14 +395,14 @@ the same path as `POST /orders`, as the schedule's seeker, setting `series`.
 | `id` | id | *path* | from `PUT /schedules/{id}`; not sent in the body |
 | `seeker` | client id | *broker* | owns every order the schedule publishes |
 | `template` | object | yes | the `content` of each order it publishes, checked as an order's would be |
-| `cron` | string | yes | 5 fields, UTC (R-21) |
+| `cron` | string | yes | 5 fields, UTC |
 | `active_for` | duration | yes | at least `PT1M`; each order's `active_until` = run time + `active_for` |
 | `state` | `running` · `paused` · `ended` | *broker* | |
 | `current_order` | id | *broker* | the latest order it published |
 | `last_error` | string | *broker* | why the latest run failed; `null` once a run succeeds |
 
 **Runs**
-- At each cron fire time of a running schedule there is one **run**, as one step (R-8, R-23): if
+- At each cron fire time of a running schedule there is one **run**, as one step: if
   `current_order` is still active, it is cancelled; a new order is published with the template as its
   content, `active_until` = run time + `active_for` and `series` = the schedule; and `current_order` points
   to it. In the log, the old order's `order.ended` comes before the new one's `order.published`, and a
@@ -434,7 +432,7 @@ the same path as `POST /orders`, as the schedule's seeker, setting `series`.
 ## 7. Events
 
 One global, append-only log, kept forever. Every event has `seq` (an integer increasing across the whole
-log; it identifies the event, R-20), `type`, `at` (when it was written) and `data`.
+log, which identifies the event), `type`, `at` (when it was written) and `data`.
 
 **Reading the log:** `GET /events?after=<seq>&types=<type,…>&log_id=<id>&limit=<n>`
 
@@ -575,7 +573,7 @@ order or slot also carries its current `state`.
 | `401` | `unauthenticated` | no token, or an unknown one |
 | `403` | `wrong_role` | a write the caller's role can't make |
 | `403` | `not_owner` | a seeker changing another seeker's order or schedule |
-| `403` | `not_in_audience` | a finder answering or reserving on an order it has no offer on (R-12) |
+| `403` | `not_in_audience` | a finder answering or reserving on an order it has no offer on |
 | `403` | `not_holder` | a finder writing to a slot another finder holds |
 | `404` | `not_found` | the path names something unknown; for a file, only on `GET`, where a deleted file is unknown |
 | `409` | `id_conflict` | the id is known: with another body, on another order, or for another client |
@@ -620,12 +618,12 @@ state, and an open slot of a closed order is expired. Uploads add the check made
 - Files of expired and released slots are deleted after the transaction that closed them commits. On start,
   the broker removes any that a crash left behind.
 - `synchronous=FULL`: a commit is flushed to disk before it is answered. On a Mac, Docker's VM sits between
-  the broker and the disk; what a power loss does there is the host's risk, as is the lack of backups (R-7).
+  the broker and the disk; what a power loss does there is the host's risk. There are no backups.
 - Clients and their tokens come from `clients.toml`, mounted into the broker's container (client id, role,
   token), read at start. No sign-up flow. Tokens are compared in constant time and never logged.
-- It runs in a container started by `infra/compose.yaml`, anywhere Docker runs (R-25). Its port is
+- It runs in a container started by `infra/compose.yaml`, anywhere Docker runs. Its port is
   published on the host's 127.0.0.1 only; bots and the UI reach it on compose's own network. The database
-  and files live in a volume. No backups for now (R-7).
+  and files live in a volume. No backups for now.
 
 **Limits**
 
@@ -652,81 +650,17 @@ state, and an open slot of a closed order is expired. Uploads add the check made
 - Finders are black boxes. Silence is an unanswered offer; load is their problem.
 - Seekers judge, and recognising "already seen" is their problem. Nothing flows from seekers to finders
   except the order, and findings carry no score.
-- An order's content is one opaque object (R-18); the broker never interprets it.
+- An order's content is one opaque object; the broker never interprets it.
 - Orders are one-shot and immutable, active for a period set by the seeker. A finder answers each offer once,
-  yes or no, while it is active (R-9).
+  yes or no, while it is active.
 - Recurring requests live in the scheduler: each run cancels the last order and publishes the next. There is
-  no superseding (R-23), no long-running watch order and no amendment.
-- No cost controls (R-14): the broker neither limits nor records what finders spend.
+  no long-running watch order and no amendment.
+- No cost controls: the broker neither limits nor records what finders spend.
 - All clients, seekers and finders, are our own bots.
 - Everything is global and transparent: everyone reads everything. Only writes are tied to identity.
 - Results are stored in the broker. A finding is a slot of files **as found**, any media type, filled while
-  the order is active and sealed when ready (R-15). A structured description is one more file.
-- Findings, their files and events are kept forever, and nothing is retracted (R-17). Files have no size
+  the order is active and sealed when ready. A structured description is one more file.
+- Findings, their files and events are kept forever, and nothing is retracted. Files have no size
   limit.
 - The broker is written in Rust; this spec stays language-neutral.
 
----
-
-## 11. Open questions
-
-None. v6 waits for the owner's approval.
-
----
-
-## 12. Changes since v5
-
-### 12.1 Rulings (owner, 2026-12-12)
-
-| Ruling | Decision | Where |
-|---|---|---|
-| R-1 | This spec and its build are the broker and its scheduler. Seekers, finders and the UI are built beside it, separately (amended by R-24). | §1 |
-| R-2 | The broker runs on this Mac, bound to 127.0.0.1. Amended by R-25: anywhere Docker runs, this Mac included. | §9 |
-| R-3 | The scheduler is a module inside the broker, publishing as the schedule's seeker. | §6 |
-| R-4 | No client library: bots and tests speak plain HTTP and JSON. | §8 |
-| R-5 | A finder that registers late gets the active orders listed on registering, then follows the log. | §4.6 |
-| R-6 | Same id, same body: the original, `200`. Same id, another body: `409`. | §3.3, §8.4 |
-| R-7 | No backups for now. | §9 |
-| R-8 | One action is the atomic boundary. Reserving a count of slots is one action. | §3.2 |
-| R-9 | A finder answers each offer once, yes or no, and the answer is final. A no needs a reason. Reserving needs a yes. Replies (`accept`, `decline`, `done`), `outcome`, `note`, the promise and its end states `no_answer` and `unfinished` are gone. | §4.3, §4.7, §5.1 |
-| R-10 | `order.settled` is cut. | §7 |
-| R-11 | Withdrawn: it tuned the blob sweep, and blobs are gone. | |
-| R-12 | A finder with no offer on an order gets `403` on an answer or a reservation. | §8.5 |
-| R-13 | An order closes at `active_until`, however late the broker gets to it, and nothing about it changes after. | §3.1, §5.2 |
-| R-14 | No cost controls: `spend_limit_usd`, `cost_usd`, `over_budget` and the money and decimal types are gone. | §1, §4 |
-| R-15 | Findings arrive through slots: reserve, upload, ready. Every phase needs an active order; when it closes, unready slots expire with their files. Blobs and their sweep are gone. | §4.4, §4.5 |
-| R-16 | A reservation id makes a repeat safe; files can change until ready; ready needs a file; a released slot's number is never reused. | §4.4 |
-| R-17 | Nothing is retracted: a ready finding is never changed or removed. | §3.6 |
-| R-18 | An order's content is one opaque `content` object, replacing `category`, `want`, `constraints`, `location`, `budget` and `extra`. Their conventions move to order-content.md. | §4.2 |
-| R-19 | A reason is free text. | §4.3 |
-| R-20 | Events have no `id`; `seq` identifies them. | §7 |
-| R-21 | Schedules are cron only, in UTC; `every`, `starts_at` and `ends_at` are gone. | §6 |
-| R-22 | The roles are seekers and finders, not consumers and producers. | throughout |
-| R-23 | No superseding: orders end by expiry or cancel, and a schedule's run cancels its previous order. | §3, §4.2, §5.2, §6 |
-| R-24 | One repository for every part: `broker/`, `finders/`, `seekers/`, `ui/`, `infra/`, `docs/`. Each bot picks its language; R-4 stands, so no part imports another's code. | §1, README |
-| R-25 | Docker Compose starts everything anywhere Docker runs; it replaces launchd. | §9 |
-
-### 12.2 Review fixes (independent review, 2026-12-12)
-
-Numbered as on the Windmill node m0-write-spec-v6. The owner approves them with v6.
-
-| Fix | What | Where |
-|---|---|---|
-| 1 | The wall clock decides whether an order is active, at every request; ends are written by each write and a tick. | §5.2, §9 |
-| 2 | Idempotency checks the id first; "identical" is defined. | §4.1, §8.4, §8.5 |
-| 3 | Every write without an id has a defined answer to a repeat. | §8.4 |
-| 4 | Uploads are checked when they finish, outside any transaction. | §4.4 |
-| 5 | Changed: lists page by offset and limit, as the project's API convention requires, over fixed orders that only grow; `events_seq` on every read. The review's keyset `after` isn't used. | §8.2 |
-| 6 | Changed: a finder finds its orders through `active_offers` on registering or `GET /finders/{id}`, then their slots by holder. No `GET /slots` across orders. | §4.6, §8.2 |
-| 7 | A free-disk floor: uploads get `507` below it. | §4.4, §9 |
-| 8 | The event log's response, cursor errors and a table of each event's data. | §7 |
-| 9 | One error body, with codes and an order of checks. | §8.5 |
-| 10 | Read shapes: the order's `state` and `ended_at`, the summary as counts, the slot and file records. | §4.2, §4.4 |
-| 11 | File-name rules and size limits. | §4.4, §9 |
-| 12 | Unregistering stops new offers only; finders are never deleted. | §4.6 |
-| 13 | Scheduler: one run for the latest missed fire time, run ids, failed runs, ended schedules, `PUT` to create. | §6 |
-| 14 | A finding is a slot; `/findings` lists them across orders, by `posted_seq`. | §4.4, §8.2 |
-| 15 | Durability as built: what a power loss can and can't lose. | §3.6, §9 |
-| 16 | Files are served sandboxed, not sniffed, as attachments. | §4.5 |
-| 17 | Formats: any offset in, UTC out; UUID case; durations without years or months. | §4.1 |
-| 18 | Cut: the decimal, money and blob id types, and "a message bus could replace HTTP later". | §4.1, §9 |
