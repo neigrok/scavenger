@@ -5,7 +5,7 @@ use reqwest::Url;
 use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, Seq};
 use crate::broker::log::{Cursor, EventPage};
-use crate::broker::orders::{Order, OrderFilter, OrderRead};
+use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
 
 #[async_trait]
 pub trait Broker: Send + Sync {
@@ -30,6 +30,10 @@ pub trait Broker: Send + Sync {
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError>;
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError>;
+
+    async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError>;
+
+    async fn cancel(&self, order: OrderId) -> Result<OrderRead, BrokerError>;
 
     async fn file(
         &self,

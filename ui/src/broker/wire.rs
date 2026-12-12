@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -7,7 +7,7 @@ use crate::broker::findings::{Envelope, Finding, FindingPosted, Slot, SlotEnd, S
 use crate::broker::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{Cursor, EventKind, EventPage, LoggedEvent};
 use crate::broker::orders::{
-    Answer, Content, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
+    Answer, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
 };
 use crate::broker::port::Listed;
 
@@ -19,6 +19,24 @@ pub enum WireError {
     Data(#[from] serde_json::Error),
     #[error("{0}")]
     Inconsistent(String),
+}
+
+#[derive(Serialize)]
+pub struct NewOrderOut<'a> {
+    id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    active_until: OffsetDateTime,
+    content: &'a RawValue,
+}
+
+impl<'a> From<&'a NewOrder> for NewOrderOut<'a> {
+    fn from(order: &'a NewOrder) -> Self {
+        Self {
+            id: order.id().uuid(),
+            active_until: order.active_until(),
+            content: order.content().json(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -196,7 +214,7 @@ impl TryFrom<OrderIn> for Order {
             order.series.map(ScheduleId::new),
             order.published_at,
             order.active_until,
-            Content::new(order.content.get().to_string()),
+            Content::new(order.content),
             end,
         ))
     }

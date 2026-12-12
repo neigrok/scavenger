@@ -2,27 +2,34 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{get, post};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
+use crate::broker::ids::OrderIds;
 use crate::broker::port::Broker;
+use crate::clock::Clock;
 use crate::live::follower::{FollowedLog, Follower};
 use crate::routes::get_asset::get_asset;
 use crate::routes::get_file::get_file;
 use crate::routes::get_findings::get_findings;
 use crate::routes::get_health::get_health;
 use crate::routes::get_live_findings::get_live_findings;
+use crate::routes::get_new_order::get_new_order;
 use crate::routes::get_order::get_order;
 use crate::routes::get_orders::get_orders;
 use crate::routes::not_found::not_found;
+use crate::routes::post_order_cancel::post_order_cancel;
+use crate::routes::post_orders::post_orders;
 use crate::startup_error::StartupError;
 
 #[derive(Clone)]
 pub struct UiState {
     broker: Arc<dyn Broker>,
     log: Arc<FollowedLog>,
+    clock: Arc<dyn Clock>,
+    order_ids: Arc<dyn OrderIds>,
     stopping: CancellationToken,
 }
 
@@ -33,6 +40,14 @@ impl UiState {
 
     pub fn log(&self) -> &Arc<FollowedLog> {
         &self.log
+    }
+
+    pub fn clock(&self) -> &dyn Clock {
+        &*self.clock
+    }
+
+    pub fn order_ids(&self) -> &dyn OrderIds {
+        &*self.order_ids
     }
 
     pub fn stopping(&self) -> &CancellationToken {
@@ -48,12 +63,16 @@ impl Ui {
     pub fn new(
         broker: Arc<dyn Broker>,
         log: Arc<FollowedLog>,
+        clock: Arc<dyn Clock>,
+        order_ids: Arc<dyn OrderIds>,
         stopping: CancellationToken,
     ) -> Self {
         Self {
             state: UiState {
                 broker,
                 log,
+                clock,
+                order_ids,
                 stopping,
             },
         }
@@ -63,8 +82,10 @@ impl Ui {
         Router::new()
             .route("/", get(get_findings))
             .route("/live/findings", get(get_live_findings))
-            .route("/orders", get(get_orders))
+            .route("/orders", get(get_orders).post(post_orders))
+            .route("/orders/new", get(get_new_order))
             .route("/orders/{id}", get(get_order))
+            .route("/orders/{id}/cancel", post(post_order_cancel))
             .route("/files/{order}/{n}/{*name}", get(get_file))
             .route("/assets/{name}", get(get_asset))
             .route("/health", get(get_health))

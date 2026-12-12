@@ -10,9 +10,11 @@ use serde::de::DeserializeOwned;
 use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
 use crate::broker::ids::{FileName, LogId, OrderId, Seq};
 use crate::broker::log::{Cursor, EventPage};
-use crate::broker::orders::{Order, OrderFilter, OrderRead};
+use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
 use crate::broker::port::{Broker, BrokerError, Connection, Listed, Window};
-use crate::broker::wire::{EventPageIn, ListedIn, OrderIn, OrderReadIn, RefusalIn, SlotIn};
+use crate::broker::wire::{
+    EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, SlotIn,
+};
 use crate::config::Token;
 
 pub struct HttpBroker {
@@ -40,6 +42,13 @@ impl HttpBroker {
         url.set_path(path);
 
         self.http.get(url).bearer_auth(self.token.secret())
+    }
+
+    fn post(&self, path: &str) -> RequestBuilder {
+        let mut url = self.connection.broker().clone();
+        url.set_path(path);
+
+        self.http.post(url).bearer_auth(self.token.secret())
     }
 
     async fn answer(&self, path: &str, request: RequestBuilder) -> Result<Response, BrokerError> {
@@ -197,6 +206,21 @@ impl Broker for HttpBroker {
         self.read::<ListedIn<SlotIn>, _>(&path, request).await
     }
 
+    async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError> {
+        let path = "/orders";
+        let request =
+            self.post(path).json(&NewOrderOut::from(order)).timeout(Duration::from_secs(10));
+
+        self.read::<OrderReadIn, _>(path, request).await
+    }
+
+    async fn cancel(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
+        let path = format!("/orders/{}/cancel", order.uuid());
+        let request = self.post(&path).timeout(Duration::from_secs(10));
+
+        self.read::<OrderReadIn, _>(&path, request).await
+    }
+
     async fn file(
         &self,
         order: OrderId,
@@ -236,7 +260,7 @@ mod tests {
     use axum::http::HeaderMap;
     use axum::http::header::AUTHORIZATION;
     use axum::response::IntoResponse;
-    use axum::routing::get;
+    use axum::routing::{get, post};
     use reqwest::Url;
     use serde_json::{Value, json};
     use tokio::net::TcpListener;
@@ -245,7 +269,7 @@ mod tests {
     use super::*;
     use crate::broker::ids::{ClientId, ScheduleId, Seq};
     use crate::broker::log::EventKind;
-    use crate::broker::orders::{Answer, OrderEnd};
+    use crate::broker::orders::{Answer, Content, NewOrder, OrderEnd};
 
     async fn findings(
         headers: HeaderMap,
@@ -342,9 +366,15 @@ mod tests {
         ([(CONTENT_TYPE, "application/json")], body).into_response()
     }
 
+    async fn refused_publish(body: String) -> (StatusCode, axum::Json<Value>) {
+        let refusal = json!({"error": "invalid", "message": body});
+        (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(refusal))
+    }
+
     async fn broker(secret: &str) -> HttpBroker {
         let router = Router::new()
             .route("/findings", get(findings))
+            .route("/orders", post(refused_publish))
             .route("/events", get(events))
             .route("/orders/{order}", get(order))
             .route("/orders/{order}/slots/{n}/files/{*name}", get(file));
@@ -524,6 +554,27 @@ mod tests {
             contradicted.err().map(|error| error.to_string()),
             Some(
                 "the broker's answer to /orders/22222222-2222-2222-2222-222222222222 (200 OK) can't be read: order 22222222-2222-2222-2222-222222222222 is active but ended at 2026-01-01 11:00:00.0 +00:00:00".to_string()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn publishes_the_content_exactly_as_typed() {
+        let broker = broker("big-secret").await;
+        let content =
+            Content::typed(r#"{"want": "Red bicycle",  "max_price":1.50e3}"#.to_string()).unwrap();
+        let order = NewOrder::new(
+            OrderId::new(uuid!("55555555-5555-5555-5555-555555555555")),
+            time::macros::datetime!(2026-01-02 18:30 UTC),
+            content,
+        );
+
+        let refused = broker.publish(&order).await;
+
+        assert_eq!(
+            refused.err().map(|error| error.to_string()),
+            Some(
+                r#"invalid: {"id":"55555555-5555-5555-5555-555555555555","active_until":"2026-01-02T18:30:00Z","content":{"want": "Red bicycle",  "max_price":1.50e3}}"#.to_string()
             )
         );
     }

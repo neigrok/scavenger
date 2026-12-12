@@ -6,21 +6,25 @@ use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use time::OffsetDateTime;
+use time::macros::datetime;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use ui::{
-    Answer, Broker, BrokerError, ClientId, Connection, Content, Cursor, Envelope, EventPage,
-    FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed, Offer, Order, OrderEnd,
-    OrderFilter, OrderId, OrderRead, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, Window,
+    Answer, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor, Envelope, EventPage,
+    FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed, NewOrder, Offer, Order,
+    OrderEnd, OrderFilter, OrderId, OrderIds, OrderRead, ScheduleId, Seq, Slot, StoredFile,
+    Summary, Ui, Window,
 };
 use uuid::Uuid;
 
 pub struct FakeBroker {
     connection: Connection,
     findings: Option<Vec<Finding>>,
-    orders: Vec<Order>,
+    orders: Mutex<Vec<Order>>,
     offers: Vec<Offer>,
     slots: Vec<Slot>,
+    refusals: Mutex<Vec<BrokerError>>,
+    order_ids: Arc<CountedOrderIds>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -32,16 +36,20 @@ impl FakeBroker {
                 ClientId::new("ui-seeker".to_string()),
             ),
             findings: Some(findings),
-            orders: Vec::new(),
+            orders: Mutex::new(Vec::new()),
             offers: Vec::new(),
             slots: Vec::new(),
+            refusals: Mutex::new(Vec::new()),
+            order_ids: Arc::new(CountedOrderIds {
+                made: Mutex::new(0),
+            }),
             asked: Mutex::new(Vec::new()),
         }
     }
 
     pub fn with_orders(orders: Vec<Order>, offers: Vec<Offer>, slots: Vec<Slot>) -> Self {
         Self {
-            orders,
+            orders: Mutex::new(orders),
             offers,
             slots,
             ..Self::new(Vec::new())
@@ -53,6 +61,14 @@ impl FakeBroker {
             findings: None,
             ..Self::new(Vec::new())
         }
+    }
+
+    pub fn refuse_next_write(&self, status: StatusCode, code: &str, message: &str) {
+        self.refusals.lock().unwrap().push(BrokerError::Refused {
+            status,
+            code: code.to_string(),
+            message: message.to_string(),
+        });
     }
 
     pub fn asked(&self) -> Vec<String> {
@@ -95,18 +111,19 @@ impl Broker for FakeBroker {
             window.limit()
         ));
 
-        let items = self
-            .orders
+        let orders = self.orders.lock().unwrap();
+        let items = orders
             .iter()
             .skip(window.offset() as usize)
             .take(window.limit() as usize)
             .cloned()
             .collect();
-        Ok(Listed::new(items, self.orders.len() as u64, Seq::new(500)))
+        Ok(Listed::new(items, orders.len() as u64, Seq::new(500)))
     }
 
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
-        let Some(found) = self.orders.iter().find(|stored| stored.id() == order) else {
+        let orders = self.orders.lock().unwrap();
+        let Some(found) = orders.iter().find(|stored| stored.id() == order) else {
             return Err(BrokerError::Refused {
                 status: StatusCode::NOT_FOUND,
                 code: "not_found".to_string(),
@@ -130,6 +147,64 @@ impl Broker for FakeBroker {
             summary,
             Seq::new(500),
         ))
+    }
+
+    async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError> {
+        self.asked.lock().unwrap().push(format!(
+            "publish {} until {}: {}",
+            order.id().uuid(),
+            order.active_until(),
+            order.content().text()
+        ));
+        let mut orders = self.orders.lock().unwrap();
+        let published = match orders.iter().find(|stored| stored.id() == order.id()) {
+            Some(stored)
+                if stored.active_until() == order.active_until()
+                    && stored.content().text() == order.content().text() =>
+            {
+                stored.clone()
+            }
+            Some(_) => {
+                return Err(BrokerError::Refused {
+                    status: StatusCode::CONFLICT,
+                    code: "id_conflict".to_string(),
+                    message: format!(
+                        "order {} was published with another body",
+                        order.id().uuid()
+                    ),
+                });
+            }
+            None => {
+                let published = Order::new(
+                    order.id(),
+                    self.connection.client().clone(),
+                    None,
+                    datetime!(2026-01-01 10:00 UTC),
+                    order.active_until(),
+                    order.content().clone(),
+                    None,
+                );
+                orders.push(published.clone());
+                published
+            }
+        };
+
+        let read = OrderRead::new(
+            published,
+            Vec::new(),
+            Summary::new(0, 0, 0, 0, 0),
+            Seq::new(501),
+        );
+        Ok(read)
+    }
+
+    async fn cancel(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
+        self.asked.lock().unwrap().push(format!("cancel {}", order.uuid()));
+        if let Some(refusal) = self.refusals.lock().unwrap().pop() {
+            return Err(refusal);
+        }
+
+        self.order(order).await
     }
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {
@@ -252,6 +327,28 @@ impl FindingOf {
     }
 }
 
+pub struct FixedClock;
+
+impl Clock for FixedClock {
+    fn now(&self) -> OffsetDateTime {
+        datetime!(2026-01-01 10:00 UTC)
+    }
+}
+
+pub struct CountedOrderIds {
+    made: Mutex<u128>,
+}
+
+impl OrderIds for CountedOrderIds {
+    fn new_order_id(&self) -> OrderId {
+        let mut made = self.made.lock().unwrap();
+        *made += 1;
+        OrderId::new(Uuid::from_u128(
+            0x55555555_5555_5555_5555_555555555550 + *made,
+        ))
+    }
+}
+
 pub struct OrderOf {
     pub id: Uuid,
     pub seeker: &'static str,
@@ -270,7 +367,7 @@ impl OrderOf {
             self.series.map(ScheduleId::new),
             self.published_at,
             self.active_until,
-            Content::new(self.content.to_string()),
+            Content::typed(self.content.to_string()).unwrap(),
             self.end,
         )
     }
@@ -312,6 +409,31 @@ impl Reply {
         Some(unescaped(live))
     }
 
+    pub fn inputs(&self) -> Vec<(String, String)> {
+        self.body
+            .split("<input ")
+            .skip(1)
+            .filter_map(|tag| tag.split_once('>').map(|(inside, _)| inside))
+            .map(|inside| {
+                let attribute = |name: &str| {
+                    let (_, value) = inside.split_once(&format!("{name}=\"")).unwrap_or(("", ""));
+                    let (value, _) = value.split_once('"').unwrap_or(("", ""));
+                    unescaped(value)
+                };
+                (attribute("name"), attribute("value"))
+            })
+            .collect()
+    }
+
+    pub fn actions(&self) -> Vec<String> {
+        self.body
+            .split("<form ")
+            .skip(1)
+            .filter_map(|tag| tag.split_once("action=\"").map(|(_, action)| action))
+            .filter_map(|action| action.split_once('"').map(|(action, _)| unescaped(action)))
+            .collect()
+    }
+
     pub fn content(&self) -> String {
         let (_, content) = self.body.split_once("<pre class=\"content\">").unwrap();
         let (content, _) = content.split_once("</pre>").unwrap();
@@ -323,6 +445,23 @@ impl Reply {
         let (pager, _) = pager.split_once("</nav>").unwrap();
         links(pager)
     }
+}
+
+pub async fn post(
+    broker: Arc<FakeBroker>,
+    path: &str,
+    origin: &str,
+    form: &[(&str, &str)],
+) -> Reply {
+    let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
+    let request = Request::post(path)
+        .header("host", "127.0.0.1:7701")
+        .header("origin", origin)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+
+    send(broker, Arc::new(FollowedLog::new(1000)), request).await
 }
 
 pub async fn get(broker: Arc<FakeBroker>, path: &str) -> Reply {
@@ -379,7 +518,8 @@ pub struct Message {
 async fn send(broker: Arc<FakeBroker>, log: Arc<FollowedLog>, request: Request<Body>) -> Reply {
     let stopping = CancellationToken::new();
     stopping.cancel();
-    let router = Ui::new(broker, log, stopping).router();
+    let order_ids = broker.order_ids.clone();
+    let router = Ui::new(broker, log, Arc::new(FixedClock), order_ids, stopping).router();
 
     let response = router.oneshot(request).await.unwrap();
     let status = response.status();

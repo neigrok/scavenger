@@ -1,5 +1,6 @@
-use axum::extract::{FromRequestParts, Path, Query};
+use axum::extract::{Form, FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::StatusCode;
+use axum::http::header::{HOST, ORIGIN};
 use axum::http::request::Parts;
 use axum::response::Response;
 use serde::Deserialize;
@@ -24,6 +25,56 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for QueryIn<T> {
                 "This address can't be read",
                 &rejection.body_text(),
             )),
+        }
+    }
+}
+
+pub struct FormIn<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for FormIn<T> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Response> {
+        match Form::<T>::from_request(request, state).await {
+            Ok(Form(value)) => Ok(Self(value)),
+            Err(rejection) => Err(trouble(
+                StatusCode::BAD_REQUEST,
+                "This form can't be read",
+                &rejection.body_text(),
+            )),
+        }
+    }
+}
+
+pub struct SameOrigin;
+
+impl<S: Send + Sync> FromRequestParts<S> for SameOrigin {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Response> {
+        let origin = parts.headers.get(ORIGIN).and_then(|value| value.to_str().ok());
+        let host = parts.headers.get(HOST).and_then(|value| value.to_str().ok());
+        let refused = |detail: &str| {
+            trouble(
+                StatusCode::FORBIDDEN,
+                "This form didn't come from the UI's own pages",
+                detail,
+            )
+        };
+
+        match (origin, host) {
+            (Some(origin), Some(host))
+                if origin == format!("http://{host}") || origin == format!("https://{host}") =>
+            {
+                Ok(SameOrigin)
+            }
+            (Some(origin), Some(host)) => Err(refused(&format!(
+                "it was sent from {origin}, and the UI is at {host}"
+            ))),
+            (Some(origin), None) => Err(refused(&format!(
+                "it was sent from {origin} without naming the UI's host"
+            ))),
+            (None, _) => Err(refused("it carries no Origin")),
         }
     }
 }

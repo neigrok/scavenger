@@ -52,7 +52,10 @@ pub async fn get_orders(
 fn orders_head(query: &OrdersQueryIn, note: Markup, filtered: bool) -> Markup {
     html! {
         section.list-head {
-            h1 { "Orders" }
+            h1 {
+                "Orders"
+                a.action href="/orders/new" { "Publish an order" }
+            }
             (note)
             form.filters method="get" action="/orders" {
                 label {

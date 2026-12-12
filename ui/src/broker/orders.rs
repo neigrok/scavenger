@@ -1,3 +1,4 @@
+use serde_json::value::RawValue;
 use time::OffsetDateTime;
 
 use crate::broker::ids::{ClientId, OrderId, ScheduleId, Seq};
@@ -26,8 +27,8 @@ pub enum OrderState {
     Cancelled,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Content(String);
+#[derive(Clone, Debug)]
+pub struct Content(Box<RawValue>);
 
 impl Order {
     pub fn new(
@@ -78,6 +79,12 @@ impl Order {
         self.end
     }
 
+    pub fn is_published_from(&self, order: &NewOrder, seeker: &ClientId) -> bool {
+        self.id == order.id()
+            && &self.seeker == seeker
+            && self.content.text() == order.content().text()
+    }
+
     pub fn state(&self) -> OrderState {
         match self.end {
             None => OrderState::Active,
@@ -125,22 +132,75 @@ impl OrderState {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum InvalidContent {
+    #[error("isn't JSON: {0}")]
+    NotJson(serde_json::Error),
+    #[error("is a JSON {0}, not an object")]
+    NotObject(&'static str),
+}
+
 impl Content {
-    pub fn new(text: String) -> Self {
-        Self(text)
+    pub fn new(json: Box<RawValue>) -> Self {
+        Self(json)
     }
 
-    pub fn text(&self) -> &str {
+    pub fn typed(text: String) -> Result<Self, InvalidContent> {
+        let json = RawValue::from_string(text).map_err(InvalidContent::NotJson)?;
+
+        match json.get().chars().next() {
+            Some('{') => Ok(Self(json)),
+            Some('[') => Err(InvalidContent::NotObject("array")),
+            Some('"') => Err(InvalidContent::NotObject("string")),
+            Some('t' | 'f') => Err(InvalidContent::NotObject("boolean")),
+            Some('n') => Err(InvalidContent::NotObject("null")),
+            Some(_) | None => Err(InvalidContent::NotObject("number")),
+        }
+    }
+
+    pub fn json(&self) -> &RawValue {
         &self.0
     }
 
+    pub fn text(&self) -> &str {
+        self.0.get()
+    }
+
     pub fn glimpse(&self, chars: usize) -> String {
-        let mut glimpse: String = self.0.chars().take(chars).collect();
-        if self.0.chars().nth(chars).is_some() {
+        let mut glimpse: String = self.text().chars().take(chars).collect();
+        if self.text().chars().nth(chars).is_some() {
             glimpse.push('…');
         }
 
         glimpse
+    }
+}
+
+pub struct NewOrder {
+    id: OrderId,
+    active_until: OffsetDateTime,
+    content: Content,
+}
+
+impl NewOrder {
+    pub fn new(id: OrderId, active_until: OffsetDateTime, content: Content) -> Self {
+        Self {
+            id,
+            active_until,
+            content,
+        }
+    }
+
+    pub fn id(&self) -> OrderId {
+        self.id
+    }
+
+    pub fn active_until(&self) -> OffsetDateTime {
+        self.active_until
+    }
+
+    pub fn content(&self) -> &Content {
+        &self.content
     }
 }
 
@@ -354,5 +414,36 @@ impl OrderFilter {
         .into_iter()
         .filter_map(|(name, value)| value.map(|value| (name, value)))
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_content_is_a_json_object_kept_as_typed() {
+        let typed = [
+            "{\"want\": \"Red bicycle\",  \"max\":1.50e3}",
+            "[\"Red bicycle\"]",
+            "\"Red bicycle\"",
+            "{\"want\": ",
+            "  {\"want\": \"Blue kettle\"}\n",
+        ]
+        .map(|text| match Content::typed(text.to_string()) {
+            Ok(content) => format!("kept {}", content.text()),
+            Err(error) => format!("Content {error}"),
+        });
+
+        assert_eq!(
+            typed,
+            [
+                "kept {\"want\": \"Red bicycle\",  \"max\":1.50e3}",
+                "Content is a JSON array, not an object",
+                "Content is a JSON string, not an object",
+                "Content isn't JSON: EOF while parsing a value at line 1 column 9",
+                "kept {\"want\": \"Blue kettle\"}",
+            ]
+        );
     }
 }

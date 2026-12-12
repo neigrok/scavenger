@@ -398,3 +398,74 @@ pre.content {
 .offers td:nth-child(5) {
   white-space: nowrap;
 }
+
+h1 .action {
+  margin-left: 1rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+form.publish {
+  display: grid;
+  gap: 1rem;
+  max-width: 48rem;
+}
+
+form.publish label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+form.publish textarea {
+  font: 0.9rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+form.publish fieldset {
+  display: flex;
+  gap: 1.5rem;
+  align-items: end;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.6rem 1rem 0.9rem;
+}
+
+form.publish button,
+form.cancel button {
+  justify-self: start;
+  padding: 0.45rem 1rem;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+form.cancel {
+  margin-top: 0.5rem;
+}
+
+form.cancel button {
+  background: transparent;
+  color: var(--trouble);
+  border-color: var(--trouble);
+}
+
+.problem code {
+  margin-right: 0.4rem;
+  font-weight: 600;
+}
+
+.problem {
+  margin: 0;
+  padding: 0.5rem 0.8rem;
+  border-left: 3px solid var(--trouble);
+  color: var(--trouble);
+  overflow-wrap: anywhere;
+}

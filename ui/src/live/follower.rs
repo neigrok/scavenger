@@ -152,7 +152,7 @@ mod tests {
     use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
     use crate::broker::ids::{ClientId, FileName, OrderId};
     use crate::broker::log::LoggedEvent;
-    use crate::broker::orders::{Order, OrderFilter, OrderRead};
+    use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
     use crate::broker::port::{Connection, Listed, Window};
 
     struct ScriptedLog {
@@ -191,6 +191,14 @@ mod tests {
         }
 
         async fn slots(&self, _: OrderId, _: Window) -> Result<Listed<Slot>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn publish(&self, _: &NewOrder) -> Result<OrderRead, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn cancel(&self, _: OrderId) -> Result<OrderRead, BrokerError> {
             unreachable!("the follower reads only the log")
         }
 

@@ -2,8 +2,10 @@ use maud::{Markup, html};
 
 use crate::broker::findings::Slot;
 use crate::broker::orders::{Offer, Order, OrderEnd, OrderState, Summary};
+use crate::publish_form::{ActiveFor, PublishFormIn};
 use crate::views::formats::{readable_time, short_id};
-use crate::views::links::{finder_link, order_link, seeker_link, series_link};
+use crate::views::layout::page;
+use crate::views::links::{cancel_link, finder_link, order_link, seeker_link, series_link};
 
 pub fn state_badge(state: OrderState) -> Markup {
     html! { span.state.(state.name()) { (state.name()) } }
@@ -138,4 +140,49 @@ pub fn slots_table(slots: &[Slot]) -> Markup {
             }
         }
     }
+}
+
+pub fn cancel_button(order: &Order) -> Markup {
+    html! {
+        form.cancel method="post" action=(cancel_link(order.id())) {
+            button type="submit" { "Cancel this order" }
+        }
+    }
+}
+
+pub fn publish_page(form: &PublishFormIn, note: Markup) -> Markup {
+    let body = html! {
+        section.list-head {
+            h1 { "Publish an order" }
+            (note)
+        }
+        form.publish method="post" action="/orders" {
+            input type="hidden" name="id" value=(form.id);
+            label {
+                "Content, a JSON object, sent as typed"
+                textarea name="content" rows="10" spellcheck="false" { (form.content) }
+            }
+            fieldset {
+                legend { "Active" }
+                label {
+                    "for"
+                    select name="active_for" {
+                        option value="" { "—" }
+                        @for active_for in ActiveFor::all() {
+                            option value=(active_for.value()) selected[form.active_for == active_for.value()] {
+                                (active_for.label())
+                            }
+                        }
+                    }
+                }
+                label {
+                    "or until (UTC)"
+                    input type="datetime-local" name="active_until" value=(form.active_until);
+                }
+            }
+            button type="submit" { "Publish" }
+        }
+    };
+
+    page("Publish an order", html! {}, body)
 }

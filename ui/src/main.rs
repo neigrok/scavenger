@@ -5,7 +5,10 @@ use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
-use ui::{ClientId, Config, Connection, FollowedLog, HttpBroker, StartupError, Token, Ui};
+use ui::{
+    ClientId, Config, Connection, FollowedLog, HttpBroker, RandomOrderIds, StartupError,
+    SystemClock, Token, Ui,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), StartupError> {
@@ -27,5 +30,13 @@ async fn main() -> Result<(), StartupError> {
 
     let log = FollowedLog::new(1000);
 
-    Ui::new(Arc::new(broker), Arc::new(log), CancellationToken::new()).serve(config.listen).await
+    Ui::new(
+        Arc::new(broker),
+        Arc::new(log),
+        Arc::new(SystemClock),
+        Arc::new(RandomOrderIds),
+        CancellationToken::new(),
+    )
+    .serve(config.listen)
+    .await
 }

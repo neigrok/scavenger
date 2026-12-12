@@ -7,7 +7,7 @@ use ui::{
 };
 use uuid::uuid;
 
-use crate::harness::{FakeBroker, OrderOf, get};
+use crate::harness::{FakeBroker, OrderOf, get, post};
 
 #[tokio::test]
 async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
@@ -56,6 +56,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         listed.main(),
         [
             "Orders",
+            "Publish an order",
             "1–3 of 3, newest first",
             "State",
             "any",
@@ -95,6 +96,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
     assert_eq!(
         listed.links(),
         [
+            "/orders/new",
             "/orders",
             "/orders/33333333-3333-3333-3333-333333333333",
             "/orders?seeker=ui-seeker",
@@ -109,6 +111,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         refused.main(),
         [
             "Orders",
+            "Publish an order",
             r#"State: "lost" isn't active, expired or cancelled"#,
             "State",
             "any",
@@ -247,6 +250,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "2026-01-01 10:00:00 UTC",
             "Ends",
             "until 2026-01-01 12:00:00 UTC",
+            "Cancel this order",
             "Content",
             "{\"want\": \"Red bicycle\",  \"max_price\":1.50e3,\n \"colour\":\"red\"}",
             "Offers",
@@ -341,6 +345,242 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
         [
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=1",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=3",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn publishes_an_order_once_keeping_the_form_through_refusals() {
+    let blue_kettle = OrderOf {
+        id: uuid!("11111111-1111-1111-1111-111111111111"),
+        seeker: "manual-seeker",
+        series: None,
+        published_at: datetime!(2026-01-01 09:00 UTC),
+        active_until: datetime!(2026-01-01 12:00 UTC),
+        content: r#"{"want":"Blue kettle"}"#,
+        end: None,
+    };
+    let broker = Arc::new(FakeBroker::with_orders(
+        vec![blue_kettle.build()],
+        vec![],
+        vec![],
+    ));
+    let red_bicycle = r#"{"want": "Red bicycle",  "max_price":1.50e3}"#;
+    let ui = "http://127.0.0.1:7701";
+    let form = |id: &'static str, content: &'static str, active_for: &'static str| {
+        [("id", id), ("content", content), ("active_for", active_for)]
+    };
+
+    let drawn = get(broker.clone(), "/orders/new").await;
+    let foreign = post(
+        broker.clone(),
+        "/orders",
+        "http://shop.test",
+        &form("55555555-5555-5555-5555-555555555551", red_bicycle, "1h"),
+    )
+    .await;
+    let not_an_object = post(
+        broker.clone(),
+        "/orders",
+        ui,
+        &form("55555555-5555-5555-5555-555555555551", "[]", "1h"),
+    )
+    .await;
+    let published = post(
+        broker.clone(),
+        "/orders",
+        ui,
+        &form("55555555-5555-5555-5555-555555555551", red_bicycle, "1h"),
+    )
+    .await;
+    let sent_again_a_day_later = post(
+        broker.clone(),
+        "/orders",
+        ui,
+        &form("55555555-5555-5555-5555-555555555551", red_bicycle, "1d"),
+    )
+    .await;
+    let on_a_taken_id = post(
+        broker.clone(),
+        "/orders",
+        ui,
+        &form("11111111-1111-1111-1111-111111111111", red_bicycle, "1h"),
+    )
+    .await;
+
+    let form_text = |note: &[&str], content: &str| {
+        let mut text = vec!["Publish an order"];
+        text.extend(note);
+        text.extend([
+            "Content, a JSON object, sent as typed",
+            content,
+            "Active",
+            "for",
+            "—",
+        ]);
+        text.extend([
+            "10 minutes",
+            "1 hour",
+            "1 day",
+            "7 days",
+            "or until (UTC)",
+            "Publish",
+        ]);
+        text.into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    let id_input = |id: &str| {
+        [
+            ("id".to_string(), id.to_string()),
+            ("active_until".to_string(), String::new()),
+        ]
+    };
+    assert_eq!(drawn.main(), form_text(&[], r#"{"want": ""}"#));
+    assert_eq!(
+        drawn.inputs(),
+        id_input("55555555-5555-5555-5555-555555555551")
+    );
+    assert_eq!(
+        (foreign.status, foreign.main()),
+        (
+            StatusCode::FORBIDDEN,
+            vec![
+                "This form didn't come from the UI's own pages".to_string(),
+                "it was sent from http://shop.test, and the UI is at 127.0.0.1:7701".to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        (not_an_object.status, not_an_object.main()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            form_text(&["Content is a JSON array, not an object"], "[]")
+        )
+    );
+    assert_eq!(
+        [&published, &sent_again_a_day_later]
+            .map(|reply| (reply.status, reply.headers["location"].to_str().unwrap())),
+        [
+            (
+                StatusCode::SEE_OTHER,
+                "/orders/55555555-5555-5555-5555-555555555551"
+            ),
+            (
+                StatusCode::SEE_OTHER,
+                "/orders/55555555-5555-5555-5555-555555555551"
+            ),
+        ]
+    );
+    assert_eq!(
+        (on_a_taken_id.status, on_a_taken_id.main()),
+        (
+            StatusCode::CONFLICT,
+            form_text(
+                &[
+                    "id_conflict",
+                    "order 11111111-1111-1111-1111-111111111111 was published with another body"
+                ],
+                red_bicycle
+            )
+        )
+    );
+    assert_eq!(
+        on_a_taken_id.inputs(),
+        id_input("55555555-5555-5555-5555-555555555552")
+    );
+    assert_eq!(
+        broker.asked(),
+        [
+            r#"publish 55555555-5555-5555-5555-555555555551 until 2026-01-01 11:00:00.0 +00:00:00: {"want": "Red bicycle",  "max_price":1.50e3}"#,
+            r#"publish 55555555-5555-5555-5555-555555555551 until 2026-01-02 10:00:00.0 +00:00:00: {"want": "Red bicycle",  "max_price":1.50e3}"#,
+            r#"publish 11111111-1111-1111-1111-111111111111 until 2026-01-01 11:00:00.0 +00:00:00: {"want": "Red bicycle",  "max_price":1.50e3}"#,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cancels_only_the_uis_own_active_orders() {
+    let own = OrderOf {
+        id: uuid!("11111111-1111-1111-1111-111111111111"),
+        seeker: "ui-seeker",
+        series: None,
+        published_at: datetime!(2026-01-01 10:00 UTC),
+        active_until: datetime!(2026-01-01 12:00 UTC),
+        content: r#"{"want":"Red bicycle"}"#,
+        end: None,
+    };
+    let someone_elses = OrderOf {
+        id: uuid!("22222222-2222-2222-2222-222222222222"),
+        seeker: "manual-seeker",
+        ..own
+    };
+    let broker = Arc::new(FakeBroker::with_orders(
+        vec![own.build(), someone_elses.build()],
+        vec![],
+        vec![],
+    ));
+
+    let own_page = get(
+        broker.clone(),
+        "/orders/11111111-1111-1111-1111-111111111111",
+    )
+    .await;
+    let someone_elses_page = get(
+        broker.clone(),
+        "/orders/22222222-2222-2222-2222-222222222222",
+    )
+    .await;
+    let cancelled = post(
+        broker.clone(),
+        "/orders/11111111-1111-1111-1111-111111111111/cancel",
+        "http://127.0.0.1:7701",
+        &[],
+    )
+    .await;
+    broker.refuse_next_write(
+        StatusCode::FORBIDDEN,
+        "not_yours",
+        "order 22222222 is manual-seeker's",
+    );
+    let refused = post(
+        broker.clone(),
+        "/orders/22222222-2222-2222-2222-222222222222/cancel",
+        "http://127.0.0.1:7701",
+        &[],
+    )
+    .await;
+
+    assert_eq!(
+        own_page.actions(),
+        ["/orders/11111111-1111-1111-1111-111111111111/cancel"]
+    );
+    assert_eq!(someone_elses_page.actions(), Vec::<String>::new());
+    assert_eq!(
+        (
+            cancelled.status,
+            cancelled.headers["location"].to_str().unwrap()
+        ),
+        (
+            StatusCode::SEE_OTHER,
+            "/orders/11111111-1111-1111-1111-111111111111"
+        )
+    );
+    assert_eq!(
+        (refused.status, refused.main()),
+        (
+            StatusCode::FORBIDDEN,
+            vec![
+                "The broker refused to cancel this order".to_string(),
+                "not_yours order 22222222 is manual-seeker's".to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        broker.asked(),
+        [
+            "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=1",
+            "slots of 22222222-2222-2222-2222-222222222222 offset=0 limit=1",
+            "cancel 11111111-1111-1111-1111-111111111111",
+            "cancel 22222222-2222-2222-2222-222222222222",
         ]
     );
 }

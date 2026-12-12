@@ -62,6 +62,10 @@ pub fn order_link(order: OrderId) -> String {
     order.page_link(None)
 }
 
+pub fn cancel_link(order: OrderId) -> String {
+    format!("/orders/{}/cancel", order.uuid())
+}
+
 pub fn file_link(order: OrderId, n: u64, name: &FileName) -> String {
     format!("/files/{}/{n}/{}", order.uuid(), name.path())
 }
