@@ -272,7 +272,7 @@ mod tests {
             .unwrap();
     }
 
-    async fn make_ready(pool: &PgPool, numbers: &[i64]) {
+    async fn make_ready(pool: &PgPool, order_id: OrderId, numbers: &[i64]) {
         sqlx::query(
             "WITH batch AS ( \
                  SELECT n, (SELECT coalesce(max(seq), 0) FROM events) + ordinality AS seq \
@@ -281,11 +281,12 @@ mod tests {
                  INSERT INTO events (seq, type, at, data) \
                  SELECT seq, 'finding.posted', '2026-01-01T09:30:00Z', '{}' FROM batch) \
              UPDATE slots SET state = 'ready', closed_at = '2026-01-01T09:30:00Z', \
-                 observed_at = '2026-01-01T09:20:00Z', title = 'Big finding', ref = 'ad-' || (slots.n % 10), \
+                 observed_at = '2026-01-01T09:20:00Z', title = 'Big finding', ref = 'ad-' || (slots.n % 100), \
                  posted_seq = batch.seq \
-             FROM batch WHERE slots.n = batch.n",
+             FROM batch WHERE slots.order_id = $2 AND slots.n = batch.n",
         )
         .bind(numbers)
+        .bind(order_id.value())
         .execute(pool)
         .await
         .unwrap();
@@ -650,7 +651,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn findings_page_in_the_order_they_became_ready_each_filter_through_its_own_index(
+    async fn a_finders_findings_page_in_the_order_they_became_ready_while_more_become_ready(
         pool: PgPool,
     ) {
         let clock = SteppedClock::at_nine();
@@ -667,11 +668,11 @@ mod tests {
         for (reservation, finder) in finders.iter().enumerate() {
             let reservation_id = ReservationId::new(Uuid::from_u128(100 + reservation as u128));
             AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
-            ReserveSlots::new(&database).run(finder, order_id, reservation_id, 1000).await.unwrap();
+            ReserveSlots::new(&database).run(finder, order_id, reservation_id, 100).await.unwrap();
         }
 
-        let readiness: Vec<i64> = (0..10_000).map(|i| i * 7_919 % 10_000 + 1).collect();
-        let mut batches = readiness.chunks(1_000);
+        let readiness: Vec<i64> = (0..1_000).map(|i| i * 7_919 % 1_000 + 1).collect();
+        let mut batches = readiness.chunks(100);
         let jane_only = FindingFilter {
             finder: Some(jane.clone()),
             ..FindingFilter::default()
@@ -679,30 +680,64 @@ mod tests {
         let mut paged = Vec::new();
         loop {
             let snapshot = database.read().await.unwrap();
-            let page = Page::new(paged.len() as u64, 100);
+            let page = Page::new(paged.len() as u64, 10);
             let findings = snapshot.slots().list_findings(&jane_only, page).await.unwrap();
             paged.extend(findings.iter().map(|finding| finding.n().value() as i64));
 
             match batches.next() {
-                Some(batch) => make_ready(&pool, batch).await,
+                Some(batch) => make_ready(&pool, order_id, batch).await,
                 None if findings.is_empty() => break,
                 None => {}
             }
         }
 
-        let jane_holds = |n: &i64| *n > 9_000;
+        let jane_holds = |n: &i64| *n > 900;
         let jane_readiness: Vec<i64> = readiness.iter().copied().filter(jane_holds).collect();
-        assert_eq!(paged.len(), 1_000);
+        assert_eq!(paged.len(), 100);
         assert_eq!(paged, jane_readiness);
+    }
 
+    #[sqlx::test]
+    async fn each_finding_filter_reads_through_its_own_index(pool: PgPool) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool.clone(), &clock).await;
+        let finders: Vec<ClientId> =
+            (0..100).map(|k| ClientId::new(format!("finder-{k}"))).collect();
+        let order_ids: Vec<OrderId> =
+            (0..100).map(|k| OrderId::new(Uuid::from_u128(k + 1))).collect();
+
+        for finder in &finders {
+            register(&database, finder.as_str()).await;
+        }
+        for (k, (finder, &order_id)) in finders.iter().zip(&order_ids).enumerate() {
+            let reservation_id = ReservationId::new(Uuid::from_u128(1_000 + k as u128));
+            publish(
+                &database,
+                "john-seeker",
+                k as u128 + 1,
+                datetime!(2026-01-01 10:00 UTC),
+            )
+            .await;
+            AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
+            ReserveSlots::new(&database).run(finder, order_id, reservation_id, 100).await.unwrap();
+        }
+
+        let numbers: Vec<i64> = (1..=100).collect();
+        for &order_id in &order_ids {
+            make_ready(&pool, order_id, &numbers).await;
+        }
         sqlx::query("ANALYZE slots").execute(&pool).await.unwrap();
+
         let filters = [
             FindingFilter::default(),
             FindingFilter {
-                order_id: Some(order_id),
+                order_id: Some(order_ids[7]),
                 ..FindingFilter::default()
             },
-            jane_only,
+            FindingFilter {
+                finder: Some(finders[7].clone()),
+                ..FindingFilter::default()
+            },
             FindingFilter {
                 reference: Some("ad-7".to_string()),
                 ..FindingFilter::default()
