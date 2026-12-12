@@ -80,11 +80,13 @@ impl<'a> ReadEvents<'a> {
         let mut cursor = query.after;
         loop {
             let end = snapshot.events_seq();
-            let events = snapshot.events().list_after(cursor, &query.kinds, query.limit).await?;
+            let listed = snapshot.events().list_after(cursor, &query.kinds, query.limit).await?;
             drop(snapshot);
 
+            let cut = listed.is_cut();
+            let events = listed.into_events();
             match events.last().map(StoredEvent::seq) {
-                Some(last) if events.len() as u64 == query.limit => {
+                Some(last) if cut => {
                     return Ok(LogPage {
                         events,
                         next_after: last,

@@ -105,6 +105,8 @@ pub struct ScheduleFilter {
     pub seeker: Option<ClientId>,
 }
 
+pub const EVENT_PAGE_BYTES: u64 = 4 * 1024 * 1024;
+
 #[async_trait]
 pub trait EventRepository: Send + Sync {
     async fn list_after(
@@ -112,7 +114,31 @@ pub trait EventRepository: Send + Sync {
         after: Seq,
         kinds: &[EventKind],
         limit: u64,
-    ) -> Result<Vec<StoredEvent>, StoreError>;
+    ) -> Result<ListedEvents, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedEvents {
+    events: Vec<StoredEvent>,
+    cut: bool,
+}
+
+impl ListedEvents {
+    pub fn new(events: Vec<StoredEvent>, cut: bool) -> Self {
+        Self { events, cut }
+    }
+
+    pub fn events(&self) -> &[StoredEvent] {
+        &self.events
+    }
+
+    pub fn into_events(self) -> Vec<StoredEvent> {
+        self.events
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.cut
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -458,6 +458,9 @@ log, which identifies the event), `type`, `at` (when it was written) and `data`.
   or the timeout (§9) passes, then answers with what it has, possibly nothing.
 - `next_after` is the cursor for the next call. It moves past events the type filter skipped, so a reader of
   rare types never rescans.
+- A page holds at most `limit` events, and stops early once their `data` passes 4 MiB: the event that takes
+  it past is the page's last, so a page always holds at least one event. A page cut short this way has
+  `next_after` at its last event.
 - `log_id` is made at random when the database is created. A cursor beyond the end of the log, or a
   `log_id` that isn't this database's, gets `409 cursor_unknown` carrying `last_seq` and `log_id`, so a bot
   whose cursor belongs to an older database notices.
@@ -666,6 +669,7 @@ order is expired. Uploads add the check made when the body is complete (§4.4).
 | slots in one reservation | 1–1000 |
 | `limit` on a list | default 50, at most 500 |
 | `limit` on the event log | default 100, at most 1000 |
+| an event page | `limit` events, ending with the one whose `data` takes the page past 4 MiB |
 | the event log's long poll | 30 s |
 | the free-disk floor | 2 GiB, configurable |
 

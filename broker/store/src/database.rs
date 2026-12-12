@@ -173,7 +173,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use broker_actions::events::read_events::{LogQuery, ReadEvents};
+    use broker_actions::events::read_events::{LogPage, LogQuery, ReadEvents};
     use broker_actions::finders::list_finders::ListFinders;
     use broker_actions::finders::register_finder::RegisterFinder;
     use broker_actions::orders::answer_offer::AnswerOffer;
@@ -248,6 +248,14 @@ mod tests {
         }
     }
 
+    struct HeavyEvents;
+
+    impl EventEncoder for HeavyEvents {
+        fn encode(&self, _event: &Event, _at: OffsetDateTime) -> String {
+            format!("\"{}\"", "x".repeat(900 * 1024))
+        }
+    }
+
     async fn database(pool: PgPool, clock: &Arc<SteppedClock>) -> Database {
         Database::new(pool, clock.clone(), Arc::new(Labels)).await.unwrap()
     }
@@ -278,8 +286,8 @@ mod tests {
                  SELECT n, (SELECT coalesce(max(seq), 0) FROM events) + ordinality AS seq \
                  FROM unnest($1::bigint[]) WITH ORDINALITY AS given (n, ordinality)), \
              posted AS ( \
-                 INSERT INTO events (seq, type, at, data) \
-                 SELECT seq, 'finding.posted', '2026-01-01T09:30:00Z', '{}' FROM batch) \
+                 INSERT INTO events (seq, type, at, data, size) \
+                 SELECT seq, 'finding.posted', '2026-01-01T09:30:00Z', '{}', 2 FROM batch) \
              UPDATE slots SET state = 'ready', closed_at = '2026-01-01T09:30:00Z', \
                  observed_at = '2026-01-01T09:20:00Z', title = 'Big finding', ref = 'ad-' || (slots.n % 100), \
                  posted_seq = batch.seq \
@@ -435,6 +443,36 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn an_event_page_ends_with_the_event_that_takes_it_past_four_mebibytes(pool: PgPool) {
+        let clock = SteppedClock::at_nine();
+        let database = Database::new(pool, clock.clone(), Arc::new(HeavyEvents)).await.unwrap();
+
+        for id in 1..=6 {
+            publish(
+                &database,
+                "john-seeker",
+                id,
+                datetime!(2026-01-01 10:00 UTC),
+            )
+            .await;
+        }
+
+        let running = CancellationToken::new();
+        let reader = ReadEvents::new(&database, &running);
+        let first = reader.run(&query_after(0)).await.unwrap();
+        let second = reader.run(&query_after(first.next_after.value())).await.unwrap();
+
+        let seqs = |page: &LogPage| -> Vec<u64> {
+            page.events.iter().map(|event| event.seq().value()).collect()
+        };
+        assert_eq!(
+            (seqs(&first), first.next_after),
+            (vec![1, 2, 3, 4, 5], Seq::new(5))
+        );
+        assert_eq!((seqs(&second), second.next_after), (vec![6], Seq::new(6)));
+    }
+
+    #[sqlx::test]
     async fn a_write_that_fails_leaves_no_event_and_the_log_end_where_it_was(pool: PgPool) {
         let database = database(pool, &SteppedClock::at_nine()).await;
         let jane = Finder::new(
@@ -453,7 +491,8 @@ mod tests {
         drop(unit);
 
         let snapshot = database.read().await.unwrap();
-        let events = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
+        let listed = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
+        let events = listed.events();
         assert!(applied.is_err());
         assert_eq!(events, []);
         assert_eq!(snapshot.events_seq(), Seq::new(0));
@@ -471,7 +510,8 @@ mod tests {
         register(&database, "jane-finder").await;
 
         let snapshot = database.read().await.unwrap();
-        let events = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
+        let listed = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
+        let events = listed.events();
         let labels: Vec<&str> = events.iter().map(|event| event.data()).collect();
         assert_eq!(
             labels,

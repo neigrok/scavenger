@@ -157,7 +157,8 @@ mod tests {
         ticking.await.unwrap();
 
         let snapshot = database.read().await.unwrap();
-        let events = snapshot.events().list_after(Seq::new(4), &[], 10).await.unwrap();
+        let listed = snapshot.events().list_after(Seq::new(4), &[], 10).await.unwrap();
+        let events = listed.events();
         let kinds: Vec<&str> = events.iter().map(|event| event.kind().name()).collect();
         let discarded = snapshot.slot_files().list_discarded(10).await.unwrap();
         assert_eq!(kept_while_open, 1);
