@@ -1,6 +1,7 @@
 use std::io;
 use std::net::SocketAddr;
 
+use broker_store::DatabaseError;
 use tracing_subscriber::filter::FromEnvError;
 use tracing_subscriber::util::TryInitError;
 
@@ -10,6 +11,8 @@ pub enum StartupError {
     LogFilter(#[from] FromEnvError),
     #[error("logging can't start: {0}")]
     Logging(#[from] TryInitError),
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
     #[error("can't listen on {address}: {source}")]
     Listen {
         address: SocketAddr,

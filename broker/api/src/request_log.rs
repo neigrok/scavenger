@@ -27,7 +27,7 @@ impl<B> OnResponse<B> for RequestFinished {
     fn on_response(self, response: &Response<B>, latency: Duration, _span: &Span) {
         tracing::info!(
             status = response.status().as_u16(),
-            duration_ms = latency.as_secs_f64() * 1000.0,
+            duration_ms = latency.as_micros() as f64 / 1000.0,
             "request finished"
         );
     }

@@ -7,15 +7,45 @@ services:
       dockerfile: broker/Dockerfile
     image: scavenger/broker
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://broker@postgres/broker
     ports:
       - "127.0.0.1:7700:7700"
     volumes:
       - data:/data
+    networks:
+      - default
+      - database
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:7700/health"]
       interval: 10s
       timeout: 3s
       retries: 3
 
+  postgres:
+    image: postgres:19-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: broker
+      POSTGRES_DB: broker
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "broker", "--dbname", "broker"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  database:
+    internal: true
+
 volumes:
   data:
+  postgres:

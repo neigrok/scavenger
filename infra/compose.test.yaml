@@ -1,0 +1,14 @@
+# A throwaway Postgres for `cargo test`, at the DATABASE_URL in the repository's .env:
+#   docker compose -f infra/compose.test.yaml up -d
+name: scavenger-test
+
+services:
+  postgres:
+    image: postgres:19-trixie
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql
+    ports:
+      - "127.0.0.1:55432:5432"

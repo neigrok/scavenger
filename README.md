@@ -12,14 +12,16 @@ docs/                 the contracts every part builds against
 broker/               the order broker, in Rust
   domain/               the rules, pure: orders, offers, slots, schedules
   actions/              one file per action: load through repositories, decide in domain, write
-  store/                SQLite: migrations and repositories
+  store/                Postgres: migrations and repositories
   api/                  HTTP: one file per route, identity, errors
   app/                  the binary: config, wiring, the clock tick, the scheduler
 finders/              one folder per finder, named after the source it searches
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI
 infra/                starts everything, anywhere Docker runs
-  compose.yaml
+  compose.yaml          the broker and its Postgres
+  compose.test.yaml     a throwaway Postgres for the tests
+  RUNBOOK.md
 Cargo.toml            the Rust workspace: the broker and every Rust bot
 ```
 
@@ -46,7 +48,11 @@ nothing else yet: the plan is the Windmill tree
 
 ## Check it
 
+The tests need a Postgres at the `DATABASE_URL` in [.env](.env); `infra/compose.test.yaml` starts a
+throwaway one.
+
 ```
+docker compose -f infra/compose.test.yaml up -d
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets

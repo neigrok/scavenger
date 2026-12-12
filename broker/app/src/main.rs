@@ -1,4 +1,5 @@
 use broker::{Broker, Config, StartupError};
+use broker_store::Database;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -18,5 +19,7 @@ async fn main() -> Result<(), StartupError> {
         .finish()
         .try_init()?;
 
-    Broker::new(config).serve().await
+    let database = Database::connect(&config.database_url).await?;
+
+    Broker::new(config, database).serve().await
 }

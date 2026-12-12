@@ -600,30 +600,35 @@ state, and an open slot of a closed order is expired. Uploads add the check made
 
 ## 9. Implementation
 
-- Rust, one binary (`broker`), one SQLite database in WAL mode: one writer connection behind a queue and
-  a pool of readers. Tables: `finders`, `orders`, `offers`, `reservations`, `slots`, `slot_files`, `events`,
-  `schedules`. A finding is a ready slot: `slots` keeps the envelope in columns, indexed for the finding
-  filters, with the `seq` of its `finding.posted`. Each order holds its next slot number, and its `content`
-  as the JSON text it arrived as. A repeat is compared with what is stored (§4.1).
+- Rust, one binary (`broker`), one PostgreSQL database, migrated at start. Tables: `event_log`, `finders`,
+  `orders`, `offers`, `reservations`, `slots`, `slot_files`, `events`, `schedules`. A finding is a ready
+  slot: `slots` keeps the envelope in columns, indexed for the finding filters, with the `seq` of its
+  `finding.posted`. Each order holds its next slot number, and its `content` as the JSON text it arrived
+  as (`json`, which keeps the text, not `jsonb`). A repeat is compared with what is stored (§4.1).
 - Files live on disk in their slot's own folder, `files/<order>/<n>/<file id>`; slots share no bytes.
   Names live only in `slot_files` and never reach the disk, so the disk's own rules about case don't
   matter. An upload is streamed to a temporary file, fsynced, and renamed into place before its row is
   written.
 - Each state change and its events are written in one transaction (an outbox), so a client never sees an
   event for a change that didn't happen, or the reverse.
+- **Events commit in `seq` order.** `event_log` holds one row: the log's `log_id`. Every transaction that
+  writes events locks that row first, so they take their `seq` and commit one at a time. A reader that has
+  seen `seq` n never later finds an event below n committing behind it.
 - **The clock.** Every write reads the wall clock once, and first ends every order whose `active_until` has
   passed, earliest first, before applying its request. A tick about every second does the same with no
   request, and runs the schedules that are due. Nothing waits on a long timer: the host may sleep (a
   laptop does), and a monotonic clock stops while it does. On wake the next tick catches up.
 - Files of expired and released slots are deleted after the transaction that closed them commits. On start,
   the broker removes any that a crash left behind.
-- `synchronous=FULL`: a commit is flushed to disk before it is answered. On a Mac, Docker's VM sits between
-  the broker and the disk; what a power loss does there is the host's risk. There are no backups.
+- A commit is durable before it is answered (Postgres's `synchronous_commit`, on by default). On a Mac,
+  Docker's VM sits between Postgres and the disk; what a power loss does there is the host's risk. There
+  are no backups.
 - Clients and their tokens come from `clients.toml`, mounted into the broker's container (client id, role,
   token), read at start. No sign-up flow. Tokens are compared in constant time and never logged.
-- It runs in a container started by `infra/compose.yaml`, anywhere Docker runs. Its port is
-  published on the host's 127.0.0.1 only; bots and the UI reach it on compose's own network. The database
-  and files live in a volume. No backups for now.
+- It runs in containers started by `infra/compose.yaml`, anywhere Docker runs: the broker and its
+  Postgres. The broker's port is published on the host's 127.0.0.1 only; bots and the UI reach it on
+  compose's own network. Postgres sits on a network only the broker joins. The database and the files
+  live in volumes.
 
 **Limits**
 

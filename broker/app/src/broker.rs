@@ -1,5 +1,6 @@
 use axum::Router;
 use broker_api::{ApiState, router};
+use broker_store::Database;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -10,15 +11,20 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Broker {
     config: Config,
+    database: Database,
     router: Router,
 }
 
 impl Broker {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, database: Database) -> Self {
         let api_state = ApiState::new(VERSION);
         let router = router(api_state);
 
-        Self { config, router }
+        Self {
+            config,
+            database,
+            router,
+        }
     }
 
     pub fn router(&self) -> Router {
@@ -42,6 +48,7 @@ impl Broker {
         tracing::info!(listen = %address, version = VERSION, "broker started");
 
         axum::serve(listener, self.router).with_graceful_shutdown(shutdown).await?;
+        self.database.close().await;
 
         Ok(())
     }

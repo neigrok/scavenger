@@ -2,3 +2,4 @@
 target
 infra/clients.toml
 **/node_modules
+.env
