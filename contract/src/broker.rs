@@ -13,6 +13,12 @@ pub struct Broker {
     agent: Agent,
     base: String,
     clients: Clients,
+    delivery: Delivery,
+}
+
+pub enum Delivery {
+    Once,
+    Twice,
 }
 
 pub struct Client<'a> {
@@ -36,7 +42,7 @@ pub struct Answer {
 }
 
 impl Broker {
-    pub fn new(base: String, clients: Clients) -> Self {
+    pub fn new(base: String, clients: Clients, delivery: Delivery) -> Self {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
@@ -47,6 +53,7 @@ impl Broker {
             agent,
             base,
             clients,
+            delivery,
         }
     }
 
@@ -76,15 +83,15 @@ impl Client<'_> {
     }
 
     pub fn post(&self, step: &str, path: &str, payload: Payload) -> Result<Answer, ContractError> {
-        self.send_twice(step, Method::POST, path, &payload)
+        self.write(step, Method::POST, path, &payload)
     }
 
     pub fn put(&self, step: &str, path: &str, payload: Payload) -> Result<Answer, ContractError> {
-        self.send_twice(step, Method::PUT, path, &payload)
+        self.write(step, Method::PUT, path, &payload)
     }
 
     pub fn delete(&self, step: &str, path: &str) -> Result<Answer, ContractError> {
-        self.send_twice(step, Method::DELETE, path, &Payload::Empty)
+        self.write(step, Method::DELETE, path, &Payload::Empty)
     }
 
     pub fn upload_cut_off(
@@ -115,7 +122,7 @@ impl Client<'_> {
         })
     }
 
-    fn send_twice(
+    fn write(
         &self,
         step: &str,
         method: Method,
@@ -123,6 +130,11 @@ impl Client<'_> {
         payload: &Payload,
     ) -> Result<Answer, ContractError> {
         let first = self.send(step, method.clone(), path, payload)?;
+        match self.broker.delivery {
+            Delivery::Once => return Ok(first),
+            Delivery::Twice => {}
+        }
+
         let repeat_step = format!("{step}, sent again as if its answer was lost");
         let repeat = self.send(&repeat_step, method, path, payload)?;
 
@@ -183,10 +195,15 @@ impl Answer {
     }
 
     pub fn checked(self, status: u16) -> Result<Value, ContractError> {
-        if self.status != status {
+        self.checked_one_of(&[status])
+    }
+
+    pub fn checked_one_of(self, statuses: &[u16]) -> Result<Value, ContractError> {
+        if !statuses.contains(&self.status) {
+            let wanted: Vec<String> = statuses.iter().map(u16::to_string).collect();
             return Err(ContractError::broken(
                 &self.step,
-                format!("{status}"),
+                wanted.join(" or "),
                 format!("{} {}", self.status, String::from_utf8_lossy(&self.body)),
             ));
         }

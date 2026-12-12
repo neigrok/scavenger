@@ -76,7 +76,7 @@ compose started, over plain HTTP, as the clients `contract-seeker-1`, `contract-
 broker. Then, from the repository root:
 
 ```
-cargo run -p contract-run
+cargo run -p contract -- play
 ```
 
 It sends every write twice, as a client whose answer was lost would, and wants the same answer back. In
@@ -98,6 +98,23 @@ order, it:
 It prints one line per step with the seconds since it started, and stops at the first broken promise,
 saying what it wanted and what it got. Its orders all end and its schedule ends, so it can run again at
 any time; every run uses new ids.
+
+## Soak
+
+`contract soak` runs as the compose service `soak`, started only when asked, as the clients `soak-seeker`
+and `soak-finder` (add them as in the example). It puts the schedule
+`50a60000-0000-4000-8000-000000000001`, every 10 minutes with `active_for` `PT15M`, and fills each of its
+orders: answers yes, reserves one slot, uploads a photo and marks it ready. Every step can be repeated, so
+after any failure it registers again and carries on from the `events_seq` of that answer.
+
+```
+docker compose -f infra/compose.yaml --profile soak up -d --build soak
+docker compose -f infra/compose.yaml --profile soak logs -t soak
+docker compose -f infra/compose.yaml --profile soak stop soak
+```
+
+Stopping the service leaves the schedule running; to end it, `DELETE /schedules/50a60000-…` as
+`soak-seeker`.
 
 ## After a crash, a reboot or a sleep
 

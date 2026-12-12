@@ -15,7 +15,7 @@ broker/               the order broker, in Rust
   store/                Postgres: migrations and repositories
   api/                  HTTP: one file per route, identity, errors
   app/                  the binary: config, wiring, the clock tick, the scheduler
-contract/             plays the broker's contract against a running broker, over HTTP, then checks its log
+contract/             plays the broker's contract against a running broker, over HTTP: once, or for days
 finders/              one folder per finder, named after the source it searches
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI
@@ -68,6 +68,7 @@ scripts/check-architecture.sh
 CI runs the same four on every push. The last one fails when a dependency points the wrong way: a bot on a
 broker crate, `domain` on anything that does IO, or a broker crate out of its order.
 
-Against the broker compose started, `cargo run -p contract-run` plays two seekers and three finders through
-the whole contract in about three minutes, restarting the broker once, then checks the event log
+Against the broker compose started, `cargo run -p contract -- play` plays two seekers and three finders
+through the whole contract in about three minutes, restarting the broker once, then checks the event log;
+`contract soak` keeps a schedule and a finder going for days
 ([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).
