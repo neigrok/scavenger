@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use broker_actions::repositories::SlotFileRepository;
@@ -88,24 +88,34 @@ impl PgSlotFileRepository {
         Self { transaction }
     }
 
-    pub async fn list_kept(
+    pub async fn list_kept_by_slots(
         &self,
-        order_id: OrderId,
-        n: SlotNumber,
-    ) -> Result<Vec<SlotFile>, StoreError> {
+        slots: &[(OrderId, SlotNumber)],
+    ) -> Result<HashMap<(OrderId, SlotNumber), Vec<SlotFile>>, StoreError> {
         let mut transaction = self.transaction.lock().await?;
 
+        let order_ids: Vec<Uuid> = slots.iter().map(|(order_id, _)| order_id.value()).collect();
+        let numbers: Vec<i64> = slots.iter().map(|(_, n)| n.value() as i64).collect();
         let rows: Vec<SlotFileRow> = sqlx::query_as(
-            "SELECT file_id, order_id, n, name, media_type, size, sha256, uploaded_at, role FROM slot_files \
-             WHERE order_id = $1 AND n = $2 AND discarded_at IS NULL ORDER BY name COLLATE \"C\"",
+            "SELECT file_id, order_id, n, name, media_type, size, sha256, uploaded_at, role \
+             FROM slot_files WHERE discarded_at IS NULL \
+             AND (order_id, n) IN (SELECT * FROM UNNEST($1::uuid[], $2::bigint[])) \
+             ORDER BY name COLLATE \"C\"",
         )
-        .bind(order_id.value())
-        .bind(n.value() as i64)
+        .bind(order_ids)
+        .bind(numbers)
         .fetch_all(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
 
-        rows.into_iter().map(SlotFile::try_from).collect()
+        let mut files: HashMap<(OrderId, SlotNumber), Vec<SlotFile>> = HashMap::new();
+        for row in rows {
+            let file = SlotFile::try_from(row)?;
+            let slot = (file.key().order_id(), file.key().n());
+            files.entry(slot).or_default().push(file);
+        }
+
+        Ok(files)
     }
 
     pub async fn insert(&self, file: &SlotFile) -> Result<(), StoreError> {

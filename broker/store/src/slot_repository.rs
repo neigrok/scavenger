@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use broker_actions::repositories::SlotRepository;
+use broker_actions::repositories::{FindingFilter, Page, SlotFilter, SlotRepository};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::event::Seq;
 use broker_domain::order::{OrderId, Reservation, ReservationId, SlotNumber};
 use broker_domain::slot::{Envelope, Slot, SlotEnd, SlotFile, SlotState};
 use sqlx::types::Uuid;
+use sqlx::{Postgres, QueryBuilder};
 use time::OffsetDateTime;
 
 use crate::pg_transaction::PgTransaction;
@@ -20,6 +21,8 @@ pub struct PgSlotRepository {
 
 #[derive(sqlx::FromRow)]
 struct SlotRow {
+    order_id: Uuid,
+    n: i64,
     holder: String,
     reservation: Uuid,
     state: String,
@@ -34,12 +37,19 @@ struct SlotRow {
 }
 
 impl SlotRow {
-    fn into_slot(
-        self,
-        order_id: OrderId,
-        n: SlotNumber,
-        files: Vec<SlotFile>,
-    ) -> Result<Slot, StoreError> {
+    fn key(&self) -> Result<(OrderId, SlotNumber), StoreError> {
+        let Ok(n) = u64::try_from(self.n) else {
+            return Err(StoreError::Unreadable {
+                kind: "slot number",
+                value: self.n.to_string(),
+            });
+        };
+
+        Ok((OrderId::new(self.order_id), SlotNumber::new(n)))
+    }
+
+    fn into_slot(self, files: Vec<SlotFile>) -> Result<Slot, StoreError> {
+        let (order_id, n) = self.key()?;
         let state = SlotState::from_name(&self.state);
         let posted_seq = self.posted_seq.map(u64::try_from);
         let end = match (
@@ -213,27 +223,102 @@ impl PgSlotRepository {
     }
 }
 
+const SLOT_COLUMNS: &str = "SELECT order_id, n, holder, reservation, state, reserved_at, closed_at, \
+     observed_at, title, url, ref, posted_seq FROM slots";
+
+pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(SLOT_COLUMNS);
+    query.push(" WHERE posted_seq IS NOT NULL");
+    if let Some(order_id) = filter.order_id {
+        query.push(" AND order_id = ").push_bind(order_id.value());
+    }
+    if let Some(finder) = &filter.finder {
+        query.push(" AND holder = ").push_bind(finder.as_str().to_string());
+    }
+    if let Some(reference) = &filter.reference {
+        query.push(" AND ref = ").push_bind(reference.clone());
+    }
+    query.push(" ORDER BY posted_seq OFFSET ").push_bind(page.offset() as i64);
+    query.push(" LIMIT ").push_bind(page.limit() as i64);
+
+    query
+}
+
+impl PgSlotRepository {
+    async fn with_files(&self, rows: Vec<SlotRow>) -> Result<Vec<Slot>, StoreError> {
+        let keys = rows.iter().map(SlotRow::key).collect::<Result<Vec<_>, StoreError>>()?;
+        let mut files = self.files.list_kept_by_slots(&keys).await?;
+
+        rows.into_iter()
+            .zip(keys)
+            .map(|(row, key)| row.into_slot(files.remove(&key).unwrap_or_default()))
+            .collect()
+    }
+}
+
 #[async_trait]
 impl SlotRepository for PgSlotRepository {
     async fn find(&self, order_id: OrderId, n: SlotNumber) -> Result<Option<Slot>, StoreError> {
-        let mut transaction = self.transaction.lock().await?;
-
-        let row: Option<SlotRow> = sqlx::query_as(
-            "SELECT holder, reservation, state, reserved_at, closed_at, observed_at, title, url, ref, \
-             posted_seq FROM slots WHERE order_id = $1 AND n = $2",
-        )
-        .bind(order_id.value())
-        .bind(n.value() as i64)
-        .fetch_optional(&mut **transaction)
-        .await
-        .map_err(|error| StoreError::Database(error.into()))?;
-        drop(transaction);
-
-        let Some(row) = row else {
-            return Ok(None);
+        let rows: Vec<SlotRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            QueryBuilder::new(SLOT_COLUMNS)
+                .push(" WHERE order_id = ")
+                .push_bind(order_id.value())
+                .push(" AND n = ")
+                .push_bind(n.value() as i64)
+                .build_query_as()
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?
         };
 
-        let files = self.files.list_kept(order_id, n).await?;
-        Ok(Some(row.into_slot(order_id, n, files)?))
+        Ok(self.with_files(rows).await?.pop())
+    }
+
+    async fn list(
+        &self,
+        order_id: OrderId,
+        filter: &SlotFilter,
+        page: Page,
+    ) -> Result<Vec<Slot>, StoreError> {
+        let mut query = QueryBuilder::new(SLOT_COLUMNS);
+        query.push(" WHERE order_id = ").push_bind(order_id.value());
+        if let Some(states) = &filter.stored_states {
+            let names: Vec<&str> = states.iter().map(|state| state.name()).collect();
+            query.push(" AND state = ANY(").push_bind(names).push(")");
+        }
+        if let Some(holder) = &filter.holder {
+            query.push(" AND holder = ").push_bind(holder.as_str().to_string());
+        }
+        query.push(" ORDER BY n OFFSET ").push_bind(page.offset() as i64);
+        query.push(" LIMIT ").push_bind(page.limit() as i64);
+
+        let rows: Vec<SlotRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            query
+                .build_query_as()
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        self.with_files(rows).await
+    }
+
+    async fn list_findings(
+        &self,
+        filter: &FindingFilter,
+        page: Page,
+    ) -> Result<Vec<Slot>, StoreError> {
+        let rows: Vec<SlotRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            findings_query(filter, page)
+                .build_query_as()
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        self.with_files(rows).await
     }
 }

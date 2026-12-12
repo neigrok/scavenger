@@ -2,6 +2,7 @@ mod api_error;
 mod content;
 mod events;
 mod finders;
+mod findings;
 mod health;
 mod identity;
 mod inputs;

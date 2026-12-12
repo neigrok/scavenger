@@ -210,6 +210,19 @@ impl SlotState {
     pub fn from_name(name: &str) -> Option<SlotState> {
         SlotState::all().into_iter().find(|state| state.name() == name)
     }
+
+    pub fn stored_states(self, order_state: OrderState) -> Vec<SlotState> {
+        match (self, order_state) {
+            (SlotState::Open, OrderState::Active) => vec![SlotState::Open],
+            (SlotState::Open, OrderState::Expired | OrderState::Cancelled) => vec![],
+            (SlotState::Expired, OrderState::Active) => vec![SlotState::Expired],
+            (SlotState::Expired, OrderState::Expired | OrderState::Cancelled) => {
+                vec![SlotState::Open, SlotState::Expired]
+            }
+            (SlotState::Ready, _) => vec![SlotState::Ready],
+            (SlotState::Released, _) => vec![SlotState::Released],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -385,6 +398,16 @@ impl Slot {
         match &self.end {
             Some(end) => end.state(),
             None => SlotState::Open,
+        }
+    }
+
+    pub fn judged(self, order: &Order, now: OffsetDateTime) -> Slot {
+        match (&self.end, order.ended_at(now)) {
+            (None, Some(at)) => Slot {
+                end: Some(SlotEnd::Expired { at }),
+                ..self
+            },
+            (Some(_), _) | (None, None) => self,
         }
     }
 
@@ -746,7 +769,9 @@ mod tests {
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
     use crate::event::{Event, Seq};
-    use crate::order::{Content, Order, OrderId, OrderTerms, ReservationId, SlotNumber};
+    use crate::order::{
+        Content, Order, OrderId, OrderState, OrderTerms, ReservationId, SlotNumber,
+    };
 
     fn client(id: &str) -> ClientId {
         ClientId::new(id.to_string())
@@ -1193,6 +1218,42 @@ mod tests {
                     name: "photo.jpg".to_string()
                 }),
             ]
+        );
+    }
+
+    #[test]
+    fn an_open_slot_reads_as_expired_from_the_moment_its_order_closed() {
+        let order = camry_order();
+        let open = Slot::new(
+            OrderId::new(Uuid::from_u128(1)),
+            SlotNumber::new(1),
+            client("jane-finder"),
+            ReservationId::new(Uuid::from_u128(5)),
+            datetime!(2026-01-01 9:10 UTC),
+            None,
+            vec![],
+        );
+
+        let before = open.clone().judged(&order, datetime!(2026-01-01 9:59 UTC));
+        let after = open.judged(&order, datetime!(2026-01-01 11:00 UTC));
+
+        let wanted = [SlotState::Open, SlotState::Expired];
+        let while_active = wanted.map(|state| state.stored_states(OrderState::Active));
+        let once_closed = wanted.map(|state| state.stored_states(OrderState::Expired));
+        assert_eq!(before.end(), None);
+        assert_eq!(
+            after.end(),
+            Some(&SlotEnd::Expired {
+                at: datetime!(2026-01-01 10:00 UTC)
+            })
+        );
+        assert_eq!(
+            while_active,
+            [vec![SlotState::Open], vec![SlotState::Expired]]
+        );
+        assert_eq!(
+            once_closed,
+            [vec![], vec![SlotState::Open, SlotState::Expired]]
         );
     }
 }

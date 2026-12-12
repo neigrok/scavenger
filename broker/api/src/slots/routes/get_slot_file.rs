@@ -1,10 +1,14 @@
+use std::time::Instant;
+
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
+use broker_actions::files::ByteSource;
 use broker_actions::slots::read_file::{ReadFile, ReadFileError};
 use broker_domain::slot::FileReadError;
 use serde_json::json;
+use tracing::Span;
 
 use crate::api_error::{ApiError, ErrorCode};
 use crate::orders::schemas::parsed_order_id;
@@ -46,15 +50,45 @@ pub async fn get_slot_file(
             HeaderValue::from_static("attachment"),
         ),
     ];
-    let chunks = futures_util::stream::unfold(opened.into_bytes(), |mut bytes| async {
-        match bytes.next_chunk().await {
-            Ok(Some(chunk)) => Some((Ok(chunk), bytes)),
+    let download = Download {
+        size: opened.file().size(),
+        bytes: opened.into_bytes(),
+        sent: 0,
+        started: Instant::now(),
+        span: Span::current(),
+    };
+    let chunks = futures_util::stream::unfold(download, |mut download| async {
+        match download.bytes.next_chunk().await {
+            Ok(Some(chunk)) => {
+                download.sent += chunk.len() as u64;
+                Some((Ok(chunk), download))
+            }
             Ok(None) => None,
-            Err(error) => Some((Err(error), bytes)),
+            Err(error) => Some((Err(error), download)),
         }
     });
 
     Ok((headers, Body::from_stream(chunks)).into_response())
+}
+
+struct Download {
+    bytes: Box<dyn ByteSource>,
+    size: u64,
+    sent: u64,
+    started: Instant,
+    span: Span,
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        let _entered = self.span.enter();
+        tracing::info!(
+            sent = self.sent,
+            size = self.size,
+            duration_ms = self.started.elapsed().as_micros() as f64 / 1000.0,
+            "download ended"
+        );
+    }
 }
 
 impl From<ReadFileError> for ApiError {

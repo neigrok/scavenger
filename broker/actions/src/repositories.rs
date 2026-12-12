@@ -5,7 +5,7 @@ use broker_domain::client::ClientId;
 use broker_domain::event::{EventKind, Seq};
 use broker_domain::finder::{Finder, FinderState};
 use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId, SlotNumber};
-use broker_domain::slot::{FileKey, Slot};
+use broker_domain::slot::{FileKey, Slot, SlotState};
 use time::OffsetDateTime;
 
 use crate::store::StoreError;
@@ -44,6 +44,19 @@ pub trait ReservationRepository: Send + Sync {
 #[async_trait]
 pub trait SlotRepository: Send + Sync {
     async fn find(&self, order_id: OrderId, n: SlotNumber) -> Result<Option<Slot>, StoreError>;
+
+    async fn list(
+        &self,
+        order_id: OrderId,
+        filter: &SlotFilter,
+        page: Page,
+    ) -> Result<Vec<Slot>, StoreError>;
+
+    async fn list_findings(
+        &self,
+        filter: &FindingFilter,
+        page: Page,
+    ) -> Result<Vec<Slot>, StoreError>;
 }
 
 #[async_trait]
@@ -57,6 +70,19 @@ pub trait SlotFileRepository: Send + Sync {
 pub struct OrderFilter {
     pub state: Option<OrderState>,
     pub seeker: Option<ClientId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotFilter {
+    pub stored_states: Option<Vec<SlotState>>,
+    pub holder: Option<ClientId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FindingFilter {
+    pub order_id: Option<OrderId>,
+    pub finder: Option<ClientId>,
+    pub reference: Option<String>,
 }
 
 #[async_trait]

@@ -1,4 +1,6 @@
 mod delete_slot_file;
+mod get_order_slots;
+mod get_slot;
 mod get_slot_file;
 mod post_order_slots;
 mod post_slot_ready;
@@ -14,8 +16,9 @@ pub fn routes() -> Router<ApiState> {
     Router::new()
         .route(
             "/orders/{id}/slots",
-            post(post_order_slots::post_order_slots),
+            get(get_order_slots::get_order_slots).post(post_order_slots::post_order_slots),
         )
+        .route("/orders/{id}/slots/{n}", get(get_slot::get_slot))
         .route(
             "/orders/{id}/slots/{n}/ready",
             post(post_slot_ready::post_slot_ready),

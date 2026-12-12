@@ -422,7 +422,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
 }
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
-async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(pool: PgPool) {
+async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_changed(pool: PgPool) {
     let broker = TestBroker::new(pool).await;
     let order = "/orders/a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
 
@@ -518,6 +518,23 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
             Some(envelope.clone()),
         )
         .await;
+    let slots = format!("{order}/slots");
+    let (_, expired_slots) = broker
+        .send(
+            Method::GET,
+            &format!("{slots}?state=expired"),
+            "john-seeker",
+            None,
+        )
+        .await;
+    let (_, open_slots) = broker
+        .send(
+            Method::GET,
+            &format!("{slots}?state=open"),
+            "john-seeker",
+            None,
+        )
+        .await;
     let retried = broker
         .send(
             Method::POST,
@@ -537,6 +554,18 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
             None,
         )
         .await;
+    let (_, one_slot) = broker.send(Method::GET, &format!("{slots}/1"), "john-seeker", None).await;
+    let (_, by_finder) = broker
+        .send(
+            Method::GET,
+            "/findings?finder=jane-finder",
+            "john-seeker",
+            None,
+        )
+        .await;
+    let (_, by_ref) = broker.send(Method::GET, "/findings?ref=123", "john-seeker", None).await;
+    let (_, by_another_ref) =
+        broker.send(Method::GET, "/findings?ref=124", "john-seeker", None).await;
     let (_, log) = broker
         .send(
             Method::GET,
@@ -664,6 +693,38 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
                     "message": "slot 2 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is expired, and its files were deleted"
                 })
             ),
+        ]
+    );
+    assert_eq!(
+        [expired_slots, open_slots],
+        [
+            json!({
+                "items": [{
+                    "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+                    "n": 2,
+                    "holder": "jane-finder",
+                    "reservation": "00000000-0000-4000-8000-0000000000aa",
+                    "state": "expired",
+                    "files": [],
+                    "reserved_at": "2026-01-01T09:00:00.000Z",
+                    "closed_at": "2026-01-01T10:00:00.000Z",
+                    "envelope": null,
+                    "posted_seq": null
+                }],
+                "offset": 0,
+                "limit": 50,
+                "events_seq": 5
+            }),
+            json!({ "items": [], "offset": 0, "limit": 50, "events_seq": 5 }),
+        ]
+    );
+    assert_eq!(one_slot, json!({ "slot": finding, "events_seq": 6 }));
+    assert_eq!(
+        [by_finder, by_ref, by_another_ref],
+        [
+            json!({ "items": [finding], "offset": 0, "limit": 50, "events_seq": 6 }),
+            json!({ "items": [finding], "offset": 0, "limit": 50, "events_seq": 6 }),
+            json!({ "items": [], "offset": 0, "limit": 50, "events_seq": 6 }),
         ]
     );
     assert_eq!(

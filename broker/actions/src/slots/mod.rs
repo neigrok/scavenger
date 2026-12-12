@@ -1,5 +1,8 @@
 pub mod delete_discarded_files;
 pub mod delete_stray_files;
+pub mod get_slot;
+pub mod list_findings;
+pub mod list_slots;
 pub mod mark_ready;
 pub mod read_file;
 pub mod release_slot;

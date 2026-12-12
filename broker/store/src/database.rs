@@ -181,7 +181,7 @@ mod tests {
     use broker_actions::orders::get_order::GetOrder;
     use broker_actions::orders::list_orders::ListOrders;
     use broker_actions::orders::publish_order::PublishOrder;
-    use broker_actions::repositories::{OrderFilter, Page};
+    use broker_actions::repositories::{FindingFilter, OrderFilter, Page};
     use broker_actions::slots::reserve_slots::ReserveSlots;
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
@@ -191,14 +191,15 @@ mod tests {
     use broker_domain::order::{
         Answer, Content, OrderId, OrderState, OrderTerms, ReservationId, Reserved,
     };
-    use sqlx::PgPool;
     use sqlx::types::Uuid;
+    use sqlx::{AssertSqlSafe, PgPool, Row};
     use time::OffsetDateTime;
     use time::macros::datetime;
     use tokio::time::{Instant, timeout};
     use tokio_util::sync::CancellationToken;
 
     use super::{Database, MIGRATOR};
+    use crate::slot_repository::findings_query;
 
     struct SteppedClock(Mutex<OffsetDateTime>);
 
@@ -262,6 +263,25 @@ mod tests {
             .run(&seeker, OrderId::new(Uuid::from_u128(id)), terms)
             .await
             .unwrap();
+    }
+
+    async fn make_ready(pool: &PgPool, numbers: &[i64]) {
+        sqlx::query(
+            "WITH batch AS ( \
+                 SELECT n, (SELECT coalesce(max(seq), 0) FROM events) + ordinality AS seq \
+                 FROM unnest($1::bigint[]) WITH ORDINALITY AS given (n, ordinality)), \
+             posted AS ( \
+                 INSERT INTO events (seq, type, at, data) \
+                 SELECT seq, 'finding.posted', '2026-01-01T09:30:00Z', '{}' FROM batch) \
+             UPDATE slots SET state = 'ready', closed_at = '2026-01-01T09:30:00Z', \
+                 observed_at = '2026-01-01T09:20:00Z', title = 'Big finding', ref = 'ad-' || (slots.n % 10), \
+                 posted_seq = batch.seq \
+             FROM batch WHERE slots.n = batch.n",
+        )
+        .bind(numbers)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     fn query_after(after: u64) -> LogQuery {
@@ -618,6 +638,91 @@ mod tests {
                     "expired".to_string(),
                     Some(datetime!(2026-01-01 9:15 UTC))
                 ),
+            ]
+        );
+    }
+
+    #[sqlx::test]
+    async fn findings_page_in_the_order_they_became_ready_each_filter_through_its_own_index(
+        pool: PgPool,
+    ) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool.clone(), &clock).await;
+        let jane = ClientId::new("jane-finder".to_string());
+        let joe = ClientId::new("joe-finder".to_string());
+        let order_id = OrderId::new(Uuid::from_u128(1));
+
+        register(&database, "jane-finder").await;
+        register(&database, "joe-finder").await;
+        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        for finder in [&jane, &joe] {
+            AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
+        }
+        for reservation in 0..10 {
+            let finder = [&jane, &joe][reservation % 2];
+            let reservation_id = ReservationId::new(Uuid::from_u128(100 + reservation as u128));
+            ReserveSlots::new(&database).run(finder, order_id, reservation_id, 1000).await.unwrap();
+        }
+
+        let readiness: Vec<i64> = (0..10_000).map(|i| i * 7_919 % 10_000 + 1).collect();
+        let mut batches = readiness.chunks(1_000);
+        let jane_only = FindingFilter {
+            finder: Some(jane.clone()),
+            ..FindingFilter::default()
+        };
+        let mut paged = Vec::new();
+        loop {
+            let snapshot = database.read().await.unwrap();
+            let page = Page::new(paged.len() as u64, 500);
+            let findings = snapshot.slots().list_findings(&jane_only, page).await.unwrap();
+            paged.extend(findings.iter().map(|finding| finding.n().value() as i64));
+
+            match batches.next() {
+                Some(batch) => make_ready(&pool, batch).await,
+                None if findings.is_empty() => break,
+                None => {}
+            }
+        }
+
+        let jane_holds = |n: &i64| (n - 1) / 1_000 % 2 == 0;
+        let jane_readiness: Vec<i64> = readiness.iter().copied().filter(jane_holds).collect();
+        assert_eq!(paged.len(), 5_000);
+        assert_eq!(paged, jane_readiness);
+
+        sqlx::query("ANALYZE slots").execute(&pool).await.unwrap();
+        let filters = [
+            FindingFilter::default(),
+            FindingFilter {
+                order_id: Some(order_id),
+                ..FindingFilter::default()
+            },
+            jane_only,
+            FindingFilter {
+                reference: Some("ad-7".to_string()),
+                ..FindingFilter::default()
+            },
+        ];
+        let mut indexes = Vec::new();
+        for filter in &filters {
+            let query = findings_query(filter, Page::new(0, 50)).into_sql();
+            let explain = format!("EXPLAIN (GENERIC_PLAN) {}", query.as_str());
+            let rows = sqlx::raw_sql(AssertSqlSafe(explain)).fetch_all(&pool).await.unwrap();
+            let plan: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+            let used: Vec<String> = plan
+                .iter()
+                .filter_map(|line| line.split_once(" using ").or_else(|| line.split_once(" on ")))
+                .filter_map(|(_, rest)| rest.split_whitespace().next())
+                .map(str::to_string)
+                .collect();
+            indexes.push(used);
+        }
+        assert_eq!(
+            indexes,
+            [
+                ["slots_posted_seq_key"],
+                ["findings_by_order"],
+                ["findings_by_finder"],
+                ["findings_by_ref"]
             ]
         );
     }

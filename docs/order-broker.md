@@ -637,6 +637,9 @@ order is expired. Uploads add the check made when the body is complete (§4.4).
   are no backups.
 - Clients and their tokens come from `clients.toml`, mounted into the broker's container (client id, role,
   token), read at start. No sign-up flow. Tokens are compared in constant time and never logged.
+- Each request logs one line when its answer starts: route, client, status and time taken. A file
+  download logs one more when its body ends, with the bytes sent out of the file's size, so a download cut
+  short shows.
 - It runs in containers started by `infra/compose.yaml`, anywhere Docker runs: the broker and its
   Postgres. The broker's port is published on the host's 127.0.0.1 only; bots and the UI reach it on
   compose's own network. Postgres sits on a network only the broker joins. The database and the files

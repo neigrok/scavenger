@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use broker_actions::store::AsOf;
 use broker_domain::event::Seq;
 use broker_domain::order::{Reservation, ReservationId, SlotNumber};
-use broker_domain::slot::{Envelope, FileRole, Slot, SlotEnd, SlotFile};
+use broker_domain::slot::{Envelope, FileRole, Slot, SlotEnd, SlotFile, SlotState};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::wire::{TextIn, parsed_time, wire_time};
+use crate::wire::{ClientIdIn, TextIn, parsed_time, wire_time};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +47,35 @@ impl NumbersAsOfOut {
             events_seq: events_seq.value(),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SlotStateIn {
+    Open,
+    Ready,
+    Released,
+    Expired,
+}
+
+impl From<SlotStateIn> for SlotState {
+    fn from(state: SlotStateIn) -> Self {
+        match state {
+            SlotStateIn::Open => SlotState::Open,
+            SlotStateIn::Ready => SlotState::Ready,
+            SlotStateIn::Released => SlotState::Released,
+            SlotStateIn::Expired => SlotState::Expired,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlotsQueryIn {
+    pub state: Option<SlotStateIn>,
+    pub holder: Option<ClientIdIn>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
 }
 
 #[derive(Deserialize)]
