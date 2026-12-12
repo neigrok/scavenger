@@ -656,18 +656,17 @@ mod tests {
         let clock = SteppedClock::at_nine();
         let database = database(pool.clone(), &clock).await;
         let jane = ClientId::new("jane-finder".to_string());
-        let joe = ClientId::new("joe-finder".to_string());
+        let finders: Vec<ClientId> =
+            (1..10).map(|i| ClientId::new(format!("finder-{i}"))).chain([jane.clone()]).collect();
         let order_id = OrderId::new(Uuid::from_u128(1));
 
-        register(&database, "jane-finder").await;
-        register(&database, "joe-finder").await;
-        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
-        for finder in [&jane, &joe] {
-            AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
+        for finder in &finders {
+            register(&database, finder.as_str()).await;
         }
-        for reservation in 0..10 {
-            let finder = [&jane, &joe][reservation % 2];
+        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        for (reservation, finder) in finders.iter().enumerate() {
             let reservation_id = ReservationId::new(Uuid::from_u128(100 + reservation as u128));
+            AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
             ReserveSlots::new(&database).run(finder, order_id, reservation_id, 1000).await.unwrap();
         }
 
@@ -680,7 +679,7 @@ mod tests {
         let mut paged = Vec::new();
         loop {
             let snapshot = database.read().await.unwrap();
-            let page = Page::new(paged.len() as u64, 500);
+            let page = Page::new(paged.len() as u64, 100);
             let findings = snapshot.slots().list_findings(&jane_only, page).await.unwrap();
             paged.extend(findings.iter().map(|finding| finding.n().value() as i64));
 
@@ -691,9 +690,9 @@ mod tests {
             }
         }
 
-        let jane_holds = |n: &i64| (n - 1) / 1_000 % 2 == 0;
+        let jane_holds = |n: &i64| *n > 9_000;
         let jane_readiness: Vec<i64> = readiness.iter().copied().filter(jane_holds).collect();
-        assert_eq!(paged.len(), 5_000);
+        assert_eq!(paged.len(), 1_000);
         assert_eq!(paged, jane_readiness);
 
         sqlx::query("ANALYZE slots").execute(&pool).await.unwrap();
