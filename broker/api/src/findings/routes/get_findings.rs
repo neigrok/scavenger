@@ -19,9 +19,10 @@ pub async fn get_findings(
     let findings = ListFindings::new(state.store()).run(&filter, page).await?;
 
     Ok(Json(PageOut {
-        items: findings.value().iter().map(SlotOut::from).collect(),
+        items: findings.value().items().iter().map(SlotOut::from).collect(),
         offset: page.offset(),
         limit: page.limit(),
+        total: findings.value().total(),
         events_seq: findings.events_seq().value(),
     }))
 }

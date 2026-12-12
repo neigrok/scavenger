@@ -1,11 +1,12 @@
 use async_trait::async_trait;
-use broker_actions::repositories::{Page, ScheduleFilter, ScheduleRepository};
+use broker_actions::repositories::{Listed, Page, ScheduleFilter, ScheduleRepository};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::cron::Cron;
 use broker_domain::order::{Content, OrderId};
 use broker_domain::schedule::{NextFire, Schedule, ScheduleId, ScheduleState, ScheduleTerms};
 use sqlx::types::Uuid;
+use sqlx::{Postgres, QueryBuilder};
 use time::{Duration, OffsetDateTime};
 
 use crate::pg_transaction::PgTransaction;
@@ -127,6 +128,19 @@ impl PgScheduleRepository {
     }
 }
 
+fn matching_schedules(select: &'static str, filter: &ScheduleFilter) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(select);
+    query.push(" WHERE true");
+    if let Some(seeker) = &filter.seeker {
+        query.push(" AND seeker = ").push_bind(seeker.as_str().to_string());
+    }
+    if let Some(state) = filter.state {
+        query.push(" AND state = ").push_bind(state.name());
+    }
+
+    query
+}
+
 #[async_trait]
 impl ScheduleRepository for PgScheduleRepository {
     async fn find(&self, id: ScheduleId) -> Result<Option<Schedule>, StoreError> {
@@ -144,24 +158,35 @@ impl ScheduleRepository for PgScheduleRepository {
         row.map(Schedule::try_from).transpose()
     }
 
-    async fn list(&self, filter: &ScheduleFilter, page: Page) -> Result<Vec<Schedule>, StoreError> {
-        let mut transaction = self.transaction.lock().await?;
-
-        let rows: Vec<ScheduleRow> = sqlx::query_as(
+    async fn list(
+        &self,
+        filter: &ScheduleFilter,
+        page: Page,
+    ) -> Result<Listed<Schedule>, StoreError> {
+        let mut listed = matching_schedules(
             "SELECT id, seeker, template::text AS template, template_canonical, cron, active_for, \
-             state, next_fire_at, current_order, last_error FROM schedules \
-             WHERE ($1::text IS NULL OR seeker = $1) AND ($2::text IS NULL OR state = $2) \
-             ORDER BY position OFFSET $3 LIMIT $4",
-        )
-        .bind(filter.seeker.as_ref().map(ClientId::as_str))
-        .bind(filter.state.map(ScheduleState::name))
-        .bind(page.offset() as i64)
-        .bind(page.limit() as i64)
-        .fetch_all(&mut **transaction)
-        .await
-        .map_err(|error| StoreError::Database(error.into()))?;
+             state, next_fire_at, current_order, last_error FROM schedules",
+            filter,
+        );
+        listed.push(" ORDER BY position OFFSET ").push_bind(page.offset() as i64);
+        listed.push(" LIMIT ").push_bind(page.limit() as i64);
+        let mut counted = matching_schedules("SELECT count(*) FROM schedules", filter);
 
-        rows.into_iter().map(Schedule::try_from).collect()
+        let mut transaction = self.transaction.lock().await?;
+        let rows: Vec<ScheduleRow> = listed
+            .build_query_as()
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+        let total: i64 = counted
+            .build_query_scalar()
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+
+        let schedules = rows.into_iter().map(Schedule::try_from).collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Listed::new(schedules, total as u64))
     }
 
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Schedule>, StoreError> {

@@ -36,8 +36,9 @@ In the order of importance the owner gave them.
 Every page carries the same header: the pages, the client it acts as, the broker it reached and the
 `events_seq` of its read. Filters and pages live in the URL, so any view can be linked and reloaded.
 
-Lists page newest first, held still: the first page fixes the list as it stood at its `events_seq`, and
-later pages ask the broker for that same list, so arrivals never shift them.
+Lists show newest first by paging from the end (§8.2): the first read's `total` fixes where the list
+ended, and every older page is counted back from there, so arrivals never shift them. The page links carry
+that end, so a linked page shows the same items later.
 
 ## 3. Content and files
 

@@ -2,7 +2,7 @@ use broker_domain::client::ClientId;
 use broker_domain::order::OrderId;
 use broker_domain::slot::{Slot, SlotState};
 
-use crate::repositories::{Page, SlotFilter};
+use crate::repositories::{Listed, Page, SlotFilter};
 use crate::store::{AsOf, Store, StoreError};
 
 pub struct ListSlots<'a> {
@@ -20,7 +20,7 @@ impl<'a> ListSlots<'a> {
         state: Option<SlotState>,
         holder: Option<ClientId>,
         page: Page,
-    ) -> Result<Option<AsOf<Vec<Slot>>>, StoreError> {
+    ) -> Result<Option<AsOf<Listed<Slot>>>, StoreError> {
         let snapshot = self.store.read().await?;
         let now = snapshot.now();
 
@@ -34,7 +34,10 @@ impl<'a> ListSlots<'a> {
         };
         let slots = snapshot.slots().list(order_id, &filter, page).await?;
 
-        let judged = slots.into_iter().map(|slot| slot.judged(&order, now)).collect();
-        Ok(Some(AsOf::new(judged, snapshot.events_seq(), now)))
+        let total = slots.total();
+        let judged = slots.into_items().into_iter().map(|slot| slot.judged(&order, now)).collect();
+        let listed = Listed::new(judged, total);
+
+        Ok(Some(AsOf::new(listed, snapshot.events_seq(), now)))
     }
 }

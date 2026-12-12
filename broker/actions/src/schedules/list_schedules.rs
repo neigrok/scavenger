@@ -1,6 +1,6 @@
 use broker_domain::schedule::Schedule;
 
-use crate::repositories::{Page, ScheduleFilter};
+use crate::repositories::{Listed, Page, ScheduleFilter};
 use crate::store::{AsOf, Store, StoreError};
 
 pub struct ListSchedules<'a> {
@@ -16,7 +16,7 @@ impl<'a> ListSchedules<'a> {
         &self,
         filter: &ScheduleFilter,
         page: Page,
-    ) -> Result<AsOf<Vec<Schedule>>, StoreError> {
+    ) -> Result<AsOf<Listed<Schedule>>, StoreError> {
         let snapshot = self.store.read().await?;
 
         let schedules = snapshot.schedules().list(filter, page).await?;

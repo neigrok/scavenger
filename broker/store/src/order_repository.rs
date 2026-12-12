@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use broker_actions::repositories::{OrderFilter, OrderRepository, Page};
+use broker_actions::repositories::{Listed, OrderFilter, OrderRepository, Page};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::order::{
@@ -7,6 +7,7 @@ use broker_domain::order::{
 };
 use broker_domain::schedule::ScheduleId;
 use sqlx::types::Uuid;
+use sqlx::{Postgres, QueryBuilder};
 use time::OffsetDateTime;
 
 use crate::offer_repository::PgOfferRepository;
@@ -136,6 +137,30 @@ impl PgOrderRepository {
     }
 }
 
+const ORDER_COLUMNS: &str = "SELECT id, seeker, published_at, active_until, content::text AS content, \
+     content_canonical, series, ended, ended_at, next_slot FROM orders";
+
+fn matching_orders(
+    select: &'static str,
+    filter: &OrderFilter,
+    now: OffsetDateTime,
+) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(select);
+    query.push(" WHERE true");
+    if let Some(seeker) = &filter.seeker {
+        query.push(" AND seeker = ").push_bind(seeker.as_str().to_string());
+    }
+    if let Some(state) = filter.state {
+        query.push(" AND CASE WHEN ended IS NOT NULL THEN ended WHEN active_until <= ");
+        query.push_bind(now).push(" THEN 'expired' ELSE 'active' END = ").push_bind(state.name());
+    }
+    if let Some(series) = filter.series {
+        query.push(" AND series = ").push_bind(series.value());
+    }
+
+    query
+}
+
 #[async_trait]
 impl OrderRepository for PgOrderRepository {
     async fn find(&self, id: OrderId) -> Result<Option<Order>, StoreError> {
@@ -161,32 +186,32 @@ impl OrderRepository for PgOrderRepository {
         filter: &OrderFilter,
         now: OffsetDateTime,
         page: Page,
-    ) -> Result<Vec<Order>, StoreError> {
+    ) -> Result<Listed<Order>, StoreError> {
+        let mut listed = matching_orders(ORDER_COLUMNS, filter, now);
+        listed.push(" ORDER BY position OFFSET ").push_bind(page.offset() as i64);
+        listed.push(" LIMIT ").push_bind(page.limit() as i64);
+        let mut counted = matching_orders("SELECT count(*) FROM orders", filter, now);
+
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;
-            sqlx::query_as(
-                "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, series, ended, ended_at, next_slot FROM orders \
-                 WHERE ($1::text IS NULL OR seeker = $1) \
-                 AND ($2::text IS NULL OR $2 = CASE \
-                     WHEN ended IS NOT NULL THEN ended \
-                     WHEN active_until <= $3 THEN 'expired' \
-                     ELSE 'active' END) \
-                 AND ($6::uuid IS NULL OR series = $6) \
-                 ORDER BY position OFFSET $4 LIMIT $5",
-            )
-            .bind(filter.seeker.as_ref().map(ClientId::as_str))
-            .bind(filter.state.map(OrderState::name))
-            .bind(now)
-            .bind(page.offset() as i64)
-            .bind(page.limit() as i64)
-            .bind(filter.series.map(ScheduleId::value))
-            .fetch_all(&mut **transaction)
-            .await
-            .map_err(|error| StoreError::Database(error.into()))?
+            listed
+                .build_query_as()
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?
+        };
+        let total: i64 = {
+            let mut transaction = self.transaction.lock().await?;
+            counted
+                .build_query_scalar()
+                .fetch_one(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?
         };
 
-        self.with_offers(rows).await
+        let orders = self.with_offers(rows).await?;
+
+        Ok(Listed::new(orders, total as u64))
     }
 
     async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError> {

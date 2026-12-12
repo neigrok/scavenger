@@ -511,8 +511,9 @@ ownership.
 | `GET` | `/schedules/{id}` | one schedule |
 
 - **Lists** page by `offset` and `limit` (default and maximum in §9; a larger `limit` gets `422`) and answer
-  with `{"items": […], "offset": …, "limit": …, "events_seq": …}`. The event log is not a list: it is a
-  feed read by its `after` cursor (§7).
+  with `{"items": […], "offset": …, "limit": …, "total": …, "events_seq": …}`. `total` counts the items
+  the filter matches at `events_seq`. The event log is not a list: it is a feed read by its `after` cursor
+  (§7).
 - **One thing** is answered under its own name, with `events_seq`: `{"slot": …, "events_seq": …}`,
   `{"finder": …, "active_offers": […], "events_seq": …}`, `{"schedule": …, "events_seq": …}`, and the
   order's shape in §4.2. A file download is its bytes alone.
@@ -520,6 +521,9 @@ ownership.
   Paging a list filtered on fields that never change (an order's seeker or series; a finding's order,
   series, finder or ref) never skips or repeats an item. A filter on `state` serves views: an item that
   changes state between two pages can shift the pages.
+- **Newest first** is paging from the end: with the `total` of a first read, the newest page is at
+  `offset` = `total` − `limit`, the one before it `limit` earlier, and so on, each shown in reverse.
+  Items that arrive meanwhile land after `total` and shift none of those pages.
 - **`events_seq`**, on every JSON read, is the end of the event log at the moment of the read. Whatever
   changed after it is in the log after that `seq`, except a slot's files: uploads and file deletes write no
   events, so read the slot to see its files.

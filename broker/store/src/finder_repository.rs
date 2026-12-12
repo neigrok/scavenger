@@ -1,8 +1,9 @@
 use async_trait::async_trait;
-use broker_actions::repositories::{FinderRepository, Page};
+use broker_actions::repositories::{FinderRepository, Listed, Page};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::finder::{Finder, FinderState, Profile};
+use sqlx::{Postgres, QueryBuilder};
 use time::OffsetDateTime;
 
 use crate::pg_transaction::PgTransaction;
@@ -80,6 +81,15 @@ impl PgFinderRepository {
     }
 }
 
+fn matching_finders(select: &'static str, state: Option<FinderState>) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(select);
+    if let Some(state) = state {
+        query.push(" WHERE state = ").push_bind(state.name());
+    }
+
+    query
+}
+
 #[async_trait]
 impl FinderRepository for PgFinderRepository {
     async fn find(&self, id: &ClientId) -> Result<Option<Finder>, StoreError> {
@@ -100,22 +110,30 @@ impl FinderRepository for PgFinderRepository {
         &self,
         state: Option<FinderState>,
         page: Page,
-    ) -> Result<Vec<Finder>, StoreError> {
+    ) -> Result<Listed<Finder>, StoreError> {
+        let mut listed = matching_finders(
+            "SELECT id, title, description, registered_at, state FROM finders",
+            state,
+        );
+        listed.push(" ORDER BY position OFFSET ").push_bind(page.offset() as i64);
+        listed.push(" LIMIT ").push_bind(page.limit() as i64);
+        let mut counted = matching_finders("SELECT count(*) FROM finders", state);
+
         let mut transaction = self.transaction.lock().await?;
+        let rows: Vec<FinderRow> = listed
+            .build_query_as()
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+        let total: i64 = counted
+            .build_query_scalar()
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
 
-        let rows: Vec<FinderRow> = sqlx::query_as(
-            "SELECT id, title, description, registered_at, state FROM finders \
-             WHERE ($1::text IS NULL OR state = $1) \
-             ORDER BY position OFFSET $2 LIMIT $3",
-        )
-        .bind(state.map(FinderState::name))
-        .bind(page.offset() as i64)
-        .bind(page.limit() as i64)
-        .fetch_all(&mut **transaction)
-        .await
-        .map_err(|error| StoreError::Database(error.into()))?;
+        let finders = rows.into_iter().map(Finder::try_from).collect::<Result<Vec<_>, _>>()?;
 
-        rows.into_iter().map(Finder::try_from).collect()
+        Ok(Listed::new(finders, total as u64))
     }
 
     async fn all(&self) -> Result<Vec<Finder>, StoreError> {

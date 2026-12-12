@@ -399,7 +399,8 @@ mod tests {
         register(&database, "abe-finder").await;
 
         let listed = ListFinders::new(&database).run(None, Page::new(0, 50)).await.unwrap();
-        let ids: Vec<&str> = listed.value().iter().map(|finder| finder.id().as_str()).collect();
+        let ids: Vec<&str> =
+            listed.value().items().iter().map(|finder| finder.id().as_str()).collect();
         assert_eq!(ids, ["zed-finder", "abe-finder"]);
     }
 
@@ -540,7 +541,12 @@ mod tests {
             let johns = johns.clone();
             async move {
                 let listed = lister.run(&johns, Page::new(offset, 1)).await.unwrap();
-                listed.value().iter().map(|order| order.id().value().as_u128()).collect::<Vec<_>>()
+                listed
+                    .value()
+                    .items()
+                    .iter()
+                    .map(|order| order.id().value().as_u128())
+                    .collect::<Vec<_>>()
             }
         };
 
@@ -587,7 +593,7 @@ mod tests {
             )
         );
         assert_eq!(
-            finders.value().iter().map(|finder| finder.registered_at()).collect::<Vec<_>>(),
+            finders.value().items().iter().map(|finder| finder.registered_at()).collect::<Vec<_>>(),
             [datetime!(2026-01-01 9:31 UTC)]
         );
         assert_eq!(now_after_restart, datetime!(2026-01-01 9:31 UTC));
@@ -718,22 +724,24 @@ mod tests {
             ..FindingFilter::default()
         };
         let mut paged = Vec::new();
+        let mut last_total;
         loop {
             let snapshot = database.read().await.unwrap();
             let page = Page::new(paged.len() as u64, 10);
             let findings = snapshot.slots().list_findings(&jane_only, page).await.unwrap();
-            paged.extend(findings.iter().map(|finding| finding.n().value() as i64));
+            paged.extend(findings.items().iter().map(|finding| finding.n().value() as i64));
+            last_total = findings.total();
 
             match batches.next() {
                 Some(batch) => make_ready(&pool, order_id, batch).await,
-                None if findings.is_empty() => break,
+                None if findings.items().is_empty() => break,
                 None => {}
             }
         }
 
         let jane_holds = |n: &i64| *n > 900;
         let jane_readiness: Vec<i64> = readiness.iter().copied().filter(jane_holds).collect();
-        assert_eq!(paged.len(), 100);
+        assert_eq!((paged.len(), last_total), (100, 100));
         assert_eq!(paged, jane_readiness);
     }
 

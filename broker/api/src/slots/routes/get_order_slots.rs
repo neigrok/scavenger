@@ -31,9 +31,10 @@ pub async fn get_order_slots(
     };
 
     Ok(Json(PageOut {
-        items: slots.value().iter().map(SlotOut::from).collect(),
+        items: slots.value().items().iter().map(SlotOut::from).collect(),
         offset: page.offset(),
         limit: page.limit(),
+        total: slots.value().total(),
         events_seq: slots.events_seq().value(),
     }))
 }

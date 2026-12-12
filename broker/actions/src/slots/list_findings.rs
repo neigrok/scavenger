@@ -1,6 +1,6 @@
 use broker_domain::slot::Slot;
 
-use crate::repositories::{FindingFilter, Page};
+use crate::repositories::{FindingFilter, Listed, Page};
 use crate::store::{AsOf, Store, StoreError};
 
 pub struct ListFindings<'a> {
@@ -16,7 +16,7 @@ impl<'a> ListFindings<'a> {
         &self,
         filter: &FindingFilter,
         page: Page,
-    ) -> Result<AsOf<Vec<Slot>>, StoreError> {
+    ) -> Result<AsOf<Listed<Slot>>, StoreError> {
         let snapshot = self.store.read().await?;
         let findings = snapshot.slots().list_findings(filter, page).await?;
 

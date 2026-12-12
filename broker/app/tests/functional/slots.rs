@@ -713,18 +713,19 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
                 }],
                 "offset": 0,
                 "limit": 50,
+                "total": 1,
                 "events_seq": 5
             }),
-            json!({ "items": [], "offset": 0, "limit": 50, "events_seq": 5 }),
+            json!({ "items": [], "offset": 0, "limit": 50, "total": 0, "events_seq": 5 }),
         ]
     );
     assert_eq!(one_slot, json!({ "slot": finding, "events_seq": 6 }));
     assert_eq!(
         [by_finder, by_ref, by_another_ref],
         [
-            json!({ "items": [finding], "offset": 0, "limit": 50, "events_seq": 6 }),
-            json!({ "items": [finding], "offset": 0, "limit": 50, "events_seq": 6 }),
-            json!({ "items": [], "offset": 0, "limit": 50, "events_seq": 6 }),
+            json!({ "items": [finding], "offset": 0, "limit": 50, "total": 1, "events_seq": 6 }),
+            json!({ "items": [finding], "offset": 0, "limit": 50, "total": 1, "events_seq": 6 }),
+            json!({ "items": [], "offset": 0, "limit": 50, "total": 0, "events_seq": 6 }),
         ]
     );
     assert_eq!(

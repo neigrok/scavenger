@@ -15,8 +15,11 @@ use crate::store::StoreError;
 pub trait FinderRepository: Send + Sync {
     async fn find(&self, id: &ClientId) -> Result<Option<Finder>, StoreError>;
 
-    async fn list(&self, state: Option<FinderState>, page: Page)
-    -> Result<Vec<Finder>, StoreError>;
+    async fn list(
+        &self,
+        state: Option<FinderState>,
+        page: Page,
+    ) -> Result<Listed<Finder>, StoreError>;
 
     async fn all(&self) -> Result<Vec<Finder>, StoreError>;
 }
@@ -30,7 +33,7 @@ pub trait OrderRepository: Send + Sync {
         filter: &OrderFilter,
         now: OffsetDateTime,
         page: Page,
-    ) -> Result<Vec<Order>, StoreError>;
+    ) -> Result<Listed<Order>, StoreError>;
 
     async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 
@@ -51,13 +54,13 @@ pub trait SlotRepository: Send + Sync {
         order_id: OrderId,
         filter: &SlotFilter,
         page: Page,
-    ) -> Result<Vec<Slot>, StoreError>;
+    ) -> Result<Listed<Slot>, StoreError>;
 
     async fn list_findings(
         &self,
         filter: &FindingFilter,
         page: Page,
-    ) -> Result<Vec<Slot>, StoreError>;
+    ) -> Result<Listed<Slot>, StoreError>;
 }
 
 #[async_trait]
@@ -92,7 +95,11 @@ pub struct FindingFilter {
 pub trait ScheduleRepository: Send + Sync {
     async fn find(&self, id: ScheduleId) -> Result<Option<Schedule>, StoreError>;
 
-    async fn list(&self, filter: &ScheduleFilter, page: Page) -> Result<Vec<Schedule>, StoreError>;
+    async fn list(
+        &self,
+        filter: &ScheduleFilter,
+        page: Page,
+    ) -> Result<Listed<Schedule>, StoreError>;
 
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Schedule>, StoreError>;
 }
@@ -156,6 +163,30 @@ impl Page {
 
     pub fn limit(self) -> u64 {
         self.limit
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed<T> {
+    items: Vec<T>,
+    total: u64,
+}
+
+impl<T> Listed<T> {
+    pub fn new(items: Vec<T>, total: u64) -> Self {
+        Self { items, total }
+    }
+
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
+    pub fn into_items(self) -> Vec<T> {
+        self.items
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total
     }
 }
 

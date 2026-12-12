@@ -84,7 +84,7 @@ async fn a_finder_registers_changes_leaves_and_comes_back(pool: PgPool) {
         listed,
         (
             StatusCode::OK,
-            json!({ "items": [jane_with_sofas], "offset": 0, "limit": 50, "events_seq": 4 })
+            json!({ "items": [jane_with_sofas], "offset": 0, "limit": 50, "total": 1, "events_seq": 4 })
         )
     );
     assert_eq!(

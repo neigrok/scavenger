@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use broker_actions::repositories::{FindingFilter, Page, SlotFilter, SlotRepository};
+use broker_actions::repositories::{FindingFilter, Listed, Page, SlotFilter, SlotRepository};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::event::Seq;
@@ -231,7 +231,15 @@ const SLOT_COLUMNS: &str = "SELECT order_id, n, holder, reservation, state, rese
      observed_at, title, url, ref, posted_seq, series FROM slots";
 
 pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder<Postgres> {
-    let mut query = QueryBuilder::new(SLOT_COLUMNS);
+    let mut query = matching_findings(SLOT_COLUMNS, filter);
+    query.push(" ORDER BY posted_seq OFFSET ").push_bind(page.offset() as i64);
+    query.push(" LIMIT ").push_bind(page.limit() as i64);
+
+    query
+}
+
+fn matching_findings(select: &'static str, filter: &FindingFilter) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(select);
     query.push(" WHERE posted_seq IS NOT NULL");
     if let Some(order_id) = filter.order_id {
         query.push(" AND order_id = ").push_bind(order_id.value());
@@ -245,13 +253,52 @@ pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder
     if let Some(reference) = &filter.reference {
         query.push(" AND ref = ").push_bind(reference.clone());
     }
-    query.push(" ORDER BY posted_seq OFFSET ").push_bind(page.offset() as i64);
-    query.push(" LIMIT ").push_bind(page.limit() as i64);
+
+    query
+}
+
+fn matching_slots(
+    select: &'static str,
+    order_id: OrderId,
+    filter: &SlotFilter,
+) -> QueryBuilder<Postgres> {
+    let mut query = QueryBuilder::new(select);
+    query.push(" WHERE order_id = ").push_bind(order_id.value());
+    if let Some(states) = &filter.stored_states {
+        let names: Vec<&str> = states.iter().map(|state| state.name()).collect();
+        query.push(" AND state = ANY(").push_bind(names).push(")");
+    }
+    if let Some(holder) = &filter.holder {
+        query.push(" AND holder = ").push_bind(holder.as_str().to_string());
+    }
 
     query
 }
 
 impl PgSlotRepository {
+    async fn listed(
+        &self,
+        mut listed: QueryBuilder<Postgres>,
+        mut counted: QueryBuilder<Postgres>,
+    ) -> Result<Listed<Slot>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+        let rows: Vec<SlotRow> = listed
+            .build_query_as()
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+        let total: i64 = counted
+            .build_query_scalar()
+            .fetch_one(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+        drop(transaction);
+
+        let slots = self.with_files(rows).await?;
+
+        Ok(Listed::new(slots, total as u64))
+    }
+
     async fn with_files(&self, rows: Vec<SlotRow>) -> Result<Vec<Slot>, StoreError> {
         let keys = rows.iter().map(SlotRow::key).collect::<Result<Vec<_>, StoreError>>()?;
         let mut files = self.files.list_kept_by_slots(&keys).await?;
@@ -287,45 +334,23 @@ impl SlotRepository for PgSlotRepository {
         order_id: OrderId,
         filter: &SlotFilter,
         page: Page,
-    ) -> Result<Vec<Slot>, StoreError> {
-        let mut query = QueryBuilder::new(SLOT_COLUMNS);
-        query.push(" WHERE order_id = ").push_bind(order_id.value());
-        if let Some(states) = &filter.stored_states {
-            let names: Vec<&str> = states.iter().map(|state| state.name()).collect();
-            query.push(" AND state = ANY(").push_bind(names).push(")");
-        }
-        if let Some(holder) = &filter.holder {
-            query.push(" AND holder = ").push_bind(holder.as_str().to_string());
-        }
-        query.push(" ORDER BY n OFFSET ").push_bind(page.offset() as i64);
-        query.push(" LIMIT ").push_bind(page.limit() as i64);
+    ) -> Result<Listed<Slot>, StoreError> {
+        let mut listed = matching_slots(SLOT_COLUMNS, order_id, filter);
+        listed.push(" ORDER BY n OFFSET ").push_bind(page.offset() as i64);
+        listed.push(" LIMIT ").push_bind(page.limit() as i64);
+        let counted = matching_slots("SELECT count(*) FROM slots", order_id, filter);
 
-        let rows: Vec<SlotRow> = {
-            let mut transaction = self.transaction.lock().await?;
-            query
-                .build_query_as()
-                .fetch_all(&mut **transaction)
-                .await
-                .map_err(|error| StoreError::Database(error.into()))?
-        };
-
-        self.with_files(rows).await
+        self.listed(listed, counted).await
     }
 
     async fn list_findings(
         &self,
         filter: &FindingFilter,
         page: Page,
-    ) -> Result<Vec<Slot>, StoreError> {
-        let rows: Vec<SlotRow> = {
-            let mut transaction = self.transaction.lock().await?;
-            findings_query(filter, page)
-                .build_query_as()
-                .fetch_all(&mut **transaction)
-                .await
-                .map_err(|error| StoreError::Database(error.into()))?
-        };
+    ) -> Result<Listed<Slot>, StoreError> {
+        let listed = findings_query(filter, page);
+        let counted = matching_findings("SELECT count(*) FROM slots", filter);
 
-        self.with_files(rows).await
+        self.listed(listed, counted).await
     }
 }

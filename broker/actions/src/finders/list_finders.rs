@@ -1,6 +1,6 @@
 use broker_domain::finder::{Finder, FinderState};
 
-use crate::repositories::Page;
+use crate::repositories::{Listed, Page};
 use crate::store::{AsOf, Store, StoreError};
 
 pub struct ListFinders<'a> {
@@ -16,7 +16,7 @@ impl<'a> ListFinders<'a> {
         &self,
         state: Option<FinderState>,
         page: Page,
-    ) -> Result<AsOf<Vec<Finder>>, StoreError> {
+    ) -> Result<AsOf<Listed<Finder>>, StoreError> {
         let snapshot = self.store.read().await?;
 
         let finders = snapshot.finders().list(state, page).await?;

@@ -198,7 +198,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         expired,
         (
             StatusCode::OK,
-            json!({ "items": [camry], "offset": 0, "limit": 50, "events_seq": 6 })
+            json!({ "items": [camry], "offset": 0, "limit": 50, "total": 1, "events_seq": 6 })
         )
     );
     assert_eq!(

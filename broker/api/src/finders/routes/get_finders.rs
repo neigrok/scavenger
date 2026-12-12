@@ -18,9 +18,10 @@ pub async fn get_finders(
     let finders = ListFinders::new(state.store()).run(state_filter, page).await?;
 
     Ok(Json(PageOut {
-        items: finders.value().iter().map(FinderOut::from).collect(),
+        items: finders.value().items().iter().map(FinderOut::from).collect(),
         offset: page.offset(),
         limit: page.limit(),
+        total: finders.value().total(),
         events_seq: finders.events_seq().value(),
     }))
 }

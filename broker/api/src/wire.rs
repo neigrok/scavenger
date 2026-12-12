@@ -161,6 +161,7 @@ pub struct PageOut<T> {
     pub items: Vec<T>,
     pub offset: u64,
     pub limit: u64,
+    pub total: u64,
     pub events_seq: u64,
 }
 

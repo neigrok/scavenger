@@ -24,9 +24,15 @@ pub async fn get_orders(
     let orders = ListOrders::new(state.store()).run(&filter, page).await?;
 
     Ok(Json(PageOut {
-        items: orders.value().iter().map(|order| OrderOut::new(order, orders.at())).collect(),
+        items: orders
+            .value()
+            .items()
+            .iter()
+            .map(|order| OrderOut::new(order, orders.at()))
+            .collect(),
         offset: page.offset(),
         limit: page.limit(),
+        total: orders.value().total(),
         events_seq: orders.events_seq().value(),
     }))
 }

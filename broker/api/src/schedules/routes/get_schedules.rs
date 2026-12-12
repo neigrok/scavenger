@@ -22,9 +22,10 @@ pub async fn get_schedules(
     let schedules = ListSchedules::new(state.store()).run(&filter, page).await?;
 
     Ok(Json(PageOut {
-        items: schedules.value().iter().map(ScheduleOut::from).collect(),
+        items: schedules.value().items().iter().map(ScheduleOut::from).collect(),
         offset: page.offset(),
         limit: page.limit(),
+        total: schedules.value().total(),
         events_seq: schedules.events_seq().value(),
     }))
 }

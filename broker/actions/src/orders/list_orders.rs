@@ -1,6 +1,6 @@
 use broker_domain::order::Order;
 
-use crate::repositories::{OrderFilter, Page};
+use crate::repositories::{Listed, OrderFilter, Page};
 use crate::store::{AsOf, Store, StoreError};
 
 pub struct ListOrders<'a> {
@@ -16,7 +16,7 @@ impl<'a> ListOrders<'a> {
         &self,
         filter: &OrderFilter,
         page: Page,
-    ) -> Result<AsOf<Vec<Order>>, StoreError> {
+    ) -> Result<AsOf<Listed<Order>>, StoreError> {
         let snapshot = self.store.read().await?;
 
         let orders = snapshot.orders().list(filter, snapshot.now(), page).await?;
