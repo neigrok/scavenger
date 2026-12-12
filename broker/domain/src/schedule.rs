@@ -348,17 +348,33 @@ impl Schedule {
         };
         let next_fire = NextFire::At(next_fire_at);
 
+        let already_published = match run_order {
+            None => false,
+            Some(order) if order.series() == Some(self.id) => true,
+            Some(order) => {
+                let error = format!(
+                    "order {} is taken: {} published it outside this schedule",
+                    run.order_id.value(),
+                    order.seeker().as_str()
+                );
+                return self.failed(error, next_fire);
+            }
+        };
+
         let mut batch = Batch::new();
         let still_active = current_order
             .filter(|order| order.id() != run.order_id && order.state(now) == OrderState::Active);
         if let Some(order) = still_active {
             match order.cancel(&self.seeker, now) {
-                Ok(cancelled) => batch.merge(cancelled.into_parts().1),
+                Ok(cancelled) => {
+                    let (_, cancel) = cancelled.into_parts();
+                    batch.merge(cancel);
+                }
                 Err(error) => return self.failed(error.to_string(), next_fire),
             }
         }
 
-        if run_order.is_none() {
+        if !already_published {
             let Some(active_until) = now.checked_add(self.terms.active_for) else {
                 let error =
                     "active_until, the run's time plus active_for, falls after the year 9999";
@@ -376,7 +392,10 @@ impl Schedule {
                 finders,
                 now,
             ) {
-                Ok(published) => batch.merge(published.into_parts().1),
+                Ok(published) => {
+                    let (_, publish) = published.into_parts();
+                    batch.merge(publish);
+                }
                 Err(error) => return self.failed(error.to_string(), next_fire),
             }
         }
@@ -445,7 +464,7 @@ mod tests {
     use crate::client::ClientId;
     use crate::cron::Cron;
     use crate::event::{Event, EventKind};
-    use crate::order::{Content, Order, OrderId};
+    use crate::order::{Content, Order, OrderId, OrderTerms, Publication};
 
     fn terms(cron: &str, active_for: Duration) -> ScheduleTerms {
         ScheduleTerms::new(
@@ -711,6 +730,44 @@ mod tests {
                     NextFire::At(datetime!(2026-01-01 16:00 UTC))
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn a_run_whose_order_id_another_order_took_publishes_nothing_and_records_why() {
+        let john = ClientId::new("john-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let hourly = created(id, &john);
+        let run = hourly.due_run(datetime!(2026-01-01 10:00 UTC)).unwrap();
+
+        let content = Content::new(r#"{"want":"Taken"}"#.to_string(), "{}".to_string());
+        let terms = OrderTerms::new(datetime!(2026-01-01 12:00 UTC), content);
+        let (taken, _) = Order::publish(
+            None,
+            run.order_id(),
+            john.clone(),
+            None,
+            terms,
+            &[],
+            datetime!(2026-01-01 9:59 UTC),
+        )
+        .unwrap()
+        .into_parts();
+
+        let Publication::New(taken) = taken else {
+            panic!("a new id publishes");
+        };
+        let failed = hourly.run(run, Some(taken), None, &[], datetime!(2026-01-01 10:00 UTC));
+
+        assert_eq!(kinds(&failed), [EventKind::ScheduleChanged]);
+        assert_eq!(
+            (failed.value().current_order(), failed.value().last_error()),
+            (
+                None,
+                Some(
+                    "order dbb39765-164b-5673-aebd-7966bda28ab2 is taken: john-seeker published it outside this schedule"
+                )
+            )
         );
     }
 

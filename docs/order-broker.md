@@ -416,12 +416,15 @@ is refused.
   schedule's `schedule.changed` follows them. A schedule never has two orders active at once.
 - If the seeker already cancelled the last order by hand, the run just publishes.
 - A run's **fire time** names it: the order id is the UUID v5 with the schedule's id as namespace and the
-  fire time's Unix seconds, in decimal, as name. A run that finds its order already there has already
-  happened, so a crash in the middle of a run never publishes twice. Its **run time** is when it actually happens, and `active_until` counts from it.
+  fire time's Unix seconds, in decimal, as name. A run that finds its order already there, in its series,
+  has already happened, so a crash in the middle of a run never publishes twice; an order outside the
+  series under that id fails the run. Its **run time** is when it actually happens, and `active_until`
+  counts from it.
 - **Missed fire times** (the broker was stopped or its host asleep): one run for the latest missed fire time,
   on start or wake, never a burst. Fire times before a schedule was created, changed or resumed are never
   missed: it first runs at the next fire time after.
 - A run that fails sets `last_error`, writes `schedule.changed`, and leaves the next fire time to try again.
+  It cancels nothing, and `current_order` stays as it was.
 - `active_for` may be longer than the time between runs: each order is then cancelled by the next run. It
   may be shorter: each order then expires on its own, and the schedule has no active order until the next
   run.
