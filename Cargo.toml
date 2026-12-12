@@ -8,6 +8,7 @@ members = [
     "broker/api",
     "broker/app",
     "contract",
+    "ui",
 ]
 
 [workspace.package]

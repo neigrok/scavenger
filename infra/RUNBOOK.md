@@ -19,8 +19,12 @@ docker compose -f infra/compose.yaml up -d --build
 curl http://127.0.0.1:7700/health
 ```
 
-The broker answers on the host's 127.0.0.1 only: nothing on the network can reach it. Bots and the UI,
-once they exist, reach it as `http://broker:7700` on compose's own network.
+The broker answers on the host's 127.0.0.1 only: nothing on the network can reach it. Bots and the UI
+reach it as `http://broker:7700` on compose's own network.
+
+The UI starts after the broker is healthy and answers on http://127.0.0.1:7701, also on the host only. It
+acts as the client `ui-seeker`, so the clients file needs that entry (see Clients). If the broker is down,
+its pages say so and come back by themselves.
 
 Postgres starts first; the broker waits until it is healthy, then applies any new migrations before it
 serves. Postgres is on a network only the broker joins, and nothing publishes its port, so it trusts
@@ -46,6 +50,13 @@ docker compose -f infra/compose.yaml restart broker
 
 The broker refuses to start on an id listed twice, a token shared by two clients or one that is too short,
 and says which client is wrong. It never logs a token.
+
+The UI reads its own entry, `ui-seeker`, from the same file at start, and refuses to start if the entry is
+missing or isn't a seeker. After changing that entry, restart both:
+
+```
+docker compose -f infra/compose.yaml restart broker ui
+```
 
 ## Data
 

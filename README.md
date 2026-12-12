@@ -21,7 +21,7 @@ finders/              one folder per finder, named after the source it searches
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
-  compose.yaml          the broker and its Postgres
+  compose.yaml          the broker, its Postgres and the UI
   compose.test.yaml     a throwaway Postgres for the tests
   clients.example.toml  the shape of clients.toml: every client, its role and token
   RUNBOOK.md

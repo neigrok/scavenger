@@ -1,0 +1,119 @@
+:root {
+  --ink: #1d1f21;
+  --muted: #6b6f76;
+  --line: #e4e2dd;
+  --paper: #faf9f6;
+  --card: #ffffff;
+  --accent: #b5532f;
+  --trouble: #9c2b23;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e8e6e1;
+    --muted: #9a9ca1;
+    --line: #34363a;
+    --paper: #17181a;
+    --card: #1f2023;
+    --accent: #e0835e;
+    --trouble: #f0877c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+a {
+  color: inherit;
+}
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 2rem;
+  padding: 0.9rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  color: var(--accent);
+}
+
+.masthead nav {
+  display: flex;
+  gap: 1.25rem;
+}
+
+.masthead nav a {
+  text-decoration: none;
+  color: var(--muted);
+}
+
+.masthead nav a:hover {
+  color: var(--ink);
+}
+
+.status {
+  display: flex;
+  gap: 1rem;
+  margin: 0 0 0 auto;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.status b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+h1 {
+  margin: 0 0 1rem;
+  font-size: 1.4rem;
+  font-weight: 650;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1.5rem;
+  margin: 0;
+}
+
+dt {
+  color: var(--muted);
+}
+
+dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.trouble h1 {
+  color: var(--trouble);
+}
+
+.trouble p {
+  max-width: 48rem;
+  overflow-wrap: anywhere;
+}

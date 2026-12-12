@@ -31,6 +31,32 @@ services:
       timeout: 3s
       retries: 3
 
+  ui:
+    build:
+      context: ..
+      dockerfile: ui/Dockerfile
+    image: scavenger/ui
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      UI_BROKER: http://broker:7700
+      UI_CLIENTS: /etc/ui/clients.toml
+      UI_CLIENT: ui-seeker
+    ports:
+      - "127.0.0.1:7701:7701"
+    volumes:
+      - type: bind
+        source: ./clients.toml
+        target: /etc/ui/clients.toml
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:7701/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
   soak:
     build:
       context: ..
