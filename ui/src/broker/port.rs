@@ -3,11 +3,16 @@ use axum::http::StatusCode;
 use reqwest::Url;
 
 use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-use crate::broker::ids::{ClientId, FileName, OrderId, Seq};
+use crate::broker::ids::{ClientId, FileName, LogId, OrderId, Seq};
+use crate::broker::log::{Cursor, EventPage};
 
 #[async_trait]
 pub trait Broker: Send + Sync {
     fn connection(&self) -> &Connection;
+
+    async fn log_end(&self) -> Result<Seq, BrokerError>;
+
+    async fn events(&self, cursor: &Cursor) -> Result<EventPage, BrokerError>;
 
     async fn findings(
         &self,
@@ -107,6 +112,12 @@ pub enum BrokerError {
         code: String,
         message: String,
     },
+    #[error(
+        "the broker doesn't know the UI's cursor: its log {} ends at {}",
+        .log_id.as_str(),
+        .last_seq.value()
+    )]
+    CursorUnknown { last_seq: Seq, log_id: LogId },
     #[error("the broker's answer to {path} ({status}) can't be read: {reason}")]
     Unreadable {
         path: String,

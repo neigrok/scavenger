@@ -282,3 +282,11 @@ button {
 .pager .older {
   margin-left: auto;
 }
+
+.missed {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card);
+}

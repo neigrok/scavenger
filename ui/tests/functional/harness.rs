@@ -6,10 +6,11 @@ use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use time::OffsetDateTime;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use ui::{
-    Broker, BrokerError, ClientId, Connection, Envelope, FileDownload, FileName, Finding,
-    FindingFilter, Listed, OrderId, Seq, StoredFile, Ui, Window,
+    Broker, BrokerError, ClientId, Connection, Cursor, Envelope, EventPage, FileDownload, FileName,
+    Finding, FindingFilter, FollowedLog, Listed, OrderId, Seq, StoredFile, Ui, Window,
 };
 use uuid::Uuid;
 
@@ -54,6 +55,14 @@ impl FakeBroker {
 impl Broker for FakeBroker {
     fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    async fn log_end(&self) -> Result<Seq, BrokerError> {
+        Ok(Seq::new(500))
+    }
+
+    async fn events(&self, _: &Cursor) -> Result<EventPage, BrokerError> {
+        unreachable!("pages read the followed log, never the broker's")
     }
 
     async fn findings(
@@ -188,6 +197,12 @@ impl Answer {
             .collect()
     }
 
+    pub fn live(&self) -> Option<String> {
+        let (_, live) = self.body.split_once("data-live=\"")?;
+        let (live, _) = live.split_once('"')?;
+        Some(unescaped(live))
+    }
+
     pub fn pager(&self) -> Vec<String> {
         let (_, pager) = self.body.split_once("<nav class=\"pager\">").unwrap();
         let (pager, _) = pager.split_once("</nav>").unwrap();
@@ -196,9 +211,59 @@ impl Answer {
 }
 
 pub async fn get(broker: Arc<FakeBroker>, path: &str) -> Answer {
-    let router = Ui::new(broker).router();
-
+    let log = Arc::new(FollowedLog::new(1000, CancellationToken::new()));
     let request = Request::get(path).body(Body::empty()).unwrap();
+
+    send(broker, log, request).await
+}
+
+pub async fn listen(
+    log: Arc<FollowedLog>,
+    path: &str,
+    last_event_id: Option<&str>,
+) -> Vec<Message> {
+    let mut request = Request::get(path);
+    if let Some(last_event_id) = last_event_id {
+        request = request.header("last-event-id", last_event_id);
+    }
+    let answer = send(
+        Arc::new(FakeBroker::new(Vec::new())),
+        log,
+        request.body(Body::empty()).unwrap(),
+    )
+    .await;
+
+    answer
+        .body
+        .split("\n\n")
+        .filter(|block| !block.is_empty() && !block.starts_with(':'))
+        .map(|block| {
+            let field = |name: &str| {
+                block
+                    .lines()
+                    .filter_map(|line| line.strip_prefix(name))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            Message {
+                event: field("event: "),
+                id: field("id: "),
+                text: visible_text(&field("data: ")),
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Message {
+    pub event: String,
+    pub id: String,
+    pub text: Vec<String>,
+}
+
+async fn send(broker: Arc<FakeBroker>, log: Arc<FollowedLog>, request: Request<Body>) -> Answer {
+    let router = Ui::new(broker, log).router();
+
     let response = router.oneshot(request).await.unwrap();
     let status = response.status();
     let headers = response.headers().clone();

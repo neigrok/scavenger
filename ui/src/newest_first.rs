@@ -34,6 +34,10 @@ impl NewestFirst {
         }
     }
 
+    pub fn is_newest(&self) -> bool {
+        self.newest
+    }
+
     pub fn window(&self) -> Option<Window> {
         let from = self.upto.saturating_sub(self.size);
         if from == self.upto {

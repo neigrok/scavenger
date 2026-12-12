@@ -55,6 +55,10 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(
+        answer.live().as_deref(),
+        Some("/live/findings?finder=finder-one&since=500")
+    );
+    assert_eq!(
         broker.asked(),
         [
             "finder=finder-one offset=0 limit=1",
@@ -87,6 +91,8 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
             "Ref",
             "Filter",
             "Clear",
+            "This page missed a stretch of the log.",
+            "Reload",
             "Green lamp",
             "2026-01-01 12:00:00 UTC",
             "Finder",
@@ -125,6 +131,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
         answer.links(),
         [
             "/",
+            "/?finder=finder-one",
             "/files/22222222-2222-2222-2222-222222222222/1/lamp.png",
             "/?finder=finder-one",
             "/orders/22222222-2222-2222-2222-222222222222",
@@ -231,6 +238,10 @@ async fn older_pages_count_back_from_the_end_the_first_page_saw() {
         ]
     );
     assert_eq!(older.pager(), ["/"]);
+    assert_eq!(
+        (newest.live().as_deref(), older.live()),
+        (Some("/live/findings?since=500"), None)
+    );
     assert_eq!(
         broker.asked(),
         [

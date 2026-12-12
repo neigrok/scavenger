@@ -12,6 +12,7 @@ pub fn page(title: &str, status: Markup, body: Markup) -> Markup {
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " · scavenger" }
                 link rel="stylesheet" href="/assets/ui.css";
+                script src="/assets/live.js" defer {}
             }
             body {
                 header.masthead {

@@ -38,6 +38,11 @@ impl IntoResponse for BrokerError {
             BrokerError::Refused { .. } => {
                 trouble(StatusCode::BAD_GATEWAY, "The broker refused", &detail)
             }
+            BrokerError::CursorUnknown { .. } => trouble(
+                StatusCode::BAD_GATEWAY,
+                "The broker's log isn't the one the UI was reading",
+                &detail,
+            ),
             BrokerError::Unreadable { .. } => trouble(
                 StatusCode::BAD_GATEWAY,
                 "The broker's answer can't be read",

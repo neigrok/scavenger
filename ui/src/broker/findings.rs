@@ -180,6 +180,16 @@ impl FindingFilter {
         }
     }
 
+    pub fn admits(&self, posted: &FindingPosted) -> bool {
+        let order = self.order.is_none_or(|order| order == posted.order_id);
+        let series = self.series.is_none() || self.series == posted.series;
+        let finder = self.finder.as_ref().is_none_or(|finder| *finder == posted.finder);
+        let reference =
+            self.reference.is_none() || self.reference.as_deref() == posted.envelope.reference();
+
+        order && series && finder && reference
+    }
+
     pub fn is_empty(&self) -> bool {
         self.pairs().is_empty()
     }
@@ -200,6 +210,47 @@ impl FindingFilter {
         .into_iter()
         .filter_map(|(name, value)| value.map(|value| (name, value)))
         .collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FindingPosted {
+    order_id: OrderId,
+    n: u64,
+    finder: ClientId,
+    series: Option<ScheduleId>,
+    envelope: Envelope,
+    files: Vec<StoredFile>,
+}
+
+impl FindingPosted {
+    pub fn new(
+        order_id: OrderId,
+        n: u64,
+        finder: ClientId,
+        series: Option<ScheduleId>,
+        envelope: Envelope,
+        files: Vec<StoredFile>,
+    ) -> Self {
+        Self {
+            order_id,
+            n,
+            finder,
+            series,
+            envelope,
+            files,
+        }
+    }
+
+    pub fn finding(&self, posted_seq: Seq) -> Finding {
+        Finding::new(
+            self.order_id,
+            self.n,
+            self.finder.clone(),
+            self.files.clone(),
+            self.envelope.clone(),
+            posted_seq,
+        )
     }
 }
 

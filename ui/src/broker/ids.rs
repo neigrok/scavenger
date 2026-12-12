@@ -17,6 +17,19 @@ impl Seq {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogId(String);
+
+impl LogId {
+    pub fn new(id: String) -> Self {
+        Self(id)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrderId(Uuid);
 

@@ -1,5 +1,5 @@
 use crate::broker::findings::FindingFilter;
-use crate::broker::ids::{FileName, OrderId};
+use crate::broker::ids::{FileName, OrderId, Seq};
 
 pub fn findings_link(filter: &FindingFilter, upto: Option<u64>) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
@@ -16,6 +16,16 @@ pub fn findings_link(filter: &FindingFilter, upto: Option<u64>) -> String {
     }
 
     format!("/?{query}")
+}
+
+pub fn live_findings_link(filter: &FindingFilter, since: Seq) -> String {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for (name, value) in filter.pairs() {
+        query.append_pair(name, &value);
+    }
+    query.append_pair("since", &since.value().to_string());
+
+    format!("/live/findings?{}", query.finish())
 }
 
 pub fn order_link(order: OrderId) -> String {

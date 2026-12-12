@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use clap::Parser;
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
-use ui::{ClientId, Config, Connection, HttpBroker, StartupError, Token, Ui};
+use ui::{ClientId, Config, Connection, FollowedLog, HttpBroker, StartupError, Token, Ui};
 
 #[tokio::main]
 async fn main() -> Result<(), StartupError> {
@@ -24,5 +25,7 @@ async fn main() -> Result<(), StartupError> {
     let token = Token::read(&config.clients, &client)?;
     let broker = HttpBroker::new(Connection::new(config.broker, client), token)?;
 
-    Ui::new(Arc::new(broker)).serve(config.listen).await
+    let log = FollowedLog::new(1000, CancellationToken::new());
+
+    Ui::new(Arc::new(broker), Arc::new(log)).serve(config.listen).await
 }

@@ -8,9 +8,10 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
 use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-use crate::broker::ids::{FileName, OrderId};
+use crate::broker::ids::{FileName, LogId, OrderId, Seq};
+use crate::broker::log::{Cursor, EventPage};
 use crate::broker::port::{Broker, BrokerError, Connection, Listed, Window};
-use crate::broker::wire::{FindingIn, ListedIn, RefusalIn};
+use crate::broker::wire::{EventPageIn, EventsSeqIn, FindingIn, ListedIn, RefusalIn};
 use crate::config::Token;
 
 pub struct HttpBroker {
@@ -62,6 +63,15 @@ impl HttpBroker {
                 status,
                 reason: reason(error),
             })?;
+        if refusal.error == "cursor_unknown"
+            && let (Some(last_seq), Some(log_id)) = (refusal.last_seq, refusal.log_id)
+        {
+            return Err(BrokerError::CursorUnknown {
+                last_seq: Seq::new(last_seq),
+                log_id: LogId::new(log_id),
+            });
+        }
+
         Err(BrokerError::Refused {
             status,
             code: refusal.error,
@@ -102,6 +112,31 @@ fn reason(error: reqwest::Error) -> String {
 impl Broker for HttpBroker {
     fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    async fn log_end(&self) -> Result<Seq, BrokerError> {
+        let path = "/findings";
+        let request = self.get(path).query(&[("limit", 1)]).timeout(Duration::from_secs(10));
+
+        let read: EventsSeqIn = self.read(path, request).await?;
+        Ok(Seq::new(read.events_seq))
+    }
+
+    async fn events(&self, cursor: &Cursor) -> Result<EventPage, BrokerError> {
+        let path = "/events";
+        let mut request =
+            self.get(path).query(&[("after", cursor.after().value()), ("limit", 1000)]);
+        if let Some(log_id) = cursor.log_id() {
+            request = request.query(&[("log_id", log_id.as_str())]);
+        }
+        let request = request.timeout(Duration::from_secs(45));
+
+        let page: EventPageIn = self.read(path, request).await?;
+        EventPage::try_from(page).map_err(|error| BrokerError::Unreadable {
+            path: path.to_string(),
+            status: StatusCode::OK,
+            reason: error.to_string(),
+        })
     }
 
     async fn findings(
