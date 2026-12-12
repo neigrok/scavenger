@@ -14,11 +14,17 @@ pub enum ContractError {
     },
     #[error("the clients file {path} {reason}")]
     Clients { path: String, reason: String },
-    #[error("{step}: `docker compose -f {file} restart broker` {reason}")]
-    Restart {
+    #[error("{step}: `{command}` {reason}")]
+    Command {
         step: String,
-        file: String,
+        command: String,
         reason: String,
+    },
+    #[error("{text:?} isn't an RFC 3339 time: {source}")]
+    UnreadableTime {
+        text: String,
+        #[source]
+        source: time::error::Parse,
     },
     #[error("a time can't be written: {0}")]
     Time(#[from] time::error::Format),

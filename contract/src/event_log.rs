@@ -101,6 +101,21 @@ impl Logged {
     }
 }
 
+pub fn ensure_no_gap(events: &[Value]) -> Result<(), ContractError> {
+    for (position, event) in events.iter().enumerate() {
+        let wanted_seq = position as u64 + 1;
+        if event["seq"].as_u64() != Some(wanted_seq) {
+            return Err(ContractError::broken(
+                "the event log",
+                format!("seq {wanted_seq} next, with no gap"),
+                event.to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 pub fn read_from_zero(reader: &Client) -> Result<Vec<Value>, ContractError> {
     let step = "read the event log from zero";
     let finders = reader.get(step, "/finders?limit=1")?.checked(200)?;

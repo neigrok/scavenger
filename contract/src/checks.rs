@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::errors::ContractError;
 
@@ -45,6 +47,15 @@ pub fn number(step: &str, body: &Value, pointer: &str) -> Result<u64, ContractEr
     };
 
     Ok(number)
+}
+
+pub fn instant(step: &str, body: &Value, pointer: &str) -> Result<OffsetDateTime, ContractError> {
+    let written = text(step, body, pointer)?;
+
+    OffsetDateTime::parse(&written, &Rfc3339).map_err(|source| ContractError::UnreadableTime {
+        text: written,
+        source,
+    })
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

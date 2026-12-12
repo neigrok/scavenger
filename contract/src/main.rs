@@ -15,9 +15,11 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use crate::broker::{Broker, Delivery};
+use crate::cast::SOAK_SEEKER;
 use crate::clients::Clients;
 use crate::compose::Compose;
-use crate::soak::Soak;
+use crate::soak::player::SoakPlayer;
+use crate::soak::verdict;
 
 #[derive(Parser)]
 #[command(about = "Plays the broker's contract against a running broker")]
@@ -43,6 +45,10 @@ enum Command {
         about = "A schedule every ten minutes and a finder that fills each of its orders, until stopped"
     )]
     Soak,
+    #[command(
+        about = "Judges what the soak left: its orders' ends, this Mac's sleeps, its slots and the log"
+    )]
+    SoakVerdict,
 }
 
 fn main() -> ExitCode {
@@ -69,10 +75,30 @@ fn main() -> ExitCode {
         }
         Command::Soak => {
             let broker = Broker::new(args.broker, clients, Delivery::Once);
-            match Soak::new(&broker) {
+            match SoakPlayer::new(&broker) {
                 Ok(soak) => soak.run(),
                 Err(error) => {
                     eprintln!("the soak can't start: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::SoakVerdict => {
+            let broker = Broker::new(args.broker, clients, Delivery::Once);
+            let judged = broker.client(SOAK_SEEKER).and_then(|reader| verdict::judge(&reader));
+            match judged {
+                Ok(verdict) => {
+                    for line in verdict.report() {
+                        println!("{line}");
+                    }
+                    if verdict.kept() {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(error) => {
+                    eprintln!("the soak can't be judged: {error}");
                     ExitCode::FAILURE
                 }
             }

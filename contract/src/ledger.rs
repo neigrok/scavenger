@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::cast::{FIRST_FINDER, LATE_FINDER, SECOND_FINDER};
 use crate::errors::ContractError;
-use crate::event_log::Logged;
+use crate::event_log::{Logged, ensure_no_gap};
 
 pub struct Ledger {
     started_after: u64,
@@ -50,22 +50,10 @@ impl Ledger {
 
     pub fn check(&self, events: &[Value]) -> Result<CheckedLog, ContractError> {
         let step = "the event log";
+        ensure_no_gap(events)?;
 
         let mut ours = Vec::new();
-        for (position, event) in events.iter().enumerate() {
-            let wanted_seq = position as u64 + 1;
-            if event["seq"].as_u64() != Some(wanted_seq) {
-                return Err(ContractError::broken(
-                    step,
-                    format!("seq {wanted_seq} next, with no gap"),
-                    event.to_string(),
-                ));
-            }
-
-            if wanted_seq <= self.started_after {
-                continue;
-            }
-
+        for event in events.iter().skip(self.started_after as usize) {
             let logged = Logged::read(event)?;
             let caused_by_the_run = match &logged {
                 Logged::FinderRegistered { finder } | Logged::FinderUnregistered { finder } => {

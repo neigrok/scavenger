@@ -5,22 +5,22 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::broker::{Broker, Client, Payload};
-use crate::cast::{SOAK_FINDER, SOAK_SEEKER};
+use crate::cast::{SOAK_FINDER, SOAK_SCHEDULE, SOAK_SEEKER};
 use crate::checks::{number, text};
 use crate::errors::ContractError;
 
-pub struct Soak<'a> {
+pub struct SoakPlayer<'a> {
     seeker: Client<'a>,
     finder: Client<'a>,
     schedule: Uuid,
 }
 
-impl<'a> Soak<'a> {
+impl<'a> SoakPlayer<'a> {
     pub fn new(broker: &'a Broker) -> Result<Self, ContractError> {
         Ok(Self {
             seeker: broker.client(SOAK_SEEKER)?,
             finder: broker.client(SOAK_FINDER)?,
-            schedule: Uuid::from_u128(0x50a6_0000_0000_4000_8000_0000_0000_0001),
+            schedule: SOAK_SCHEDULE,
         })
     }
 

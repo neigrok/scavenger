@@ -116,6 +116,17 @@ docker compose -f infra/compose.yaml --profile soak stop soak
 Stopping the service leaves the schedule running; to end it, `DELETE /schedules/50a60000-…` as
 `soak-seeker`.
 
+To judge it, on the Mac it ran on (the sleeps come from `pmset -g log`):
+
+```
+cargo run -p contract -- soak-verdict
+```
+
+It checks that every order but the latest ended, cancelled by the next run or expired; that none ended more
+than a minute after its `active_until`, or after the wake that followed it when the Mac slept through it;
+that no ten-minute fire window has two runs; that every slot of every order but the latest is ready; and
+that the log has no gap in `seq`. It lists every broken promise, not only the first.
+
 ## After a crash, a reboot or a sleep
 
 - The containers restart by themselves unless they were stopped on purpose (`restart: unless-stopped`).

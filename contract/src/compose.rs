@@ -12,9 +12,9 @@ impl Compose {
     }
 
     pub fn restart_broker(&self, step: &str) -> Result<(), ContractError> {
-        let refused = |reason: String| ContractError::Restart {
+        let refused = |reason: String| ContractError::Command {
             step: step.to_string(),
-            file: self.file.clone(),
+            command: format!("docker compose -f {} restart broker", self.file),
             reason,
         };
 
