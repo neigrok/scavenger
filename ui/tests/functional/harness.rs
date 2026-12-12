@@ -184,7 +184,7 @@ impl Broker for FakeBroker {
             .log
             .iter()
             .filter(|event| event.seq() > cursor.after())
-            .take(limit)
+            .take(limit.min(2)) // the broker cuts a page at 4 MiB; the fake cuts it at two events
             .cloned()
             .collect();
         let next_after = events.last().map_or(cursor.after(), LoggedEvent::seq);
@@ -654,6 +654,12 @@ pub async fn post(
         .header("content-type", "application/x-www-form-urlencoded")
         .body(Body::from(body))
         .unwrap();
+
+    send(broker, Arc::new(FollowedLog::new(1000)), request).await
+}
+
+pub async fn get_before_following(broker: Arc<FakeBroker>, path: &str) -> Reply {
+    let request = Request::get(path).header("host", "127.0.0.1:7701").body(Body::empty()).unwrap();
 
     send(broker, Arc::new(FollowedLog::new(1000)), request).await
 }

@@ -26,24 +26,28 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
         tr id=(format!("event-{}", event.seq().value())) {
             td.seq { (event.seq().value()) }
             td.nowrap { (readable_time(event.at())) }
-            td { code { (event.kind().type_name()) } }
+            td { code { (event.type_name()) } }
             td {
                 @match event.kind() {
-                    EventKind::FinderRegistered { finder, title } => {
+                    Ok(EventKind::FinderRegistered { finder, title }) => {
                         a href=(finder_link(finder)) { (finder.as_str()) }
-                        " registered as “" (title) "”"
+                        " is registered as “" (title) "”"
                     }
-                    EventKind::FinderUnregistered { finder } => {
+                    Ok(EventKind::FinderUnregistered { finder }) => {
                         a href=(finder_link(finder)) { (finder.as_str()) }
                         " unregistered"
                     }
-                    EventKind::OrderPublished { order, seeker, audience } => {
+                    Ok(EventKind::OrderPublished { order, seeker, audience }) => {
                         a href=(seeker_link(seeker)) { (seeker.as_str()) }
                         " published "
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
-                        ", offered to " (audience) " finders"
+                        ", offered to " (audience)
+                        @match audience {
+                            1 => " finder",
+                            _ => " finders",
+                        }
                     }
-                    EventKind::OfferAnswered { order, finder, answer, reason } => {
+                    Ok(EventKind::OfferAnswered { order, finder, answer, reason }) => {
                         a href=(finder_link(finder)) { (finder.as_str()) }
                         " answered "
                         span.answer.(answer.name()) { (answer.name()) }
@@ -53,35 +57,35 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
                             ": " (reason)
                         }
                     }
-                    EventKind::OrderEnded { order, state } => {
+                    Ok(EventKind::OrderEnded { order, state }) => {
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                         " " (state_badge(state.name()))
                     }
-                    EventKind::SlotsReserved { order, finder, numbers } => {
+                    Ok(EventKind::SlotsReserved { order, finder, numbers }) => {
                         @let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
                         a href=(finder_link(finder)) { (finder.as_str()) }
                         " reserved slots " (numbers.join(", ")) " of "
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                     }
-                    EventKind::FindingPosted(posted) => {
+                    Ok(EventKind::FindingPosted(posted)) => {
                         @let finding = posted.finding(event.seq());
                         a href=(finder_link(finding.holder())) { (finding.holder().as_str()) }
                         " posted slot " (finding.n()) " of "
                         a href=(order_link(finding.order_id())) { (short_id(finding.order_id().uuid())) }
                         ": " (finding.envelope().title())
                     }
-                    EventKind::SlotReleased { order, n, finder } => {
+                    Ok(EventKind::SlotReleased { order, n, finder }) => {
                         a href=(finder_link(finder)) { (finder.as_str()) }
                         " released slot " (n) " of "
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                     }
-                    EventKind::ScheduleChanged { schedule, state } => {
+                    Ok(EventKind::ScheduleChanged { schedule, state }) => {
                         "schedule "
                         a href=(schedule_link(*schedule)) { (schedule.uuid()) }
                         " " (state_badge(state.name()))
                     }
-                    EventKind::Unreadable { reason, .. } => {
-                        span.problem { "can't be read: " (reason) }
+                    Err(unreadable) => {
+                        span.problem { "can't be read: " (unreadable.reason()) }
                     }
                 }
             }

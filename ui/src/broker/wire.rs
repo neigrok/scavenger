@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::broker::findings::{Envelope, Finding, FindingPosted, StoredFile};
 use crate::broker::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent};
+use crate::broker::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent, UnreadableEvent};
 use crate::broker::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
 };
@@ -489,15 +489,15 @@ impl From<EventPageIn> for EventPage {
 
 impl From<LoggedEventIn> for LoggedEvent {
     fn from(event: LoggedEventIn) -> Self {
-        let kind = match EventKind::try_from(&event) {
-            Ok(kind) => kind,
-            Err(error) => EventKind::Unreadable {
-                name: event.kind,
-                reason: error.to_string(),
-            },
-        };
+        let seq = Seq::new(event.seq);
 
-        LoggedEvent::new(Seq::new(event.seq), event.at, kind)
+        match EventKind::try_from(&event) {
+            Ok(kind) => LoggedEvent::new(seq, event.at, kind),
+            Err(error) => {
+                let unreadable = UnreadableEvent::new(event.kind, error.to_string());
+                LoggedEvent::unreadable(seq, event.at, unreadable)
+            }
+        }
     }
 }
 
@@ -589,7 +589,8 @@ impl TryFrom<&LoggedEventIn> for EventKind {
                 })
             }
             EventType::ScheduleChanged => {
-                let schedule = Schedule::try_from(serde_json::from_str::<ScheduleIn>(data)?)?;
+                let changed: ScheduleIn = serde_json::from_str(data)?;
+                let schedule = Schedule::try_from(changed)?;
                 Ok(EventKind::ScheduleChanged {
                     schedule: schedule.id(),
                     state: schedule.state(),
@@ -863,49 +864,49 @@ mod tests {
             .unwrap();
             let event = LoggedEvent::from(event);
             match event.kind() {
-                EventKind::FinderRegistered { finder, title } => {
+                Ok(EventKind::FinderRegistered { finder, title }) => {
                     format!("{} registered as {title}", finder.as_str())
                 }
-                EventKind::FinderUnregistered { finder } => {
+                Ok(EventKind::FinderUnregistered { finder }) => {
                     format!("{} unregistered", finder.as_str())
                 }
-                EventKind::OrderPublished {
+                Ok(EventKind::OrderPublished {
                     order,
                     seeker,
                     audience,
-                } => {
+                }) => {
                     format!(
                         "{} published {} to {audience}",
                         seeker.as_str(),
                         order.uuid()
                     )
                 }
-                EventKind::OfferAnswered {
+                Ok(EventKind::OfferAnswered {
                     order,
                     finder,
                     answer,
                     reason,
-                } => format!(
+                }) => format!(
                     "{} answered {} to {}: {reason:?}",
                     finder.as_str(),
                     answer.name(),
                     order.uuid()
                 ),
-                EventKind::OrderEnded { order, state } => {
+                Ok(EventKind::OrderEnded { order, state }) => {
                     format!("{} ended {}", order.uuid(), state.name())
                 }
-                EventKind::SlotsReserved {
+                Ok(EventKind::SlotsReserved {
                     order,
                     finder,
                     numbers,
-                } => {
+                }) => {
                     format!(
                         "{} reserved {numbers:?} of {}",
                         finder.as_str(),
                         order.uuid()
                     )
                 }
-                EventKind::FindingPosted(posted) => {
+                Ok(EventKind::FindingPosted(posted)) => {
                     let finding = posted.finding(event.seq());
                     format!(
                         "{} posted slot {} of {}: {}",
@@ -915,13 +916,17 @@ mod tests {
                         finding.envelope().title()
                     )
                 }
-                EventKind::SlotReleased { order, n, finder } => {
+                Ok(EventKind::SlotReleased { order, n, finder }) => {
                     format!("{} released slot {n} of {}", finder.as_str(), order.uuid())
                 }
-                EventKind::ScheduleChanged { schedule, state } => {
+                Ok(EventKind::ScheduleChanged { schedule, state }) => {
                     format!("schedule {} {}", schedule.uuid(), state.name())
                 }
-                EventKind::Unreadable { name, reason } => format!("{name} can't be read: {reason}"),
+                Err(unreadable) => format!(
+                    "{} can't be read: {}",
+                    unreadable.name(),
+                    unreadable.reason()
+                ),
             }
         });
 

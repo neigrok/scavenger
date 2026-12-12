@@ -49,7 +49,13 @@ impl EventPage {
 pub struct LoggedEvent {
     seq: Seq,
     at: OffsetDateTime,
-    kind: EventKind,
+    kind: Result<EventKind, UnreadableEvent>,
+}
+
+#[derive(Clone, Debug)]
+pub struct UnreadableEvent {
+    name: String,
+    reason: String,
 }
 
 #[derive(Clone, Debug)]
@@ -91,10 +97,6 @@ pub enum EventKind {
         schedule: ScheduleId,
         state: ScheduleState,
     },
-    Unreadable {
-        name: String,
-        reason: String,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,16 +117,21 @@ pub struct EventFilter {
     event_type: Option<EventType>,
 }
 
-pub struct LogStretch {
-    events: Vec<LoggedEvent>,
-    after: Seq,
-    upto: Seq,
-    end: Cursor,
-}
-
 impl LoggedEvent {
     pub fn new(seq: Seq, at: OffsetDateTime, kind: EventKind) -> Self {
-        Self { seq, at, kind }
+        Self {
+            seq,
+            at,
+            kind: Ok(kind),
+        }
+    }
+
+    pub fn unreadable(seq: Seq, at: OffsetDateTime, unreadable: UnreadableEvent) -> Self {
+        Self {
+            seq,
+            at,
+            kind: Err(unreadable),
+        }
     }
 
     pub fn seq(&self) -> Seq {
@@ -135,24 +142,58 @@ impl LoggedEvent {
         self.at
     }
 
-    pub fn kind(&self) -> &EventKind {
-        &self.kind
+    pub fn kind(&self) -> Result<&EventKind, &UnreadableEvent> {
+        self.kind.as_ref()
+    }
+
+    pub fn type_name(&self) -> &str {
+        match &self.kind {
+            Ok(kind) => kind.event_type().name(),
+            Err(unreadable) => &unreadable.name,
+        }
+    }
+}
+
+impl UnreadableEvent {
+    pub fn new(name: String, reason: String) -> Self {
+        Self { name, reason }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
     }
 }
 
 impl EventKind {
-    pub fn type_name(&self) -> &str {
+    pub fn event_type(&self) -> EventType {
         match self {
-            EventKind::FinderRegistered { .. } => EventType::FinderRegistered.name(),
-            EventKind::FinderUnregistered { .. } => EventType::FinderUnregistered.name(),
-            EventKind::OrderPublished { .. } => EventType::OrderPublished.name(),
-            EventKind::OfferAnswered { .. } => EventType::OfferAnswered.name(),
-            EventKind::OrderEnded { .. } => EventType::OrderEnded.name(),
-            EventKind::SlotsReserved { .. } => EventType::SlotsReserved.name(),
-            EventKind::FindingPosted(_) => EventType::FindingPosted.name(),
-            EventKind::SlotReleased { .. } => EventType::SlotReleased.name(),
-            EventKind::ScheduleChanged { .. } => EventType::ScheduleChanged.name(),
-            EventKind::Unreadable { name, .. } => name,
+            EventKind::FinderRegistered { .. } => EventType::FinderRegistered,
+            EventKind::FinderUnregistered { .. } => EventType::FinderUnregistered,
+            EventKind::OrderPublished { .. } => EventType::OrderPublished,
+            EventKind::OfferAnswered { .. } => EventType::OfferAnswered,
+            EventKind::OrderEnded { .. } => EventType::OrderEnded,
+            EventKind::SlotsReserved { .. } => EventType::SlotsReserved,
+            EventKind::FindingPosted(_) => EventType::FindingPosted,
+            EventKind::SlotReleased { .. } => EventType::SlotReleased,
+            EventKind::ScheduleChanged { .. } => EventType::ScheduleChanged,
+        }
+    }
+
+    pub fn finding_posted(&self) -> Option<&FindingPosted> {
+        match self {
+            EventKind::FindingPosted(posted) => Some(posted),
+            EventKind::FinderRegistered { .. }
+            | EventKind::FinderUnregistered { .. }
+            | EventKind::OrderPublished { .. }
+            | EventKind::OfferAnswered { .. }
+            | EventKind::OrderEnded { .. }
+            | EventKind::SlotsReserved { .. }
+            | EventKind::SlotReleased { .. }
+            | EventKind::ScheduleChanged { .. } => None,
         }
     }
 }
@@ -197,9 +238,10 @@ impl EventFilter {
     }
 
     pub fn admits(&self, event: &LoggedEvent) -> bool {
-        match self.event_type {
-            Some(event_type) => event.kind().type_name() == event_type.name(),
-            None => true,
+        match (self.event_type, event.kind()) {
+            (None, _) => true,
+            (Some(event_type), Ok(kind)) => kind.event_type() == event_type,
+            (Some(_), Err(_)) => false,
         }
     }
 
@@ -211,40 +253,5 @@ impl EventFilter {
         let event_type = self.event_type.map(|event_type| ("type", event_type.name().to_string()));
 
         event_type.into_iter().collect()
-    }
-}
-
-impl LogStretch {
-    pub fn new(events: Vec<LoggedEvent>, after: Seq, upto: Seq, end: Cursor) -> Self {
-        Self {
-            events,
-            after,
-            upto,
-            end,
-        }
-    }
-
-    pub fn events(&self) -> &[LoggedEvent] {
-        &self.events
-    }
-
-    pub fn after(&self) -> Seq {
-        self.after
-    }
-
-    pub fn upto(&self) -> Seq {
-        self.upto
-    }
-
-    pub fn end(&self) -> &Cursor {
-        &self.end
-    }
-
-    pub fn is_latest(&self) -> bool {
-        self.upto == self.end.after()
-    }
-
-    pub fn earlier(&self) -> Option<Seq> {
-        (self.after.value() > 0).then_some(self.after)
     }
 }

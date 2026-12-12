@@ -327,7 +327,6 @@ mod tests {
 
     use super::*;
     use crate::broker::ids::{ClientId, ScheduleId, Seq};
-    use crate::broker::log::EventKind;
     use crate::broker::orders::{Answer, Answered, Content, NewOrder, OrderEnd};
 
     async fn findings(
@@ -551,10 +550,15 @@ mod tests {
             .events()
             .iter()
             .map(|event| {
-                let EventKind::Unreadable { name, reason } = event.kind() else {
+                let Err(unreadable) = event.kind() else {
                     panic!("the mocked log serves only events the UI can't read");
                 };
-                format!("{}: {name} can't be read: {reason}", event.seq().value())
+                format!(
+                    "{}: {} can't be read: {}",
+                    event.seq().value(),
+                    unreadable.name(),
+                    unreadable.reason()
+                )
             })
             .collect();
         assert_eq!(

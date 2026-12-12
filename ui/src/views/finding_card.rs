@@ -1,7 +1,7 @@
 use maud::{Markup, html};
 
 use crate::broker::findings::{Finding, FindingFilter};
-use crate::broker::log::{EventKind, LoggedEvent};
+use crate::broker::log::LoggedEvent;
 use crate::live::live_stream::LiveView;
 use crate::views::formats::{readable_size, readable_time, short_id};
 use crate::views::links::{file_link, finder_link, order_link, reference_link};
@@ -89,20 +89,11 @@ impl FindingCards {
 
 impl LiveView for FindingCards {
     fn item(&self, event: &LoggedEvent) -> Option<Markup> {
-        match event.kind() {
-            EventKind::FindingPosted(posted) if self.filter.admits(posted) => {
-                Some(finding_card(&posted.finding(event.seq())))
-            }
-            EventKind::FinderRegistered { .. }
-            | EventKind::FinderUnregistered { .. }
-            | EventKind::OrderPublished { .. }
-            | EventKind::OfferAnswered { .. }
-            | EventKind::OrderEnded { .. }
-            | EventKind::SlotsReserved { .. }
-            | EventKind::FindingPosted(_)
-            | EventKind::SlotReleased { .. }
-            | EventKind::ScheduleChanged { .. }
-            | EventKind::Unreadable { .. } => None,
+        let posted = event.kind().ok()?.finding_posted()?;
+        if !self.filter.admits(posted) {
+            return None;
         }
+
+        Some(finding_card(&posted.finding(event.seq())))
     }
 }

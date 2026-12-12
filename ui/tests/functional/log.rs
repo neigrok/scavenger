@@ -8,7 +8,7 @@ use ui::{
 };
 use uuid::uuid;
 
-use crate::harness::{FakeBroker, Message, get, listen};
+use crate::harness::{FakeBroker, Message, get, get_before_following, listen};
 
 #[tokio::test]
 async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_type() {
@@ -48,7 +48,9 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
     let broker = Arc::new(FakeBroker::with_log(events.clone()));
 
     let latest = get(broker.clone(), "/log").await;
+    let latest_as_upto_0 = get(broker.clone(), "/log?upto=0").await;
     let ended_up_to_4 = get(broker.clone(), "/log?type=order.ended&upto=4").await;
+    let before_following = get_before_following(broker.clone(), "/log").await;
     let refused = get(broker.clone(), "/log?type=order.moved").await;
 
     let followed = Arc::new(FollowedLog::new(1000));
@@ -141,6 +143,11 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
         latest.live().as_deref(),
         Some("/live/log?since=5&log=big-log")
     );
+    assert_eq!(latest_as_upto_0.main(), latest.main());
+    assert_eq!(
+        (before_following.main(), before_following.live()),
+        (latest.main(), None)
+    );
 
     assert_eq!(
         ended_up_to_4.main(),
@@ -210,9 +217,20 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
         broker.asked(),
         [
             "log end",
-            "events after 0 up to 100",
+            "events after 0 up to 5",
+            "events after 2 up to 5",
+            "events after 4 up to 5",
             "log end",
-            "events after 0 up to 100"
+            "events after 0 up to 5",
+            "events after 2 up to 5",
+            "events after 4 up to 5",
+            "log end",
+            "events after 0 up to 4",
+            "events after 2 up to 4",
+            "log end",
+            "events after 0 up to 5",
+            "events after 2 up to 5",
+            "events after 4 up to 5",
         ]
     );
 }

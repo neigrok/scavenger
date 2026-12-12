@@ -1,50 +1,37 @@
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 
-use crate::broker::ids::{LogId, Seq};
 use crate::live::live_stream::LiveStream;
-use crate::routes::inputs::{LogQueryIn, QueryIn};
+use crate::routes::inputs::{LiveResume, LogQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::log::LogRows;
 use crate::views::trouble::trouble;
 
 pub async fn get_live_log(
     State(state): State<UiState>,
-    headers: HeaderMap,
+    resume: LiveResume,
     QueryIn(query): QueryIn<LogQueryIn>,
 ) -> Response {
     let filter = match query.filter() {
         Ok(filter) => filter,
         Err(error) => {
+            let detail = error.to_string();
             return trouble(
                 StatusCode::BAD_REQUEST,
                 "This address can't be read",
-                &error.to_string(),
+                &detail,
             );
         }
     };
-    let last_event_id = headers
-        .get("last-event-id")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
-    let Some(since) = last_event_id.or(query.since) else {
-        let detail = "a live page names the seq it was drawn at, as since";
-        return trouble(
-            StatusCode::BAD_REQUEST,
-            "This address can't be read",
-            detail,
-        );
-    };
-    let log_id = query.log.map(LogId::new);
 
     let view = Box::new(LogRows::new(filter));
     LiveStream::new(
         state.log().clone(),
         state.stopping().clone(),
         view,
-        log_id,
-        Seq::new(since),
+        resume.log_id,
+        resume.since,
     )
     .into_response()
 }

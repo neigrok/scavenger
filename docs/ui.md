@@ -56,9 +56,10 @@ same items later. The page is labelled with the count's `events_seq`. What a lis
 not how each item stands: every item shows its state as it is now, and a `state` filter can still shift
 pages when items change state.
 
-**The log page** reads the last 100 events from the log's end, without a type filter, and filters by type
-itself: the broker's log is a feed read forward, which waits up to 30 s when nothing after the cursor
-matches (broker §7). An "earlier" link reads the 100 before.
+**The log page** pages the same way, counting by `seq`: the log's events take every `seq` from 1 with no
+gaps, so its end is its count (broker §7). It reads a stretch of 100 forward from its start, page by page
+as the broker cuts them, without a type filter, and filters by type itself: a type filter on a feed read
+forward would wait up to 30 s when nothing after the cursor matches.
 
 ## 3. Content and files
 

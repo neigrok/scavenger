@@ -5,7 +5,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::broker::ids::{LogId, Seq};
-use crate::broker::log::{Cursor, EventKind, EventPage};
+use crate::broker::log::{Cursor, EventPage};
 use crate::broker::port::{Broker, BrokerError};
 use crate::live::recent_events::{RecentEvents, Since};
 
@@ -116,22 +116,13 @@ impl Follower {
         match self.broker.events(&cursor, self.log.capacity()).await {
             Ok(page) => {
                 for event in page.events() {
-                    match event.kind() {
-                        EventKind::Unreadable { name, reason } => tracing::warn!(
+                    if let Err(unreadable) = event.kind() {
+                        tracing::warn!(
                             seq = event.seq().value(),
-                            name,
-                            reason,
+                            name = unreadable.name(),
+                            reason = unreadable.reason(),
                             "an event in the broker's log can't be read; following past it"
-                        ),
-                        EventKind::FinderRegistered { .. }
-                        | EventKind::FinderUnregistered { .. }
-                        | EventKind::OrderPublished { .. }
-                        | EventKind::OfferAnswered { .. }
-                        | EventKind::OrderEnded { .. }
-                        | EventKind::SlotsReserved { .. }
-                        | EventKind::FindingPosted(_)
-                        | EventKind::SlotReleased { .. }
-                        | EventKind::ScheduleChanged { .. } => {}
+                        );
                     }
                 }
                 self.log.append(page);
@@ -170,7 +161,7 @@ mod tests {
 
     use crate::broker::findings::{FileDownload, Finding, FindingFilter};
     use crate::broker::ids::{ClientId, FileName, OrderId, ScheduleId};
-    use crate::broker::log::LoggedEvent;
+    use crate::broker::log::{EventKind, LoggedEvent, UnreadableEvent};
     use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
     use crate::broker::port::{AsOf, Connection, Listed, Window};
     use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
@@ -273,12 +264,7 @@ mod tests {
         }
     }
 
-    fn page(events: &[(u64, EventKind)], log_id: &str) -> EventPage {
-        let at = datetime!(2026-01-01 10:00 UTC);
-        let events: Vec<_> = events
-            .iter()
-            .map(|(seq, kind)| LoggedEvent::new(Seq::new(*seq), at, kind.clone()))
-            .collect();
+    fn page(events: Vec<LoggedEvent>, log_id: &str) -> EventPage {
         let next_after = events.last().map_or(0, |event| event.seq().value());
 
         EventPage::new(
@@ -296,10 +282,11 @@ mod tests {
 
     #[tokio::test]
     async fn follows_the_log_past_what_it_cant_read_and_from_the_end_of_a_log_it_wasnt_reading() {
-        let unreadable = EventKind::Unreadable {
-            name: "finding.posted".to_string(),
-            reason: "missing field `envelope`".to_string(),
-        };
+        let at = datetime!(2026-01-01 10:00 UTC);
+        let unreadable = UnreadableEvent::new(
+            "finding.posted".to_string(),
+            "missing field `envelope`".to_string(),
+        );
         let unregistered = EventKind::FinderUnregistered {
             finder: ClientId::new("finder-one".to_string()),
         };
@@ -310,14 +297,20 @@ mod tests {
             ),
             reads: Mutex::new(VecDeque::from([
                 Ok(page(
-                    &[(11, unreadable), (12, unregistered.clone())],
+                    vec![
+                        LoggedEvent::unreadable(Seq::new(11), at, unreadable),
+                        LoggedEvent::new(Seq::new(12), at, unregistered.clone()),
+                    ],
                     "big-log",
                 )),
                 Err(BrokerError::CursorUnknown {
                     last_seq: Seq::new(3),
                     log_id: LogId::new("new-log".to_string()),
                 }),
-                Ok(page(&[(4, unregistered)], "new-log")),
+                Ok(page(
+                    vec![LoggedEvent::new(Seq::new(4), at, unregistered)],
+                    "new-log",
+                )),
             ])),
             asked: Mutex::new(Vec::new()),
         });

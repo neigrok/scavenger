@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::broker::findings::FindingFilter;
-use crate::broker::ids::{ClientId, InvalidClientId, OrderId, ScheduleId};
+use crate::broker::ids::{ClientId, InvalidClientId, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{EventFilter, EventType};
 use crate::broker::orders::{OrderFilter, OrderState};
 use crate::broker::schedules::{ScheduleFilter, ScheduleState};
@@ -30,6 +30,43 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for QueryIn<T> {
                 &rejection.body_text(),
             )),
         }
+    }
+}
+
+pub struct LiveResume {
+    pub since: Seq,
+    pub log_id: Option<LogId>,
+}
+
+#[derive(Deserialize)]
+pub struct LiveResumeIn {
+    since: Option<u64>,
+    log: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for LiveResume {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let QueryIn(query) = QueryIn::<LiveResumeIn>::from_request_parts(parts, state).await?;
+        let last_event_id = parts
+            .headers
+            .get("last-event-id")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+
+        let Some(since) = last_event_id.or(query.since) else {
+            let detail = "a live page names the seq it was drawn at, as since";
+            return Err(trouble(
+                StatusCode::BAD_REQUEST,
+                "This address can't be read",
+                detail,
+            ));
+        };
+        Ok(Self {
+            since: Seq::new(since),
+            log_id: query.log.map(LogId::new),
+        })
     }
 }
 
@@ -167,8 +204,6 @@ pub struct FindingsQueryIn {
     #[serde(rename = "ref")]
     pub reference: Option<String>,
     pub upto: Option<u64>,
-    pub since: Option<u64>,
-    pub log: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -285,8 +320,6 @@ pub struct LogQueryIn {
     #[serde(rename = "type")]
     pub event_type: Option<String>,
     pub upto: Option<u64>,
-    pub since: Option<u64>,
-    pub log: Option<String>,
 }
 
 impl LogQueryIn {

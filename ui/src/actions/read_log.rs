@@ -1,8 +1,16 @@
-use axum::http::StatusCode;
-
 use crate::broker::ids::Seq;
-use crate::broker::log::{Cursor, LogStretch};
-use crate::broker::port::{Broker, BrokerError};
+use crate::broker::log::{Cursor, LoggedEvent};
+use crate::broker::port::{Broker, BrokerError, Window};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReadLogError {
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
+    #[error(
+        "the broker's log {log} ends at seq {end}, yet its read after seq {after} came back empty"
+    )]
+    Stalled { log: String, after: u64, end: u64 },
+}
 
 pub struct ReadLog<'a> {
     broker: &'a dyn Broker,
@@ -13,33 +21,30 @@ impl<'a> ReadLog<'a> {
         Self { broker }
     }
 
-    pub async fn run(&self, upto: Option<Seq>, length: u64) -> Result<LogStretch, BrokerError> {
-        let end = self.broker.log_end().await?;
-        let upto = match upto {
-            Some(upto) => upto.min(end.after()),
-            None => end.after(),
-        };
-        let after = Seq::new(upto.value().saturating_sub(length));
+    pub async fn run(
+        &self,
+        end: &Cursor,
+        window: Window,
+    ) -> Result<Vec<LoggedEvent>, ReadLogError> {
+        let upto = Seq::new(window.offset() + window.limit());
 
         let mut events = Vec::new();
-        let mut cursor = Cursor::new(after, end.log_id().clone());
+        let mut cursor = Cursor::new(Seq::new(window.offset()), end.log_id().clone());
         while cursor.after() < upto {
-            let (read, next) = self.broker.events(&cursor, length as usize).await?.into_parts();
+            let page = self.broker.events(&cursor, window.limit() as usize).await?;
+            let (read, next) = page.into_parts();
             if next.after() <= cursor.after() {
-                return Err(BrokerError::Unreadable {
-                    path: "/events".to_string(),
-                    status: StatusCode::OK,
-                    reason: format!(
-                        "the log ends at {} yet holds nothing after {}",
-                        upto.value(),
-                        cursor.after().value()
-                    ),
+                return Err(ReadLogError::Stalled {
+                    log: end.log_id().as_str().to_string(),
+                    after: cursor.after().value(),
+                    end: end.after().value(),
                 });
             }
+
             events.extend(read.into_iter().filter(|event| event.seq() <= upto));
             cursor = next;
         }
 
-        Ok(LogStretch::new(events, after, upto, end))
+        Ok(events)
     }
 }
