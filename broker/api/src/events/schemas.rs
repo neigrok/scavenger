@@ -1,6 +1,7 @@
 use broker_actions::events::read_events::LogPage;
 use broker_actions::repositories::StoredEvent;
 use broker_domain::order::{Order, Reservation};
+use broker_domain::slot::Slot;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
@@ -122,6 +123,23 @@ impl From<&Reservation> for SlotsReservedOut {
             finder: reservation.finder().as_str().to_string(),
             reservation: reservation.id().value().to_string(),
             numbers: reservation.numbers().iter().map(|n| n.value()).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct SlotReleasedOut {
+    order_id: String,
+    n: u64,
+    finder: String,
+}
+
+impl From<&Slot> for SlotReleasedOut {
+    fn from(slot: &Slot) -> Self {
+        Self {
+            order_id: slot.order_id().value().to_string(),
+            n: slot.n().value(),
+            finder: slot.holder().as_str().to_string(),
         }
     }
 }

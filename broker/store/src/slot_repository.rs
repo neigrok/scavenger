@@ -67,6 +67,22 @@ impl PgSlotRepository {
         Ok(())
     }
 
+    pub async fn update(&self, slot: &Slot) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let end = slot.end();
+        sqlx::query("UPDATE slots SET state = $3, closed_at = $4 WHERE order_id = $1 AND n = $2")
+            .bind(slot.order_id().value())
+            .bind(slot.n().value() as i64)
+            .bind(slot.state().name())
+            .bind(end.map(SlotEnd::at))
+            .execute(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
     pub async fn expire_open(
         &self,
         order_id: OrderId,

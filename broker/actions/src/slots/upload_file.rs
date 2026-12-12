@@ -1,6 +1,6 @@
 use broker_domain::client::ClientId;
 use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::{FileId, FileKey, SlotFile, SlotFileError};
+use broker_domain::slot::{FileId, FileKey, SlotError, SlotFile};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ pub enum UploadFileError {
     #[error("order {} has no slot {}", .order_id.value(), .n.value())]
     UnknownSlot { order_id: OrderId, n: SlotNumber },
     #[error(transparent)]
-    Refused(#[from] SlotFileError),
+    Refused(#[from] SlotError),
     #[error(transparent)]
     Body(#[from] ByteSourceError),
     #[error(transparent)]

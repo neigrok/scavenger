@@ -1,16 +1,16 @@
-use broker_domain::slot::{SlotFileError, SlotState};
+use broker_domain::slot::{SlotError, SlotState};
 use serde_json::json;
 
 use crate::api_error::{ApiError, ErrorCode};
 
-impl From<SlotFileError> for ApiError {
-    fn from(error: SlotFileError) -> Self {
+impl From<SlotError> for ApiError {
+    fn from(error: SlotError) -> Self {
         let message = error.to_string();
 
         match error {
-            SlotFileError::NotHolder { holder, .. } => ApiError::new(ErrorCode::NotHolder, message)
+            SlotError::NotHolder { holder, .. } => ApiError::new(ErrorCode::NotHolder, message)
                 .with_detail("holder", json!(holder.as_str())),
-            SlotFileError::NotOpen { state, .. } => {
+            SlotError::NotOpen { state, .. } => {
                 let code = match state {
                     SlotState::Ready => ErrorCode::SlotReady,
                     SlotState::Released => ErrorCode::SlotReleased,
@@ -20,9 +20,9 @@ impl From<SlotFileError> for ApiError {
 
                 ApiError::new(code, message).with_detail("state", json!(state.name()))
             }
-            SlotFileError::Name(_)
-            | SlotFileError::FolderClash { .. }
-            | SlotFileError::Full { .. } => ApiError::new(ErrorCode::Invalid, message),
+            SlotError::Name(_) | SlotError::FolderClash { .. } | SlotError::Full { .. } => {
+                ApiError::new(ErrorCode::Invalid, message)
+            }
         }
     }
 }

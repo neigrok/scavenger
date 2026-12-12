@@ -171,6 +171,7 @@ impl UnitOfWork for PgUnit {
                 Write::OpenSlotsExpired { order_id, at } => {
                     repositories.slots.expire_open(*order_id, *at).await?;
                 }
+                Write::ChangedSlot(slot) => repositories.slots.update(slot).await?,
                 Write::NewSlotFile(file) => repositories.slot_files.insert(file).await?,
                 Write::DiscardedFile { key, at } => {
                     repositories.slot_files.discard(*key, *at).await?

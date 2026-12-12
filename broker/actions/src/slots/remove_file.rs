@@ -1,6 +1,6 @@
 use broker_domain::client::ClientId;
 use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::SlotFileError;
+use broker_domain::slot::SlotError;
 
 use crate::store::{Snapshot, Store, StoreError};
 use crate::write_turn::WriteTurn;
@@ -14,7 +14,7 @@ pub enum RemoveFileError {
     #[error("order {} has no slot {}", .order_id.value(), .n.value())]
     UnknownSlot { order_id: OrderId, n: SlotNumber },
     #[error(transparent)]
-    Refused(#[from] SlotFileError),
+    Refused(#[from] SlotError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }

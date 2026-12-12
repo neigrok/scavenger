@@ -1,5 +1,6 @@
 mod delete_slot_file;
 mod post_order_slots;
+mod post_slot_release;
 mod put_slot_file;
 
 use axum::Router;
@@ -12,6 +13,10 @@ pub fn routes() -> Router<ApiState> {
         .route(
             "/orders/{id}/slots",
             post(post_order_slots::post_order_slots),
+        )
+        .route(
+            "/orders/{id}/slots/{n}/release",
+            post(post_slot_release::post_slot_release),
         )
         .route(
             "/orders/{id}/slots/{n}/files/{*name}",

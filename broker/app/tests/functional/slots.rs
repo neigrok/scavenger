@@ -7,7 +7,7 @@ use time::macros::datetime;
 use crate::harness::TestBroker;
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
-async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_closes(
+async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_never_handed_out_again(
     pool: PgPool,
 ) {
     let broker = TestBroker::new(pool).await;
@@ -16,6 +16,7 @@ async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_
     let reservation = |id: &str, count: u32| json!({ "id": id, "count": count });
     let jane_reservation = "00000000-0000-4000-8000-0000000000aa";
     let joe_reservation = "00000000-0000-4000-8000-0000000000bb";
+    let joe_second_reservation = "00000000-0000-4000-8000-0000000000cc";
 
     for finder in ["jane-finder", "joe-finder"] {
         let profile = json!({ "title": "Cars in Dubai" });
@@ -56,6 +57,19 @@ async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_
             Some(reservation(jane_reservation, 2)),
         )
         .await;
+
+    broker.set_clock(datetime!(2026-01-01 9:10 UTC));
+    let release = format!("{slots}/2/release");
+    let released = broker.send(Method::POST, &release, "jane-finder", None).await;
+    let released_again = broker.send(Method::POST, &release, "jane-finder", None).await;
+    let joe_reserved_after = broker
+        .send(
+            Method::POST,
+            &slots,
+            "joe-finder",
+            Some(reservation(joe_second_reservation, 1)),
+        )
+        .await;
     let (_, while_open) = broker.send(Method::GET, order, "john-seeker", None).await;
 
     broker.set_clock(datetime!(2026-01-01 9:30 UTC));
@@ -88,6 +102,31 @@ async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_
         ]
     );
 
+    let released_slot = json!({
+        "slot": {
+            "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+            "n": 2,
+            "holder": "jane-finder",
+            "reservation": jane_reservation,
+            "state": "released",
+            "files": [],
+            "reserved_at": "2026-01-01T09:00:00.000Z",
+            "closed_at": "2026-01-01T09:10:00.000Z"
+        },
+        "events_seq": 8
+    });
+    assert_eq!(
+        [released, released_again, joe_reserved_after],
+        [
+            (StatusCode::OK, released_slot.clone()),
+            (StatusCode::OK, released_slot),
+            (
+                StatusCode::CREATED,
+                json!({ "numbers": [4], "events_seq": 9 })
+            ),
+        ]
+    );
+
     let slots_open = |body: &Value| {
         let by_finder: Vec<(String, Value)> = body["offers"]
             .as_array()
@@ -106,8 +145,8 @@ async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_
         slots_open(&while_open),
         (
             vec![
-                ("jane-finder".to_string(), json!(2)),
-                ("joe-finder".to_string(), json!(1))
+                ("jane-finder".to_string(), json!(1)),
+                ("joe-finder".to_string(), json!(2))
             ],
             json!(3)
         )
@@ -148,6 +187,23 @@ async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_
                     "finder": "joe-finder",
                     "reservation": joe_reservation,
                     "numbers": [3]
+                })
+            ),
+            (
+                json!("slot.released"),
+                json!({
+                    "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+                    "n": 2,
+                    "finder": "jane-finder"
+                })
+            ),
+            (
+                json!("slots.reserved"),
+                json!({
+                    "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+                    "finder": "joe-finder",
+                    "reservation": joe_second_reservation,
+                    "numbers": [4]
                 })
             ),
             (
@@ -359,7 +415,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
                 StatusCode::CONFLICT,
                 json!({
                     "error": "slot_expired",
-                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is expired, and only an open slot takes files",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is expired, and only an open slot can change",
                     "state": "expired"
                 })
             ),

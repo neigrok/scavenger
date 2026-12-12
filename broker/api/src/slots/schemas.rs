@@ -1,11 +1,12 @@
 use broker_actions::store::AsOf;
 use broker_domain::event::Seq;
 use broker_domain::order::{Reservation, ReservationId, SlotNumber};
-use broker_domain::slot::SlotFile;
+use broker_domain::slot::{Slot, SlotEnd, SlotFile};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
+use crate::wire::wire_time;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +77,48 @@ impl From<AsOf<SlotFile>> for FileAsOfOut {
         Self {
             file: FileOut::from(file.value()),
             events_seq: file.events_seq().value(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct SlotOut {
+    order_id: String,
+    n: u64,
+    holder: String,
+    reservation: String,
+    state: &'static str,
+    files: Vec<FileOut>,
+    reserved_at: String,
+    closed_at: Option<String>,
+}
+
+impl From<&Slot> for SlotOut {
+    fn from(slot: &Slot) -> Self {
+        Self {
+            order_id: slot.order_id().value().to_string(),
+            n: slot.n().value(),
+            holder: slot.holder().as_str().to_string(),
+            reservation: slot.reservation().value().to_string(),
+            state: slot.state().name(),
+            files: slot.files().iter().map(FileOut::from).collect(),
+            reserved_at: wire_time(slot.reserved_at()),
+            closed_at: slot.end().map(SlotEnd::at).map(wire_time),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct SlotAsOfOut {
+    slot: SlotOut,
+    events_seq: u64,
+}
+
+impl From<AsOf<Slot>> for SlotAsOfOut {
+    fn from(slot: AsOf<Slot>) -> Self {
+        Self {
+            slot: SlotOut::from(slot.value()),
+            events_seq: slot.events_seq().value(),
         }
     }
 }

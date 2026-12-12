@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::batch::{Batch, Outcome, Write};
 use crate::client::ClientId;
+use crate::event::Event;
 use crate::order::{Order, OrderId, OrderState, ReservationId, SlotNumber};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -281,11 +282,10 @@ impl Slot {
         &self.files
     }
 
-    pub fn state(&self, order: &Order, now: OffsetDateTime) -> SlotState {
-        match (self.end, order.state(now)) {
-            (Some(end), _) => end.state(),
-            (None, OrderState::Active) => SlotState::Open,
-            (None, OrderState::Expired | OrderState::Cancelled) => SlotState::Expired,
+    pub fn state(&self) -> SlotState {
+        match self.end {
+            Some(end) => end.state(),
+            None => SlotState::Open,
         }
     }
 
@@ -295,7 +295,7 @@ impl Slot {
         by: &ClientId,
         name: &str,
         now: OffsetDateTime,
-    ) -> Result<FileName, SlotFileError> {
+    ) -> Result<FileName, SlotError> {
         self.check_writable(order, by, now)?;
 
         Ok(FileName::parse(name)?)
@@ -307,7 +307,7 @@ impl Slot {
         by: &ClientId,
         file: SlotFile,
         now: OffsetDateTime,
-    ) -> Result<Outcome<Slot>, SlotFileError> {
+    ) -> Result<Outcome<Slot>, SlotError> {
         self.check_writable(order, by, now)?;
 
         let folded = file.name.folded();
@@ -318,14 +318,14 @@ impl Slot {
             .iter()
             .find(|kept| kept.name.is_folder_of(&file.name) || file.name.is_folder_of(&kept.name));
         if let Some(clash) = clash {
-            return Err(SlotFileError::FolderClash {
+            return Err(SlotError::FolderClash {
                 name: file.name.0,
                 other: clash.name.0.clone(),
             });
         }
 
         if kept.len() >= 1000 {
-            return Err(SlotFileError::Full {
+            return Err(SlotError::Full {
                 order_id: self.order_id,
                 n: self.n,
             });
@@ -356,7 +356,7 @@ impl Slot {
         by: &ClientId,
         name: &str,
         now: OffsetDateTime,
-    ) -> Result<Outcome<Slot>, SlotFileError> {
+    ) -> Result<Outcome<Slot>, SlotError> {
         self.check_writable(order, by, now)?;
         let name = FileName::parse(name)?;
 
@@ -381,30 +381,61 @@ impl Slot {
         ))
     }
 
+    pub fn release(
+        self,
+        order: &Order,
+        by: &ClientId,
+        now: OffsetDateTime,
+    ) -> Result<Outcome<Slot>, SlotError> {
+        if &self.holder == by && self.state() == SlotState::Released {
+            return Ok(Outcome::new(self, Batch::new()));
+        }
+        self.check_writable(order, by, now)?;
+
+        let mut batch = Batch::new();
+        for file in &self.files {
+            batch.write(Write::DiscardedFile {
+                key: file.key,
+                at: now,
+            });
+        }
+
+        let released = Slot {
+            end: Some(SlotEnd::Released { at: now }),
+            files: Vec::new(),
+            ..self
+        };
+        batch.write(Write::ChangedSlot(released.clone()));
+        batch.record(Event::SlotReleased(released.clone()));
+
+        Ok(Outcome::new(released, batch))
+    }
+
     fn check_writable(
         &self,
         order: &Order,
         by: &ClientId,
         now: OffsetDateTime,
-    ) -> Result<(), SlotFileError> {
+    ) -> Result<(), SlotError> {
         if &self.holder != by {
-            return Err(SlotFileError::NotHolder {
+            return Err(SlotError::NotHolder {
                 order_id: self.order_id,
                 n: self.n,
                 holder: self.holder.clone(),
             });
         }
 
-        let state = self.state(order, now);
-        if state != SlotState::Open {
-            return Err(SlotFileError::NotOpen {
-                order_id: self.order_id,
-                n: self.n,
-                state,
-            });
-        }
+        let state = match (self.end, order.state(now)) {
+            (Some(end), _) => end.state(),
+            (None, OrderState::Active) => return Ok(()),
+            (None, OrderState::Expired | OrderState::Cancelled) => SlotState::Expired,
+        };
 
-        Ok(())
+        Err(SlotError::NotOpen {
+            order_id: self.order_id,
+            n: self.n,
+            state,
+        })
     }
 }
 
@@ -425,14 +456,14 @@ pub enum FileNameError {
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum SlotFileError {
+pub enum SlotError {
     #[error("slot {} of order {} is held by {}", .n.value(), .order_id.value(), .holder.as_str())]
     NotHolder {
         order_id: OrderId,
         n: SlotNumber,
         holder: ClientId,
     },
-    #[error("slot {} of order {} is {}, and only an open slot takes files", .n.value(), .order_id.value(), .state.name())]
+    #[error("slot {} of order {} is {}, and only an open slot can change", .n.value(), .order_id.value(), .state.name())]
     NotOpen {
         order_id: OrderId,
         n: SlotNumber,
@@ -455,10 +486,11 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        FileId, FileKey, FileName, FileNameError, Slot, SlotEnd, SlotFile, SlotFileError, SlotState,
+        FileId, FileKey, FileName, FileNameError, Slot, SlotEnd, SlotError, SlotFile, SlotState,
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
+    use crate::event::Event;
     use crate::order::{Content, Order, OrderId, OrderTerms, ReservationId, SlotNumber};
 
     fn client(id: &str) -> ClientId {
@@ -645,30 +677,104 @@ mod tests {
                 slot.check_upload(&order, &jane, "page.html", quarter_past).err(),
             ],
             [
-                Some(SlotFileError::NotHolder {
+                Some(SlotError::NotHolder {
                     order_id,
                     n,
                     holder: jane.clone()
                 }),
-                Some(SlotFileError::NotOpen {
+                Some(SlotError::NotOpen {
                     order_id,
                     n,
                     state: SlotState::Expired
                 }),
-                Some(SlotFileError::NotOpen {
+                Some(SlotError::NotOpen {
                     order_id,
                     n,
                     state: SlotState::Ready
                 }),
-                Some(SlotFileError::Name(FileNameError::Segment {
+                Some(SlotError::Name(FileNameError::Segment {
                     name: "../page.html".to_string(),
                     segment: "..".to_string()
                 })),
-                Some(SlotFileError::FolderClash {
+                Some(SlotError::FolderClash {
                     name: "PHOTO.JPG/1.jpg".to_string(),
                     other: "photo.jpg".to_string()
                 }),
                 None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_slot_is_released_once_by_its_holder_while_open_and_its_files_are_discarded() {
+        let quarter_past = datetime!(2026-01-01 9:15 UTC);
+        let half_past = datetime!(2026-01-01 9:30 UTC);
+        let eleven = datetime!(2026-01-01 11:00 UTC);
+        let jane = client("jane-finder");
+        let order = camry_order();
+        let order_id = OrderId::new(Uuid::from_u128(1));
+        let n = SlotNumber::new(1);
+        let slot = |end: Option<SlotEnd>| {
+            Slot::new(
+                order_id,
+                n,
+                jane.clone(),
+                ReservationId::new(Uuid::from_u128(5)),
+                datetime!(2026-01-01 9:10 UTC),
+                end,
+                vec![file(10, "photo.jpg", quarter_past)],
+            )
+        };
+
+        let (released, batch) = slot(None).release(&order, &jane, half_past).unwrap().into_parts();
+        let repeated = released.clone().release(&order, &jane, eleven).unwrap().into_parts();
+
+        let expected = Slot::new(
+            order_id,
+            n,
+            jane.clone(),
+            ReservationId::new(Uuid::from_u128(5)),
+            datetime!(2026-01-01 9:10 UTC),
+            Some(SlotEnd::Released { at: half_past }),
+            vec![],
+        );
+        assert_eq!(released, expected);
+        assert_eq!(
+            batch.writes(),
+            [
+                Write::DiscardedFile {
+                    key: file(10, "photo.jpg", quarter_past).key(),
+                    at: half_past
+                },
+                Write::ChangedSlot(expected.clone()),
+            ]
+        );
+        assert_eq!(batch.events(), [Event::SlotReleased(expected.clone())]);
+        assert_eq!(repeated, (expected.clone(), Batch::new()));
+
+        let refusals = [
+            expected.release(&order, &client("joe-finder"), eleven).err(),
+            slot(Some(SlotEnd::Ready { at: quarter_past })).release(&order, &jane, half_past).err(),
+            slot(None).release(&order, &jane, eleven).err(),
+        ];
+        assert_eq!(
+            refusals,
+            [
+                Some(SlotError::NotHolder {
+                    order_id,
+                    n,
+                    holder: jane.clone()
+                }),
+                Some(SlotError::NotOpen {
+                    order_id,
+                    n,
+                    state: SlotState::Ready
+                }),
+                Some(SlotError::NotOpen {
+                    order_id,
+                    n,
+                    state: SlotState::Expired
+                }),
             ]
         );
     }
