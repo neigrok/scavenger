@@ -1,3 +1,8 @@
 mod database;
+mod event_log;
+mod event_repository;
+mod finder_repository;
+mod pg_transaction;
+mod pg_unit;
 
 pub use database::{Database, DatabaseError, MIGRATOR};

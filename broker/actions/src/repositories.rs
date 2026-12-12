@@ -1,0 +1,80 @@
+use async_trait::async_trait;
+use broker_domain::client::ClientId;
+use broker_domain::event::{EventKind, Seq};
+use broker_domain::finder::{Finder, FinderState};
+use time::OffsetDateTime;
+
+use crate::store::StoreError;
+
+#[async_trait]
+pub trait FinderRepository: Send + Sync {
+    async fn find(&self, id: &ClientId) -> Result<Option<Finder>, StoreError>;
+
+    async fn list(&self, state: Option<FinderState>, page: Page)
+    -> Result<Vec<Finder>, StoreError>;
+}
+
+#[async_trait]
+pub trait EventRepository: Send + Sync {
+    async fn list_after(
+        &self,
+        after: Seq,
+        kinds: &[EventKind],
+        limit: u64,
+    ) -> Result<Vec<StoredEvent>, StoreError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    offset: u64,
+    limit: u64,
+}
+
+impl Page {
+    pub fn new(offset: u64, limit: u64) -> Self {
+        Self { offset, limit }
+    }
+
+    pub fn offset(self) -> u64 {
+        self.offset
+    }
+
+    pub fn limit(self) -> u64 {
+        self.limit
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredEvent {
+    seq: Seq,
+    kind: EventKind,
+    at: OffsetDateTime,
+    data: String,
+}
+
+impl StoredEvent {
+    pub fn new(seq: Seq, kind: EventKind, at: OffsetDateTime, data: String) -> Self {
+        Self {
+            seq,
+            kind,
+            at,
+            data,
+        }
+    }
+
+    pub fn seq(&self) -> Seq {
+        self.seq
+    }
+
+    pub fn kind(&self) -> EventKind {
+        self.kind
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
+    }
+
+    pub fn data(&self) -> &str {
+        &self.data
+    }
+}

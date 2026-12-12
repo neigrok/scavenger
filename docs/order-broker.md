@@ -589,12 +589,12 @@ order or slot also carries its current `state`.
 | `422` | `invalid` | a query parameter out of range, such as `limit` over its maximum |
 | `507` | `disk_full` | an upload that starts below the free-disk floor, or would go below it |
 
-**Order of checks:** `401`, then `400` and `413`. Then, for `POST /orders` or a reservation whose id is
-already known, the answer at once: `200` or `409 id_conflict`, checking nothing else. Then `404`, `403`, a
-repeat that changes nothing (`200`), `409`, `422`, `507`. When several `409`s apply, a closed order comes
-first: `order_not_active` before `answer_final` or `needs_yes`. A write to a slot answers with the slot's
-state, and an open slot of a closed order is expired. Uploads add the check made when the body is complete
-(§4.4).
+**Order of checks:** `401`, then `403 wrong_role`, then `400` and `413`. Then, for `POST /orders` or a
+reservation whose id is already known, the answer at once: `200` or `409 id_conflict`, checking nothing
+else. Then `404`, `403`, a repeat that changes nothing (`200`), `409`, `422`, `507`. When several `409`s
+apply, a closed order comes first: `order_not_active` before `answer_final` or `needs_yes`. A write to a
+slot answers with the slot's state, and an open slot of a closed order is expired. Uploads add the check
+made when the body is complete (§4.4).
 
 ---
 
@@ -611,9 +611,10 @@ state, and an open slot of a closed order is expired. Uploads add the check made
   written.
 - Each state change and its events are written in one transaction (an outbox), so a client never sees an
   event for a change that didn't happen, or the reverse.
-- **Events commit in `seq` order.** `event_log` holds one row: the log's `log_id`. Every transaction that
-  writes events locks that row first, so they take their `seq` and commit one at a time. A reader that has
-  seen `seq` n never later finds an event below n committing behind it.
+- **One write at a time.** `event_log` holds one row: the log's `log_id` and its `last_seq`. Every write
+  transaction locks that row first, then reads what it needs, decides and writes, so writes apply one at a
+  time. Its events take the next `seq`s, with no gaps, and commit in `seq` order: a reader that has seen
+  `seq` n never later finds an event below n committing behind it. Reads use a snapshot and never wait.
 - **The clock.** Every write reads the wall clock once, and first ends every order whose `active_until` has
   passed, earliest first, before applying its request. A tick about every second does the same with no
   request, and runs the schedules that are due. Nothing waits on a long timer: the host may sleep (a

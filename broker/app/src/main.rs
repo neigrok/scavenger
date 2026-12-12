@@ -1,4 +1,7 @@
-use broker::{Broker, ClientsFile, Config, StartupError};
+use std::sync::Arc;
+
+use broker::{Broker, ClientsFile, Config, StartupError, SystemClock};
+use broker_api::WireEvents;
 use broker_store::Database;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -20,7 +23,12 @@ async fn main() -> Result<(), StartupError> {
         .try_init()?;
 
     let clients = ClientsFile::read(&config.clients)?;
-    let database = Database::connect(&config.database_url).await?;
+    let database = Database::connect(
+        &config.database_url,
+        Arc::new(SystemClock),
+        Arc::new(WireEvents),
+    )
+    .await?;
 
     Broker::new(database, clients).serve(config.listen).await
 }

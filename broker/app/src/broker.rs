@@ -1,26 +1,35 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::Router;
 use broker_api::{ApiState, Clients, router};
 use broker_store::Database;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio_util::sync::CancellationToken;
 
 use crate::startup_error::StartupError;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Broker {
-    database: Database,
+    database: Arc<Database>,
     router: Router,
+    shutdown: CancellationToken,
 }
 
 impl Broker {
     pub fn new(database: Database, clients: Clients) -> Self {
-        let api_state = ApiState::new(VERSION, clients);
+        let database = Arc::new(database);
+        let shutdown = CancellationToken::new();
+        let api_state = ApiState::new(VERSION, clients, database.clone(), shutdown.clone());
         let router = router(api_state);
 
-        Self { database, router }
+        Self {
+            database,
+            router,
+            shutdown,
+        }
     }
 
     pub fn router(&self) -> Router {
@@ -33,16 +42,19 @@ impl Broker {
             .map_err(|source| StartupError::Listen { address, source })?;
 
         let mut terminate = signal(SignalKind::terminate())?;
-        let shutdown = async move {
+        let shutdown = self.shutdown.clone();
+        let stopping = async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = terminate.recv() => {}
             }
+            tracing::info!("broker stopping");
+            shutdown.cancel();
         };
 
         tracing::info!(listen = %address, version = VERSION, "broker started");
 
-        axum::serve(listener, self.router).with_graceful_shutdown(shutdown).await?;
+        axum::serve(listener, self.router).with_graceful_shutdown(stopping).await?;
         self.database.close().await;
 
         Ok(())

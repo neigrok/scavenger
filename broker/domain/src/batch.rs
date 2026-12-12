@@ -1,0 +1,65 @@
+use crate::event::Event;
+use crate::finder::Finder;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Write {
+    NewFinder(Finder),
+    ChangedFinder(Finder),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    writes: Vec<Write>,
+    events: Vec<Event>,
+}
+
+impl Batch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn write(&mut self, write: Write) {
+        self.writes.push(write);
+    }
+
+    pub fn record(&mut self, event: Event) {
+        self.events.push(event);
+    }
+
+    pub fn merge(&mut self, other: Batch) {
+        self.writes.extend(other.writes);
+        self.events.extend(other.events);
+    }
+
+    pub fn writes(&self) -> &[Write] {
+        &self.writes
+    }
+
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome<T> {
+    value: T,
+    batch: Batch,
+}
+
+impl<T> Outcome<T> {
+    pub fn new(value: T, batch: Batch) -> Self {
+        Self { value, batch }
+    }
+
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    pub fn batch(&self) -> &Batch {
+        &self.batch
+    }
+
+    pub fn into_parts(self) -> (T, Batch) {
+        (self.value, self.batch)
+    }
+}

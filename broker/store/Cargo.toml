@@ -6,8 +6,17 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+broker-domain.workspace = true
+broker-actions.workspace = true
+async-trait.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+
+
+[dev-dependencies]
+tokio-util.workspace = true
 
 [lints]
 workspace = true

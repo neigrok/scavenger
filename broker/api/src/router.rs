@@ -1,21 +1,39 @@
+use std::sync::Arc;
+
+use axum::extract::DefaultBodyLimit;
 use axum::http::{Method, Uri};
 use axum::{Router, middleware};
+use broker_actions::store::Store;
+use tokio_util::sync::CancellationToken;
 use tower_http::trace::TraceLayer;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::health;
 use crate::identity::{Clients, authenticate};
+use crate::inputs::MAX_JSON_BODY;
 use crate::request_log::{RequestFinished, RequestSpan};
+use crate::{events, finders, health};
 
 #[derive(Clone)]
 pub struct ApiState {
     version: &'static str,
     clients: Clients,
+    store: Arc<dyn Store>,
+    shutdown: CancellationToken,
 }
 
 impl ApiState {
-    pub fn new(version: &'static str, clients: Clients) -> Self {
-        Self { version, clients }
+    pub fn new(
+        version: &'static str,
+        clients: Clients,
+        store: Arc<dyn Store>,
+        shutdown: CancellationToken,
+    ) -> Self {
+        Self {
+            version,
+            clients,
+            store,
+            shutdown,
+        }
     }
 
     pub fn version(&self) -> &'static str {
@@ -25,10 +43,19 @@ impl ApiState {
     pub fn clients(&self) -> &Clients {
         &self.clients
     }
+
+    pub fn store(&self) -> &dyn Store {
+        &*self.store
+    }
+
+    pub fn shutdown(&self) -> &CancellationToken {
+        &self.shutdown
+    }
 }
 
 pub fn router(state: ApiState) -> Router {
-    let authenticated = Router::new();
+    let authenticated =
+        Router::new().merge(finders::routes::routes()).merge(events::routes::routes());
     let open = health::routes::routes();
 
     layered(authenticated, open, state)
@@ -52,6 +79,7 @@ pub(crate) fn layered(
         })
         .layer(authentication)
         .merge(open)
+        .layer(DefaultBodyLimit::max(MAX_JSON_BODY))
         .layer(request_log)
         .with_state(state)
 }

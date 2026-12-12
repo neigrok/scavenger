@@ -207,7 +207,8 @@ mod tests {
     use tower::ServiceExt;
 
     use super::{Clients, ClientsError, Finder, Seeker, Token};
-    use crate::router::{ApiState, layered};
+    use crate::router::layered;
+    use crate::testing::probe_state;
 
     fn probe_router() -> Router {
         let clients = Clients::new(vec![
@@ -227,7 +228,7 @@ mod tests {
             .route("/finders-only", post(|_: Finder| async {}));
         let open = Router::new().route("/open", post(|| async {}));
 
-        layered(authenticated, open, ApiState::new("9.9.9", clients))
+        layered(authenticated, open, probe_state(clients))
     }
 
     async fn send(router: &Router, path: &str, authorization: Option<&str>) -> (StatusCode, Value) {
