@@ -50,21 +50,21 @@ async fn a_finder_registers_changes_leaves_and_comes_back(pool: PgPool) {
         [
             (
                 StatusCode::OK,
-                json!({ "finder": jane_with_cars, "events_seq": 1 })
+                json!({ "finder": jane_with_cars, "active_offers": [], "events_seq": 1 })
             ),
             (
                 StatusCode::OK,
-                json!({ "finder": jane_with_cars, "events_seq": 1 })
+                json!({ "finder": jane_with_cars, "active_offers": [], "events_seq": 1 })
             ),
             (
                 StatusCode::OK,
-                json!({ "finder": jane_with_sofas, "events_seq": 2 })
+                json!({ "finder": jane_with_sofas, "active_offers": [], "events_seq": 2 })
             ),
             (StatusCode::NO_CONTENT, Value::Null),
             (StatusCode::NO_CONTENT, Value::Null),
             (
                 StatusCode::OK,
-                json!({ "finder": jane_with_sofas, "events_seq": 4 })
+                json!({ "finder": jane_with_sofas, "active_offers": [], "events_seq": 4 })
             ),
         ]
     );
@@ -91,7 +91,7 @@ async fn a_finder_registers_changes_leaves_and_comes_back(pool: PgPool) {
         fetched,
         (
             StatusCode::OK,
-            json!({ "finder": jane_with_sofas, "events_seq": 4 })
+            json!({ "finder": jane_with_sofas, "active_offers": [], "events_seq": 4 })
         )
     );
     assert_eq!(

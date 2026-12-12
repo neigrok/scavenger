@@ -261,3 +261,115 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         )
     );
 }
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn a_finder_that_registers_late_is_offered_each_active_order_once(pool: PgPool) {
+    let broker = TestBroker::new(pool).await;
+    let cars = json!({ "title": "Cars in Dubai" });
+    let order = |id: &str, active_until: &str| json!({ "id": id, "active_until": active_until, "content": { "want": "Camry" } });
+    let first = "00000000-0000-4000-8000-00000000000a";
+    let short = "00000000-0000-4000-8000-00000000000b";
+    let later = "00000000-0000-4000-8000-00000000000c";
+
+    broker
+        .send(
+            Method::PUT,
+            "/finders/me",
+            "jane-finder",
+            Some(cars.clone()),
+        )
+        .await;
+    broker
+        .send(
+            Method::POST,
+            "/orders",
+            "john-seeker",
+            Some(order(first, "2026-01-01T10:00:00Z")),
+        )
+        .await;
+    broker
+        .send(
+            Method::POST,
+            "/orders",
+            "john-seeker",
+            Some(order(short, "2026-01-01T09:30:00Z")),
+        )
+        .await;
+
+    broker.set_clock(datetime!(2026-01-01 9:45 UTC));
+    let registered =
+        broker.send(Method::PUT, "/finders/me", "zoe-finder", Some(cars.clone())).await;
+    broker
+        .send(
+            Method::POST,
+            "/orders",
+            "john-seeker",
+            Some(order(later, "2026-01-01T11:00:00Z")),
+        )
+        .await;
+    broker.send(Method::PUT, "/finders/me", "zoe-finder", Some(cars)).await;
+    broker.send(Method::DELETE, "/finders/me", "zoe-finder", None).await;
+    let answer = json!({ "answer": "yes" });
+    let answered_after_leaving = broker
+        .send(
+            Method::PUT,
+            &format!("/orders/{first}/answer"),
+            "zoe-finder",
+            Some(answer),
+        )
+        .await;
+    let fetched = broker.send(Method::GET, "/finders/zoe-finder", "john-seeker", None).await;
+    let (_, log) = broker.send(Method::GET, "/events?after=5", "zoe-finder", None).await;
+
+    let zoe = |state: &str| {
+        json!({
+            "id": "zoe-finder",
+            "title": "Cars in Dubai",
+            "description": Value::Null,
+            "registered_at": "2026-01-01T09:45:00.000Z",
+            "state": state
+        })
+    };
+    assert_eq!(
+        registered,
+        (
+            StatusCode::OK,
+            json!({ "finder": zoe("registered"), "active_offers": [first], "events_seq": 5 })
+        )
+    );
+    let events = log["events"].as_array().unwrap();
+    let offered_to_zoe_since: Vec<&str> = events
+        .iter()
+        .filter(|event| {
+            event["data"]["audience"]
+                .as_array()
+                .is_some_and(|audience| audience.contains(&json!("zoe-finder")))
+        })
+        .map(|event| event["data"]["order"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(offered_to_zoe_since, [later]);
+    assert_eq!(
+        answered_after_leaving,
+        (
+            StatusCode::OK,
+            json!({
+                "offer": {
+                    "order_id": first,
+                    "finder": "zoe-finder",
+                    "answer": "yes",
+                    "reason": Value::Null,
+                    "offered_at": "2026-01-01T09:45:00.000Z",
+                    "answered_at": "2026-01-01T09:45:00.000Z"
+                },
+                "events_seq": 8
+            })
+        )
+    );
+    assert_eq!(
+        fetched,
+        (
+            StatusCode::OK,
+            json!({ "finder": zoe("unregistered"), "active_offers": [first, later], "events_seq": 8 })
+        )
+    );
+}

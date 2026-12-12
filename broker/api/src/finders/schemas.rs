@@ -1,3 +1,4 @@
+use broker_actions::finders::get_finder::FinderWithOffers;
 use broker_actions::store::AsOf;
 use broker_domain::finder::{Finder, FinderState};
 use serde::de::IgnoredAny;
@@ -66,14 +67,18 @@ impl From<&Finder> for FinderOut {
 #[derive(Serialize)]
 pub struct FinderAsOfOut {
     finder: FinderOut,
+    active_offers: Vec<String>,
     events_seq: u64,
 }
 
-impl From<AsOf<Finder>> for FinderAsOfOut {
-    fn from(finder: AsOf<Finder>) -> Self {
+impl From<AsOf<FinderWithOffers>> for FinderAsOfOut {
+    fn from(found: AsOf<FinderWithOffers>) -> Self {
+        let value = found.value();
+
         Self {
-            finder: FinderOut::from(finder.value()),
-            events_seq: finder.events_seq().value(),
+            finder: FinderOut::from(&value.finder),
+            active_offers: value.active_offers.iter().map(|id| id.value().to_string()).collect(),
+            events_seq: found.events_seq().value(),
         }
     }
 }

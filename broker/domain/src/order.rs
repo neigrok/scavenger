@@ -477,6 +477,21 @@ impl Order {
         }
     }
 
+    pub fn offer_to(self, finder: &ClientId, now: OffsetDateTime) -> Outcome<Order> {
+        if self.state(now) != OrderState::Active || self.offer(finder).is_some() {
+            return Outcome::new(self, Batch::new());
+        }
+
+        let offer = Offer::new(self.id, finder.clone(), now, None);
+        let mut offers = self.offers;
+        offers.push(offer.clone());
+
+        let mut batch = Batch::new();
+        batch.write(Write::NewOffer(offer));
+
+        Outcome::new(Order { offers, ..self }, batch)
+    }
+
     pub fn expire(self, now: OffsetDateTime) -> Outcome<Order> {
         if self.end.is_some() || now < self.terms.active_until {
             return Outcome::new(self, Batch::new());
@@ -540,7 +555,7 @@ mod tests {
 
     use super::{
         Answer, AnswerError, CancelError, Content, Offer, Order, OrderEnd, OrderId, OrderState,
-        OrderTerms, Publication, PublishError, Reason,
+        OrderTerms, Publication, PublishError, Reason, Summary,
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
@@ -593,6 +608,7 @@ mod tests {
         let resent = terms(r#"{ "want" : "Camry" }"#, r#"{"want":"Camry"}"#);
         let changed = terms(r#"{"want": "Civic"}"#, r#"{"want":"Civic"}"#);
         let late = OrderTerms::new(nine, Content::new("{}".to_string(), "{}".to_string()));
+        let unseen = OrderId::new(Uuid::from_u128(2));
 
         let (published, publishing) =
             Order::publish(None, id, client("john-seeker"), sent, &finders, nine)
@@ -626,6 +642,16 @@ mod tests {
             nine,
         );
         let past = Order::publish(None, id, client("john-seeker"), late, &finders, nine);
+        let (unoffered, _) = Order::publish(
+            None,
+            unseen,
+            client("john-seeker"),
+            terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#),
+            &[],
+            nine,
+        )
+        .unwrap()
+        .into_parts();
 
         assert_eq!(order, camry_order());
         assert_eq!(
@@ -660,6 +686,17 @@ mod tests {
                 active_until: nine,
                 now: nine
             })
+        );
+        let Publication::New(unoffered) = unoffered else {
+            panic!("a first publish is new");
+        };
+        assert_eq!(
+            (
+                unoffered.offers().len(),
+                unoffered.summary(),
+                unoffered.state(nine)
+            ),
+            (0, Summary::new(&[]), OrderState::Active)
         );
     }
 
@@ -783,6 +820,7 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Step {
         Answer(&'static str, Answer, Option<&'static str>),
+        Offer(&'static str),
         Cancel(&'static str),
         Expire,
         Clock(OffsetDateTime),
@@ -795,6 +833,7 @@ mod tests {
             Step::Answer("jane-finder", Answer::No, Some("Sold")),
             Step::Answer("joe-finder", Answer::No, None),
             Step::Answer("zoe-finder", Answer::Yes, None),
+            Step::Offer("zoe-finder"),
             Step::Cancel("john-seeker"),
             Step::Cancel("mary-seeker"),
             Step::Expire,
@@ -808,6 +847,7 @@ mod tests {
                     let reason = reason.map(|reason| Reason::new(reason.to_string()));
                     order.answer(&client(finder), answer, reason, now).ok()
                 }
+                Step::Offer(finder) => Some(order.offer_to(&client(finder), now)),
                 Step::Cancel(by) => order.cancel(&client(by), now).ok(),
                 Step::Expire => Some(order.expire(now)),
                 Step::Clock(later_or_earlier) => return (order, later_or_earlier),

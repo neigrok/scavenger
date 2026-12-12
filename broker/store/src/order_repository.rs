@@ -163,6 +163,23 @@ impl OrderRepository for PgOrderRepository {
         self.with_offers(rows).await
     }
 
+    async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError> {
+        let rows: Vec<OrderRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            sqlx::query_as(
+                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                 content_canonical, ended, ended_at FROM orders \
+                 WHERE ended IS NULL AND active_until > $1 ORDER BY position",
+            )
+            .bind(now)
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        self.with_offers(rows).await
+    }
+
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError> {
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;

@@ -28,6 +28,8 @@ pub trait OrderRepository: Send + Sync {
         page: Page,
     ) -> Result<Vec<Order>, StoreError>;
 
+    async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
+
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 }
 

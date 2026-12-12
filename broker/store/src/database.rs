@@ -170,8 +170,9 @@ mod tests {
     use broker_actions::events::read_events::{LogQuery, ReadEvents};
     use broker_actions::finders::list_finders::ListFinders;
     use broker_actions::finders::register_finder::RegisterFinder;
+    use broker_actions::orders::list_orders::ListOrders;
     use broker_actions::orders::publish_order::PublishOrder;
-    use broker_actions::repositories::Page;
+    use broker_actions::repositories::{OrderFilter, Page};
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
     use broker_domain::client::ClientId;
@@ -232,6 +233,19 @@ mod tests {
         let profile = Profile::new(format!("Finder {}", id.as_str()), None);
 
         RegisterFinder::new(database).run(&id, profile).await.unwrap();
+    }
+
+    async fn publish(database: &Database, seeker: &str, id: u128, active_until: OffsetDateTime) {
+        let seeker = ClientId::new(seeker.to_string());
+        let terms = OrderTerms::new(
+            active_until,
+            Content::new("{}".to_string(), "{}".to_string()),
+        );
+
+        PublishOrder::new(database)
+            .run(&seeker, OrderId::new(Uuid::from_u128(id)), terms)
+            .await
+            .unwrap();
     }
 
     fn query_after(after: u64) -> LogQuery {
@@ -409,18 +423,8 @@ mod tests {
         let clock = SteppedClock::at_nine();
         let database = database(pool, &clock).await;
 
-        let john = ClientId::new("john-seeker".to_string());
-        for (id, active_until) in [
-            (1, datetime!(2026-01-01 10:00 UTC)),
-            (2, datetime!(2026-01-01 9:30 UTC)),
-        ] {
-            let terms = OrderTerms::new(
-                active_until,
-                Content::new("{}".to_string(), "{}".to_string()),
-            );
-            let order_id = OrderId::new(Uuid::from_u128(id));
-            PublishOrder::new(&database).run(&john, order_id, terms).await.unwrap();
-        }
+        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "john-seeker", 2, datetime!(2026-01-01 9:30 UTC)).await;
 
         clock.set(datetime!(2026-01-01 11:00 UTC));
         register(&database, "jane-finder").await;
@@ -438,5 +442,38 @@ mod tests {
                 r#""finder.registered jane-finder""#,
             ]
         );
+    }
+
+    #[sqlx::test]
+    async fn one_seekers_orders_page_without_skips_or_repeats_while_others_publish_and_end(
+        pool: PgPool,
+    ) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool, &clock).await;
+        let johns = OrderFilter {
+            state: None,
+            seeker: Some(ClientId::new("john-seeker".to_string())),
+        };
+        let page = |offset: u64| {
+            let lister = ListOrders::new(&database);
+            let johns = johns.clone();
+            async move {
+                let listed = lister.run(&johns, Page::new(offset, 1)).await.unwrap();
+                listed.value().iter().map(|order| order.id().value().as_u128()).collect::<Vec<_>>()
+            }
+        };
+
+        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "mary-seeker", 2, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "john-seeker", 3, datetime!(2026-01-01 9:30 UTC)).await;
+        let first_page = page(0).await;
+
+        clock.set(datetime!(2026-01-01 9:40 UTC));
+        publish(&database, "mary-seeker", 4, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "john-seeker", 5, datetime!(2026-01-01 10:00 UTC)).await;
+        let second_page = page(1).await;
+        let third_page = page(2).await;
+
+        assert_eq!([first_page, second_page, third_page].concat(), [1, 3, 5]);
     }
 }
