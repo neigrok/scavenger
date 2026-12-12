@@ -27,7 +27,7 @@ impl Clock for SteppedClock {
 pub struct TestBroker {
     router: Router,
     clock: Arc<SteppedClock>,
-    _files: tempfile::TempDir,
+    files: tempfile::TempDir,
 }
 
 impl TestBroker {
@@ -59,7 +59,7 @@ impl TestBroker {
         Self {
             router: Broker::new(database, Arc::new(files), clients).router(),
             clock,
-            _files: folder,
+            files: folder,
         }
     }
 
@@ -78,6 +78,50 @@ impl TestBroker {
             self.send_text(method, path, client, body.map(|body| body.to_string())).await;
 
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    pub async fn upload(
+        &self,
+        path: &str,
+        client: &str,
+        media_type: Option<&str>,
+        body: Body,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder().method(Method::PUT).uri(path).header(
+            "Authorization",
+            format!("Bearer {client}-token-000000000000000000"),
+        );
+        let request = match media_type {
+            Some(media_type) => request.header("Content-Type", media_type),
+            None => request,
+        };
+
+        let response = self.router.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    pub fn stored_files(&self) -> Vec<String> {
+        let mut folders = vec![self.files.path().to_path_buf()];
+        let mut contents = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    contents.push(std::fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+
+        contents.sort();
+        contents
     }
 
     pub async fn send_text(

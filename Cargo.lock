@@ -179,6 +179,7 @@ dependencies = [
 name = "broker"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "broker-actions",
  "broker-api",
@@ -186,6 +187,7 @@ dependencies = [
  "broker-files",
  "broker-store",
  "clap",
+ "futures-util",
  "http-body-util",
  "serde",
  "serde_json",
@@ -207,10 +209,13 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "broker-domain",
+ "bytes",
+ "sha2",
  "thiserror",
  "time",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -241,6 +246,7 @@ version = "0.1.0"
 dependencies = [
  "thiserror",
  "time",
+ "unicode-normalization",
  "uuid",
 ]
 
@@ -359,6 +365,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -428,6 +440,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
  "ctutils",
 ]
@@ -571,6 +584,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
 
 [[package]]
+name = "futures-macro"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "futures-sink"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -590,6 +614,7 @@ checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
  "futures-io",
+ "futures-macro",
  "futures-sink",
  "futures-task",
  "memchr",

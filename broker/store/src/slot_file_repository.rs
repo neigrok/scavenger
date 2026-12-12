@@ -1,0 +1,212 @@
+use std::collections::HashSet;
+
+use async_trait::async_trait;
+use broker_actions::repositories::SlotFileRepository;
+use broker_actions::store::StoreError;
+use broker_domain::order::{OrderId, SlotNumber};
+use broker_domain::slot::{FileId, FileKey, FileName, SlotFile};
+use sqlx::types::Uuid;
+use time::OffsetDateTime;
+
+use crate::pg_transaction::PgTransaction;
+
+pub struct PgSlotFileRepository {
+    transaction: PgTransaction,
+}
+
+#[derive(sqlx::FromRow)]
+struct SlotFileRow {
+    file_id: Uuid,
+    order_id: Uuid,
+    n: i64,
+    name: String,
+    media_type: String,
+    size: i64,
+    sha256: String,
+    uploaded_at: OffsetDateTime,
+}
+
+#[derive(sqlx::FromRow)]
+struct FileKeyRow {
+    file_id: Uuid,
+    order_id: Uuid,
+    n: i64,
+}
+
+impl TryFrom<SlotFileRow> for SlotFile {
+    type Error = StoreError;
+
+    fn try_from(row: SlotFileRow) -> Result<Self, StoreError> {
+        let n = u64::try_from(row.n);
+        let size = u64::try_from(row.size);
+        let (Ok(n), Ok(size)) = (n, size) else {
+            return Err(StoreError::Unreadable {
+                kind: "slot file's number and size",
+                value: format!("{} and {}", row.n, row.size),
+            });
+        };
+
+        let key = FileKey::new(
+            OrderId::new(row.order_id),
+            SlotNumber::new(n),
+            FileId::new(row.file_id),
+        );
+        Ok(SlotFile::new(
+            key,
+            FileName::new(row.name),
+            row.media_type,
+            size,
+            row.sha256,
+            row.uploaded_at,
+        ))
+    }
+}
+
+impl TryFrom<FileKeyRow> for FileKey {
+    type Error = StoreError;
+
+    fn try_from(row: FileKeyRow) -> Result<Self, StoreError> {
+        let Ok(n) = u64::try_from(row.n) else {
+            return Err(StoreError::Unreadable {
+                kind: "slot number",
+                value: row.n.to_string(),
+            });
+        };
+
+        Ok(FileKey::new(
+            OrderId::new(row.order_id),
+            SlotNumber::new(n),
+            FileId::new(row.file_id),
+        ))
+    }
+}
+
+impl PgSlotFileRepository {
+    pub fn new(transaction: PgTransaction) -> Self {
+        Self { transaction }
+    }
+
+    pub async fn list_kept(
+        &self,
+        order_id: OrderId,
+        n: SlotNumber,
+    ) -> Result<Vec<SlotFile>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let rows: Vec<SlotFileRow> = sqlx::query_as(
+            "SELECT file_id, order_id, n, name, media_type, size, sha256, uploaded_at FROM slot_files \
+             WHERE order_id = $1 AND n = $2 AND discarded_at IS NULL ORDER BY name COLLATE \"C\"",
+        )
+        .bind(order_id.value())
+        .bind(n.value() as i64)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        rows.into_iter().map(SlotFile::try_from).collect()
+    }
+
+    pub async fn insert(&self, file: &SlotFile) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let key = file.key();
+        sqlx::query(
+            "INSERT INTO slot_files \
+             (file_id, order_id, n, name, folded_name, media_type, size, sha256, uploaded_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(key.file_id().value())
+        .bind(key.order_id().value())
+        .bind(key.n().value() as i64)
+        .bind(file.name().as_str())
+        .bind(file.name().folded())
+        .bind(file.media_type())
+        .bind(file.size() as i64)
+        .bind(file.sha256())
+        .bind(file.uploaded_at())
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn discard(&self, key: FileKey, at: OffsetDateTime) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        sqlx::query(
+            "UPDATE slot_files SET discarded_at = $2 WHERE file_id = $1 AND discarded_at IS NULL",
+        )
+        .bind(key.file_id().value())
+        .bind(at)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn discard_in_slots(
+        &self,
+        order_id: OrderId,
+        numbers: &[SlotNumber],
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let numbers: Vec<i64> = numbers.iter().map(|n| n.value() as i64).collect();
+        sqlx::query(
+            "UPDATE slot_files SET discarded_at = $3 \
+             WHERE order_id = $1 AND n = ANY($2) AND discarded_at IS NULL",
+        )
+        .bind(order_id.value())
+        .bind(numbers)
+        .bind(at)
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn delete_discarded(&self, key: FileKey) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        sqlx::query("DELETE FROM slot_files WHERE file_id = $1 AND discarded_at IS NOT NULL")
+            .bind(key.file_id().value())
+            .execute(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SlotFileRepository for PgSlotFileRepository {
+    async fn list_discarded(&self, limit: u64) -> Result<Vec<FileKey>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let rows: Vec<FileKeyRow> = sqlx::query_as(
+            "SELECT file_id, order_id, n FROM slot_files WHERE discarded_at IS NOT NULL \
+             ORDER BY discarded_at LIMIT $1",
+        )
+        .bind(limit as i64)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        rows.into_iter().map(FileKey::try_from).collect()
+    }
+
+    async fn keys(&self) -> Result<HashSet<FileKey>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let rows: Vec<FileKeyRow> = sqlx::query_as("SELECT file_id, order_id, n FROM slot_files")
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?;
+
+        rows.into_iter().map(FileKey::try_from).collect()
+    }
+}

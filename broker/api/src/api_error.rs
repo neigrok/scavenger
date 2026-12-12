@@ -1,9 +1,10 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use broker_actions::files::FileStoreError;
 use broker_actions::store::StoreError;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -13,14 +14,19 @@ pub enum ErrorCode {
     WrongRole,
     NotOwner,
     NotInAudience,
+    NotHolder,
     NotFound,
     IdConflict,
     OrderNotActive,
     AnswerFinal,
     NeedsYes,
+    SlotReady,
+    SlotReleased,
+    SlotExpired,
     CursorUnknown,
     TooLarge,
     Invalid,
+    DiskFull,
     Internal,
 }
 
@@ -29,17 +35,22 @@ impl ErrorCode {
         match self {
             ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
             ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
-            ErrorCode::WrongRole | ErrorCode::NotOwner | ErrorCode::NotInAudience => {
-                StatusCode::FORBIDDEN
-            }
+            ErrorCode::WrongRole
+            | ErrorCode::NotOwner
+            | ErrorCode::NotInAudience
+            | ErrorCode::NotHolder => StatusCode::FORBIDDEN,
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
             | ErrorCode::AnswerFinal
             | ErrorCode::NeedsYes
+            | ErrorCode::SlotReady
+            | ErrorCode::SlotReleased
+            | ErrorCode::SlotExpired
             | ErrorCode::CursorUnknown => StatusCode::CONFLICT,
             ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::DiskFull => StatusCode::INSUFFICIENT_STORAGE,
             ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -86,6 +97,26 @@ impl From<StoreError> for ApiError {
     }
 }
 
+impl From<FileStoreError> for ApiError {
+    fn from(error: FileStoreError) -> Self {
+        let message = error.to_string();
+
+        match error {
+            FileStoreError::Full { free, floor } => ApiError::new(ErrorCode::DiskFull, message)
+                .with_detail("free", json!(free))
+                .with_detail("floor", json!(floor)),
+            FileStoreError::Failed(_) => {
+                tracing::error!(%error, "the file store failed");
+
+                ApiError::new(
+                    ErrorCode::Internal,
+                    "the broker couldn't complete this request; its log says why".to_string(),
+                )
+            }
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.code.status();
@@ -105,14 +136,19 @@ impl IntoResponse for ApiError {
             | ErrorCode::WrongRole
             | ErrorCode::NotOwner
             | ErrorCode::NotInAudience
+            | ErrorCode::NotHolder
             | ErrorCode::NotFound
             | ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
             | ErrorCode::AnswerFinal
             | ErrorCode::NeedsYes
+            | ErrorCode::SlotReady
+            | ErrorCode::SlotReleased
+            | ErrorCode::SlotExpired
             | ErrorCode::CursorUnknown
             | ErrorCode::TooLarge
             | ErrorCode::Invalid
+            | ErrorCode::DiskFull
             | ErrorCode::Internal => {}
         }
 

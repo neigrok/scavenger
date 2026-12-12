@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use broker_actions::files::{FileKey, FileStore, FileStoreError, NewFile};
+use broker_actions::files::{FileStore, FileStoreError, NewFile};
 use broker_actions::store::{Snapshot, Store, StoreError, UnitOfWork};
 use broker_domain::event::Seq;
+use broker_domain::slot::FileKey;
 use tokio_util::sync::CancellationToken;
 
 use crate::identity::Clients;

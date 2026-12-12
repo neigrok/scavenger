@@ -1,3 +1,4 @@
+use axum::body::{Body, Bytes};
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -160,6 +161,190 @@ async fn finders_that_said_yes_reserve_numbers_from_one_counter_until_the_order_
                         "findings": 0,
                         "slots_open": 0
                     }
+                })
+            ),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(pool: PgPool) {
+    let broker = TestBroker::new(pool).await;
+    let order = "/orders/a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    let files = format!("{order}/slots/1/files");
+
+    let profile = json!({ "title": "Cars in Dubai" });
+    broker.send(Method::PUT, "/finders/me", "jane-finder", Some(profile)).await;
+    let camry = json!({
+        "id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+        "active_until": "2026-01-01T10:00:00Z",
+        "content": { "want": "Camry" }
+    });
+    broker.send(Method::POST, "/orders", "john-seeker", Some(camry)).await;
+    let yes = json!({ "answer": "yes" });
+    broker
+        .send(
+            Method::PUT,
+            &format!("{order}/answer"),
+            "jane-finder",
+            Some(yes),
+        )
+        .await;
+    let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 1 });
+    broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots"),
+            "jane-finder",
+            Some(reservation),
+        )
+        .await;
+
+    let page_path = format!("{files}/page.html");
+    let photo_path = format!("{files}/photos/1.jpg");
+    let page = broker
+        .upload(
+            &page_path,
+            "jane-finder",
+            Some("text/html"),
+            Body::from("<p>Camry</p>"),
+        )
+        .await;
+    let first_photo = broker
+        .upload(
+            &photo_path,
+            "jane-finder",
+            Some("image/jpeg"),
+            Body::from("first photo"),
+        )
+        .await;
+    let second_photo = broker
+        .upload(
+            &format!("{files}/Photos/1.JPG"),
+            "jane-finder",
+            None,
+            Body::from("second photo"),
+        )
+        .await;
+    let hung_up = Body::from_stream(futures_util::stream::iter([
+        Ok(Bytes::from("third pho")),
+        Err(std::io::Error::other("the finder hung up")),
+    ]));
+    let interrupted = broker.upload(&photo_path, "jane-finder", None, hung_up).await;
+    let removed = broker
+        .send(
+            Method::DELETE,
+            &format!("{files}/PAGE.HTML"),
+            "jane-finder",
+            None,
+        )
+        .await;
+    let removed_again = broker.send(Method::DELETE, &page_path, "jane-finder", None).await;
+    let stored = broker.stored_files();
+
+    let clash = broker
+        .upload(
+            &format!("{files}/photos"),
+            "jane-finder",
+            None,
+            Body::from("a folder"),
+        )
+        .await;
+    let by_another = broker.upload(&page_path, "joe-finder", None, Body::from("joe's page")).await;
+    broker
+        .send(
+            Method::POST,
+            &format!("{order}/cancel"),
+            "john-seeker",
+            None,
+        )
+        .await;
+    let after_close =
+        broker.upload(&page_path, "jane-finder", None, Body::from("a late page")).await;
+
+    assert_eq!(
+        [page, first_photo, second_photo],
+        [
+            (
+                StatusCode::OK,
+                json!({
+                    "file": {
+                        "name": "page.html",
+                        "media_type": "text/html",
+                        "size": 12,
+                        "sha256": "a85192b4c2e4fded56b6a349226f67f8cff653adb4b2a856ea4de8430a22d8e8"
+                    },
+                    "events_seq": 4
+                })
+            ),
+            (
+                StatusCode::OK,
+                json!({
+                    "file": {
+                        "name": "photos/1.jpg",
+                        "media_type": "image/jpeg",
+                        "size": 11,
+                        "sha256": "0fea0367afa2962538b3f8d456ed3466dff2e08c09bd4fa23e8ffea65909d08b"
+                    },
+                    "events_seq": 4
+                })
+            ),
+            (
+                StatusCode::OK,
+                json!({
+                    "file": {
+                        "name": "Photos/1.JPG",
+                        "media_type": "application/octet-stream",
+                        "size": 12,
+                        "sha256": "56465c77b321069f39577693ce1d8d2fa8a95021f884ff90b4b35c603588aeb8"
+                    },
+                    "events_seq": 4
+                })
+            ),
+        ]
+    );
+    assert_eq!(
+        interrupted,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "bad_request",
+                "message": "the body stopped before its end: the finder hung up"
+            })
+        )
+    );
+    assert_eq!(
+        [removed, removed_again],
+        [
+            (StatusCode::NO_CONTENT, Value::Null),
+            (StatusCode::NO_CONTENT, Value::Null)
+        ]
+    );
+    assert_eq!(stored, ["<p>Camry</p>", "first photo", "second photo"]);
+    assert_eq!(
+        [clash, by_another, after_close],
+        [
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "error": "invalid",
+                    "message": "file name \"photos\" and \"Photos/1.JPG\" can't share a slot: one would be a folder of the other"
+                })
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                json!({
+                    "error": "not_holder",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is held by jane-finder",
+                    "holder": "jane-finder"
+                })
+            ),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "slot_expired",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is expired, and only an open slot takes files",
+                    "state": "expired"
                 })
             ),
         ]

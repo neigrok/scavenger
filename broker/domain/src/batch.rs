@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 use crate::event::Event;
 use crate::finder::Finder;
 use crate::order::{Offer, Order, OrderId, Reservation};
+use crate::slot::{FileKey, SlotFile};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
@@ -17,6 +18,12 @@ pub enum Write {
         order_id: OrderId,
         at: OffsetDateTime,
     },
+    NewSlotFile(SlotFile),
+    DiscardedFile {
+        key: FileKey,
+        at: OffsetDateTime,
+    },
+    DeletedFile(FileKey),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use broker_domain::client::ClientId;
 use broker_domain::event::{EventKind, Seq};
 use broker_domain::finder::{Finder, FinderState};
-use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId};
+use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId, SlotNumber};
+use broker_domain::slot::{FileKey, Slot};
 use time::OffsetDateTime;
 
 use crate::store::StoreError;
@@ -36,6 +39,18 @@ pub trait OrderRepository: Send + Sync {
 #[async_trait]
 pub trait ReservationRepository: Send + Sync {
     async fn find(&self, id: ReservationId) -> Result<Option<Reservation>, StoreError>;
+}
+
+#[async_trait]
+pub trait SlotRepository: Send + Sync {
+    async fn find(&self, order_id: OrderId, n: SlotNumber) -> Result<Option<Slot>, StoreError>;
+}
+
+#[async_trait]
+pub trait SlotFileRepository: Send + Sync {
+    async fn list_discarded(&self, limit: u64) -> Result<Vec<FileKey>, StoreError>;
+
+    async fn keys(&self) -> Result<HashSet<FileKey>, StoreError>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

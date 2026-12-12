@@ -1,8 +1,11 @@
-use axum::body::Bytes;
+use async_trait::async_trait;
+use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, FromRequestParts, Query, Request};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
+use broker_actions::files::{ByteSource, ByteSourceError};
 use broker_actions::repositories::Page;
+use http_body_util::BodyExt;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::api_error::{ApiError, ErrorCode};
@@ -60,6 +63,52 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
         }
 
         Ok(Self(bytes))
+    }
+}
+
+pub struct FileBody {
+    media_type: String,
+    body: Body,
+}
+
+impl FileBody {
+    pub fn media_type(&self) -> &str {
+        &self.media_type
+    }
+}
+
+impl<S: Send + Sync> FromRequest<S> for FileBody {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, _state: &S) -> Result<Self, ApiError> {
+        let media_type = match request.headers().get(header::CONTENT_TYPE) {
+            None => "application/octet-stream",
+            Some(value) => value.to_str().map_err(|_| {
+                ApiError::new(
+                    ErrorCode::BadRequest,
+                    "Content-Type must be visible ASCII".to_string(),
+                )
+            })?,
+        };
+
+        Ok(Self {
+            media_type: media_type.to_string(),
+            body: request.into_body(),
+        })
+    }
+}
+
+#[async_trait]
+impl ByteSource for FileBody {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, ByteSourceError> {
+        while let Some(frame) = self.body.frame().await {
+            let frame = frame.map_err(|error| ByteSourceError(error.into()))?;
+            if let Ok(data) = frame.into_data() {
+                return Ok(Some(data));
+            }
+        }
+
+        Ok(None)
     }
 }
 

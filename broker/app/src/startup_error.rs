@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use broker_actions::files::FileStoreError;
+use broker_actions::slots::delete_stray_files::DeleteStrayFilesError;
 use broker_store::DatabaseError;
 
 use crate::clients_file::ClientsFileError;
@@ -25,6 +26,8 @@ pub enum StartupError {
         folder: PathBuf,
         source: FileStoreError,
     },
+    #[error("can't delete the files a crash left unrecorded: {0}")]
+    StrayFiles(#[from] DeleteStrayFilesError),
     #[error("can't listen on {address}: {source}")]
     Listen {
         address: SocketAddr,

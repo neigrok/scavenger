@@ -11,7 +11,7 @@ rules='{
     "broker-api": ["broker-domain", "broker-actions"],
     "broker": ["broker-domain", "broker-actions", "broker-store", "broker-files", "broker-api"]
   },
-  "pure": ["thiserror", "time", "uuid"]
+  "pure": ["thiserror", "time", "unicode-normalization", "uuid"]
 }'
 
 violations=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --argjson rules "$rules" '

@@ -8,6 +8,7 @@ mod order_repository;
 mod pg_transaction;
 mod pg_unit;
 mod reservation_repository;
+mod slot_file_repository;
 mod slot_repository;
 
 pub use database::{Database, DatabaseError, MIGRATOR};

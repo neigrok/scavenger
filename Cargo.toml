@@ -24,14 +24,18 @@ broker-files = { path = "broker/files" }
 
 async-trait = "0.1.92"
 axum = "0.8.9"
+bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+futures-util = "0.3.34"
 http-body-util = "0.1.5"
 rustix = { version = "1.1.6", features = ["fs"] }
+sha2 = "0.11.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "uuid"] }
 subtle = "2.6.1"
 tempfile = "3.27.0"
+unicode-normalization = "0.1.26"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 toml = "1.2.3"

@@ -566,12 +566,13 @@ Ids are unique per kind of object across all clients: an order id another seeker
 ### 8.5 Errors
 
 Every error has one body, `{"error": "<code>", "message": "<what was refused and why>"}`. An
-`order_not_active` also carries the order's `state`, an `answer_final` the `answer` and `reason` given, a `needs_yes` the `answer` (`none` before one), and a `409` about
-a slot the slot's `state`.
+`order_not_active` also carries the order's `state`, an `answer_final` the `answer` and `reason` given, a `needs_yes` the `answer` (`none` before one), a `409` about
+a slot the slot's `state`, a `not_holder` the slot's `holder`, and a `disk_full` the bytes `free` and the
+`floor`.
 
 | Status | Code | When |
 |---|---|---|
-| `400` | `bad_request` | the body isn't JSON, or a query parameter can't be read or isn't one the route takes |
+| `400` | `bad_request` | the body isn't JSON, or a query parameter can't be read or isn't one the route takes; an upload whose `Content-Type` isn't visible ASCII, or whose body stops before its end |
 | `401` | `unauthenticated` | no token, or an unknown one |
 | `403` | `wrong_role` | a write the caller's role can't make |
 | `403` | `not_owner` | a seeker changing another seeker's order or schedule |
@@ -627,8 +628,10 @@ order is expired. Uploads add the check made when the body is complete (§4.4).
   the wall clock and the latest time it has used, starting from the newest event's `at`, so a clock stepped
   back can't reopen what was already judged closed. Nothing waits on a long timer: the host may sleep (a
   laptop does), and a monotonic clock stops while it does. On wake the next tick catches up.
-- Files of expired and released slots are deleted after the transaction that closed them commits. On start,
-  the broker removes any that a crash left behind.
+- A file replaced, removed, or left in a slot that closes without becoming ready is discarded by the
+  transaction that changes the slot: it leaves the slot's list at once, and the tick deletes its bytes
+  after that commits, then its row. On start, before serving, the broker deletes every stored file no row
+  records: one a crash cut off between storing and recording it.
 - A commit is durable before it is answered (Postgres's `synchronous_commit`, on by default). On a Mac,
   Docker's VM sits between Postgres and the disk; what a power loss does there is the host's risk. There
   are no backups.

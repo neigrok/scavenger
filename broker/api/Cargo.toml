@@ -8,7 +8,9 @@ publish.workspace = true
 [dependencies]
 broker-domain.workspace = true
 broker-actions.workspace = true
+async-trait.workspace = true
 axum.workspace = true
+http-body-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 subtle.workspace = true
@@ -21,8 +23,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
-http-body-util.workspace = true
 tower.workspace = true
 
 [lints]

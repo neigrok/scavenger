@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::FileId;
+use broker_domain::slot::FileKey;
+use bytes::Bytes;
 
 #[async_trait]
 pub trait FileStore: Send + Sync {
@@ -18,34 +18,14 @@ pub trait NewFile: Send {
     async fn finish(self: Box<Self>) -> Result<(), FileStoreError>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FileKey {
-    order_id: OrderId,
-    n: SlotNumber,
-    file_id: FileId,
+#[async_trait]
+pub trait ByteSource: Send {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, ByteSourceError>;
 }
 
-impl FileKey {
-    pub fn new(order_id: OrderId, n: SlotNumber, file_id: FileId) -> Self {
-        Self {
-            order_id,
-            n,
-            file_id,
-        }
-    }
-
-    pub fn order_id(&self) -> OrderId {
-        self.order_id
-    }
-
-    pub fn n(&self) -> SlotNumber {
-        self.n
-    }
-
-    pub fn file_id(&self) -> FileId {
-        self.file_id
-    }
-}
+#[derive(Debug, thiserror::Error)]
+#[error("the body stopped before its end: {0}")]
+pub struct ByteSourceError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileStoreError {

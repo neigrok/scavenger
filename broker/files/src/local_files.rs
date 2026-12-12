@@ -2,9 +2,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use broker_actions::files::{FileKey, FileStore, FileStoreError, NewFile};
+use broker_actions::files::{FileStore, FileStoreError, NewFile};
 use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::FileId;
+use broker_domain::slot::{FileId, FileKey};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -176,9 +176,9 @@ async fn names_in(folder: &Path) -> Result<Vec<String>, FileStoreError> {
 
 #[cfg(test)]
 mod tests {
-    use broker_actions::files::{FileKey, FileStore, FileStoreError};
+    use broker_actions::files::{FileStore, FileStoreError};
     use broker_domain::order::{OrderId, SlotNumber};
-    use broker_domain::slot::FileId;
+    use broker_domain::slot::{FileId, FileKey};
     use uuid::Uuid;
 
     use super::{LocalFiles, free_space};
