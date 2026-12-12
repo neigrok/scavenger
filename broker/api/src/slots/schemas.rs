@@ -1,12 +1,14 @@
+use std::collections::BTreeMap;
+
 use broker_actions::store::AsOf;
 use broker_domain::event::Seq;
 use broker_domain::order::{Reservation, ReservationId, SlotNumber};
-use broker_domain::slot::{Slot, SlotEnd, SlotFile};
+use broker_domain::slot::{Envelope, FileRole, Slot, SlotEnd, SlotFile};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::wire::wire_time;
+use crate::wire::{TextIn, parsed_time, wire_time};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,12 +49,74 @@ impl NumbersAsOfOut {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvelopeIn {
+    observed_at: String,
+    title: TextIn,
+    #[serde(default)]
+    url: Option<TextIn>,
+    #[serde(default, rename = "ref")]
+    reference: Option<TextIn>,
+    #[serde(default)]
+    roles: BTreeMap<String, TextIn>,
+}
+
+impl EnvelopeIn {
+    pub fn envelope(&self) -> Result<Envelope, ApiError> {
+        let Some(observed_at) = parsed_time(&self.observed_at) else {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!(
+                    "observed_at must be an RFC 3339 time, like 2026-12-11T14:07:00Z, not {:?}",
+                    self.observed_at
+                ),
+            ));
+        };
+
+        Ok(Envelope::new(
+            observed_at,
+            self.title.clone().into_string(),
+            self.url.clone().map(TextIn::into_string),
+            self.reference.clone().map(TextIn::into_string),
+        ))
+    }
+
+    pub fn roles(&self) -> BTreeMap<String, FileRole> {
+        self.roles
+            .iter()
+            .map(|(name, role)| (name.clone(), FileRole::new(role.clone().into_string())))
+            .collect()
+    }
+}
+
+#[derive(Serialize)]
+pub struct EnvelopeOut {
+    observed_at: String,
+    title: String,
+    url: Option<String>,
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+}
+
+impl From<&Envelope> for EnvelopeOut {
+    fn from(envelope: &Envelope) -> Self {
+        Self {
+            observed_at: wire_time(envelope.observed_at()),
+            title: envelope.title().to_string(),
+            url: envelope.url().map(str::to_string),
+            reference: envelope.reference().map(str::to_string),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct FileOut {
     name: String,
     media_type: String,
     size: u64,
     sha256: String,
+    role: Option<String>,
 }
 
 impl From<&SlotFile> for FileOut {
@@ -62,6 +126,7 @@ impl From<&SlotFile> for FileOut {
             media_type: file.media_type().to_string(),
             size: file.size(),
             sha256: file.sha256().to_string(),
+            role: file.role().map(|role| role.as_str().to_string()),
         }
     }
 }
@@ -91,6 +156,8 @@ pub struct SlotOut {
     files: Vec<FileOut>,
     reserved_at: String,
     closed_at: Option<String>,
+    envelope: Option<EnvelopeOut>,
+    posted_seq: Option<u64>,
 }
 
 impl From<&Slot> for SlotOut {
@@ -104,6 +171,8 @@ impl From<&Slot> for SlotOut {
             files: slot.files().iter().map(FileOut::from).collect(),
             reserved_at: wire_time(slot.reserved_at()),
             closed_at: slot.end().map(SlotEnd::at).map(wire_time),
+            envelope: slot.envelope().map(EnvelopeOut::from),
+            posted_seq: slot.posted_seq().map(|seq| seq.value()),
         }
     }
 }

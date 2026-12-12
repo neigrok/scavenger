@@ -7,7 +7,7 @@ use broker_actions::repositories::{
 };
 use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
-use broker_domain::event::{LogId, Seq};
+use broker_domain::event::{Event, LogId, Seq};
 use time::OffsetDateTime;
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -182,7 +182,16 @@ impl UnitOfWork for PgUnit {
 
         let mut last_seq = self.events_seq;
         for event in batch.events() {
-            last_seq = Seq::new(last_seq.value() + 1);
+            last_seq = last_seq.next();
+            if let Event::FindingPosted { slot, .. } = event
+                && slot.posted_seq() != Some(last_seq)
+            {
+                unreachable!(
+                    "a finding records the seq of its finding.posted, {last_seq:?}, not {:?}",
+                    slot.posted_seq()
+                );
+            }
+
             let data = self.encoder.encode(event, self.now);
             self.repositories.events.append(last_seq, event.kind(), self.now, &data).await?;
         }

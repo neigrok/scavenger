@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use broker_actions::repositories::SlotFileRepository;
 use broker_actions::store::StoreError;
 use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::{FileId, FileKey, FileName, SlotFile};
+use broker_domain::slot::{FileId, FileKey, FileName, FileRole, SlotFile};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
@@ -24,6 +24,7 @@ struct SlotFileRow {
     size: i64,
     sha256: String,
     uploaded_at: OffsetDateTime,
+    role: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -58,6 +59,7 @@ impl TryFrom<SlotFileRow> for SlotFile {
             size,
             row.sha256,
             row.uploaded_at,
+            row.role.map(FileRole::new),
         ))
     }
 }
@@ -94,7 +96,7 @@ impl PgSlotFileRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let rows: Vec<SlotFileRow> = sqlx::query_as(
-            "SELECT file_id, order_id, n, name, media_type, size, sha256, uploaded_at FROM slot_files \
+            "SELECT file_id, order_id, n, name, media_type, size, sha256, uploaded_at, role FROM slot_files \
              WHERE order_id = $1 AND n = $2 AND discarded_at IS NULL ORDER BY name COLLATE \"C\"",
         )
         .bind(order_id.value())
@@ -112,8 +114,8 @@ impl PgSlotFileRepository {
         let key = file.key();
         sqlx::query(
             "INSERT INTO slot_files \
-             (file_id, order_id, n, name, folded_name, media_type, size, sha256, uploaded_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (file_id, order_id, n, name, folded_name, media_type, size, sha256, uploaded_at, role) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(key.file_id().value())
         .bind(key.order_id().value())
@@ -124,6 +126,27 @@ impl PgSlotFileRepository {
         .bind(file.size() as i64)
         .bind(file.sha256())
         .bind(file.uploaded_at())
+        .bind(file.role().map(FileRole::as_str))
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(())
+    }
+
+    pub async fn update_roles(&self, files: &[SlotFile]) -> Result<(), StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let ids: Vec<Uuid> = files.iter().map(|file| file.key().file_id().value()).collect();
+        let roles: Vec<Option<&str>> =
+            files.iter().map(|file| file.role().map(FileRole::as_str)).collect();
+        sqlx::query(
+            "UPDATE slot_files SET role = given.role \
+             FROM UNNEST($1::uuid[], $2::text[]) AS given (file_id, role) \
+             WHERE slot_files.file_id = given.file_id",
+        )
+        .bind(ids)
+        .bind(roles)
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;

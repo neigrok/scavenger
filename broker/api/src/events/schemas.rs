@@ -1,5 +1,6 @@
 use broker_actions::events::read_events::LogPage;
 use broker_actions::repositories::StoredEvent;
+use broker_domain::client::ClientId;
 use broker_domain::order::{Order, Reservation};
 use broker_domain::slot::Slot;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ use time::OffsetDateTime;
 
 use crate::api_error::{ApiError, ErrorCode};
 use crate::orders::schemas::{OrderOut, SummaryOut};
+use crate::slots::schemas::{EnvelopeOut, FileOut};
 use crate::wire::wire_time;
 
 #[derive(Deserialize)]
@@ -140,6 +142,29 @@ impl From<&Slot> for SlotReleasedOut {
             order_id: slot.order_id().value().to_string(),
             n: slot.n().value(),
             finder: slot.holder().as_str().to_string(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct FindingPostedOut {
+    order_id: String,
+    n: u64,
+    finder: String,
+    seeker: String,
+    envelope: Option<EnvelopeOut>,
+    files: Vec<FileOut>,
+}
+
+impl FindingPostedOut {
+    pub fn new(slot: &Slot, seeker: &ClientId) -> Self {
+        Self {
+            order_id: slot.order_id().value().to_string(),
+            n: slot.n().value(),
+            finder: slot.holder().as_str().to_string(),
+            seeker: seeker.as_str().to_string(),
+            envelope: slot.envelope().map(EnvelopeOut::from),
+            files: slot.files().iter().map(FileOut::from).collect(),
         }
     }
 }

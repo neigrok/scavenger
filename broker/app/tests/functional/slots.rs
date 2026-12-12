@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::macros::datetime;
 
-use crate::harness::TestBroker;
+use crate::harness::{TestBroker, streamed_body};
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
 async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_never_handed_out_again(
@@ -111,7 +111,9 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
             "state": "released",
             "files": [],
             "reserved_at": "2026-01-01T09:00:00.000Z",
-            "closed_at": "2026-01-01T09:10:00.000Z"
+            "closed_at": "2026-01-01T09:10:00.000Z",
+            "envelope": null,
+            "posted_seq": null
         },
         "events_seq": 8
     });
@@ -307,14 +309,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
         .await;
     let by_another = broker.upload(&page_path, "joe-finder", None, Body::from("joe's page")).await;
 
-    let (chunks, received) = tokio::sync::mpsc::channel::<Bytes>(1);
-    let late_page = Body::from_stream(futures_util::stream::unfold(
-        received,
-        |mut received| async {
-            let chunk = received.recv().await?;
-            Some((Ok::<Bytes, std::io::Error>(chunk), received))
-        },
-    ));
+    let (chunks, late_page) = streamed_body();
     let closing_while_streaming = async {
         chunks.send(Bytes::from("a late ")).await.unwrap();
         chunks.send(Bytes::from("page")).await.unwrap();
@@ -344,7 +339,8 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
                         "name": "page.html",
                         "media_type": "text/html",
                         "size": 12,
-                        "sha256": "a85192b4c2e4fded56b6a349226f67f8cff653adb4b2a856ea4de8430a22d8e8"
+                        "sha256": "a85192b4c2e4fded56b6a349226f67f8cff653adb4b2a856ea4de8430a22d8e8",
+                        "role": null
                     },
                     "events_seq": 4
                 })
@@ -356,7 +352,8 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
                         "name": "photos/1.jpg",
                         "media_type": "image/jpeg",
                         "size": 11,
-                        "sha256": "0fea0367afa2962538b3f8d456ed3466dff2e08c09bd4fa23e8ffea65909d08b"
+                        "sha256": "0fea0367afa2962538b3f8d456ed3466dff2e08c09bd4fa23e8ffea65909d08b",
+                        "role": null
                     },
                     "events_seq": 4
                 })
@@ -368,7 +365,8 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
                         "name": "Photos/1.JPG",
                         "media_type": "application/octet-stream",
                         "size": 12,
-                        "sha256": "56465c77b321069f39577693ce1d8d2fa8a95021f884ff90b4b35c603588aeb8"
+                        "sha256": "56465c77b321069f39577693ce1d8d2fa8a95021f884ff90b4b35c603588aeb8",
+                        "role": null
                     },
                     "events_seq": 4
                 })
@@ -420,5 +418,213 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
                 })
             ),
         ]
+    );
+}
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(pool: PgPool) {
+    let broker = TestBroker::new(pool).await;
+    let order = "/orders/a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+
+    let profile = json!({ "title": "Cars in Dubai" });
+    broker.send(Method::PUT, "/finders/me", "jane-finder", Some(profile)).await;
+    let camry = json!({
+        "id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+        "active_until": "2026-01-01T10:00:00Z",
+        "content": { "want": "Camry" }
+    });
+    broker.send(Method::POST, "/orders", "john-seeker", Some(camry)).await;
+    let yes = json!({ "answer": "yes" });
+    broker
+        .send(
+            Method::PUT,
+            &format!("{order}/answer"),
+            "jane-finder",
+            Some(yes),
+        )
+        .await;
+    let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 2 });
+    broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots"),
+            "jane-finder",
+            Some(reservation),
+        )
+        .await;
+
+    let files = [
+        ("page.html", "text/html", "<html>Camry</html>"),
+        ("record.json", "application/json", "{\"price\":52000}"),
+        ("photo-1.jpg", "image/jpeg", "a photo"),
+        (
+            "offer.jsonld",
+            "application/ld+json",
+            "{\"@type\":\"Offer\"}",
+        ),
+    ];
+    for (name, media_type, body) in files {
+        let path = format!("{order}/slots/1/files/{name}");
+        broker.upload(&path, "jane-finder", Some(media_type), Body::from(body)).await;
+    }
+
+    let envelope = json!({
+        "observed_at": "2026-01-01T09:15:00Z",
+        "title": "Toyota Camry 2020 SE, 84,000 km",
+        "url": "https://example.com/ad/123",
+        "ref": "123",
+        "roles": {
+            "page.html": "page",
+            "record.json": "record",
+            "photo-1.jpg": "photo",
+            "offer.jsonld": "body"
+        }
+    });
+    let ready_path = format!("{order}/slots/1/ready");
+    broker.set_clock(datetime!(2026-01-01 9:20 UTC));
+    let (chunks, second_photo) = streamed_body();
+    let ready_while_streaming = async {
+        chunks.send(Bytes::from("another ")).await.unwrap();
+        chunks.send(Bytes::from("photo")).await.unwrap();
+        let ready = broker
+            .send(
+                Method::POST,
+                &ready_path,
+                "jane-finder",
+                Some(envelope.clone()),
+            )
+            .await;
+        drop(chunks);
+        ready
+    };
+    let second_photo_path = format!("{order}/slots/1/files/photo-2.jpg");
+    let (streamed, ready) = tokio::join!(
+        broker.upload(&second_photo_path, "jane-finder", None, second_photo),
+        ready_while_streaming
+    );
+
+    broker.set_clock(datetime!(2026-01-01 10:00:00.001 UTC));
+    let late = broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots/2/ready"),
+            "jane-finder",
+            Some(envelope.clone()),
+        )
+        .await;
+    let retried = broker
+        .send(
+            Method::POST,
+            &ready_path,
+            "jane-finder",
+            Some(envelope.clone()),
+        )
+        .await;
+    let mut cheaper = envelope;
+    cheaper["title"] = json!("Toyota Camry 2020 SE, 84,000 km, now cheaper");
+    let changed = broker.send(Method::POST, &ready_path, "jane-finder", Some(cheaper)).await;
+    let (_, log) = broker
+        .send(
+            Method::GET,
+            "/events?after=4&types=finding.posted",
+            "john-seeker",
+            None,
+        )
+        .await;
+
+    let finding_files = json!([
+        {
+            "name": "offer.jsonld",
+            "media_type": "application/ld+json",
+            "size": 17,
+            "sha256": "14a3ae36041ec1093df28e22d8935f623064922b3e9181307eeb12f1a81d94b4",
+            "role": "body"
+        },
+        {
+            "name": "page.html",
+            "media_type": "text/html",
+            "size": 18,
+            "sha256": "5a1dec8fb43c425d437d739267fe3d793b8f7b2d188b93e95c038f0caa6a79a3",
+            "role": "page"
+        },
+        {
+            "name": "photo-1.jpg",
+            "media_type": "image/jpeg",
+            "size": 7,
+            "sha256": "d4e24d749a4fe2f161af2de913c0402b04e3ae287dafd0f9dbfa4a5c56c69285",
+            "role": "photo"
+        },
+        {
+            "name": "record.json",
+            "media_type": "application/json",
+            "size": 15,
+            "sha256": "cd3cf83fbc06675794c0c2a6f73296f5c62e4217fa14f9ffb3bbd0f8b844e3f7",
+            "role": "record"
+        }
+    ]);
+    let stored_envelope = json!({
+        "observed_at": "2026-01-01T09:15:00.000Z",
+        "title": "Toyota Camry 2020 SE, 84,000 km",
+        "url": "https://example.com/ad/123",
+        "ref": "123"
+    });
+    let finding = json!({
+        "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+        "n": 1,
+        "holder": "jane-finder",
+        "reservation": "00000000-0000-4000-8000-0000000000aa",
+        "state": "ready",
+        "files": finding_files,
+        "reserved_at": "2026-01-01T09:00:00.000Z",
+        "closed_at": "2026-01-01T09:20:00.000Z",
+        "envelope": stored_envelope,
+        "posted_seq": 5
+    });
+    assert_eq!(
+        [ready, streamed, late, retried, changed],
+        [
+            (StatusCode::OK, json!({ "slot": finding, "events_seq": 5 })),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "slot_ready",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is ready, and only an open slot can change",
+                    "state": "ready"
+                })
+            ),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "slot_expired",
+                    "message": "slot 2 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is expired, and only an open slot can change",
+                    "state": "expired"
+                })
+            ),
+            (StatusCode::OK, json!({ "slot": finding, "events_seq": 6 })),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "slot_ready",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is ready, and only an open slot can change",
+                    "state": "ready"
+                })
+            ),
+        ]
+    );
+    assert_eq!(
+        log["events"],
+        json!([{
+            "seq": 5,
+            "type": "finding.posted",
+            "at": "2026-01-01T09:20:00.000Z",
+            "data": {
+                "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+                "n": 1,
+                "finder": "jane-finder",
+                "seeker": "john-seeker",
+                "envelope": stored_envelope,
+                "files": finding_files
+            }
+        }])
     );
 }

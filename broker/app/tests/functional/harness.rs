@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode};
 use broker::Broker;
 use broker_actions::store::Clock;
@@ -14,6 +14,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use time::macros::datetime;
+use tokio::sync::mpsc;
 use tower::ServiceExt;
 
 struct SteppedClock(Mutex<OffsetDateTime>);
@@ -22,6 +23,19 @@ impl Clock for SteppedClock {
     fn now(&self) -> OffsetDateTime {
         *self.0.lock().unwrap()
     }
+}
+
+pub fn streamed_body() -> (mpsc::Sender<Bytes>, Body) {
+    let (chunks, received) = mpsc::channel::<Bytes>(1);
+    let body = Body::from_stream(futures_util::stream::unfold(
+        received,
+        |mut received| async {
+            let chunk = received.recv().await?;
+            Some((Ok::<Bytes, std::io::Error>(chunk), received))
+        },
+    ));
+
+    (chunks, body)
 }
 
 pub struct TestBroker {

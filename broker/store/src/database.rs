@@ -231,7 +231,9 @@ mod tests {
                 }
                 Event::OfferAnswered(offer) => offer.finder().as_str().to_string(),
                 Event::SlotsReserved(reservation) => reservation.finder().as_str().to_string(),
-                Event::SlotReleased(slot) => slot.holder().as_str().to_string(),
+                Event::FindingPosted { slot, .. } | Event::SlotReleased(slot) => {
+                    slot.holder().as_str().to_string()
+                }
             };
 
             format!("\"{} {subject}\"", event.kind().name())

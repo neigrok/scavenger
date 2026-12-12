@@ -1,5 +1,6 @@
 use uuid::Uuid;
 
+use crate::client::ClientId;
 use crate::finder::Finder;
 use crate::order::{Offer, Order, Reservation};
 use crate::slot::Slot;
@@ -14,6 +15,10 @@ impl Seq {
 
     pub fn value(self) -> u64 {
         self.0
+    }
+
+    pub fn next(self) -> Seq {
+        Seq(self.0 + 1)
     }
 }
 
@@ -38,6 +43,7 @@ pub enum Event {
     OfferAnswered(Offer),
     OrderEnded(Order),
     SlotsReserved(Reservation),
+    FindingPosted { slot: Slot, seeker: ClientId },
     SlotReleased(Slot),
 }
 
@@ -50,6 +56,7 @@ impl Event {
             Event::OfferAnswered(_) => EventKind::OfferAnswered,
             Event::OrderEnded(_) => EventKind::OrderEnded,
             Event::SlotsReserved(_) => EventKind::SlotsReserved,
+            Event::FindingPosted { .. } => EventKind::FindingPosted,
             Event::SlotReleased(_) => EventKind::SlotReleased,
         }
     }
@@ -63,11 +70,12 @@ pub enum EventKind {
     OfferAnswered,
     OrderEnded,
     SlotsReserved,
+    FindingPosted,
     SlotReleased,
 }
 
 impl EventKind {
-    pub fn all() -> [EventKind; 7] {
+    pub fn all() -> [EventKind; 8] {
         [
             EventKind::FinderRegistered,
             EventKind::FinderUnregistered,
@@ -75,6 +83,7 @@ impl EventKind {
             EventKind::OfferAnswered,
             EventKind::OrderEnded,
             EventKind::SlotsReserved,
+            EventKind::FindingPosted,
             EventKind::SlotReleased,
         ]
     }
@@ -87,6 +96,7 @@ impl EventKind {
             EventKind::OfferAnswered => "offer.answered",
             EventKind::OrderEnded => "order.ended",
             EventKind::SlotsReserved => "slots.reserved",
+            EventKind::FindingPosted => "finding.posted",
             EventKind::SlotReleased => "slot.released",
         }
     }

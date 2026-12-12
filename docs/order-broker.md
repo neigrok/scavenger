@@ -179,7 +179,7 @@ through a slot it reserves first. Every phase needs the order to be active.
    slot is ready, a file can be replaced (`PUT` again) or deleted (`DELETE`).
 3. **Ready.** `POST /orders/{id}/slots/{n}/ready` with the envelope. The slot is sealed: it is now a
    finding, and `finding.posted` is written. Ready needs at least one file, and every role must name a file
-   in the slot.
+   in the slot, ignoring case, and no file twice. The title is one line.
 
 A finder that won't fill a slot **releases** it: `POST /orders/{id}/slots/{n}/release`. Its files are
 deleted, and its number is never handed out again. Only the holder uploads into, readies or releases
@@ -221,7 +221,7 @@ clock too: an open slot of a closed order reads as `expired`.
 | `title` | string | yes | one line, for lists |
 | `url` | string | no | where it was found, if it has an address |
 | `ref` | string | no | the finder's own id for the item, if it has one |
-| `roles` | object | no | file name → role, free form: `page`, `record`, `message`, `photo`, `body` … |
+| `roles` | object | no | file name → role, free form: `page`, `record`, `message`, `photo`, `body` …; each role goes onto its file, so the stored envelope holds the other fields |
 
 **File names.** UTF-8 in NFC, made of segments separated by `/`. A segment is 1–255 bytes and a name at most
 1024. No empty, `.` or `..` segment, no leading or trailing `/`, no backslash and no control character.

@@ -20,9 +20,13 @@ impl From<SlotError> for ApiError {
 
                 ApiError::new(code, message).with_detail("state", json!(state.name()))
             }
-            SlotError::Name(_) | SlotError::FolderClash { .. } | SlotError::Full { .. } => {
-                ApiError::new(ErrorCode::Invalid, message)
-            }
+            SlotError::Name(_)
+            | SlotError::FolderClash { .. }
+            | SlotError::Full { .. }
+            | SlotError::NoFiles { .. }
+            | SlotError::RoleForMissingFile { .. }
+            | SlotError::RoleTwice { .. }
+            | SlotError::Envelope(_) => ApiError::new(ErrorCode::Invalid, message),
         }
     }
 }

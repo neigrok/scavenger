@@ -4,8 +4,9 @@ use async_trait::async_trait;
 use broker_actions::repositories::SlotRepository;
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
+use broker_domain::event::Seq;
 use broker_domain::order::{OrderId, Reservation, ReservationId, SlotNumber};
-use broker_domain::slot::{Slot, SlotEnd, SlotState};
+use broker_domain::slot::{Envelope, Slot, SlotEnd, SlotFile, SlotState};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
@@ -24,6 +25,67 @@ struct SlotRow {
     state: String,
     reserved_at: OffsetDateTime,
     closed_at: Option<OffsetDateTime>,
+    observed_at: Option<OffsetDateTime>,
+    title: Option<String>,
+    url: Option<String>,
+    #[sqlx(rename = "ref")]
+    reference: Option<String>,
+    posted_seq: Option<i64>,
+}
+
+impl SlotRow {
+    fn into_slot(
+        self,
+        order_id: OrderId,
+        n: SlotNumber,
+        files: Vec<SlotFile>,
+    ) -> Result<Slot, StoreError> {
+        let state = SlotState::from_name(&self.state);
+        let posted_seq = self.posted_seq.map(u64::try_from);
+        let end = match (
+            state,
+            self.closed_at,
+            self.observed_at,
+            self.title,
+            posted_seq,
+        ) {
+            (Some(SlotState::Open), None, None, None, None) => None,
+            (
+                Some(SlotState::Ready),
+                Some(at),
+                Some(observed_at),
+                Some(title),
+                Some(Ok(posted_seq)),
+            ) => Some(SlotEnd::Ready {
+                at,
+                envelope: Envelope::new(observed_at, title, self.url, self.reference),
+                posted_seq: Seq::new(posted_seq),
+            }),
+            (Some(SlotState::Released), Some(at), None, None, None) => {
+                Some(SlotEnd::Released { at })
+            }
+            (Some(SlotState::Expired), Some(at), None, None, None) => Some(SlotEnd::Expired { at }),
+            (state, closed_at, observed_at, title, posted_seq) => {
+                return Err(StoreError::Unreadable {
+                    kind: "slot end",
+                    value: format!(
+                        "{state:?} closed at {closed_at:?}, observed at {observed_at:?}, titled {title:?}, \
+                         posted as {posted_seq:?}"
+                    ),
+                });
+            }
+        };
+
+        Ok(Slot::new(
+            order_id,
+            n,
+            ClientId::new(self.holder),
+            ReservationId::new(self.reservation),
+            self.reserved_at,
+            end,
+            files,
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,17 +132,26 @@ impl PgSlotRepository {
     pub async fn update(&self, slot: &Slot) -> Result<(), StoreError> {
         let mut transaction = self.transaction.lock().await?;
 
-        let end = slot.end();
-        sqlx::query("UPDATE slots SET state = $3, closed_at = $4 WHERE order_id = $1 AND n = $2")
-            .bind(slot.order_id().value())
-            .bind(slot.n().value() as i64)
-            .bind(slot.state().name())
-            .bind(end.map(SlotEnd::at))
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| StoreError::Database(error.into()))?;
+        let envelope = slot.envelope();
+        sqlx::query(
+            "UPDATE slots SET state = $3, closed_at = $4, observed_at = $5, title = $6, url = $7, \
+             ref = $8, posted_seq = $9 WHERE order_id = $1 AND n = $2",
+        )
+        .bind(slot.order_id().value())
+        .bind(slot.n().value() as i64)
+        .bind(slot.state().name())
+        .bind(slot.end().map(SlotEnd::at))
+        .bind(envelope.map(Envelope::observed_at))
+        .bind(envelope.map(Envelope::title))
+        .bind(envelope.and_then(Envelope::url))
+        .bind(envelope.and_then(Envelope::reference))
+        .bind(slot.posted_seq().map(|seq| seq.value() as i64))
+        .execute(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+        drop(transaction);
 
-        Ok(())
+        self.files.update_roles(slot.files()).await
     }
 
     pub async fn expire_open(
@@ -148,8 +219,8 @@ impl SlotRepository for PgSlotRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let row: Option<SlotRow> = sqlx::query_as(
-            "SELECT holder, reservation, state, reserved_at, closed_at FROM slots \
-             WHERE order_id = $1 AND n = $2",
+            "SELECT holder, reservation, state, reserved_at, closed_at, observed_at, title, url, ref, \
+             posted_seq FROM slots WHERE order_id = $1 AND n = $2",
         )
         .bind(order_id.value())
         .bind(n.value() as i64)
@@ -162,23 +233,7 @@ impl SlotRepository for PgSlotRepository {
             return Ok(None);
         };
 
-        let Some(state) = SlotState::from_name(&row.state) else {
-            return Err(StoreError::Unreadable {
-                kind: "slot state",
-                value: row.state,
-            });
-        };
-        let end = row.closed_at.and_then(|closed_at| SlotEnd::new(state, closed_at));
-
         let files = self.files.list_kept(order_id, n).await?;
-        Ok(Some(Slot::new(
-            order_id,
-            n,
-            ClientId::new(row.holder),
-            ReservationId::new(row.reservation),
-            row.reserved_at,
-            end,
-            files,
-        )))
+        Ok(Some(row.into_slot(order_id, n, files)?))
     }
 }

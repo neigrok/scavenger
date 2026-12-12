@@ -70,7 +70,7 @@ impl<'a> UploadFile<'a> {
         };
 
         let sha256: String = sha256.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        let uploaded = SlotFile::new(key, name, media_type, size, sha256, now);
+        let uploaded = SlotFile::new(key, name, media_type, size, sha256, now, None);
         let added = match slot.add_file(&order, finder, uploaded.clone(), now) {
             Ok(added) => added,
             Err(refused) => {

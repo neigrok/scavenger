@@ -1,5 +1,6 @@
 mod delete_slot_file;
 mod post_order_slots;
+mod post_slot_ready;
 mod post_slot_release;
 mod put_slot_file;
 
@@ -13,6 +14,10 @@ pub fn routes() -> Router<ApiState> {
         .route(
             "/orders/{id}/slots",
             post(post_order_slots::post_order_slots),
+        )
+        .route(
+            "/orders/{id}/slots/{n}/ready",
+            post(post_slot_ready::post_slot_ready),
         )
         .route(
             "/orders/{id}/slots/{n}/release",
