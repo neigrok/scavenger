@@ -29,8 +29,16 @@ impl Clients {
 
         let text = std::fs::read_to_string(path)
             .map_err(|error| unreadable(format!("can't be read: {error}")))?;
-        let file: ClientsFile =
-            toml::from_str(&text).map_err(|error| unreadable(format!("isn't TOML: {error}")))?;
+        let file: ClientsFile = toml::from_str(&text).map_err(|error| {
+            let line = error
+                .span()
+                .and_then(|span| text.get(..span.start))
+                .map(|before| before.matches('\n').count() + 1);
+            match line {
+                Some(line) => unreadable(format!("isn't TOML: line {line}: {}", error.message())),
+                None => unreadable(format!("isn't TOML: {}", error.message())),
+            }
+        })?;
         let tokens = file.client.into_iter().map(|client| (client.id, client.token)).collect();
 
         Ok(Clients {

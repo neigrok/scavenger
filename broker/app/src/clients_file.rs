@@ -34,11 +34,8 @@ pub enum ClientsFileError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{path} isn't a clients file: {source}")]
-    Syntax {
-        path: PathBuf,
-        source: toml::de::Error,
-    },
+    #[error("{} isn't a clients file: {reason}", .path.display())]
+    Syntax { path: PathBuf, reason: String },
     #[error("{path}: {source}")]
     Clients { path: PathBuf, source: ClientsError },
 }
@@ -49,11 +46,19 @@ impl ClientsFile {
             path: path.to_path_buf(),
             source,
         })?;
-        let file: ClientsFile =
-            toml::from_str(&text).map_err(|source| ClientsFileError::Syntax {
+        let file: ClientsFile = toml::from_str(&text).map_err(|error| {
+            let line = error
+                .span()
+                .and_then(|span| text.get(..span.start))
+                .map(|before| before.matches('\n').count() + 1);
+            ClientsFileError::Syntax {
                 path: path.to_path_buf(),
-                source,
-            })?;
+                reason: match line {
+                    Some(line) => format!("line {line}: {}", error.message()),
+                    None => error.message().to_string(),
+                },
+            }
+        })?;
 
         let entries = file
             .client
@@ -73,5 +78,31 @@ impl ClientsFile {
             path: path.to_path_buf(),
             source,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_clients_file_names_the_line_without_echoing_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("clients.toml");
+        fs::write(
+            &path,
+            "[[client]]\nid = \"john-doe\"\nrole = \"seeker\"\ntoken = \"big-secret-that-never-ends\n",
+        )
+        .unwrap();
+
+        let error = ClientsFile::read(&path).err().unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "{} isn't a clients file: line 4: invalid basic string, expected `\"`",
+                path.display()
+            )
+        );
     }
 }
