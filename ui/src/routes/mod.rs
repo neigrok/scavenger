@@ -6,6 +6,8 @@ pub mod get_live_findings;
 pub mod get_new_order;
 pub mod get_order;
 pub mod get_orders;
+pub mod get_schedule;
+pub mod get_schedules;
 pub mod inputs;
 pub mod not_found;
 pub mod post_order_cancel;

@@ -1,3 +1,4 @@
+use maud::{Markup, html};
 use time::OffsetDateTime;
 use time::macros::format_description;
 use uuid::Uuid;
@@ -9,6 +10,10 @@ pub fn readable_time(at: OffsetDateTime) -> String {
         Ok(readable) => readable,
         Err(error) => unreachable!("a UTC time has every part the format names: {error}"),
     }
+}
+
+pub fn state_badge(name: &str) -> Markup {
+    html! { span.state.(name) { (name) } }
 }
 
 pub fn readable_size(bytes: u64) -> String {

@@ -10,10 +10,10 @@ use time::macros::datetime;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use ui::{
-    Answer, Answered, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor, Envelope,
-    EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed, LogId,
-    NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderIds, OrderRead, ScheduleId, Seq,
-    Slot, StoredFile, Summary, Ui, Window,
+    Answer, Answered, AsOf, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor,
+    Envelope, EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed,
+    LogId, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderIds, OrderRead, Schedule,
+    ScheduleFilter, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, Window,
 };
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ pub struct FakeBroker {
     orders: Mutex<Vec<Order>>,
     offers: Vec<Offer>,
     slots: Vec<Slot>,
+    schedules: Vec<Schedule>,
     refusals: Mutex<Vec<BrokerError>>,
     order_ids: Arc<CountedOrderIds>,
     asked: Mutex<Vec<String>>,
@@ -39,11 +40,19 @@ impl FakeBroker {
             orders: Mutex::new(Vec::new()),
             offers: Vec::new(),
             slots: Vec::new(),
+            schedules: Vec::new(),
             refusals: Mutex::new(Vec::new()),
             order_ids: Arc::new(CountedOrderIds {
                 made: Mutex::new(0),
             }),
             asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn with_schedules(schedules: Vec<Schedule>, orders: Vec<Order>) -> Self {
+        Self {
+            schedules,
+            ..Self::with_orders(orders, Vec::new(), Vec::new())
         }
     }
 
@@ -206,6 +215,47 @@ impl Broker for FakeBroker {
         }
 
         self.order(order).await
+    }
+
+    async fn schedules(
+        &self,
+        filter: &ScheduleFilter,
+        window: Window,
+    ) -> Result<Listed<Schedule>, BrokerError> {
+        let pairs: Vec<String> =
+            filter.pairs().iter().map(|(name, value)| format!("{name}={value}")).collect();
+        self.asked.lock().unwrap().push(format!(
+            "schedules {} offset={} limit={}",
+            pairs.join("&"),
+            window.offset(),
+            window.limit()
+        ));
+
+        let items = self
+            .schedules
+            .iter()
+            .skip(window.offset() as usize)
+            .take(window.limit() as usize)
+            .cloned()
+            .collect();
+        Ok(Listed::new(
+            items,
+            self.schedules.len() as u64,
+            Seq::new(500),
+        ))
+    }
+
+    async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        self.asked.lock().unwrap().push(format!("schedule {}", schedule.uuid()));
+
+        let Some(found) = self.schedules.iter().find(|stored| stored.id() == schedule) else {
+            return Err(BrokerError::Refused {
+                status: StatusCode::NOT_FOUND,
+                code: "not_found".to_string(),
+                message: format!("no schedule {}", schedule.uuid()),
+            });
+        };
+        Ok(AsOf::new(found.clone(), Seq::new(500)))
     }
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {

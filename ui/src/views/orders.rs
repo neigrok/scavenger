@@ -1,15 +1,11 @@
 use maud::{Markup, html};
 
-use crate::broker::orders::{Offer, Order, OrderEnd, OrderState, Summary};
+use crate::broker::orders::{Offer, Order, OrderEnd, Summary};
 use crate::broker::slots::Slot;
 use crate::publish_form::{ActiveFor, PublishFormIn};
-use crate::views::formats::{readable_time, short_id};
+use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::layout::page;
-use crate::views::links::{cancel_link, finder_link, order_link, seeker_link, series_link};
-
-pub fn state_badge(state: OrderState) -> Markup {
-    html! { span.state.(state.name()) { (state.name()) } }
-}
+use crate::views::links::{cancel_link, finder_link, order_link, schedule_link, seeker_link};
 
 pub fn order_end(order: &Order) -> Markup {
     html! {
@@ -40,7 +36,7 @@ pub fn orders_table(orders: &[Order]) -> Markup {
                         td { (readable_time(order.published_at())) }
                         td { a href=(order_link(order.id())) { (short_id(order.id().uuid())) } }
                         td { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
-                        td { (state_badge(order.state())) }
+                        td { (state_badge(order.state().name())) }
                         td { code.glimpse { (order.content().glimpse(80)) } }
                         td { (order_end(order)) }
                     }
@@ -59,7 +55,7 @@ pub fn order_facts(order: &Order) -> Markup {
             dd { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
             @if let Some(series) = order.series() {
                 dt { "Series" }
-                dd { a href=(series_link(series)) { (short_id(series.uuid())) } }
+                dd { a href=(schedule_link(series)) { (short_id(series.uuid())) } }
             }
             dt { "Published" }
             dd { (readable_time(order.published_at())) }
@@ -137,7 +133,7 @@ pub fn slots_table(slots: &[Slot]) -> Markup {
                             }
                         }
                         td { a href=(finder_link(slot.holder())) { (slot.holder().as_str()) } }
-                        td { span.state.(slot.state().name()) { (slot.state().name()) } }
+                        td { (state_badge(slot.state().name())) }
                         td { (readable_time(slot.reserved_at())) }
                         td { (slot.end().map(|end| readable_time(end.at())).unwrap_or_default()) }
                         td.files {

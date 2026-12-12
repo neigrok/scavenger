@@ -8,13 +8,15 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
 use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-use crate::broker::ids::{FileName, LogId, OrderId, Seq};
+use crate::broker::ids::{FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{Cursor, EventPage};
 use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-use crate::broker::port::{Broker, BrokerError, Connection, Listed, Window};
+use crate::broker::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
+use crate::broker::schedules::{Schedule, ScheduleFilter};
 use crate::broker::slots::Slot;
 use crate::broker::wire::{
-    EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, SlotIn,
+    EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, ScheduleAsOfIn,
+    ScheduleIn, SlotIn,
 };
 use crate::config::Token;
 
@@ -205,6 +207,28 @@ impl Broker for HttpBroker {
             .timeout(Duration::from_secs(10));
 
         self.read::<ListedIn<SlotIn>, _>(&path, request).await
+    }
+
+    async fn schedules(
+        &self,
+        filter: &ScheduleFilter,
+        window: Window,
+    ) -> Result<Listed<Schedule>, BrokerError> {
+        let path = "/schedules";
+        let request = self
+            .get(path)
+            .query(&filter.pairs())
+            .query(&[("offset", window.offset()), ("limit", window.limit())])
+            .timeout(Duration::from_secs(10));
+
+        self.read::<ListedIn<ScheduleIn>, _>(path, request).await
+    }
+
+    async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        let path = format!("/schedules/{}", schedule.uuid());
+        let request = self.get(&path).timeout(Duration::from_secs(10));
+
+        self.read::<ScheduleAsOfIn, _>(&path, request).await
     }
 
     async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError> {

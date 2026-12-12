@@ -9,7 +9,8 @@ use crate::broker::log::{Cursor, EventKind, EventPage, LoggedEvent};
 use crate::broker::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
 };
-use crate::broker::port::Listed;
+use crate::broker::port::{AsOf, Listed};
+use crate::broker::schedules::{Schedule, SchedulePhase, ScheduleState, ScheduleTerms};
 use crate::broker::slots::{Slot, SlotEnd, SlotState};
 
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +76,26 @@ pub struct OrderReadIn {
     order: OrderIn,
     offers: Vec<OfferIn>,
     summary: SummaryIn,
+    events_seq: u64,
+}
+
+#[derive(Deserialize)]
+pub struct ScheduleIn {
+    id: Uuid,
+    seeker: String,
+    template: Box<RawValue>,
+    cron: String,
+    active_for: String,
+    state: String,
+    current_order: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    next_fire_at: Option<OffsetDateTime>,
+    last_error: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ScheduleAsOfIn {
+    schedule: ScheduleIn,
     events_seq: u64,
 }
 
@@ -241,6 +262,60 @@ impl TryFrom<OrderReadIn> for OrderRead {
             summary,
             Seq::new(read.events_seq),
         ))
+    }
+}
+
+impl TryFrom<ScheduleIn> for Schedule {
+    type Error = WireError;
+
+    fn try_from(schedule: ScheduleIn) -> Result<Self, WireError> {
+        let id = schedule.id;
+        let Some(state) = ScheduleState::parsed(&schedule.state) else {
+            return Err(WireError::Inconsistent(format!(
+                "schedule {id} has the state {:?}, not running, paused or ended",
+                schedule.state
+            )));
+        };
+        let phase = match (state, schedule.next_fire_at) {
+            (ScheduleState::Running, Some(next_fire_at)) => SchedulePhase::Running { next_fire_at },
+            (ScheduleState::Paused, None) => SchedulePhase::Paused,
+            (ScheduleState::Ended, None) => SchedulePhase::Ended,
+            (ScheduleState::Running, None) => {
+                return Err(WireError::Inconsistent(format!(
+                    "schedule {id} is running but has no next_fire_at"
+                )));
+            }
+            (ScheduleState::Paused | ScheduleState::Ended, Some(_)) => {
+                return Err(WireError::Inconsistent(format!(
+                    "schedule {id} is {} but has a next_fire_at",
+                    state.name()
+                )));
+            }
+        };
+        let terms = ScheduleTerms::new(
+            Content::new(schedule.template),
+            schedule.cron,
+            schedule.active_for,
+        );
+
+        Ok(Schedule::new(
+            ScheduleId::new(id),
+            ClientId::new(schedule.seeker),
+            terms,
+            phase,
+            schedule.current_order.map(OrderId::new),
+            schedule.last_error,
+        ))
+    }
+}
+
+impl TryFrom<ScheduleAsOfIn> for AsOf<Schedule> {
+    type Error = WireError;
+
+    fn try_from(read: ScheduleAsOfIn) -> Result<Self, WireError> {
+        let schedule = Schedule::try_from(read.schedule)?;
+
+        Ok(AsOf::new(schedule, Seq::new(read.events_seq)))
     }
 }
 
@@ -430,7 +505,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_what_contradicts_a_slots_or_an_offers_state() {
+    fn names_what_contradicts_a_slots_an_offers_or_a_schedules_state() {
         let slot = |state: &str, closed_at: Option<&str>, posted_seq: Option<u64>| {
             let slot: SlotIn = serde_json::from_value(json!({
                 "order_id": "11111111-1111-1111-1111-111111111111",
@@ -462,6 +537,24 @@ mod tests {
                 .map_err(|error| error.to_string())
         };
 
+        let schedule = |state: &str, next_fire_at: Option<&str>| {
+            let schedule: ScheduleIn = serde_json::from_value(json!({
+                "id": "44444444-4444-4444-4444-444444444444",
+                "seeker": "ui-seeker",
+                "template": {"want": "Blue kettle"},
+                "cron": "0 9 * * mon",
+                "active_for": "P7D",
+                "state": state,
+                "current_order": null,
+                "next_fire_at": next_fire_at,
+                "last_error": null,
+            }))
+            .unwrap();
+            Schedule::try_from(schedule)
+                .map(|schedule| schedule.state().name())
+                .map_err(|error| error.to_string())
+        };
+
         let slots = [
             slot("released", Some("2026-01-01T10:05:00Z"), None),
             slot("open", Some("2026-01-01T10:05:00Z"), None),
@@ -474,6 +567,13 @@ mod tests {
             offer("none", Some("2026-01-01T10:01:00Z"), None),
             offer("yes", None, None),
             offer("maybe", None, None),
+        ];
+
+        let schedules = [
+            schedule("running", Some("2026-01-12T09:00:00Z")),
+            schedule("running", None),
+            schedule("ended", Some("2026-01-12T09:00:00Z")),
+            schedule("stopped", None),
         ];
 
         let order = "11111111-1111-1111-1111-111111111111";
@@ -503,6 +603,22 @@ mod tests {
                     "finder-one's offer has the answer \"maybe\" that isn't yes, no or none"
                         .to_string()
                 ),
+            ]
+        );
+        let schedule = "44444444-4444-4444-4444-444444444444";
+        assert_eq!(
+            schedules,
+            [
+                Ok("running"),
+                Err(format!(
+                    "schedule {schedule} is running but has no next_fire_at"
+                )),
+                Err(format!(
+                    "schedule {schedule} is ended but has a next_fire_at"
+                )),
+                Err(format!(
+                    "schedule {schedule} has the state \"stopped\", not running, paused or ended"
+                )),
             ]
         );
     }

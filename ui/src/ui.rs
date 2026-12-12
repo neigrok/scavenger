@@ -19,6 +19,8 @@ use crate::routes::get_live_findings::get_live_findings;
 use crate::routes::get_new_order::get_new_order;
 use crate::routes::get_order::get_order;
 use crate::routes::get_orders::get_orders;
+use crate::routes::get_schedule::get_schedule;
+use crate::routes::get_schedules::get_schedules;
 use crate::routes::not_found::not_found;
 use crate::routes::post_order_cancel::post_order_cancel;
 use crate::routes::post_orders::post_orders;
@@ -86,6 +88,8 @@ impl Ui {
             .route("/orders/new", get(get_new_order))
             .route("/orders/{id}", get(get_order))
             .route("/orders/{id}/cancel", post(post_order_cancel))
+            .route("/schedules", get(get_schedules))
+            .route("/schedules/{id}", get(get_schedule))
             .route("/files/{order}/{n}/{*name}", get(get_file))
             .route("/assets/{name}", get(get_asset))
             .route("/health", get(get_health))

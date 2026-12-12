@@ -161,10 +161,11 @@ mod tests {
     use time::macros::datetime;
 
     use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-    use crate::broker::ids::{ClientId, FileName, OrderId};
+    use crate::broker::ids::{ClientId, FileName, OrderId, ScheduleId};
     use crate::broker::log::LoggedEvent;
     use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-    use crate::broker::port::{Connection, Listed, Window};
+    use crate::broker::port::{AsOf, Connection, Listed, Window};
+    use crate::broker::schedules::{Schedule, ScheduleFilter};
     use crate::broker::slots::Slot;
 
     struct ScriptedLog {
@@ -203,6 +204,18 @@ mod tests {
         }
 
         async fn slots(&self, _: OrderId, _: Window) -> Result<Listed<Slot>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn schedules(
+            &self,
+            _: &ScheduleFilter,
+            _: Window,
+        ) -> Result<Listed<Schedule>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
             unreachable!("the follower reads only the log")
         }
 

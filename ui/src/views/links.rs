@@ -1,6 +1,7 @@
 use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::orders::OrderFilter;
+use crate::broker::schedules::ScheduleFilter;
 
 pub struct ListLink {
     path: String,
@@ -22,6 +23,14 @@ impl ListLink {
 
     pub fn order_slots(order: OrderId) -> Self {
         Self::new(order_link(order), Vec::new())
+    }
+
+    pub fn schedules(filter: &ScheduleFilter) -> Self {
+        Self::new("/schedules".to_string(), filter.pairs())
+    }
+
+    pub fn schedule_orders(schedule: ScheduleId) -> Self {
+        Self::new(schedule_link(schedule), Vec::new())
     }
 
     pub fn page(&self, upto: Option<u64>) -> String {
@@ -57,8 +66,12 @@ pub fn seeker_link(seeker: &ClientId) -> String {
     ListLink::orders(&OrderFilter::by_seeker(seeker.clone())).page(None)
 }
 
-pub fn series_link(series: ScheduleId) -> String {
-    ListLink::orders(&OrderFilter::by_series(series)).page(None)
+pub fn seeker_schedules_link(seeker: &ClientId) -> String {
+    ListLink::schedules(&ScheduleFilter::by_seeker(seeker.clone())).page(None)
+}
+
+pub fn schedule_link(schedule: ScheduleId) -> String {
+    format!("/schedules/{}", schedule.uuid())
 }
 
 pub fn order_link(order: OrderId) -> String {
@@ -79,6 +92,7 @@ mod tests {
 
     use super::*;
     use crate::broker::orders::OrderState;
+    use crate::broker::schedules::ScheduleState;
 
     #[test]
     fn links_carry_what_they_point_at_encoded() {
@@ -89,6 +103,11 @@ mod tests {
             Some(OrderState::Cancelled),
             Some(ClientId::new("john-doe".to_string())),
             None,
+        );
+        let schedule = ScheduleId::new(uuid!("44444444-4444-4444-4444-444444444444"));
+        let paused_by_john = ScheduleFilter::new(
+            Some(ScheduleState::Paused),
+            Some(ClientId::new("john-doe".to_string())),
         );
 
         let links = [
@@ -101,12 +120,11 @@ mod tests {
                 &LogId::new("big-log".to_string()),
             ),
             ListLink::orders(&cancelled_by_john).page(Some(40)),
-            series_link(ScheduleId::new(uuid!(
-                "44444444-4444-4444-4444-444444444444"
-            ))),
             order_link(order),
             ListLink::order_slots(order).page(Some(40)),
             file_link(order, 3, &name),
+            ListLink::schedules(&paused_by_john).page(Some(40)),
+            ListLink::schedule_orders(schedule).page(Some(40)),
         ];
 
         assert_eq!(
@@ -117,10 +135,11 @@ mod tests {
                 "/?ref=red+bike%2F42%3F&upto=40",
                 "/live/findings?ref=red+bike%2F42%3F&since=500&log=big-log",
                 "/orders?state=cancelled&seeker=john-doe&upto=40",
-                "/orders?series=44444444-4444-4444-4444-444444444444",
                 "/orders/11111111-1111-1111-1111-111111111111",
                 "/orders/11111111-1111-1111-1111-111111111111?upto=40",
                 "/files/11111111-1111-1111-1111-111111111111/3/photos/front%201%20%26%20%232.jpg",
+                "/schedules?state=paused&seeker=john-doe&upto=40",
+                "/schedules/44444444-4444-4444-4444-444444444444?upto=40",
             ]
         );
     }

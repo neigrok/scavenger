@@ -21,7 +21,10 @@ pub use broker::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead,
     OrderState, Summary,
 };
-pub use broker::port::{Broker, BrokerError, Connection, Listed, Window};
+pub use broker::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
+pub use broker::schedules::{
+    Schedule, ScheduleFilter, SchedulePhase, ScheduleState, ScheduleTerms,
+};
 pub use broker::slots::{Slot, SlotEnd, SlotState};
 pub use clock::{Clock, SystemClock};
 pub use config::{Config, Token};

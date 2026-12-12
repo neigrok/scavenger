@@ -119,14 +119,14 @@ dd {
 }
 
 .list-head,
-.order-head {
+.item-head {
   display: grid;
   gap: 0.75rem;
   margin-bottom: 1.5rem;
 }
 
 .list-head h1,
-.order-head h1 {
+.item-head h1 {
   margin: 0;
 }
 
@@ -350,6 +350,7 @@ td.files span {
 
 .state.active,
 .state.open,
+.state.running,
 .answer.yes {
   border-color: #3d8b5a;
   color: #3d8b5a;
@@ -357,17 +358,19 @@ td.files span {
 
 .state.cancelled,
 .state.released,
+.state.failing,
 .answer.no {
   border-color: var(--trouble);
   color: var(--trouble);
 }
 
-.state.ready {
+.state.ready,
+.state.paused {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.order-head h1 .state {
+.item-head h1 .state {
   vertical-align: middle;
 }
 

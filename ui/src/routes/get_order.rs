@@ -12,10 +12,10 @@ use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{PageQueryIn, PathIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::finding_card::finding_card;
-use crate::views::formats::short_id;
+use crate::views::formats::{short_id, state_badge};
 use crate::views::layout::{page, read_status};
 use crate::views::links::ListLink;
-use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table, state_badge};
+use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table};
 use crate::views::pager::{count_line, pager};
 use crate::views::trouble::trouble;
 
@@ -43,8 +43,8 @@ pub async fn get_order(
     let findings: Vec<_> = slots.iter().rev().filter_map(Slot::finding).collect();
     let title = format!("Order {}", short_id(order_id.uuid()));
     let body = html! {
-        section.order-head {
-            h1 { (title) " " (state_badge(order.state())) }
+        section.item-head {
+            h1 { (title) " " (state_badge(order.state().name())) }
             (order_facts(order))
             @if order.state() == OrderState::Active && order.seeker() == broker.connection().client() {
                 (cancel_button(order))

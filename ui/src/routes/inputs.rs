@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, InvalidClientId, OrderId, ScheduleId};
 use crate::broker::orders::{OrderFilter, OrderState};
+use crate::broker::schedules::{ScheduleFilter, ScheduleState};
 use crate::views::trouble::trouble;
 
 pub struct QueryIn<T>(pub T);
@@ -115,7 +116,9 @@ pub enum FilterError {
     #[error("Series: {0:?} isn't a schedule id")]
     Series(String),
     #[error("State: {0:?} isn't active, expired or cancelled")]
-    State(String),
+    OrderState(String),
+    #[error("State: {0:?} isn't running, paused or ended")]
+    ScheduleState(String),
     #[error("Finder: {0}")]
     Finder(InvalidClientId),
     #[error("Seeker: {0}")]
@@ -168,7 +171,7 @@ impl OrdersQueryIn {
         let state = match typed(&self.state) {
             Some(state) => match OrderState::parsed(&state) {
                 Some(state) => Some(state),
-                None => return Err(FilterError::State(state)),
+                None => return Err(FilterError::OrderState(state)),
             },
             None => None,
         };
@@ -184,6 +187,32 @@ impl OrdersQueryIn {
             typed(&self.seeker).map(ClientId::typed).transpose().map_err(FilterError::Seeker)?;
 
         Ok(OrderFilter::new(state, seeker, series))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SchedulesQueryIn {
+    pub state: Option<String>,
+    pub seeker: Option<String>,
+    pub upto: Option<u64>,
+}
+
+impl SchedulesQueryIn {
+    pub fn filter(&self) -> Result<ScheduleFilter, FilterError> {
+        let typed = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+
+        let state = match typed(&self.state) {
+            Some(state) => match ScheduleState::parsed(&state) {
+                Some(state) => Some(state),
+                None => return Err(FilterError::ScheduleState(state)),
+            },
+            None => None,
+        };
+
+        let seeker =
+            typed(&self.seeker).map(ClientId::typed).transpose().map_err(FilterError::Seeker)?;
+
+        Ok(ScheduleFilter::new(state, seeker))
     }
 }
 

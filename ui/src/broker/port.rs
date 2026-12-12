@@ -3,9 +3,10 @@ use axum::http::StatusCode;
 use reqwest::Url;
 
 use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-use crate::broker::ids::{ClientId, FileName, LogId, OrderId, Seq};
+use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{Cursor, EventPage};
 use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
+use crate::broker::schedules::{Schedule, ScheduleFilter};
 use crate::broker::slots::Slot;
 
 #[async_trait]
@@ -31,6 +32,14 @@ pub trait Broker: Send + Sync {
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError>;
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError>;
+
+    async fn schedules(
+        &self,
+        filter: &ScheduleFilter,
+        window: Window,
+    ) -> Result<Listed<Schedule>, BrokerError>;
+
+    async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError>;
 
     async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError>;
 
@@ -81,6 +90,25 @@ impl Window {
 
     pub fn limit(self) -> u64 {
         self.limit
+    }
+}
+
+pub struct AsOf<T> {
+    value: T,
+    events_seq: Seq,
+}
+
+impl<T> AsOf<T> {
+    pub fn new(value: T, events_seq: Seq) -> Self {
+        Self { value, events_seq }
+    }
+
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    pub fn events_seq(&self) -> Seq {
+        self.events_seq
     }
 }
 
