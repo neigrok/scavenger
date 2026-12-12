@@ -84,6 +84,10 @@ impl Schedule {
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
     }
+
+    pub fn is_failing(&self) -> bool {
+        self.state() == ScheduleState::Running && self.last_error.is_some()
+    }
 }
 
 impl ScheduleTerms {

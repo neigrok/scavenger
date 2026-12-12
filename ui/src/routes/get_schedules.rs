@@ -8,7 +8,7 @@ use crate::broker::schedules::ScheduleState;
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{QueryIn, SchedulesQueryIn};
 use crate::ui::UiState;
-use crate::views::layout::{page, read_status};
+use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::ListLink;
 use crate::views::pager::{count_line, pager};
 use crate::views::schedules::schedules_table;
@@ -22,7 +22,8 @@ pub async fn get_schedules(
         Err(error) => {
             let note = html! { p.problem { (error.to_string()) } };
             let body = schedules_head(&query, note, true);
-            return Ok((StatusCode::BAD_REQUEST, page("Schedules", html! {}, body)).into_response());
+            let status = connection_status(state.broker().connection());
+            return Ok((StatusCode::BAD_REQUEST, page("Schedules", status, body)).into_response());
         }
     };
     let broker = state.broker();

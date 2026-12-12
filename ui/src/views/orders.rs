@@ -59,7 +59,7 @@ pub fn order_facts(order: &Order) -> Markup {
             dd { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
             @if let Some(series) = order.series() {
                 dt { "Series" }
-                dd { a href=(schedule_link(series)) { (short_id(series.uuid())) } }
+                dd { a href=(schedule_link(series)) { (series.uuid()) } }
             }
             dt { "Published" }
             dd { (readable_time(order.published_at())) }

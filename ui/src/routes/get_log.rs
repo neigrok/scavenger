@@ -9,7 +9,7 @@ use crate::broker::log::{EventType, LoggedEvent};
 use crate::broker::port::BrokerError;
 use crate::routes::inputs::{LogQueryIn, QueryIn};
 use crate::ui::UiState;
-use crate::views::layout::{page, read_status};
+use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, live_log_link};
 use crate::views::log::log_row;
 
@@ -22,7 +22,8 @@ pub async fn get_log(
         Err(error) => {
             let note = html! { p.problem { (error.to_string()) } };
             let body = log_head(&query, note, true);
-            return Ok((StatusCode::BAD_REQUEST, page("Log", html! {}, body)).into_response());
+            let status = connection_status(state.broker().connection());
+            return Ok((StatusCode::BAD_REQUEST, page("Log", status, body)).into_response());
         }
     };
     let broker = state.broker();

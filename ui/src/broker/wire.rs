@@ -696,6 +696,7 @@ mod tests {
 
         let schedules = [
             schedule("running", Some("2026-01-12T09:00:00Z")),
+            schedule("paused", None),
             schedule("running", None),
             schedule("ended", Some("2026-01-12T09:00:00Z")),
             schedule("stopped", None),
@@ -735,6 +736,7 @@ mod tests {
             schedules,
             [
                 Ok("running"),
+                Ok("paused"),
                 Err(format!(
                     "schedule {schedule} is running but has no next_fire_at"
                 )),

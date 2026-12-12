@@ -1,10 +1,23 @@
 use maud::{Markup, html};
 
-use crate::broker::orders::Order;
+use crate::broker::ids::OrderId;
+use crate::broker::orders::{OrderEnd, OrderRead};
+use crate::broker::port::BrokerError;
 use crate::broker::schedules::{Schedule, SchedulePhase};
 use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::links::{order_link, schedule_link, seeker_schedules_link};
-use crate::views::orders::order_end;
+use crate::views::trouble::failure_note;
+
+pub struct LatestOrder {
+    id: OrderId,
+    read: Result<OrderRead, BrokerError>,
+}
+
+impl LatestOrder {
+    pub fn new(id: OrderId, read: Result<OrderRead, BrokerError>) -> Self {
+        Self { id, read }
+    }
+}
 
 pub fn next_run(schedule: &Schedule) -> Markup {
     html! {
@@ -33,11 +46,11 @@ pub fn schedules_table(schedules: &[Schedule]) -> Markup {
             tbody {
                 @for schedule in schedules.iter().rev() {
                     tr {
-                        td { a href=(schedule_link(schedule.id())) { (short_id(schedule.id().uuid())) } }
+                        td { a href=(schedule_link(schedule.id())) { (schedule.id().uuid()) } }
                         td { a href=(seeker_schedules_link(schedule.seeker())) { (schedule.seeker().as_str()) } }
                         td {
                             (state_badge(schedule.state().name()))
-                            @if schedule.last_error().is_some() {
+                            @if schedule.is_failing() {
                                 " " span.state.failing { "failing" }
                             }
                         }
@@ -52,7 +65,7 @@ pub fn schedules_table(schedules: &[Schedule]) -> Markup {
     }
 }
 
-pub fn schedule_facts(schedule: &Schedule, current_order: Option<&Order>) -> Markup {
+pub fn schedule_facts(schedule: &Schedule, latest_order: Option<&LatestOrder>) -> Markup {
     html! {
         dl.facts {
             dt { "Id" }
@@ -65,14 +78,26 @@ pub fn schedule_facts(schedule: &Schedule, current_order: Option<&Order>) -> Mar
             dd { code { (schedule.terms().active_for()) } }
             dt { "Next run" }
             dd { (next_run(schedule)) }
-            dt { "Current order" }
+            dt { "Latest order" }
             dd {
-                @match current_order {
-                    Some(order) => {
-                        a href=(order_link(order.id())) { (short_id(order.id().uuid())) }
-                        " " (state_badge(order.state().name())) " " (order_end(order))
+                @match (latest_order, schedule.phase()) {
+                    (Some(latest), _) => {
+                        a href=(order_link(latest.id)) { (short_id(latest.id.uuid())) }
+                        @match &latest.read {
+                            Ok(read) => {
+                                " " (state_badge(read.order().state().name())) " "
+                                @match read.order().end() {
+                                    None => { "until " (readable_time(read.order().active_until())) }
+                                    Some(OrderEnd::Expired { at } | OrderEnd::Cancelled { at }) => {
+                                        "at " (readable_time(at))
+                                    }
+                                }
+                            }
+                            Err(error) => { (failure_note(error)) }
+                        }
                     }
-                    None => { "none yet" }
+                    (None, SchedulePhase::Running { .. } | SchedulePhase::Paused) => { "none yet" }
+                    (None, SchedulePhase::Ended) => { "none" }
                 }
             }
             @if let Some(last_error) = schedule.last_error() {

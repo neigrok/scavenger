@@ -5,17 +5,18 @@ use maud::html;
 use uuid::Uuid;
 
 use crate::broker::ids::ScheduleId;
-use crate::broker::orders::{OrderFilter, OrderRead};
+use crate::broker::orders::OrderFilter;
 use crate::broker::port::{BrokerError, Window};
+use crate::broker::schedules::SchedulePhase;
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{PageQueryIn, PathIn, QueryIn};
 use crate::ui::UiState;
-use crate::views::formats::{short_id, state_badge};
+use crate::views::formats::state_badge;
 use crate::views::layout::{page, read_status};
 use crate::views::links::ListLink;
 use crate::views::orders::orders_table;
 use crate::views::pager::{count_line, pager};
-use crate::views::schedules::schedule_facts;
+use crate::views::schedules::{LatestOrder, schedule_facts};
 use crate::views::trouble::trouble;
 
 pub async fn get_schedule(
@@ -31,8 +32,8 @@ pub async fn get_schedule(
     let broker = state.broker();
 
     let read = broker.schedule(schedule_id).await?;
-    let current_order = match read.value().current_order() {
-        Some(order) => Some(broker.order(order).await?),
+    let latest_order = match read.value().current_order() {
+        Some(order) => Some(LatestOrder::new(order, broker.order(order).await)),
         None => None,
     };
 
@@ -45,11 +46,15 @@ pub async fn get_schedule(
     };
 
     let schedule = read.value();
-    let title = format!("Schedule {}", short_id(id));
+    let empty = match schedule.phase() {
+        SchedulePhase::Running { .. } | SchedulePhase::Paused => "No orders yet.",
+        SchedulePhase::Ended => "No orders.",
+    };
+    let title = format!("Schedule {id}");
     let body = html! {
         section.item-head {
             h1 { (title) " " (state_badge(schedule.state().name())) }
-            (schedule_facts(schedule, current_order.as_ref().map(OrderRead::order)))
+            (schedule_facts(schedule, latest_order.as_ref()))
         }
         section {
             h2 { "Template" }
@@ -57,7 +62,7 @@ pub async fn get_schedule(
         }
         section {
             h2 { "Orders" }
-            (count_line(&newest_first, "No orders yet."))
+            (count_line(&newest_first, empty))
             @if !orders.is_empty() {
                 (orders_table(&orders))
             }

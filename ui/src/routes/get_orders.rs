@@ -8,7 +8,7 @@ use crate::broker::port::{BrokerError, Window};
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrdersQueryIn, QueryIn};
 use crate::ui::UiState;
-use crate::views::layout::{page, read_status};
+use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, new_order_link};
 use crate::views::orders::orders_table;
 use crate::views::pager::{count_line, pager};
@@ -22,7 +22,8 @@ pub async fn get_orders(
         Err(error) => {
             let note = html! { p.problem { (error.to_string()) } };
             let body = orders_head(&query, note, true);
-            return Ok((StatusCode::BAD_REQUEST, page("Orders", html! {}, body)).into_response());
+            let status = connection_status(state.broker().connection());
+            return Ok((StatusCode::BAD_REQUEST, page("Orders", status, body)).into_response());
         }
     };
     let broker = state.broker();

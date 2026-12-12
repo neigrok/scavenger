@@ -8,7 +8,7 @@ use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{FindingsQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::finding_card::finding_card;
-use crate::views::layout::{page, read_status};
+use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, live_findings_link};
 use crate::views::pager::{count_line, pager};
 
@@ -21,7 +21,8 @@ pub async fn get_findings(
         Err(error) => {
             let note = html! { p.problem { (error.to_string()) } };
             let body = findings_head(&query, note, true);
-            return Ok((StatusCode::BAD_REQUEST, page("Findings", html! {}, body)).into_response());
+            let status = connection_status(state.broker().connection());
+            return Ok((StatusCode::BAD_REQUEST, page("Findings", status, body)).into_response());
         }
     };
     let broker = state.broker();
