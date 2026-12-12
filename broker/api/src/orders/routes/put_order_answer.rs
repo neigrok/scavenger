@@ -26,7 +26,7 @@ pub async fn put_order_answer(
         .run(finder.client().id(), order_id, sent.answer.into(), reason)
         .await?;
 
-    Ok(Json(OfferAsOfOut::from(answered)))
+    Ok(Json(OfferAsOfOut::new(&answered, finder.client().id())))
 }
 
 impl From<AnswerOfferError> for ApiError {

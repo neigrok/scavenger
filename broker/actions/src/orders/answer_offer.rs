@@ -1,5 +1,5 @@
 use broker_domain::client::ClientId;
-use broker_domain::order::{Answer, AnswerError, Offer, OrderId, Reason};
+use broker_domain::order::{Answer, AnswerError, Order, OrderId, Reason};
 
 use crate::store::{AsOf, Snapshot, Store, StoreError};
 use crate::write_turn::WriteTurn;
@@ -29,7 +29,7 @@ impl<'a> AnswerOffer<'a> {
         order_id: OrderId,
         answer: Answer,
         reason: Option<Reason>,
-    ) -> Result<AsOf<Offer>, AnswerOfferError> {
+    ) -> Result<AsOf<Order>, AnswerOfferError> {
         let turn = WriteTurn::begin(self.store).await?;
 
         let now = turn.now();
@@ -41,9 +41,6 @@ impl<'a> AnswerOffer<'a> {
         let (order, batch) = answered.into_parts();
         let events_seq = turn.commit(batch).await?;
 
-        let Some(offer) = order.offer(finder) else {
-            unreachable!("an order answered by {} holds its offer", finder.as_str());
-        };
-        Ok(AsOf::new(offer.clone(), events_seq, now))
+        Ok(AsOf::new(order, events_seq, now))
     }
 }

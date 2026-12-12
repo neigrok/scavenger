@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use broker_actions::repositories::{EventRepository, FinderRepository, OrderRepository};
+use broker_actions::repositories::{
+    EventRepository, FinderRepository, OrderRepository, ReservationRepository,
+};
 use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
 use broker_domain::event::{LogId, Seq};
@@ -14,6 +16,8 @@ use crate::finder_repository::PgFinderRepository;
 use crate::offer_repository::PgOfferRepository;
 use crate::order_repository::PgOrderRepository;
 use crate::pg_transaction::PgTransaction;
+use crate::reservation_repository::PgReservationRepository;
+use crate::slot_repository::PgSlotRepository;
 
 pub struct PgUnit {
     transaction: PgTransaction,
@@ -25,6 +29,8 @@ pub struct PgUnit {
     finders: PgFinderRepository,
     orders: PgOrderRepository,
     offers: PgOfferRepository,
+    reservations: PgReservationRepository,
+    slots: PgSlotRepository,
     encoder: Arc<dyn EventEncoder>,
     log_end: LogEnd,
     permit: Option<OwnedSemaphorePermit>,
@@ -47,9 +53,17 @@ impl PgUnit {
             finders: PgFinderRepository::new(transaction.clone()),
             orders: PgOrderRepository::new(
                 transaction.clone(),
-                PgOfferRepository::new(transaction.clone()),
+                PgOfferRepository::new(
+                    transaction.clone(),
+                    PgSlotRepository::new(transaction.clone()),
+                ),
             ),
-            offers: PgOfferRepository::new(transaction.clone()),
+            offers: PgOfferRepository::new(
+                transaction.clone(),
+                PgSlotRepository::new(transaction.clone()),
+            ),
+            reservations: PgReservationRepository::new(transaction.clone()),
+            slots: PgSlotRepository::new(transaction.clone()),
             transaction,
             now: clock.now(),
             log_id,
@@ -77,9 +91,17 @@ impl PgUnit {
             finders: PgFinderRepository::new(transaction.clone()),
             orders: PgOrderRepository::new(
                 transaction.clone(),
-                PgOfferRepository::new(transaction.clone()),
+                PgOfferRepository::new(
+                    transaction.clone(),
+                    PgSlotRepository::new(transaction.clone()),
+                ),
             ),
-            offers: PgOfferRepository::new(transaction.clone()),
+            offers: PgOfferRepository::new(
+                transaction.clone(),
+                PgSlotRepository::new(transaction.clone()),
+            ),
+            reservations: PgReservationRepository::new(transaction.clone()),
+            slots: PgSlotRepository::new(transaction.clone()),
             transaction,
             now: clock.now(),
             log_id,
@@ -112,6 +134,10 @@ impl Snapshot for PgUnit {
         &self.orders
     }
 
+    fn reservations(&self) -> &dyn ReservationRepository {
+        &self.reservations
+    }
+
     fn events(&self) -> &dyn EventRepository {
         &self.events
     }
@@ -128,6 +154,13 @@ impl UnitOfWork for PgUnit {
                 Write::ChangedOrder(order) => self.orders.update(order).await?,
                 Write::NewOffer(offer) => self.offers.insert(offer).await?,
                 Write::ChangedOffer(offer) => self.offers.update(offer).await?,
+                Write::NewReservation(reservation) => {
+                    self.reservations.insert(reservation).await?;
+                    self.slots.insert_reserved(reservation).await?;
+                }
+                Write::OpenSlotsExpired { order_id, at } => {
+                    self.slots.expire_open(*order_id, *at).await?;
+                }
             }
         }
 

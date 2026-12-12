@@ -176,17 +176,21 @@ mod tests {
     use broker_actions::events::read_events::{LogQuery, ReadEvents};
     use broker_actions::finders::list_finders::ListFinders;
     use broker_actions::finders::register_finder::RegisterFinder;
+    use broker_actions::orders::answer_offer::AnswerOffer;
     use broker_actions::orders::cancel_order::CancelOrder;
     use broker_actions::orders::get_order::GetOrder;
     use broker_actions::orders::list_orders::ListOrders;
     use broker_actions::orders::publish_order::PublishOrder;
     use broker_actions::repositories::{OrderFilter, Page};
+    use broker_actions::slots::reserve_slots::ReserveSlots;
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
     use broker_domain::client::ClientId;
     use broker_domain::event::{Event, EventKind, Seq};
     use broker_domain::finder::{Finder, FinderState, Profile};
-    use broker_domain::order::{Content, OrderId, OrderState, OrderTerms};
+    use broker_domain::order::{
+        Answer, Content, OrderId, OrderState, OrderTerms, ReservationId, Reserved,
+    };
     use sqlx::PgPool;
     use sqlx::types::Uuid;
     use time::OffsetDateTime;
@@ -226,6 +230,7 @@ mod tests {
                     order.id().value().as_u128().to_string()
                 }
                 Event::OfferAnswered(offer) => offer.finder().as_str().to_string(),
+                Event::SlotsReserved(reservation) => reservation.finder().as_str().to_string(),
             };
 
             format!("\"{} {subject}\"", event.kind().name())
@@ -515,5 +520,102 @@ mod tests {
             [datetime!(2026-01-01 9:31 UTC)]
         );
         assert_eq!(now_after_restart, datetime!(2026-01-01 9:31 UTC));
+    }
+
+    #[sqlx::test]
+    async fn finders_reserving_at_once_share_no_slot_number_and_skip_none(pool: PgPool) {
+        let database = Arc::new(database(pool, &SteppedClock::at_nine()).await);
+        let order_id = OrderId::new(Uuid::from_u128(1));
+
+        register(&database, "jane-finder").await;
+        register(&database, "joe-finder").await;
+        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        for finder in ["jane-finder", "joe-finder"] {
+            let finder = ClientId::new(finder.to_string());
+            AnswerOffer::new(&*database).run(&finder, order_id, Answer::Yes, None).await.unwrap();
+        }
+
+        let reserving: Vec<_> = (1..=20u32)
+            .map(|reservation| {
+                let database = database.clone();
+                let finder = ["jane-finder", "joe-finder"][reservation as usize % 2];
+                tokio::spawn(async move {
+                    let finder = ClientId::new(finder.to_string());
+                    let id = ReservationId::new(Uuid::from_u128(u128::from(reservation) + 100));
+                    let reserved = ReserveSlots::new(&*database)
+                        .run(&finder, order_id, id, reservation % 3 + 1)
+                        .await
+                        .unwrap();
+                    match reserved.into_value() {
+                        Reserved::New(reservation) => reservation.numbers(),
+                        Reserved::Repeat(_) => unreachable!("every reservation id is new"),
+                    }
+                })
+            })
+            .collect();
+        let mut numbers = Vec::new();
+        for reserved in reserving {
+            numbers.extend(reserved.await.unwrap().iter().map(|n| n.value()));
+        }
+        numbers.sort_unstable();
+
+        let handed_out: u64 = (1..=20u64).map(|reservation| reservation % 3 + 1).sum();
+        assert_eq!(numbers, (1..=handed_out).collect::<Vec<_>>());
+    }
+
+    #[sqlx::test]
+    async fn open_slots_expire_with_their_order_whether_it_runs_out_or_is_cancelled(pool: PgPool) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool.clone(), &clock).await;
+        let jane = ClientId::new("jane-finder".to_string());
+        let john = ClientId::new("john-seeker".to_string());
+
+        register(&database, "jane-finder").await;
+        publish(&database, "john-seeker", 1, datetime!(2026-01-01 9:30 UTC)).await;
+        publish(&database, "john-seeker", 2, datetime!(2026-01-01 10:00 UTC)).await;
+        for order in [1, 2] {
+            let order_id = OrderId::new(Uuid::from_u128(order));
+            let reservation_id = ReservationId::new(Uuid::from_u128(order + 100));
+            AnswerOffer::new(&database).run(&jane, order_id, Answer::Yes, None).await.unwrap();
+            ReserveSlots::new(&database).run(&jane, order_id, reservation_id, 2).await.unwrap();
+        }
+
+        clock.set(datetime!(2026-01-01 9:15 UTC));
+        let order_2 = OrderId::new(Uuid::from_u128(2));
+        CancelOrder::new(&database).run(&john, order_2).await.unwrap();
+
+        clock.set(datetime!(2026-01-01 9:45 UTC));
+        register(&database, "joe-finder").await;
+
+        let slots: Vec<(i64, String, Option<OffsetDateTime>)> =
+            sqlx::query_as("SELECT n, state, closed_at FROM slots ORDER BY order_id, n")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            slots,
+            [
+                (
+                    1,
+                    "expired".to_string(),
+                    Some(datetime!(2026-01-01 9:30 UTC))
+                ),
+                (
+                    2,
+                    "expired".to_string(),
+                    Some(datetime!(2026-01-01 9:30 UTC))
+                ),
+                (
+                    1,
+                    "expired".to_string(),
+                    Some(datetime!(2026-01-01 9:15 UTC))
+                ),
+                (
+                    2,
+                    "expired".to_string(),
+                    Some(datetime!(2026-01-01 9:15 UTC))
+                ),
+            ]
+        );
     }
 }

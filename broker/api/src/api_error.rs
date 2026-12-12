@@ -17,6 +17,7 @@ pub enum ErrorCode {
     IdConflict,
     OrderNotActive,
     AnswerFinal,
+    NeedsYes,
     CursorUnknown,
     TooLarge,
     Invalid,
@@ -35,6 +36,7 @@ impl ErrorCode {
             ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
             | ErrorCode::AnswerFinal
+            | ErrorCode::NeedsYes
             | ErrorCode::CursorUnknown => StatusCode::CONFLICT,
             ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
@@ -107,6 +109,7 @@ impl IntoResponse for ApiError {
             | ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
             | ErrorCode::AnswerFinal
+            | ErrorCode::NeedsYes
             | ErrorCode::CursorUnknown
             | ErrorCode::TooLarge
             | ErrorCode::Invalid

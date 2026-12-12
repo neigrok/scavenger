@@ -1,4 +1,5 @@
 use broker_actions::store::AsOf;
+use broker_domain::client::ClientId;
 use broker_domain::event::Seq;
 use broker_domain::order::{
     Answer, Answered, Offer, Order, OrderId, OrderState, OrderTerms, Reason, Summary,
@@ -157,10 +158,12 @@ pub struct OfferOut {
     reason: Option<String>,
     offered_at: String,
     answered_at: Option<String>,
+    findings: u32,
+    slots_open: u32,
 }
 
-impl From<&Offer> for OfferOut {
-    fn from(offer: &Offer) -> Self {
+impl OfferOut {
+    pub fn new(offer: &Offer, order_state: OrderState) -> Self {
         let answered = offer.answered();
 
         Self {
@@ -170,6 +173,8 @@ impl From<&Offer> for OfferOut {
             reason: answered.and_then(Answered::reason).map(|reason| reason.as_str().to_string()),
             offered_at: wire_time(offer.offered_at()),
             answered_at: answered.map(|answered| wire_time(answered.at())),
+            findings: offer.findings(),
+            slots_open: offer.slots_open(order_state),
         }
     }
 }
@@ -177,6 +182,8 @@ impl From<&Offer> for OfferOut {
 #[derive(Serialize)]
 pub struct SummaryOut {
     answers: AnswersOut,
+    findings: u32,
+    slots_open: u32,
 }
 
 #[derive(Serialize)]
@@ -194,6 +201,8 @@ impl From<Summary> for SummaryOut {
                 no: summary.no(),
                 none: summary.unanswered(),
             },
+            findings: summary.findings(),
+            slots_open: summary.slots_open(),
         }
     }
 }
@@ -210,8 +219,12 @@ impl OrderAsOfOut {
     pub fn new(order: &Order, events_seq: Seq, at: OffsetDateTime) -> Self {
         Self {
             order: OrderOut::new(order, at),
-            offers: order.offers().iter().map(OfferOut::from).collect(),
-            summary: SummaryOut::from(order.summary()),
+            offers: order
+                .offers()
+                .iter()
+                .map(|offer| OfferOut::new(offer, order.state(at)))
+                .collect(),
+            summary: SummaryOut::from(order.summary(at)),
             events_seq: events_seq.value(),
         }
     }
@@ -229,11 +242,15 @@ pub struct OfferAsOfOut {
     events_seq: u64,
 }
 
-impl From<AsOf<Offer>> for OfferAsOfOut {
-    fn from(offer: AsOf<Offer>) -> Self {
+impl OfferAsOfOut {
+    pub fn new(order: &AsOf<Order>, finder: &ClientId) -> Self {
+        let Some(offer) = order.value().offer(finder) else {
+            unreachable!("an order answered by {} holds its offer", finder.as_str());
+        };
+
         Self {
-            offer: OfferOut::from(offer.value()),
-            events_seq: offer.events_seq().value(),
+            offer: OfferOut::new(offer, order.value().state(order.at())),
+            events_seq: order.events_seq().value(),
         }
     }
 }

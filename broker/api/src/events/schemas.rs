@@ -1,6 +1,6 @@
 use broker_actions::events::read_events::LogPage;
 use broker_actions::repositories::StoredEvent;
-use broker_domain::order::Order;
+use broker_domain::order::{Order, Reservation};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
@@ -102,7 +102,26 @@ impl OrderEndedOut {
             order_id: order.id().value().to_string(),
             state: order.state(at).name(),
             ended_at: order.ended_at(at).map(wire_time),
-            summary: SummaryOut::from(order.summary()),
+            summary: SummaryOut::from(order.summary(at)),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct SlotsReservedOut {
+    order_id: String,
+    finder: String,
+    reservation: String,
+    numbers: Vec<u64>,
+}
+
+impl From<&Reservation> for SlotsReservedOut {
+    fn from(reservation: &Reservation) -> Self {
+        Self {
+            order_id: reservation.order_id().value().to_string(),
+            finder: reservation.finder().as_str().to_string(),
+            reservation: reservation.id().value().to_string(),
+            numbers: reservation.numbers().iter().map(|n| n.value()).collect(),
         }
     }
 }

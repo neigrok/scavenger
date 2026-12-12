@@ -2,7 +2,9 @@ use broker_domain::batch::Batch;
 use broker_domain::event::{LogId, Seq};
 use time::OffsetDateTime;
 
-use crate::repositories::{EventRepository, FinderRepository, OrderRepository};
+use crate::repositories::{
+    EventRepository, FinderRepository, OrderRepository, ReservationRepository,
+};
 use crate::store::{Snapshot, Store, StoreError, UnitOfWork};
 
 pub struct WriteTurn {
@@ -51,6 +53,10 @@ impl Snapshot for WriteTurn {
 
     fn orders(&self) -> &dyn OrderRepository {
         self.unit.orders()
+    }
+
+    fn reservations(&self) -> &dyn ReservationRepository {
+        self.unit.reservations()
     }
 
     fn events(&self) -> &dyn EventRepository {

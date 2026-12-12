@@ -1,8 +1,9 @@
 use broker_actions::store::EventEncoder;
 use broker_domain::event::Event;
+use broker_domain::order::OrderState;
 use time::OffsetDateTime;
 
-use crate::events::schemas::{OrderEndedOut, OrderPublishedOut};
+use crate::events::schemas::{OrderEndedOut, OrderPublishedOut, SlotsReservedOut};
 use crate::finders::schemas::FinderOut;
 use crate::orders::schemas::OfferOut;
 
@@ -17,8 +18,13 @@ impl EventEncoder for WireEvents {
             Event::OrderPublished(order) => {
                 serde_json::to_string(&OrderPublishedOut::new(order, at))
             }
-            Event::OfferAnswered(offer) => serde_json::to_string(&OfferOut::from(offer)),
+            Event::OfferAnswered(offer) => {
+                serde_json::to_string(&OfferOut::new(offer, OrderState::Active))
+            }
             Event::OrderEnded(order) => serde_json::to_string(&OrderEndedOut::new(order, at)),
+            Event::SlotsReserved(reservation) => {
+                serde_json::to_string(&SlotsReservedOut::from(reservation))
+            }
         };
 
         match data {

@@ -8,6 +8,7 @@ mod inputs;
 mod orders;
 mod request_log;
 mod router;
+mod slots;
 #[cfg(test)]
 mod testing;
 mod wire;

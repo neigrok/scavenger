@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use broker_domain::client::ClientId;
 use broker_domain::event::{EventKind, Seq};
 use broker_domain::finder::{Finder, FinderState};
-use broker_domain::order::{Order, OrderId, OrderState};
+use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId};
 use time::OffsetDateTime;
 
 use crate::store::StoreError;
@@ -31,6 +31,11 @@ pub trait OrderRepository: Send + Sync {
     async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
+}
+
+#[async_trait]
+pub trait ReservationRepository: Send + Sync {
+    async fn find(&self, id: ReservationId) -> Result<Option<Reservation>, StoreError>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

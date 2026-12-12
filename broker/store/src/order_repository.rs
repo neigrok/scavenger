@@ -2,7 +2,9 @@ use async_trait::async_trait;
 use broker_actions::repositories::{OrderFilter, OrderRepository, Page};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
-use broker_domain::order::{Content, Offer, Order, OrderEnd, OrderId, OrderState, OrderTerms};
+use broker_domain::order::{
+    Content, Offer, Order, OrderEnd, OrderId, OrderState, OrderTerms, SlotNumber,
+};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
@@ -24,6 +26,7 @@ pub struct OrderRow {
     content_canonical: String,
     ended: Option<String>,
     ended_at: Option<OffsetDateTime>,
+    next_slot: i64,
 }
 
 impl OrderRow {
@@ -48,6 +51,13 @@ impl OrderRow {
             }
         };
 
+        let Ok(next_slot) = u64::try_from(self.next_slot) else {
+            return Err(StoreError::Unreadable {
+                kind: "next slot number",
+                value: self.next_slot.to_string(),
+            });
+        };
+
         let content = Content::new(self.content, self.content_canonical);
 
         Ok(Order::new(
@@ -56,6 +66,7 @@ impl OrderRow {
             self.published_at,
             OrderTerms::new(self.active_until, content),
             end,
+            SlotNumber::new(next_slot),
             offers,
         ))
     }
@@ -75,8 +86,8 @@ impl PgOrderRepository {
         let content = order.terms().content();
         sqlx::query(
             "INSERT INTO orders \
-             (id, seeker, published_at, active_until, content, content_canonical) \
-             VALUES ($1, $2, $3, $4, $5::json, $6)",
+             (id, seeker, published_at, active_until, content, content_canonical, next_slot) \
+             VALUES ($1, $2, $3, $4, $5::json, $6, $7)",
         )
         .bind(order.id().value())
         .bind(order.seeker().as_str())
@@ -84,6 +95,7 @@ impl PgOrderRepository {
         .bind(order.terms().active_until())
         .bind(content.text())
         .bind(content.canonical())
+        .bind(order.next_slot().value() as i64)
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
@@ -95,10 +107,11 @@ impl PgOrderRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let end = order.end();
-        sqlx::query("UPDATE orders SET ended = $2, ended_at = $3 WHERE id = $1")
+        sqlx::query("UPDATE orders SET ended = $2, ended_at = $3, next_slot = $4 WHERE id = $1")
             .bind(order.id().value())
             .bind(end.map(|end| end.state().name()))
             .bind(end.map(OrderEnd::at))
+            .bind(order.next_slot().value() as i64)
             .execute(&mut **transaction)
             .await
             .map_err(|error| StoreError::Database(error.into()))?;
@@ -126,7 +139,7 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at FROM orders WHERE id = $1",
+                 content_canonical, ended, ended_at, next_slot FROM orders WHERE id = $1",
             )
             .bind(id.value())
             .fetch_all(&mut **transaction)
@@ -149,7 +162,7 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at FROM orders \
+                 content_canonical, ended, ended_at, next_slot FROM orders \
                  WHERE ($1::text IS NULL OR seeker = $1) \
                  AND ($2::text IS NULL OR $2 = CASE \
                      WHEN ended IS NOT NULL THEN ended \
@@ -175,7 +188,7 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at FROM orders \
+                 content_canonical, ended, ended_at, next_slot FROM orders \
                  WHERE ended IS NULL AND active_until > $1 ORDER BY position",
             )
             .bind(now)
@@ -192,7 +205,7 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at FROM orders \
+                 content_canonical, ended, ended_at, next_slot FROM orders \
                  WHERE ended IS NULL AND active_until <= $1 ORDER BY active_until, position",
             )
             .bind(now)

@@ -3,7 +3,9 @@ use broker_domain::batch::Batch;
 use broker_domain::event::{Event, LogId, Seq};
 use time::OffsetDateTime;
 
-use crate::repositories::{EventRepository, FinderRepository, OrderRepository};
+use crate::repositories::{
+    EventRepository, FinderRepository, OrderRepository, ReservationRepository,
+};
 
 #[async_trait]
 pub trait Store: Send + Sync {
@@ -24,6 +26,8 @@ pub trait Snapshot: Send + Sync {
     fn finders(&self) -> &dyn FinderRepository;
 
     fn orders(&self) -> &dyn OrderRepository;
+
+    fn reservations(&self) -> &dyn ReservationRepository;
 
     fn events(&self) -> &dyn EventRepository;
 }

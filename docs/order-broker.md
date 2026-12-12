@@ -566,7 +566,7 @@ Ids are unique per kind of object across all clients: an order id another seeker
 ### 8.5 Errors
 
 Every error has one body, `{"error": "<code>", "message": "<what was refused and why>"}`. An
-`order_not_active` also carries the order's `state`, an `answer_final` the `answer` and `reason` given, and a `409` about
+`order_not_active` also carries the order's `state`, an `answer_final` the `answer` and `reason` given, a `needs_yes` the `answer` (`none` before one), and a `409` about
 a slot the slot's `state`.
 
 | Status | Code | When |

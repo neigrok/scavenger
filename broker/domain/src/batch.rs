@@ -1,6 +1,8 @@
+use time::OffsetDateTime;
+
 use crate::event::Event;
 use crate::finder::Finder;
-use crate::order::{Offer, Order};
+use crate::order::{Offer, Order, OrderId, Reservation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
@@ -10,6 +12,11 @@ pub enum Write {
     ChangedOrder(Order),
     NewOffer(Offer),
     ChangedOffer(Offer),
+    NewReservation(Reservation),
+    OpenSlotsExpired {
+        order_id: OrderId,
+        at: OffsetDateTime,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

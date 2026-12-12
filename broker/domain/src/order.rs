@@ -19,6 +19,32 @@ impl OrderId {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SlotNumber(u64);
+
+impl SlotNumber {
+    pub fn new(n: u64) -> Self {
+        Self(n)
+    }
+
+    pub fn value(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ReservationId(Uuid);
+
+impl ReservationId {
+    pub fn new(id: Uuid) -> Self {
+        Self(id)
+    }
+
+    pub fn value(self) -> Uuid {
+        self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Content {
     text: String,
@@ -191,6 +217,8 @@ pub struct Offer {
     finder: ClientId,
     offered_at: OffsetDateTime,
     answered: Option<Answered>,
+    findings: u32,
+    slots_open: u32,
 }
 
 impl Offer {
@@ -205,6 +233,16 @@ impl Offer {
             finder,
             offered_at,
             answered,
+            findings: 0,
+            slots_open: 0,
+        }
+    }
+
+    pub fn with_slot_counts(self, findings: u32, slots_open: u32) -> Self {
+        Self {
+            findings,
+            slots_open,
+            ..self
         }
     }
 
@@ -223,6 +261,17 @@ impl Offer {
     pub fn answered(&self) -> Option<&Answered> {
         self.answered.as_ref()
     }
+
+    pub fn findings(&self) -> u32 {
+        self.findings
+    }
+
+    pub fn slots_open(&self, order_state: OrderState) -> u32 {
+        match order_state {
+            OrderState::Active => self.slots_open,
+            OrderState::Expired | OrderState::Cancelled => 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,14 +279,18 @@ pub struct Summary {
     yes: usize,
     no: usize,
     unanswered: usize,
+    findings: u32,
+    slots_open: u32,
 }
 
 impl Summary {
-    pub fn new(offers: &[Offer]) -> Self {
+    pub fn new(offers: &[Offer], order_state: OrderState) -> Self {
         let mut summary = Summary {
             yes: 0,
             no: 0,
             unanswered: 0,
+            findings: 0,
+            slots_open: 0,
         };
         for offer in offers {
             match offer.answered.as_ref().map(Answered::answer) {
@@ -245,6 +298,8 @@ impl Summary {
                 Some(Answer::No) => summary.no += 1,
                 None => summary.unanswered += 1,
             }
+            summary.findings += offer.findings;
+            summary.slots_open += offer.slots_open(order_state);
         }
 
         summary
@@ -261,6 +316,14 @@ impl Summary {
     pub fn unanswered(&self) -> usize {
         self.unanswered
     }
+
+    pub fn findings(&self) -> u32 {
+        self.findings
+    }
+
+    pub fn slots_open(&self) -> u32 {
+        self.slots_open
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,6 +339,7 @@ pub struct Order {
     published_at: OffsetDateTime,
     terms: OrderTerms,
     end: Option<OrderEnd>,
+    next_slot: SlotNumber,
     offers: Vec<Offer>,
 }
 
@@ -286,6 +350,7 @@ impl Order {
         published_at: OffsetDateTime,
         terms: OrderTerms,
         end: Option<OrderEnd>,
+        next_slot: SlotNumber,
         offers: Vec<Offer>,
     ) -> Self {
         Self {
@@ -294,6 +359,7 @@ impl Order {
             published_at,
             terms,
             end,
+            next_slot,
             offers,
         }
     }
@@ -318,6 +384,10 @@ impl Order {
         self.end
     }
 
+    pub fn next_slot(&self) -> SlotNumber {
+        self.next_slot
+    }
+
     pub fn offers(&self) -> &[Offer] {
         &self.offers
     }
@@ -326,8 +396,8 @@ impl Order {
         self.offers.iter().find(|offer| &offer.finder == finder)
     }
 
-    pub fn summary(&self) -> Summary {
-        Summary::new(&self.offers)
+    pub fn summary(&self, now: OffsetDateTime) -> Summary {
+        Summary::new(&self.offers, self.state(now))
     }
 
     pub fn state(&self, now: OffsetDateTime) -> OrderState {
@@ -381,7 +451,7 @@ impl Order {
             .filter(|finder| finder.state() == FinderState::Registered)
             .map(|finder| Offer::new(id, finder.id().clone(), now, None))
             .collect();
-        let order = Order::new(id, seeker, now, terms, None, offers);
+        let order = Order::new(id, seeker, now, terms, None, SlotNumber::new(1), offers);
 
         let mut batch = Batch::new();
         batch.write(Write::NewOrder(order.clone()));
@@ -470,18 +540,7 @@ impl Order {
                 id: self.id,
                 state: OrderState::Expired,
             }),
-            OrderState::Active => {
-                let cancelled = Order {
-                    end: Some(OrderEnd::Cancelled { at: now }),
-                    ..self
-                };
-
-                let mut batch = Batch::new();
-                batch.write(Write::ChangedOrder(cancelled.clone()));
-                batch.record(Event::OrderEnded(cancelled.clone()));
-
-                Ok(Outcome::new(cancelled, batch))
-            }
+            OrderState::Active => Ok(self.close(OrderEnd::Cancelled { at: now })),
         }
     }
 
@@ -505,18 +564,196 @@ impl Order {
             return Outcome::new(self, Batch::new());
         }
 
-        let expired = Order {
-            end: Some(OrderEnd::Expired {
-                at: self.terms.active_until,
-            }),
+        let at = self.terms.active_until;
+        self.close(OrderEnd::Expired { at })
+    }
+
+    fn close(self, end: OrderEnd) -> Outcome<Order> {
+        let offers = self
+            .offers
+            .into_iter()
+            .map(|offer| Offer {
+                slots_open: 0,
+                ..offer
+            })
+            .collect();
+        let ended = Order {
+            end: Some(end),
+            offers,
             ..self
         };
 
         let mut batch = Batch::new();
-        batch.write(Write::ChangedOrder(expired.clone()));
-        batch.record(Event::OrderEnded(expired.clone()));
+        batch.write(Write::ChangedOrder(ended.clone()));
+        batch.write(Write::OpenSlotsExpired {
+            order_id: ended.id,
+            at: end.at(),
+        });
+        batch.record(Event::OrderEnded(ended.clone()));
 
-        Outcome::new(expired, batch)
+        Outcome::new(ended, batch)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reservation {
+    id: ReservationId,
+    order_id: OrderId,
+    finder: ClientId,
+    first: SlotNumber,
+    count: u32,
+    reserved_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reserved {
+    New(Reservation),
+    Repeat(Reservation),
+}
+
+impl Reservation {
+    pub fn new(
+        id: ReservationId,
+        order_id: OrderId,
+        finder: ClientId,
+        first: SlotNumber,
+        count: u32,
+        reserved_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            id,
+            order_id,
+            finder,
+            first,
+            count,
+            reserved_at,
+        }
+    }
+
+    pub fn id(&self) -> ReservationId {
+        self.id
+    }
+
+    pub fn order_id(&self) -> OrderId {
+        self.order_id
+    }
+
+    pub fn finder(&self) -> &ClientId {
+        &self.finder
+    }
+
+    pub fn first(&self) -> SlotNumber {
+        self.first
+    }
+
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    pub fn reserved_at(&self) -> OffsetDateTime {
+        self.reserved_at
+    }
+
+    pub fn numbers(&self) -> Vec<SlotNumber> {
+        let first = self.first.value();
+
+        (first..first + u64::from(self.count)).map(SlotNumber::new).collect()
+    }
+
+    pub fn reserve(
+        existing: Option<Reservation>,
+        order: Option<Order>,
+        id: ReservationId,
+        order_id: OrderId,
+        finder: &ClientId,
+        count: u32,
+        now: OffsetDateTime,
+    ) -> Result<Outcome<Reserved>, ReserveError> {
+        if let Some(existing) = existing {
+            if existing.order_id != order_id {
+                return Err(ReserveError::OnAnotherOrder {
+                    id,
+                    order_id: existing.order_id,
+                });
+            }
+
+            if &existing.finder != finder {
+                return Err(ReserveError::ByAnother {
+                    id,
+                    finder: existing.finder,
+                });
+            }
+
+            if existing.count != count {
+                return Err(ReserveError::AnotherCount {
+                    id,
+                    count: existing.count,
+                });
+            }
+
+            return Ok(Outcome::new(Reserved::Repeat(existing), Batch::new()));
+        }
+
+        let Some(order) = order else {
+            return Err(ReserveError::UnknownOrder(order_id));
+        };
+
+        let Some(offer) = order.offer(finder) else {
+            return Err(ReserveError::NotInAudience {
+                id: order_id,
+                finder: finder.clone(),
+            });
+        };
+
+        let state = order.state(now);
+        if state != OrderState::Active {
+            return Err(ReserveError::OrderNotActive {
+                id: order_id,
+                state,
+            });
+        }
+
+        let answer = offer.answered.as_ref().map(Answered::answer);
+        if answer != Some(Answer::Yes) {
+            return Err(ReserveError::NeedsYes {
+                id: order_id,
+                answer,
+            });
+        }
+
+        if !(1..=1000).contains(&count) {
+            return Err(ReserveError::Count(count));
+        }
+
+        let reservation =
+            Reservation::new(id, order_id, finder.clone(), order.next_slot, count, now);
+        let next_slot = SlotNumber::new(order.next_slot.value() + u64::from(count));
+        let offers = order
+            .offers
+            .into_iter()
+            .map(|offer| {
+                if &offer.finder != finder {
+                    return offer;
+                }
+
+                Offer {
+                    slots_open: offer.slots_open + count,
+                    ..offer
+                }
+            })
+            .collect();
+        let order = Order {
+            next_slot,
+            offers,
+            ..order
+        };
+
+        let mut batch = Batch::new();
+        batch.write(Write::ChangedOrder(order));
+        batch.write(Write::NewReservation(reservation.clone()));
+        batch.record(Event::SlotsReserved(reservation.clone()));
+
+        Ok(Outcome::new(Reserved::New(reservation), batch))
     }
 }
 
@@ -559,6 +796,29 @@ pub enum CancelError {
     OrderNotActive { id: OrderId, state: OrderState },
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReserveError {
+    #[error("reservation {} is on order {}", .id.value(), .order_id.value())]
+    OnAnotherOrder {
+        id: ReservationId,
+        order_id: OrderId,
+    },
+    #[error("reservation {} was made by {}", .id.value(), .finder.as_str())]
+    ByAnother { id: ReservationId, finder: ClientId },
+    #[error("reservation {} holds {count} slots", .id.value())]
+    AnotherCount { id: ReservationId, count: u32 },
+    #[error("no order {}", .0.value())]
+    UnknownOrder(OrderId),
+    #[error("order {} isn't offered to {}", .id.value(), .finder.as_str())]
+    NotInAudience { id: OrderId, finder: ClientId },
+    #[error("order {} is {} and takes no reservations", .id.value(), .state.name())]
+    OrderNotActive { id: OrderId, state: OrderState },
+    #[error("order {} has no yes from this finder, and only a yes reserves slots", .id.value())]
+    NeedsYes { id: OrderId, answer: Option<Answer> },
+    #[error("count must be 1 to 1000, not {0}")]
+    Count(u32),
+}
+
 #[cfg(test)]
 mod tests {
     use time::OffsetDateTime;
@@ -567,7 +827,8 @@ mod tests {
 
     use super::{
         Answer, AnswerError, Answered, CancelError, Content, Offer, Order, OrderEnd, OrderId,
-        OrderState, OrderTerms, Publication, PublishError, Reason, Summary,
+        OrderState, OrderTerms, Publication, PublishError, Reason, Reservation, ReservationId,
+        ReserveError, Reserved, SlotNumber, Summary,
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
@@ -603,6 +864,7 @@ mod tests {
             nine,
             terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#),
             None,
+            SlotNumber::new(1),
             offers,
         )
     }
@@ -708,10 +970,10 @@ mod tests {
         assert_eq!(
             (
                 unoffered.offers().len(),
-                unoffered.summary(),
+                unoffered.summary(nine),
                 unoffered.state(nine)
             ),
-            (0, Summary::new(&[]), OrderState::Active)
+            (0, Summary::new(&[], OrderState::Active), OrderState::Active)
         );
     }
 
@@ -833,7 +1095,13 @@ mod tests {
                 cancelled_batch.events().to_vec()
             ),
             (
-                vec![Write::ChangedOrder(cancelled.clone())],
+                vec![
+                    Write::ChangedOrder(cancelled.clone()),
+                    Write::OpenSlotsExpired {
+                        order_id,
+                        at: quarter_past
+                    }
+                ],
                 vec![Event::OrderEnded(cancelled.clone())]
             )
         );
@@ -942,5 +1210,176 @@ mod tests {
             .filter(|(order, _)| order.clone().expire(eleven).value().end().is_none())
             .count();
         assert_eq!(unended, 0);
+    }
+
+    #[test]
+    fn a_reservation_is_judged_by_its_id_first_then_by_the_order_and_the_finders_yes() {
+        let quarter_past = datetime!(2026-01-01 9:15 UTC);
+        let eleven = datetime!(2026-01-01 11:00 UTC);
+        let order_id = OrderId::new(Uuid::from_u128(1));
+        let elsewhere = OrderId::new(Uuid::from_u128(2));
+        let first_id = ReservationId::new(Uuid::from_u128(10));
+        let second_id = ReservationId::new(Uuid::from_u128(11));
+        let jane = client("jane-finder");
+        let reserve =
+            |existing: Option<Reservation>, order: Option<Order>, finder: &str, count, now| {
+                Reservation::reserve(
+                    existing,
+                    order,
+                    second_id,
+                    order_id,
+                    &client(finder),
+                    count,
+                    now,
+                )
+                .map(|outcome| outcome.into_parts())
+            };
+
+        let (jane_said_yes, _) =
+            camry_order().answer(&jane, Answer::Yes, None, quarter_past).unwrap().into_parts();
+        let (first, first_batch) = Reservation::reserve(
+            None,
+            Some(jane_said_yes),
+            first_id,
+            order_id,
+            &jane,
+            2,
+            quarter_past,
+        )
+        .unwrap()
+        .into_parts();
+        let Write::ChangedOrder(after_first) = first_batch.writes()[0].clone() else {
+            panic!("a reservation changes its order first");
+        };
+        let (second, _) = reserve(
+            None,
+            Some(after_first.clone()),
+            "jane-finder",
+            1,
+            quarter_past,
+        )
+        .unwrap();
+
+        let Reserved::New(first) = first else {
+            panic!("a first reservation is new");
+        };
+        assert_eq!(first.numbers(), [SlotNumber::new(1), SlotNumber::new(2)]);
+        assert_eq!(
+            first_batch.writes()[1..].to_vec(),
+            [Write::NewReservation(first.clone())]
+        );
+        assert_eq!(first_batch.events(), [Event::SlotsReserved(first.clone())]);
+        assert_eq!(
+            (
+                after_first.next_slot(),
+                after_first.summary(quarter_past).slots_open()
+            ),
+            (SlotNumber::new(3), 2)
+        );
+        let Reserved::New(second) = second else {
+            panic!("another reservation is new");
+        };
+        assert_eq!(second.numbers(), [SlotNumber::new(3)]);
+
+        let repeat = |order_id, finder: &str, count| {
+            Reservation::reserve(
+                Some(first.clone()),
+                None,
+                first_id,
+                order_id,
+                &client(finder),
+                count,
+                eleven,
+            )
+            .map(|outcome| outcome.into_parts())
+        };
+        assert_eq!(
+            repeat(order_id, "jane-finder", 2),
+            Ok((Reserved::Repeat(first.clone()), Batch::new()))
+        );
+        assert_eq!(
+            [
+                repeat(elsewhere, "jane-finder", 2),
+                repeat(order_id, "joe-finder", 2),
+                repeat(order_id, "jane-finder", 3),
+            ]
+            .map(Result::err),
+            [
+                Some(ReserveError::OnAnotherOrder {
+                    id: first_id,
+                    order_id
+                }),
+                Some(ReserveError::ByAnother {
+                    id: first_id,
+                    finder: jane.clone()
+                }),
+                Some(ReserveError::AnotherCount {
+                    id: first_id,
+                    count: 2
+                }),
+            ]
+        );
+
+        let (joe_said_no, _) = after_first
+            .clone()
+            .answer(
+                &client("joe-finder"),
+                Answer::No,
+                Some(Reason::new("Sold".to_string())),
+                quarter_past,
+            )
+            .unwrap()
+            .into_parts();
+        assert_eq!(
+            [
+                reserve(None, None, "jane-finder", 1, quarter_past),
+                reserve(
+                    None,
+                    Some(after_first.clone()),
+                    "zoe-finder",
+                    1,
+                    quarter_past
+                ),
+                reserve(None, Some(after_first.clone()), "jane-finder", 1, eleven),
+                reserve(
+                    None,
+                    Some(after_first.clone()),
+                    "joe-finder",
+                    1,
+                    quarter_past
+                ),
+                reserve(None, Some(joe_said_no), "joe-finder", 1, quarter_past),
+                reserve(
+                    None,
+                    Some(after_first.clone()),
+                    "jane-finder",
+                    0,
+                    quarter_past
+                ),
+                reserve(None, Some(after_first), "jane-finder", 1001, quarter_past),
+            ]
+            .map(Result::err),
+            [
+                Some(ReserveError::UnknownOrder(order_id)),
+                Some(ReserveError::NotInAudience {
+                    id: order_id,
+                    finder: client("zoe-finder")
+                }),
+                Some(ReserveError::OrderNotActive {
+                    id: order_id,
+                    state: OrderState::Expired
+                }),
+                Some(ReserveError::NeedsYes {
+                    id: order_id,
+                    answer: None
+                }),
+                Some(ReserveError::NeedsYes {
+                    id: order_id,
+                    answer: Some(Answer::No)
+                }),
+                Some(ReserveError::Count(0)),
+                Some(ReserveError::Count(1001)),
+            ]
+        );
     }
 }

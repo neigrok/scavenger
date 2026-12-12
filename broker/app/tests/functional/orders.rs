@@ -48,10 +48,12 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
                 r#""published_at":"2026-01-01T09:00:00.000Z","active_until":"2026-01-01T10:00:00.000Z","#,
                 r#""content":{"want": "Camry",  "price": 1.50e2},"state":"active","ended_at":null},"#,
                 r#""offers":[{"order_id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","finder":"jane-finder","#,
-                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null},"#,
+                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"#,
+                r#""findings":0,"slots_open":0},"#,
                 r#"{"order_id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","finder":"joe-finder","#,
-                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null}],"#,
-                r#""summary":{"answers":{"yes":0,"no":0,"none":2}},"events_seq":3}"#
+                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"#,
+                r#""findings":0,"slots_open":0}],"#,
+                r#""summary":{"answers":{"yes":0,"no":0,"none":2},"findings":0,"slots_open":0},"events_seq":3}"#
     )
     .to_string();
     assert_eq!(published, (StatusCode::CREATED, as_sent.clone()));
@@ -90,7 +92,9 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
             "answer": answer,
             "reason": reason,
             "offered_at": "2026-01-01T09:00:00.000Z",
-            "answered_at": answered_at
+            "answered_at": answered_at,
+            "findings": 0,
+            "slots_open": 0
         })
     };
     let jane_yes = offer(
@@ -162,7 +166,8 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         "state": "expired",
         "ended_at": "2026-01-01T10:00:00.000Z"
     });
-    let summary = json!({ "answers": { "yes": 1, "no": 1, "none": 0 } });
+    let summary =
+        json!({ "answers": { "yes": 1, "no": 1, "none": 0 }, "findings": 0, "slots_open": 0 });
     assert_eq!(
         closed_by_the_clock,
         (
@@ -322,7 +327,9 @@ async fn a_finder_that_registers_late_is_offered_each_active_order_once(pool: Pg
                     "answer": "yes",
                     "reason": Value::Null,
                     "offered_at": "2026-01-01T09:45:00.000Z",
-                    "answered_at": "2026-01-01T09:45:00.000Z"
+                    "answered_at": "2026-01-01T09:45:00.000Z",
+                    "findings": 0,
+                    "slots_open": 0
                 },
                 "events_seq": 8
             })

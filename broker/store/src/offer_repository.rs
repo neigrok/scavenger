@@ -7,9 +7,11 @@ use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
 use crate::pg_transaction::PgTransaction;
+use crate::slot_repository::PgSlotRepository;
 
 pub struct PgOfferRepository {
     transaction: PgTransaction,
+    slots: PgSlotRepository,
 }
 
 #[derive(sqlx::FromRow)]
@@ -55,8 +57,8 @@ impl TryFrom<OfferRow> for Offer {
 }
 
 impl PgOfferRepository {
-    pub fn new(transaction: PgTransaction) -> Self {
-        Self { transaction }
+    pub fn new(transaction: PgTransaction, slots: PgSlotRepository) -> Self {
+        Self { transaction, slots }
     }
 
     pub async fn insert(&self, offer: &Offer) -> Result<(), StoreError> {
@@ -97,21 +99,27 @@ impl PgOfferRepository {
         &self,
         order_ids: &[OrderId],
     ) -> Result<HashMap<OrderId, Vec<Offer>>, StoreError> {
-        let mut transaction = self.transaction.lock().await?;
-
-        let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
-        let rows: Vec<OfferRow> = sqlx::query_as(
-            "SELECT order_id, finder, offered_at, answer, reason, answered_at FROM offers \
-             WHERE order_id = ANY($1) ORDER BY position",
-        )
-        .bind(ids)
-        .fetch_all(&mut **transaction)
-        .await
-        .map_err(|error| StoreError::Database(error.into()))?;
+        let rows: Vec<OfferRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
+            sqlx::query_as(
+                "SELECT order_id, finder, offered_at, answer, reason, answered_at FROM offers \
+                 WHERE order_id = ANY($1) ORDER BY position",
+            )
+            .bind(ids)
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+        let slot_counts = self.slots.count_by_holders(order_ids).await?;
 
         let mut offers: HashMap<OrderId, Vec<Offer>> = HashMap::new();
         for row in rows {
             let offer = Offer::try_from(row)?;
+            let holder = (offer.order_id(), offer.finder().clone());
+            let counts = slot_counts.get(&holder).copied().unwrap_or_default();
+
+            let offer = offer.with_slot_counts(counts.findings, counts.open);
             offers.entry(offer.order_id()).or_default().push(offer);
         }
 

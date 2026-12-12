@@ -4,3 +4,4 @@ mod finders;
 mod harness;
 mod health;
 mod orders;
+mod slots;

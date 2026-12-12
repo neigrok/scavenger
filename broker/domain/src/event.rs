@@ -1,7 +1,7 @@
 use uuid::Uuid;
 
 use crate::finder::Finder;
-use crate::order::{Offer, Order};
+use crate::order::{Offer, Order, Reservation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Seq(u64);
@@ -36,6 +36,7 @@ pub enum Event {
     OrderPublished(Order),
     OfferAnswered(Offer),
     OrderEnded(Order),
+    SlotsReserved(Reservation),
 }
 
 impl Event {
@@ -46,6 +47,7 @@ impl Event {
             Event::OrderPublished(_) => EventKind::OrderPublished,
             Event::OfferAnswered(_) => EventKind::OfferAnswered,
             Event::OrderEnded(_) => EventKind::OrderEnded,
+            Event::SlotsReserved(_) => EventKind::SlotsReserved,
         }
     }
 }
@@ -57,16 +59,18 @@ pub enum EventKind {
     OrderPublished,
     OfferAnswered,
     OrderEnded,
+    SlotsReserved,
 }
 
 impl EventKind {
-    pub fn all() -> [EventKind; 5] {
+    pub fn all() -> [EventKind; 6] {
         [
             EventKind::FinderRegistered,
             EventKind::FinderUnregistered,
             EventKind::OrderPublished,
             EventKind::OfferAnswered,
             EventKind::OrderEnded,
+            EventKind::SlotsReserved,
         ]
     }
 
@@ -77,6 +81,7 @@ impl EventKind {
             EventKind::OrderPublished => "order.published",
             EventKind::OfferAnswered => "offer.answered",
             EventKind::OrderEnded => "order.ended",
+            EventKind::SlotsReserved => "slots.reserved",
         }
     }
 
