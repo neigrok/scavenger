@@ -1,11 +1,12 @@
 use std::process::Command;
 
-use time::OffsetDateTime;
 use time::macros::format_description;
+use time::{Duration, OffsetDateTime};
 
 use crate::errors::ContractError;
 
 pub struct Sleeps {
+    since: Option<OffsetDateTime>,
     spans: Vec<(OffsetDateTime, OffsetDateTime)>,
 }
 
@@ -27,6 +28,7 @@ impl Sleeps {
             "[year]-[month]-[day] [hour]:[minute]:[second] [offset_hour sign:mandatory][offset_minute]"
         );
 
+        let mut since = None;
         let mut spans = Vec::new();
         let mut asleep_since = None;
         for line in log.lines() {
@@ -36,6 +38,7 @@ impl Sleeps {
             let Ok(at) = OffsetDateTime::parse(written, stamp) else {
                 continue;
             };
+            since.get_or_insert(at);
 
             match rest.split('\t').next().map(str::trim) {
                 Some("Sleep") => {
@@ -50,13 +53,22 @@ impl Sleeps {
             }
         }
 
-        Sleeps { spans }
+        Sleeps { since, spans }
     }
 
-    pub fn awake_from(&self, at: OffsetDateTime) -> OffsetDateTime {
-        let asleep = self.spans.iter().find(|(since, woke)| *since <= at && at < *woke);
+    pub fn since(&self) -> Option<OffsetDateTime> {
+        self.since
+    }
 
-        asleep.map_or(at, |(_, woke)| *woke)
+    pub fn awake_between(&self, from: OffsetDateTime, to: OffsetDateTime) -> Duration {
+        let asleep: Duration = self
+            .spans
+            .iter()
+            .map(|(slept, woke)| (*woke).min(to) - (*slept).max(from))
+            .filter(|overlap| overlap.is_positive())
+            .sum();
+
+        (to - from - asleep).max(Duration::ZERO)
     }
 
     pub fn count_between(&self, from: OffsetDateTime, to: OffsetDateTime) -> usize {
@@ -82,15 +94,15 @@ mod tests {
 
         let sleeps = Sleeps::parse(log);
 
-        let asleep_at = datetime!(2026-12-07 18:10 UTC);
-        let awake_at = datetime!(2026-12-07 18:50 UTC);
+        let before_the_sleep = datetime!(2026-12-07 21:50 +4);
+        let after_the_wake = datetime!(2026-12-07 22:50 +4);
         assert_eq!(
-            sleeps.awake_from(asleep_at),
-            datetime!(2026-12-07 22:44:39 +4)
+            sleeps.awake_between(before_the_sleep, after_the_wake),
+            Duration::seconds(3 * 60 + 38 + 5 * 60 + 21)
         );
-        assert_eq!(sleeps.awake_from(awake_at), awake_at);
+        assert_eq!(sleeps.since(), Some(datetime!(2026-12-07 21:53:38 +4)));
         assert_eq!(
-            sleeps.count_between(datetime!(2026-12-07 0:00 UTC), awake_at),
+            sleeps.count_between(datetime!(2026-12-07 0:00 UTC), after_the_wake),
             1
         );
     }

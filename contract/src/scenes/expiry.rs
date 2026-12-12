@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use serde_json::json;
-use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
@@ -19,8 +18,8 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
     let slot = format!("/orders/{order}/slots/1");
     let photo = format!("{slot}/files/photo.jpg");
 
-    let step = "a seeker publishes an order for twenty seconds";
-    let active_until = OffsetDateTime::now_utc() + time::Duration::seconds(20);
+    let step = "a seeker publishes an order for twenty seconds of the broker's clock";
+    let active_until = broker.clock(step)? + time::Duration::seconds(20);
     let order_body = json!({
         "id": order,
         "active_until": active_until.format(&Rfc3339)?,

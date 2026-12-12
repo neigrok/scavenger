@@ -1,43 +1,72 @@
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
-use crate::broker::Client;
-use crate::cast::SOAK_SCHEDULE;
+use crate::broker::Broker;
+use crate::cast::{SOAK_FIRES_EVERY, SOAK_SEEKER};
 use crate::errors::ContractError;
 use crate::event_log::{ensure_no_gap, read_from_zero};
 use crate::soak::orders::SoakOrder;
 use crate::soak::sleeps::Sleeps;
 
 pub struct Verdict {
+    schedule: Uuid,
     orders: usize,
+    unjudged: usize,
+    power_log_since: Option<OffsetDateTime>,
     first_published: Option<OffsetDateTime>,
     last_published: Option<OffsetDateTime>,
     sleeps: usize,
     cancelled: usize,
     expired: usize,
-    ready_slots: usize,
+    fire_times: usize,
+    filled: usize,
+    brief: usize,
     last_seq: usize,
     not_ended: Vec<String>,
     late: Vec<String>,
-    bursts: Vec<String>,
-    unready: Vec<String>,
+    misnamed: Vec<String>,
+    missed: Vec<String>,
+    unfilled: Vec<String>,
     gap: Option<String>,
 }
 
-pub fn judge(reader: &Client) -> Result<Verdict, ContractError> {
-    let events = read_from_zero(reader)?;
+pub fn judge(broker: &Broker, schedule: Uuid) -> Result<Verdict, ContractError> {
+    let reader = broker.client(SOAK_SEEKER)?;
+    let now = broker.clock("read the broker's clock")?;
     let sleeps = Sleeps::read()?;
-    let orders = SoakOrder::read_series(reader, SOAK_SCHEDULE, &events)?;
 
-    Ok(Verdict::new(&orders, &sleeps, &events))
+    let events = read_from_zero(&reader)?;
+    let orders = SoakOrder::read_series(&reader, schedule, &events)?;
+
+    Ok(Verdict::new(schedule, &orders, &sleeps, &events, now))
 }
 
 impl Verdict {
-    pub fn new(orders: &[SoakOrder], sleeps: &Sleeps, events: &[Value]) -> Verdict {
+    pub fn new(
+        schedule: Uuid,
+        orders: &[SoakOrder],
+        sleeps: &Sleeps,
+        events: &[Value],
+        now: OffsetDateTime,
+    ) -> Verdict {
+        let minute = Duration::minutes(1);
+        let fire_time = |at: OffsetDateTime| {
+            let past_fire = at.unix_timestamp().rem_euclid(SOAK_FIRES_EVERY.whole_seconds());
+            at - Duration::seconds(past_fire) - Duration::nanoseconds(i64::from(at.nanosecond()))
+        };
+        let run_id = |fire: OffsetDateTime| {
+            Uuid::new_v5(&schedule, fire.unix_timestamp().to_string().as_bytes()).to_string()
+        };
+
+        let unjudged = match sleeps.since() {
+            Some(since) => orders.iter().take_while(|order| order.published_at() < since).count(),
+            None => 0,
+        };
+        let orders = &orders[unjudged..];
         let first_published = orders.first().map(SoakOrder::published_at);
         let last_published = orders.last().map(SoakOrder::published_at);
+        let earlier = &orders[..orders.len().saturating_sub(1)];
 
         let mut cancelled = 0;
         let mut expired = 0;
@@ -58,46 +87,87 @@ impl Verdict {
 
         let mut late = Vec::new();
         for order in orders.iter().filter(|order| order.state() == "expired") {
-            let due = sleeps.awake_from(order.active_until());
+            let logged = order.end_logged_at().unwrap_or(now);
+            let awake = sleeps.awake_between(order.active_until(), logged);
+            if awake <= minute {
+                continue;
+            }
+
             match order.end_logged_at() {
-                Some(logged) if logged <= due + Duration::minutes(1) => {}
-                logged => late.push(format!(
-                    "order {} due {} (awake from {due}) ended in the log at {logged:?}",
+                Some(logged) => late.push(format!(
+                    "order {} expired at {}, logged at {logged}, after {} s awake",
                     order.id(),
                     order.active_until(),
+                    awake.whole_seconds(),
+                )),
+                None => late.push(format!(
+                    "order {} expired at {}, not logged by {now}, after {} s awake",
+                    order.id(),
+                    order.active_until(),
+                    awake.whole_seconds(),
                 )),
             }
         }
 
-        let mut runs_by_window: BTreeMap<i64, Vec<OffsetDateTime>> = BTreeMap::new();
+        let mut misnamed = Vec::new();
         for order in orders {
-            let window = order.published_at().unix_timestamp().div_euclid(600);
-            runs_by_window.entry(window).or_default().push(order.published_at());
-        }
-        let bursts = runs_by_window
-            .values()
-            .filter(|runs| runs.len() > 1)
-            .map(|runs| format!("{} runs in one fire window: {runs:?}", runs.len()))
-            .collect();
-
-        let earlier = &orders[..orders.len().saturating_sub(1)];
-        let mut ready_slots = 0;
-        let mut unready = Vec::new();
-        for order in earlier {
-            for (position, state) in order.slot_states().iter().enumerate() {
-                match state.as_str() {
-                    "ready" => ready_slots += 1,
-                    other => unready.push(format!(
-                        "order {} slot {} is {other}",
-                        order.id(),
-                        position + 1
-                    )),
-                }
+            let fire = fire_time(order.published_at());
+            let wanted = run_id(fire);
+            if order.id() != wanted {
+                misnamed.push(format!(
+                    "order {} published {} is not the run of fire time {fire}, {wanted}",
+                    order.id(),
+                    order.published_at(),
+                ));
             }
         }
 
+        let mut fire_times = 0;
+        let mut missed = Vec::new();
+        let mut fire = first_published.map(fire_time);
+        while let Some(due) = fire.filter(|due| *due <= now) {
+            fire_times += 1;
+            let ran = orders.iter().find(|order| fire_time(order.published_at()) >= due);
+            let until = ran.map_or(now, SoakOrder::published_at);
+            let awake = sleeps.awake_between(due, until);
+            if awake > minute {
+                missed.push(format!(
+                    "fire time {due} had no run for {} s awake, until {until}",
+                    awake.whole_seconds()
+                ));
+            }
+            fire = Some(due + SOAK_FIRES_EVERY);
+        }
+
+        let mut filled = 0;
+        let mut brief = 0;
+        let mut unfilled = Vec::new();
+        for order in earlier {
+            if order.slot_states() == ["ready"] {
+                filled += 1;
+                continue;
+            }
+
+            let ended = order.ended_at().unwrap_or(order.active_until());
+            let awake = sleeps.awake_between(order.published_at(), ended);
+            if awake < minute {
+                brief += 1;
+                continue;
+            }
+
+            unfilled.push(format!(
+                "order {} has slots {:?}, after {} s awake while active",
+                order.id(),
+                order.slot_states(),
+                awake.whole_seconds(),
+            ));
+        }
+
         Verdict {
+            schedule,
             orders: orders.len(),
+            unjudged,
+            power_log_since: sleeps.since(),
             first_published,
             last_published,
             sleeps: match (first_published, last_published) {
@@ -106,12 +176,15 @@ impl Verdict {
             },
             cancelled,
             expired,
-            ready_slots,
+            fire_times,
+            filled,
+            brief,
             last_seq: events.len(),
             not_ended,
             late,
-            bursts,
-            unready,
+            misnamed,
+            missed,
+            unfilled,
             gap: ensure_no_gap(events).err().map(|error| error.to_string()),
         }
     }
@@ -119,8 +192,9 @@ impl Verdict {
     pub fn kept(&self) -> bool {
         self.not_ended.is_empty()
             && self.late.is_empty()
-            && self.bursts.is_empty()
-            && self.unready.is_empty()
+            && self.misnamed.is_empty()
+            && self.missed.is_empty()
+            && self.unfilled.is_empty()
             && self.gap.is_none()
     }
 
@@ -141,9 +215,16 @@ impl Verdict {
             _ => "no orders yet".to_string(),
         };
         let mut lines = vec![format!(
-            "soak of schedule {SOAK_SCHEDULE}: {published}, through {} sleeps",
-            self.sleeps
+            "soak of schedule {}: {published}, through {} sleeps",
+            self.schedule, self.sleeps
         )];
+        if let Some(since) = self.power_log_since.filter(|_| self.unjudged > 0) {
+            lines.push(format!(
+                "        {} earlier orders go unjudged: this Mac's power log begins {since}",
+                self.unjudged
+            ));
+        }
+
         let criteria = [
             (
                 format!(
@@ -153,17 +234,27 @@ impl Verdict {
                 &self.not_ended,
             ),
             (
-                "no order ended more than a minute after its active_until, or the wake after it"
-                    .to_string(),
+                "every expiry was logged within a minute of awake time".to_string(),
                 &self.late,
             ),
             (
-                "no burst: at most one run in each ten-minute fire window".to_string(),
-                &self.bursts,
+                "every run is named by the latest fire time before it, so none caught up on missed ones"
+                    .to_string(),
+                &self.misnamed,
             ),
             (
-                format!("every reserved slot is ready: {} slots", self.ready_slots),
-                &self.unready,
+                format!(
+                    "no fire time went a minute of awake time without a run: {} fire times",
+                    self.fire_times
+                ),
+                &self.missed,
+            ),
+            (
+                format!(
+                    "every earlier order was filled, one slot, ready: {} filled, {} active under a minute awake",
+                    self.filled, self.brief
+                ),
+                &self.unfilled,
             ),
             (
                 format!("the log runs from seq 1 to {} with no gap", self.last_seq),
@@ -186,12 +277,15 @@ mod tests {
     use super::*;
 
     fn order(
-        id: &str,
         published_at: OffsetDateTime,
+        fire: OffsetDateTime,
         state: &str,
         ended_at: Option<OffsetDateTime>,
         end_logged_at: Option<OffsetDateTime>,
+        slot_states: &[&str],
     ) -> SoakOrder {
+        let id = Uuid::new_v5(&Uuid::nil(), fire.unix_timestamp().to_string().as_bytes());
+
         SoakOrder::new(
             id.to_string(),
             published_at,
@@ -199,92 +293,155 @@ mod tests {
             state.to_string(),
             ended_at,
             end_logged_at,
-            vec!["ready".to_string()],
+            slot_states.iter().map(|state| state.to_string()).collect(),
         )
     }
 
     #[test]
-    fn an_order_due_while_the_mac_slept_may_end_a_minute_after_the_wake_but_not_later_while_awake()
-    {
+    fn an_expiry_may_be_logged_late_by_a_minute_of_awake_time_however_long_the_mac_slept() {
         let sleeps = Sleeps::parse(
-            "2026-01-01 10:20:00 +0000 Sleep               \tEntering Sleep state\n\
-             2026-01-01 11:00:00 +0000 Wake                \tWake from Deep Idle",
+            "2026-01-01 09:00:00 +0000 Assertions          \tPID 1 Created PreventUserIdleSystemSleep\n\
+             2026-01-01 10:05:00 +0000 Sleep               \tEntering Sleep state\n\
+             2026-01-01 10:40:00 +0000 Wake                \tWake from Deep Idle\n\
+             2026-01-01 10:45:00 +0000 Sleep               \tEntering Sleep state\n\
+             2026-01-01 11:20:00 +0000 Wake                \tWake from Deep Idle",
         );
         let orders = [
             order(
-                "cancelled-by-next",
+                datetime!(2026-01-01 10:00:00.2 UTC),
                 datetime!(2026-01-01 10:00 UTC),
-                "cancelled",
-                Some(datetime!(2026-01-01 10:10 UTC)),
-                Some(datetime!(2026-01-01 10:10 UTC)),
-            ),
-            order(
-                "due-asleep",
-                datetime!(2026-01-01 10:10 UTC),
                 "expired",
-                Some(datetime!(2026-01-01 10:25 UTC)),
-                Some(datetime!(2026-01-01 11:00:30 UTC)),
+                Some(datetime!(2026-01-01 10:15:00.2 UTC)),
+                Some(datetime!(2026-01-01 10:40:00.3 UTC)),
+                &["ready"],
             ),
             order(
-                "due-awake",
-                datetime!(2026-01-01 11:00:05 UTC),
+                datetime!(2026-01-01 10:40:00.3 UTC),
+                datetime!(2026-01-01 10:40 UTC),
                 "expired",
-                Some(datetime!(2026-01-01 11:15:05 UTC)),
-                Some(datetime!(2026-01-01 11:17:05 UTC)),
+                Some(datetime!(2026-01-01 10:55:00.3 UTC)),
+                Some(datetime!(2026-01-01 11:22:00.3 UTC)),
+                &["ready"],
             ),
             order(
-                "latest",
+                datetime!(2026-01-01 11:20:00.5 UTC),
                 datetime!(2026-01-01 11:20 UTC),
                 "active",
                 None,
                 None,
+                &["ready"],
             ),
         ];
 
-        let verdict = Verdict::new(&orders, &sleeps, &[]);
+        let verdict = Verdict::new(
+            Uuid::nil(),
+            &orders,
+            &sleeps,
+            &[],
+            datetime!(2026-01-01 11:25 UTC),
+        );
 
         assert_eq!(
             verdict.late,
-            ["order due-awake due 2026-01-01 11:15:05.0 +00:00:00 \
-                 (awake from 2026-01-01 11:15:05.0 +00:00:00) \
-                 ended in the log at Some(2026-01-01 11:17:05.0 +00:00:00)"]
+            [
+                "order f575864d-4a15-5811-b3dd-80315ed05fb6 expired at 2026-01-01 10:55:00.3 +00:00:00, \
+              logged at 2026-01-01 11:22:00.3 +00:00:00, after 120 s awake"
+            ]
         );
         assert_eq!(
-            (verdict.cancelled, verdict.expired, verdict.sleeps),
-            (1, 2, 1)
+            (
+                verdict.expired,
+                verdict.sleeps,
+                verdict.fire_times,
+                verdict.filled
+            ),
+            (2, 2, 9, 2)
         );
-        assert!(
-            verdict.not_ended.is_empty() && verdict.bursts.is_empty() && verdict.unready.is_empty()
-        );
+        assert!(verdict.missed.is_empty() && verdict.misnamed.is_empty());
     }
 
     #[test]
-    fn two_runs_in_one_fire_window_are_a_burst() {
+    fn a_run_named_by_an_older_fire_time_caught_up_and_a_fire_time_awake_without_a_run_was_missed()
+    {
+        let sleeps = Sleeps::parse(
+            "2026-01-01 09:00:00 +0000 Assertions          \tPID 1 Created PreventUserIdleSystemSleep\n\
+             2026-01-01 10:05:00 +0000 Sleep               \tEntering Sleep state\n\
+             2026-01-01 10:42:00 +0000 Wake                \tWake from Deep Idle",
+        );
         let orders = [
             order(
-                "missed-run",
-                datetime!(2026-01-01 11:00:01 UTC),
+                datetime!(2026-01-01 10:00:00.2 UTC),
+                datetime!(2026-01-01 10:00 UTC),
                 "cancelled",
-                Some(datetime!(2026-01-01 11:00:02 UTC)),
-                Some(datetime!(2026-01-01 11:00:02 UTC)),
+                Some(datetime!(2026-01-01 10:42:00.5 UTC)),
+                Some(datetime!(2026-01-01 10:42:00.5 UTC)),
+                &["ready"],
             ),
             order(
-                "again",
-                datetime!(2026-01-01 11:00:02 UTC),
+                datetime!(2026-01-01 10:42:00.5 UTC),
+                datetime!(2026-01-01 10:40 UTC),
+                "cancelled",
+                Some(datetime!(2026-01-01 10:42:00.6 UTC)),
+                Some(datetime!(2026-01-01 10:42:00.6 UTC)),
+                &[],
+            ),
+            order(
+                datetime!(2026-01-01 10:42:00.6 UTC),
+                datetime!(2026-01-01 10:30 UTC),
+                "cancelled",
+                Some(datetime!(2026-01-01 11:10:00.2 UTC)),
+                Some(datetime!(2026-01-01 11:10:00.2 UTC)),
+                &[],
+            ),
+            order(
+                datetime!(2026-01-01 11:10:00.2 UTC),
+                datetime!(2026-01-01 11:10 UTC),
                 "active",
                 None,
                 None,
+                &[],
             ),
         ];
 
-        let verdict = Verdict::new(&orders, &Sleeps::parse(""), &[]);
+        let verdict = Verdict::new(
+            Uuid::nil(),
+            &orders,
+            &sleeps,
+            &[],
+            datetime!(2026-01-01 11:12 UTC),
+        );
 
         assert_eq!(
-            verdict.bursts,
+            verdict.misnamed,
             [
-                "2 runs in one fire window: [2026-01-01 11:00:01.0 +00:00:00, 2026-01-01 11:00:02.0 +00:00:00]"
+                "order dd72a3af-a627-5176-9619-61eada146849 published 2026-01-01 10:42:00.6 +00:00:00 \
+              is not the run of fire time 2026-01-01 10:40:00.0 +00:00:00, \
+              f575864d-4a15-5811-b3dd-80315ed05fb6"
             ]
         );
-        assert!(!verdict.kept());
+        assert_eq!(
+            verdict.missed,
+            [
+                "fire time 2026-01-01 10:50:00.0 +00:00:00 had no run for 1200 s awake, \
+                 until 2026-01-01 11:10:00.2 +00:00:00",
+                "fire time 2026-01-01 11:00:00.0 +00:00:00 had no run for 600 s awake, \
+                 until 2026-01-01 11:10:00.2 +00:00:00"
+            ]
+        );
+        assert_eq!(
+            verdict.unfilled,
+            [
+                "order dd72a3af-a627-5176-9619-61eada146849 has slots [], after 1679 s awake while active"
+            ]
+        );
+        assert_eq!(
+            (
+                verdict.cancelled,
+                verdict.fire_times,
+                verdict.filled,
+                verdict.brief
+            ),
+            (3, 8, 1, 1)
+        );
     }
 }

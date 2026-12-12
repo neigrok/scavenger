@@ -13,9 +13,10 @@ mod soak;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use uuid::Uuid;
 
 use crate::broker::{Broker, Delivery};
-use crate::cast::SOAK_SEEKER;
+use crate::cast::SOAK_SCHEDULE;
 use crate::clients::Clients;
 use crate::compose::Compose;
 use crate::soak::player::SoakPlayer;
@@ -44,11 +45,17 @@ enum Command {
     #[command(
         about = "A schedule every ten minutes and a finder that fills each of its orders, until stopped"
     )]
-    Soak,
+    Soak {
+        #[arg(long, env = "SOAK_SCHEDULE", default_value_t = SOAK_SCHEDULE)]
+        schedule: Uuid,
+    },
     #[command(
         about = "Judges what the soak left: its orders' ends, this Mac's sleeps, its slots and the log"
     )]
-    SoakVerdict,
+    SoakVerdict {
+        #[arg(long, env = "SOAK_SCHEDULE", default_value_t = SOAK_SCHEDULE)]
+        schedule: Uuid,
+    },
 }
 
 fn main() -> ExitCode {
@@ -73,9 +80,9 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Soak => {
+        Command::Soak { schedule } => {
             let broker = Broker::new(args.broker, clients, Delivery::Once);
-            match SoakPlayer::new(&broker) {
+            match SoakPlayer::new(&broker, schedule) {
                 Ok(soak) => soak.run(),
                 Err(error) => {
                     eprintln!("the soak can't start: {error}");
@@ -83,10 +90,9 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::SoakVerdict => {
+        Command::SoakVerdict { schedule } => {
             let broker = Broker::new(args.broker, clients, Delivery::Once);
-            let judged = broker.client(SOAK_SEEKER).and_then(|reader| verdict::judge(&reader));
-            match judged {
+            match verdict::judge(&broker, schedule) {
                 Ok(verdict) => {
                     for line in verdict.report() {
                         println!("{line}");

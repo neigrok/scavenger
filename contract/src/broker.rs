@@ -2,6 +2,8 @@ use std::io::Read;
 use std::time::Duration;
 
 use serde_json::Value;
+use time::macros::format_description;
+use time::{OffsetDateTime, PrimitiveDateTime};
 use ureq::http::{Method, Request};
 use ureq::{Agent, SendBody};
 
@@ -35,7 +37,7 @@ pub enum Payload<'a> {
     },
 }
 
-pub struct Answer {
+pub struct Reply {
     step: String,
     status: u16,
     body: Vec<u8>,
@@ -70,6 +72,34 @@ impl Broker {
         })
     }
 
+    pub fn clock(&self, step: &str) -> Result<OffsetDateTime, ContractError> {
+        let health = self.agent.get(format!("{}/health", self.base)).call().map_err(|source| {
+            ContractError::Failed {
+                step: step.to_string(),
+                source,
+            }
+        })?;
+        let Some(date) = health.headers().get("date").and_then(|date| date.to_str().ok()) else {
+            return Err(ContractError::broken(
+                step,
+                "the broker's time in the Date header of /health".to_string(),
+                "no readable Date header".to_string(),
+            ));
+        };
+
+        let http_date = format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        );
+        let read = PrimitiveDateTime::parse(date, http_date).map_err(|source| {
+            ContractError::UnreadableTime {
+                text: date.to_string(),
+                source,
+            }
+        })?;
+
+        Ok(read.assume_utc())
+    }
+
     pub fn healthy(&self) -> bool {
         let health = self.agent.get(format!("{}/health", self.base)).call();
 
@@ -78,19 +108,19 @@ impl Broker {
 }
 
 impl Client<'_> {
-    pub fn get(&self, step: &str, path: &str) -> Result<Answer, ContractError> {
+    pub fn get(&self, step: &str, path: &str) -> Result<Reply, ContractError> {
         self.send(step, Method::GET, path, &Payload::Empty)
     }
 
-    pub fn post(&self, step: &str, path: &str, payload: Payload) -> Result<Answer, ContractError> {
+    pub fn post(&self, step: &str, path: &str, payload: Payload) -> Result<Reply, ContractError> {
         self.write(step, Method::POST, path, &payload)
     }
 
-    pub fn put(&self, step: &str, path: &str, payload: Payload) -> Result<Answer, ContractError> {
+    pub fn put(&self, step: &str, path: &str, payload: Payload) -> Result<Reply, ContractError> {
         self.write(step, Method::PUT, path, &payload)
     }
 
-    pub fn delete(&self, step: &str, path: &str) -> Result<Answer, ContractError> {
+    pub fn delete(&self, step: &str, path: &str) -> Result<Reply, ContractError> {
         self.write(step, Method::DELETE, path, &Payload::Empty)
     }
 
@@ -100,7 +130,7 @@ impl Client<'_> {
         path: &str,
         media_type: &str,
         body: &mut dyn Read,
-    ) -> Result<Answer, ContractError> {
+    ) -> Result<Reply, ContractError> {
         let failed = |source| ContractError::Failed {
             step: step.to_string(),
             source,
@@ -115,7 +145,7 @@ impl Client<'_> {
         let status = response.status().as_u16();
         let body = response.body_mut().read_to_vec().map_err(failed)?;
 
-        Ok(Answer {
+        Ok(Reply {
             step: step.to_string(),
             status,
             body,
@@ -128,14 +158,14 @@ impl Client<'_> {
         method: Method,
         path: &str,
         payload: &Payload,
-    ) -> Result<Answer, ContractError> {
+    ) -> Result<Reply, ContractError> {
         let first = self.send(step, method.clone(), path, payload)?;
         match self.broker.delivery {
             Delivery::Once => return Ok(first),
             Delivery::Twice => {}
         }
 
-        let repeat_step = format!("{step}, sent again as if its answer was lost");
+        let repeat_step = format!("{step}, sent again as if its reply was lost");
         let repeat = self.send(&repeat_step, method, path, payload)?;
 
         let wanted_status = match first.status {
@@ -154,7 +184,7 @@ impl Client<'_> {
         method: Method,
         path: &str,
         payload: &Payload,
-    ) -> Result<Answer, ContractError> {
+    ) -> Result<Reply, ContractError> {
         let failed = |source| ContractError::Failed {
             step: step.to_string(),
             source,
@@ -181,7 +211,7 @@ impl Client<'_> {
         let status = response.status().as_u16();
         let body = response.body_mut().with_config().limit(u64::MAX).read_to_vec();
 
-        Ok(Answer {
+        Ok(Reply {
             step: step.to_string(),
             status,
             body: body.map_err(failed)?,
@@ -189,7 +219,7 @@ impl Client<'_> {
     }
 }
 
-impl Answer {
+impl Reply {
     pub fn status(&self) -> u16 {
         self.status
     }

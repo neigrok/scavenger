@@ -63,15 +63,18 @@ pub fn play(
     let step = "the broker restarts while the finder streams a replacement for that photo";
     let (stalled, stall) = mpsc::channel();
     let (resume, resumed) = mpsc::channel();
-    let mut body = StalledBody {
+    let body = StalledBody {
         sent: 0,
-        stall_at: 1024 * 1024,
+        stall_at: 32 * 1024 * 1024,
         length: 64 * 1024 * 1024,
         stalled: Some(stalled),
         resume: resumed,
     };
     let (restarted, uploaded) = thread::scope(|scope| {
-        let upload = scope.spawn(|| late.upload_cut_off(step, &photo, "image/jpeg", &mut body));
+        let upload = scope.spawn(|| {
+            let mut body = body;
+            late.upload_cut_off(step, &photo, "image/jpeg", &mut body)
+        });
 
         let restarted = match stall.recv() {
             Ok(()) => {
@@ -81,7 +84,7 @@ pub fn play(
             Err(_) => Err(ContractError::broken(
                 step,
                 "the replacement still streaming at the restart".to_string(),
-                "it ended before a megabyte".to_string(),
+                "it ended before 32 MiB, more than socket buffers hold".to_string(),
             )),
         };
         resume.send(()).ok();
@@ -92,11 +95,11 @@ pub fn play(
     match uploaded {
         Ok(Err(ContractError::Failed { .. })) => {}
         Ok(Err(other)) => return Err(other),
-        Ok(Ok(answer)) => {
+        Ok(Ok(reply)) => {
             return Err(ContractError::broken(
                 step,
-                "the replacement cut off without an answer".to_string(),
-                format!("{} {}", answer.status(), answer.json()?),
+                "the replacement cut off without a reply".to_string(),
+                format!("{} {}", reply.status(), reply.json()?),
             ));
         }
         Err(_) => {

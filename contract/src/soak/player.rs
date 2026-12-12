@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::broker::{Broker, Client, Payload};
-use crate::cast::{SOAK_FINDER, SOAK_SCHEDULE, SOAK_SEEKER};
+use crate::cast::{SOAK_CRON, SOAK_FINDER, SOAK_SEEKER};
 use crate::checks::{number, text};
 use crate::errors::ContractError;
 
@@ -16,11 +16,11 @@ pub struct SoakPlayer<'a> {
 }
 
 impl<'a> SoakPlayer<'a> {
-    pub fn new(broker: &'a Broker) -> Result<Self, ContractError> {
+    pub fn new(broker: &'a Broker, schedule: Uuid) -> Result<Self, ContractError> {
         Ok(Self {
             seeker: broker.client(SOAK_SEEKER)?,
             finder: broker.client(SOAK_FINDER)?,
-            schedule: SOAK_SCHEDULE,
+            schedule,
         })
     }
 
@@ -37,11 +37,24 @@ impl<'a> SoakPlayer<'a> {
         let step = "the soak schedule is put";
         let terms = json!({
             "template": {"want": "Soak photo"},
-            "cron": "*/10 * * * *",
+            "cron": SOAK_CRON,
             "active_for": "PT15M",
         });
         let path = format!("/schedules/{}", self.schedule);
-        self.seeker.put(step, &path, Payload::Json(terms))?.checked_one_of(&[200, 201])?;
+        let put =
+            self.seeker.put(step, &path, Payload::Json(terms))?.checked_one_of(&[200, 201])?;
+        let state = text(step, &put, "/schedule/state")?;
+        if state != "running" {
+            return Err(ContractError::broken(
+                step,
+                "the soak schedule running".to_string(),
+                format!(
+                    "schedule {} is {state}: resume a paused one, and start a new soak with \
+                     another --schedule once one has ended",
+                    self.schedule
+                ),
+            ));
+        }
 
         let step = "the soak finder registers";
         let profile = json!({"title": "Soak finder", "description": "Fills every order of the soak schedule"});
