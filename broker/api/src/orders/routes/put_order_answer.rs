@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use broker_actions::orders::answer_offer::{AnswerOffer, AnswerOfferError};
-use broker_domain::order::AnswerError;
+use broker_domain::order::{AnswerError, Reason};
 use serde_json::json;
 
 use crate::api_error::{ApiError, ErrorCode};
@@ -44,7 +44,8 @@ impl From<AnswerOfferError> for ApiError {
             }
             AnswerOfferError::Answer(AnswerError::AnswerFinal { given, .. }) => {
                 ApiError::new(ErrorCode::AnswerFinal, message)
-                    .with_detail("answer", json!(given.name()))
+                    .with_detail("answer", json!(given.answer().name()))
+                    .with_detail("reason", json!(given.reason().map(Reason::as_str)))
             }
             AnswerOfferError::Answer(
                 AnswerError::ReasonRequired | AnswerError::ReasonLength(_),

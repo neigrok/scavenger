@@ -9,6 +9,7 @@ use crate::identity::SeekerCaller;
 use crate::inputs::JsonBody;
 use crate::orders::schemas::{OrderAsOfOut, OrderIn};
 use crate::router::ApiState;
+use crate::wire::wire_time;
 
 pub async fn post_orders(
     State(state): State<ApiState>,
@@ -43,8 +44,15 @@ impl From<PublishOrderError> for ApiError {
             PublishOrderError::Publish(
                 PublishError::PublishedByAnother { .. } | PublishError::PublishedWithAnotherBody(_),
             ) => ApiError::new(ErrorCode::IdConflict, message),
-            PublishOrderError::Publish(PublishError::ActiveUntilPassed { .. }) => {
-                ApiError::new(ErrorCode::Invalid, message)
+            PublishOrderError::Publish(PublishError::ActiveUntilPassed { active_until, now }) => {
+                ApiError::new(
+                    ErrorCode::Invalid,
+                    format!(
+                        "active_until {} has passed: it is {} now",
+                        wire_time(active_until),
+                        wire_time(now)
+                    ),
+                )
             }
             PublishOrderError::Store(error) => ApiError::from(error),
         }

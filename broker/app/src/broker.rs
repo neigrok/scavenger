@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use broker_api::{ApiState, Clients, router};
@@ -53,7 +54,11 @@ impl Broker {
             shutdown.cancel();
         };
 
-        let tick = Tick::new(self.database.clone(), self.shutdown.clone());
+        let tick = Tick::new(
+            self.database.clone(),
+            Duration::from_secs(1),
+            self.shutdown.clone(),
+        );
         let tick_task = tokio::spawn(tick.run());
         tracing::info!(listen = %address, version = VERSION, "broker started");
 

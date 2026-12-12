@@ -8,10 +8,13 @@ use broker_domain::event::Seq;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use sqlx::{Connection, PgPool};
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use crate::event_log::{LogEnd, PgEventLog};
+use crate::event_repository::PgEventRepository;
+use crate::forward_clock::ForwardClock;
 use crate::pg_transaction::PgTransaction;
 use crate::pg_unit::PgUnit;
 
@@ -21,7 +24,7 @@ const WRITE_TURN_WAIT: Duration = Duration::from_secs(10);
 
 pub struct Database {
     pool: PgPool,
-    clock: Arc<dyn Clock>,
+    clock: ForwardClock,
     encoder: Arc<dyn EventEncoder>,
     log_end: LogEnd,
     writers: Arc<Semaphore>,
@@ -55,14 +58,17 @@ impl Database {
             .begin()
             .await
             .map_err(|error| DatabaseError::EventLog(StoreError::Database(error.into())))?;
-        let (_, last_seq) = PgEventLog::new(PgTransaction::new(transaction))
-            .read()
+        let transaction = PgTransaction::new(transaction);
+        let (_, last_seq) =
+            PgEventLog::new(transaction.clone()).read().await.map_err(DatabaseError::EventLog)?;
+        let latest_at = PgEventRepository::new(transaction)
+            .latest_at()
             .await
             .map_err(DatabaseError::EventLog)?;
 
         Ok(Self {
             pool,
-            clock,
+            clock: ForwardClock::new(clock, latest_at.unwrap_or(OffsetDateTime::UNIX_EPOCH)),
             encoder,
             log_end: LogEnd::new(last_seq),
             writers: Arc::new(Semaphore::new(1)),
@@ -124,7 +130,7 @@ impl Store for Database {
 
         let unit = PgUnit::read(
             PgTransaction::new(transaction),
-            &*self.clock,
+            &self.clock,
             self.encoder.clone(),
             self.log_end.clone(),
         )
@@ -148,7 +154,7 @@ impl Store for Database {
         let unit = PgUnit::write(
             PgTransaction::new(transaction),
             permit,
-            &*self.clock,
+            &self.clock,
             self.encoder.clone(),
             self.log_end.clone(),
         )
@@ -170,6 +176,8 @@ mod tests {
     use broker_actions::events::read_events::{LogQuery, ReadEvents};
     use broker_actions::finders::list_finders::ListFinders;
     use broker_actions::finders::register_finder::RegisterFinder;
+    use broker_actions::orders::cancel_order::CancelOrder;
+    use broker_actions::orders::get_order::GetOrder;
     use broker_actions::orders::list_orders::ListOrders;
     use broker_actions::orders::publish_order::PublishOrder;
     use broker_actions::repositories::{OrderFilter, Page};
@@ -178,7 +186,7 @@ mod tests {
     use broker_domain::client::ClientId;
     use broker_domain::event::{Event, EventKind, Seq};
     use broker_domain::finder::{Finder, FinderState, Profile};
-    use broker_domain::order::{Content, OrderId, OrderTerms};
+    use broker_domain::order::{Content, OrderId, OrderState, OrderTerms};
     use sqlx::PgPool;
     use sqlx::types::Uuid;
     use time::OffsetDateTime;
@@ -319,7 +327,7 @@ mod tests {
                 tokio::spawn(async move {
                     let unit = database.write().await.unwrap();
                     let now = unit.now();
-                    unit.commit(Batch::new()).await.unwrap();
+                    unit.commit().await.unwrap();
                     now
                 })
             })
@@ -330,7 +338,7 @@ mod tests {
         assert!(matches!(read_meanwhile, Ok(Ok(_))));
 
         clock.set(datetime!(2026-01-01 9:05 UTC));
-        first.commit(Batch::new()).await.unwrap();
+        first.commit().await.unwrap();
         let mut times = Vec::new();
         for writer in queued {
             times.push(writer.await.unwrap());
@@ -340,14 +348,10 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn finders_list_in_the_order_they_registered_even_when_the_clock_steps_back(
-        pool: PgPool,
-    ) {
-        let clock = SteppedClock::at_nine();
-        let database = database(pool, &clock).await;
+    async fn finders_list_in_the_order_they_registered_even_within_one_millisecond(pool: PgPool) {
+        let database = database(pool, &SteppedClock::at_nine()).await;
 
         register(&database, "zed-finder").await;
-        clock.set(datetime!(2026-01-01 8:00 UTC));
         register(&database, "abe-finder").await;
 
         let listed = ListFinders::new(&database).run(None, Page::new(0, 50)).await.unwrap();
@@ -395,7 +399,7 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn a_commit_that_fails_leaves_no_event_and_the_log_end_where_it_was(pool: PgPool) {
+    async fn a_write_that_fails_leaves_no_event_and_the_log_end_where_it_was(pool: PgPool) {
         let database = database(pool, &SteppedClock::at_nine()).await;
         let jane = Finder::new(
             ClientId::new("jane-finder".to_string()),
@@ -408,12 +412,13 @@ mod tests {
         twice.write(Write::NewFinder(jane.clone()));
         twice.write(Write::NewFinder(jane.clone()));
         twice.record(Event::FinderRegistered(jane));
-        let unit = database.write().await.unwrap();
-        let committed = unit.commit(twice).await;
+        let mut unit = database.write().await.unwrap();
+        let applied = unit.apply(twice).await;
+        drop(unit);
 
         let snapshot = database.read().await.unwrap();
         let events = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
-        assert!(committed.is_err());
+        assert!(applied.is_err());
         assert_eq!(events, []);
         assert_eq!(snapshot.events_seq(), Seq::new(0));
     }
@@ -475,5 +480,40 @@ mod tests {
         let third_page = page(2).await;
 
         assert_eq!([first_page, second_page, third_page].concat(), [1, 3, 5]);
+    }
+
+    #[sqlx::test]
+    async fn time_never_runs_back_when_the_clock_steps_back_nor_across_a_restart(pool: PgPool) {
+        let clock = SteppedClock::at_nine();
+        let running = database(pool.clone(), &clock).await;
+        let john = ClientId::new("john-seeker".to_string());
+        let order_id = OrderId::new(Uuid::from_u128(1));
+
+        publish(&running, "john-seeker", 1, datetime!(2026-01-01 9:30 UTC)).await;
+
+        clock.set(datetime!(2026-01-01 9:31 UTC));
+        let judged = GetOrder::new(&running).run(order_id).await.unwrap().unwrap();
+
+        clock.set(datetime!(2026-01-01 9:29 UTC));
+        let cancelled = CancelOrder::new(&running).run(&john, order_id).await;
+        register(&running, "jane-finder").await;
+        let finders = ListFinders::new(&running).run(None, Page::new(0, 10)).await.unwrap();
+
+        let restarted = database(pool, &clock).await;
+        let now_after_restart = restarted.read().await.unwrap().now();
+
+        assert_eq!(judged.value().state(judged.at()), OrderState::Expired);
+        assert_eq!(
+            cancelled.err().map(|error| error.to_string()),
+            Some(
+                "order 00000000-0000-0000-0000-000000000001 is expired and can't be cancelled"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            finders.value().iter().map(|finder| finder.registered_at()).collect::<Vec<_>>(),
+            [datetime!(2026-01-01 9:31 UTC)]
+        );
+        assert_eq!(now_after_restart, datetime!(2026-01-01 9:31 UTC));
     }
 }

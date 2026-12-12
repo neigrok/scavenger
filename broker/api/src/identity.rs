@@ -5,7 +5,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
-use broker_domain::client::{Client, Role};
+use broker_domain::client::{Client, ClientId, MalformedClientId, Role};
 use subtle::ConstantTimeEq;
 use tracing::Span;
 
@@ -27,8 +27,8 @@ pub struct Clients {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientsError {
-    #[error("client id {0:?} must be 1 to 64 characters of a-z, 0-9 and -")]
-    InvalidId(String),
+    #[error(transparent)]
+    InvalidId(#[from] MalformedClientId),
     #[error("client id {0:?} is reserved: /finders/me names the caller")]
     ReservedId(String),
     #[error("client {0} is listed twice")]
@@ -43,13 +43,7 @@ impl Clients {
     pub fn new(entries: Vec<(Token, Client)>) -> Result<Self, ClientsError> {
         for (index, (token, client)) in entries.iter().enumerate() {
             let id = client.id().as_str();
-            let id_is_valid = (1..=64).contains(&id.len())
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-            if !id_is_valid {
-                return Err(ClientsError::InvalidId(id.to_string()));
-            }
+            ClientId::parse(id)?;
 
             if id == "me" {
                 return Err(ClientsError::ReservedId(id.to_string()));

@@ -43,6 +43,18 @@ impl PgEventRepository {
 
         Ok(())
     }
+
+    pub async fn latest_at(&self) -> Result<Option<OffsetDateTime>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let latest: Option<(OffsetDateTime,)> =
+            sqlx::query_as("SELECT at FROM events ORDER BY seq DESC LIMIT 1")
+                .fetch_optional(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(latest.map(|(at,)| at))
+    }
 }
 
 #[async_trait]

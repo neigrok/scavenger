@@ -37,10 +37,10 @@ impl TryFrom<OfferRow> for Offer {
                 Some(Answered::new(answer, row.reason.map(Reason::new), at))
             }
             (None, None) => None,
-            (answer, at) => {
+            (answer @ Some(_), None) | (answer @ None, Some(_)) => {
                 return Err(StoreError::Unreadable {
                     kind: "answer with its time",
-                    value: format!("{answer:?} at {at:?}"),
+                    value: format!("{answer:?} at {:?}", row.answered_at),
                 });
             }
         };
@@ -102,7 +102,7 @@ impl PgOfferRepository {
         let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
         let rows: Vec<OfferRow> = sqlx::query_as(
             "SELECT order_id, finder, offered_at, answer, reason, answered_at FROM offers \
-             WHERE order_id = ANY($1) ORDER BY offered_at, finder",
+             WHERE order_id = ANY($1) ORDER BY position",
         )
         .bind(ids)
         .fetch_all(&mut **transaction)

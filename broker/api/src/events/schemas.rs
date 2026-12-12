@@ -10,6 +10,7 @@ use crate::orders::schemas::{OrderOut, SummaryOut};
 use crate::wire::wire_time;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EventsQueryIn {
     pub after: Option<u64>,
     pub types: Option<String>,

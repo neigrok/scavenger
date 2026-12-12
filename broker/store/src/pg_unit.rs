@@ -119,7 +119,7 @@ impl Snapshot for PgUnit {
 
 #[async_trait]
 impl UnitOfWork for PgUnit {
-    async fn commit(self: Box<Self>, batch: Batch) -> Result<Seq, StoreError> {
+    async fn apply(&mut self, batch: Batch) -> Result<(), StoreError> {
         for write in batch.writes() {
             match write {
                 Write::NewFinder(finder) => self.finders.insert(finder).await?,
@@ -139,20 +139,26 @@ impl UnitOfWork for PgUnit {
         }
         if last_seq != self.events_seq {
             self.event_log.advance(last_seq).await?;
+            self.events_seq = last_seq;
         }
 
+        Ok(())
+    }
+
+    async fn commit(self: Box<Self>) -> Result<Seq, StoreError> {
         let PgUnit {
             transaction,
+            events_seq,
             log_end,
             permit,
             ..
         } = *self;
         let committed = tokio::spawn(async move {
             transaction.commit().await?;
-            log_end.raise(last_seq);
+            log_end.raise(events_seq);
             drop(permit);
 
-            Ok(last_seq)
+            Ok(events_seq)
         });
 
         committed.await.map_err(|error| StoreError::Database(error.into()))?

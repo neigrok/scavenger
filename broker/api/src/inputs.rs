@@ -142,17 +142,18 @@ mod tests {
     use crate::identity::Clients;
     use crate::router::layered;
     use crate::testing::probe_state;
+    use crate::wire::TextIn;
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct TaskIn {
-        title: String,
+        title: TextIn,
     }
 
     async fn read_task(body: JsonBody) -> Result<Json<String>, ApiError> {
         let task: TaskIn = body.read()?;
 
-        Ok(Json(task.title))
+        Ok(Json(task.title.into_string()))
     }
 
     async fn send(
@@ -197,9 +198,15 @@ mod tests {
             r#"{"title": "Big task", "colour": "red"}"#.to_string(),
         )
         .await;
+        let nul = send(
+            &router,
+            json_type,
+            r#"{"title": "Big\u0000task"}"#.to_string(),
+        )
+        .await;
 
         assert_eq!(
-            [read, untyped, broken, too_large, rule_broken],
+            [read, untyped, broken, too_large, rule_broken, nul],
             [
                 (StatusCode::OK, json!("Big task")),
                 (
@@ -225,6 +232,13 @@ mod tests {
                     json!({
                         "error": "invalid",
                         "message": "the body breaks a rule: unknown field `colour`, expected `title` at line 1 column 30"
+                    })
+                ),
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({
+                        "error": "invalid",
+                        "message": "the body breaks a rule: a string can't hold the NUL character (\\u0000) at line 1 column 26"
                     })
                 ),
             ]

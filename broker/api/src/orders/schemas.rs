@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
 use crate::content::{content_out, read_content};
-use crate::wire::{parsed_time, wire_time};
+use crate::wire::{ClientIdIn, TextIn, parsed_time, wire_time};
 
 pub fn parsed_order_id(text: &str) -> Option<OrderId> {
     Uuid::parse_str(text).ok().map(OrderId::new)
@@ -82,9 +82,10 @@ impl From<OrderStateIn> for OrderState {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OrdersQueryIn {
     pub state: Option<OrderStateIn>,
-    pub seeker: Option<String>,
+    pub seeker: Option<ClientIdIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }
@@ -110,7 +111,7 @@ impl From<YesNoIn> for Answer {
 pub struct AnswerIn {
     pub answer: YesNoIn,
     #[serde(default)]
-    pub reason: Option<String>,
+    pub reason: Option<TextIn>,
     #[serde(default, rename = "finder")]
     _finder: Option<IgnoredAny>,
     #[serde(default, rename = "answered_at")]
@@ -119,7 +120,7 @@ pub struct AnswerIn {
 
 impl AnswerIn {
     pub fn reason(&self) -> Option<Reason> {
-        self.reason.clone().map(Reason::new)
+        self.reason.clone().map(|reason| Reason::new(reason.into_string()))
     }
 }
 

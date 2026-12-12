@@ -102,6 +102,14 @@ pub enum OrderEnd {
 }
 
 impl OrderEnd {
+    pub fn new(state: OrderState, at: OffsetDateTime) -> Option<OrderEnd> {
+        match state {
+            OrderState::Active => None,
+            OrderState::Expired => Some(OrderEnd::Expired { at }),
+            OrderState::Cancelled => Some(OrderEnd::Cancelled { at }),
+        }
+    }
+
     pub fn state(self) -> OrderState {
         match self {
             OrderEnd::Expired { .. } => OrderState::Expired,
@@ -412,7 +420,7 @@ impl Order {
         if let Some(given) = given {
             return Err(AnswerError::AnswerFinal {
                 id: self.id,
-                given: given.answer,
+                given: given.clone(),
             });
         }
 
@@ -531,8 +539,12 @@ pub enum AnswerError {
     NotInAudience { id: OrderId, finder: ClientId },
     #[error("order {} is {} and takes no answers", .id.value(), .state.name())]
     OrderNotActive { id: OrderId, state: OrderState },
-    #[error("the answer to order {} is {}, and an answer never changes", .id.value(), .given.name())]
-    AnswerFinal { id: OrderId, given: Answer },
+    #[error(
+        "order {} was answered {}, and neither an answer nor its reason ever changes",
+        .id.value(),
+        .given.answer().name()
+    )]
+    AnswerFinal { id: OrderId, given: Answered },
     #[error("a no needs a reason")]
     ReasonRequired,
     #[error("reason must be 1 to 2000 bytes long, not {0}")]
@@ -554,8 +566,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        Answer, AnswerError, CancelError, Content, Offer, Order, OrderEnd, OrderId, OrderState,
-        OrderTerms, Publication, PublishError, Reason, Summary,
+        Answer, AnswerError, Answered, CancelError, Content, Offer, Order, OrderEnd, OrderId,
+        OrderState, OrderTerms, Publication, PublishError, Reason, Summary,
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
@@ -610,7 +622,7 @@ mod tests {
         let late = OrderTerms::new(nine, Content::new("{}".to_string(), "{}".to_string()));
         let unseen = OrderId::new(Uuid::from_u128(2));
 
-        let (published, publishing) =
+        let (published, published_batch) =
             Order::publish(None, id, client("john-seeker"), sent, &finders, nine)
                 .unwrap()
                 .into_parts();
@@ -655,7 +667,10 @@ mod tests {
 
         assert_eq!(order, camry_order());
         assert_eq!(
-            (publishing.writes().to_vec(), publishing.events().to_vec()),
+            (
+                published_batch.writes().to_vec(),
+                published_batch.events().to_vec()
+            ),
             (
                 vec![
                     Write::NewOrder(order.clone()),
@@ -719,14 +734,23 @@ mod tests {
             quarter_past,
         )
         .unwrap();
+
         let repeat_after_close = answer(yes.clone(), "jane-finder", Answer::Yes, None, eleven);
         let change_after_close =
             answer(yes.clone(), "jane-finder", Answer::No, Some("Sold"), eleven);
+
         let change = answer(
             yes.clone(),
             "jane-finder",
             Answer::No,
             Some("Sold"),
+            quarter_past,
+        );
+        let other_reason = answer(
+            yes.clone(),
+            "jane-finder",
+            Answer::Yes,
+            Some("Have a few"),
             quarter_past,
         );
         let bare_no = answer(yes.clone(), "joe-finder", Answer::No, None, quarter_past);
@@ -753,7 +777,15 @@ mod tests {
         );
         assert_eq!(repeat_after_close, Ok((yes.clone(), Batch::new())));
         assert_eq!(
-            [change_after_close, change, bare_no, long_no, stranger].map(Result::err),
+            [
+                change_after_close,
+                change,
+                other_reason,
+                bare_no,
+                long_no,
+                stranger
+            ]
+            .map(Result::err),
             [
                 Some(AnswerError::OrderNotActive {
                     id: order_id,
@@ -761,7 +793,11 @@ mod tests {
                 }),
                 Some(AnswerError::AnswerFinal {
                     id: order_id,
-                    given: Answer::Yes
+                    given: Answered::new(Answer::Yes, None, quarter_past)
+                }),
+                Some(AnswerError::AnswerFinal {
+                    id: order_id,
+                    given: Answered::new(Answer::Yes, None, quarter_past)
                 }),
                 Some(AnswerError::ReasonRequired),
                 Some(AnswerError::ReasonLength(2001)),
@@ -780,7 +816,7 @@ mod tests {
         let order_id = OrderId::new(Uuid::from_u128(1));
         let john = client("john-seeker");
 
-        let (cancelled, cancelling) =
+        let (cancelled, cancelled_batch) =
             camry_order().cancel(&john, quarter_past).unwrap().into_parts();
         let cancelled_again = cancelled.clone().cancel(&john, eleven);
         let by_another = camry_order().cancel(&client("mary-seeker"), quarter_past);
@@ -792,7 +828,10 @@ mod tests {
         );
         assert_eq!(cancelled.ended_at(eleven), Some(quarter_past));
         assert_eq!(
-            (cancelling.writes().to_vec(), cancelling.events().to_vec()),
+            (
+                cancelled_batch.writes().to_vec(),
+                cancelled_batch.events().to_vec()
+            ),
             (
                 vec![Write::ChangedOrder(cancelled.clone())],
                 vec![Event::OrderEnded(cancelled.clone())]

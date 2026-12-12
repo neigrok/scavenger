@@ -94,7 +94,8 @@ and the web UI live beside it in the same repository and reach it only through t
 | Type | Format |
 |---|---|
 | id | UUID string, chosen by the client that creates the object. Compared case-insensitively; returned lower-case. |
-| client id | string, taken from the caller's bearer token |
+| client id | string, taken from the caller's bearer token: 1 to 64 characters of `a-z`, `0-9` and `-` |
+| string | UTF-8 text without the NUL character (`\u0000`); `content` and `template` may hold any JSON |
 | time | RFC 3339 timestamp. Any offset is accepted; the broker returns UTC with milliseconds, e.g. `2026-12-11T14:07:00.000Z` |
 | duration | ISO 8601 duration in days, hours, minutes and seconds, e.g. `PT3H`, `P1D`. No years or months. |
 | slot number | integer from 1, counted per order |
@@ -157,8 +158,8 @@ no, the summary shows it, so the seeker knows the order was turned down rather t
 ```
 
 - **One answer per offer, and it is final**. An offer is one order and one finder, so an answer needs
-  no id of its own. Sending an identical answer again returns it and changes nothing; any other answer gets
-  `409 answer_final`.
+  no id of its own. Sending an identical answer again returns it and changes nothing; any other answer,
+  even the same one with another reason, gets `409 answer_final`.
 - Only a finder with an offer on the order may answer (`403 not_in_audience`), and only while the
   order is active (`409 order_not_active`).
 - A yes is a promise to look, not a claim to have anything. Only a finder that answered yes can reserve
@@ -565,12 +566,12 @@ Ids are unique per kind of object across all clients: an order id another seeker
 ### 8.5 Errors
 
 Every error has one body, `{"error": "<code>", "message": "<what was refused and why>"}`. An
-`order_not_active` also carries the order's `state`, an `answer_final` the `answer` given, and a `409` about
+`order_not_active` also carries the order's `state`, an `answer_final` the `answer` and `reason` given, and a `409` about
 a slot the slot's `state`.
 
 | Status | Code | When |
 |---|---|---|
-| `400` | `bad_request` | the body isn't JSON, or a query parameter can't be read |
+| `400` | `bad_request` | the body isn't JSON, or a query parameter can't be read or isn't one the route takes |
 | `401` | `unauthenticated` | no token, or an unknown one |
 | `403` | `wrong_role` | a write the caller's role can't make |
 | `403` | `not_owner` | a seeker changing another seeker's order or schedule |
@@ -618,8 +619,11 @@ order is expired. Uploads add the check made when the body is complete (§4.4).
   time. Its events take the next `seq`s, with no gaps, and commit in `seq` order: a reader that has seen
   `seq` n never later finds an event below n committing behind it. Reads use a snapshot and never wait.
 - **The clock.** Every write reads the wall clock once, and first ends every order whose `active_until` has
-  passed, earliest first, before applying its request. A tick about every second does the same with no
-  request, and runs the schedules that are due. Nothing waits on a long timer: the host may sleep (a
+  passed, earliest first, before applying its request; the request then reads what those endings wrote.
+  A tick about every second looks for due orders and, only when it finds some, writes their ends with no
+  request; it also runs the schedules that are due. The broker's time never runs back: it is the later of
+  the wall clock and the latest time it has used, starting from the newest event's `at`, so a clock stepped
+  back can't reopen what was already judged closed. Nothing waits on a long timer: the host may sleep (a
   laptop does), and a monotonic clock stops while it does. On wake the next tick catches up.
 - Files of expired and released slots are deleted after the transaction that closed them commits. On start,
   the broker removes any that a crash left behind.

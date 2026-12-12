@@ -7,31 +7,28 @@ use crate::store::{Snapshot, Store, StoreError, UnitOfWork};
 
 pub struct WriteTurn {
     unit: Box<dyn UnitOfWork>,
-    due_orders_ended: Batch,
 }
 
 impl WriteTurn {
     pub async fn begin(store: &dyn Store) -> Result<Self, StoreError> {
-        let unit = store.write().await?;
+        let mut unit = store.write().await?;
 
-        let due = unit.orders().list_due(unit.now()).await?;
+        let now = unit.now();
+        let due = unit.orders().list_due(now).await?;
         let mut due_orders_ended = Batch::new();
         for order in due {
-            let (_, ended) = order.expire(unit.now()).into_parts();
+            let (_, ended) = order.expire(now).into_parts();
             due_orders_ended.merge(ended);
         }
+        unit.apply(due_orders_ended).await?;
 
-        Ok(Self {
-            unit,
-            due_orders_ended,
-        })
+        Ok(Self { unit })
     }
 
-    pub async fn commit(self, batch: Batch) -> Result<Seq, StoreError> {
-        let mut everything = self.due_orders_ended;
-        everything.merge(batch);
+    pub async fn commit(mut self, batch: Batch) -> Result<Seq, StoreError> {
+        self.unit.apply(batch).await?;
 
-        self.unit.commit(everything).await
+        self.unit.commit().await
     }
 }
 

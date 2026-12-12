@@ -11,13 +11,13 @@ pub async fn get_finder(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Result<Json<FinderAsOfOut>, ApiError> {
-    let id = ClientId::new(id);
+    let no_finder = ApiError::new(ErrorCode::NotFound, format!("no finder {id}"));
+    let Ok(id) = ClientId::parse(&id) else {
+        return Err(no_finder);
+    };
 
     let Some(finder) = GetFinder::new(state.store()).run(&id).await? else {
-        return Err(ApiError::new(
-            ErrorCode::NotFound,
-            format!("no finder {}", id.as_str()),
-        ));
+        return Err(no_finder);
     };
 
     Ok(Json(FinderAsOfOut::from(finder)))

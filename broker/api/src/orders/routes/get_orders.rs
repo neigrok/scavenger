@@ -2,13 +2,12 @@ use axum::Json;
 use axum::extract::State;
 use broker_actions::orders::list_orders::ListOrders;
 use broker_actions::repositories::OrderFilter;
-use broker_domain::client::ClientId;
 
 use crate::api_error::ApiError;
 use crate::inputs::{Limits, QueryIn};
 use crate::orders::schemas::{OrderOut, OrdersQueryIn};
 use crate::router::ApiState;
-use crate::wire::PageOut;
+use crate::wire::{ClientIdIn, PageOut};
 
 pub async fn get_orders(
     State(state): State<ApiState>,
@@ -17,7 +16,7 @@ pub async fn get_orders(
     let page = Limits::lists().page(query.offset, query.limit)?;
     let filter = OrderFilter {
         state: query.state.map(Into::into),
-        seeker: query.seeker.map(ClientId::new),
+        seeker: query.seeker.map(ClientIdIn::into_client_id),
     };
 
     let orders = ListOrders::new(state.store()).run(&filter, page).await?;

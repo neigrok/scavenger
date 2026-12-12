@@ -28,15 +28,22 @@ pub struct OrderRow {
 
 impl OrderRow {
     pub fn into_order(self, offers: Vec<Offer>) -> Result<Order, StoreError> {
-        let ended = self.ended.as_deref().map(OrderState::from_name);
-        let end = match (ended, self.ended_at) {
+        let end = match (self.ended, self.ended_at) {
             (None, None) => None,
-            (Some(Some(OrderState::Expired)), Some(at)) => Some(OrderEnd::Expired { at }),
-            (Some(Some(OrderState::Cancelled)), Some(at)) => Some(OrderEnd::Cancelled { at }),
-            (_, at) => {
+            (Some(ended), Some(at)) => {
+                let end = OrderState::from_name(&ended).and_then(|state| OrderEnd::new(state, at));
+                let Some(end) = end else {
+                    return Err(StoreError::Unreadable {
+                        kind: "order end",
+                        value: ended,
+                    });
+                };
+                Some(end)
+            }
+            (ended @ Some(_), None) | (ended @ None, Some(_)) => {
                 return Err(StoreError::Unreadable {
                     kind: "order end with its time",
-                    value: format!("{:?} at {at:?}", self.ended),
+                    value: format!("{ended:?} at {:?}", self.ended_at),
                 });
             }
         };

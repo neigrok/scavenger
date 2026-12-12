@@ -8,6 +8,7 @@ use crate::finders::schemas::{FinderAsOfOut, FinderIn};
 use crate::identity::FinderCaller;
 use crate::inputs::JsonBody;
 use crate::router::ApiState;
+use crate::wire::TextIn;
 
 pub async fn put_finder_me(
     State(state): State<ApiState>,
@@ -15,7 +16,10 @@ pub async fn put_finder_me(
     body: JsonBody,
 ) -> Result<Json<FinderAsOfOut>, ApiError> {
     let registration: FinderIn = body.read()?;
-    let profile = Profile::new(registration.title, registration.description);
+    let profile = Profile::new(
+        registration.title.into_string(),
+        registration.description.map(TextIn::into_string),
+    );
 
     let registered = RegisterFinder::new(state.store()).run(finder.client().id(), profile).await?;
 

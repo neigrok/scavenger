@@ -1,17 +1,17 @@
-use broker_actions::finders::get_finder::FinderWithOffers;
+use broker_actions::finders::finder_with_offers::FinderWithOffers;
 use broker_actions::store::AsOf;
 use broker_domain::finder::{Finder, FinderState};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::wire::wire_time;
+use crate::wire::{TextIn, wire_time};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FinderIn {
-    pub title: String,
+    pub title: TextIn,
     #[serde(default)]
-    pub description: Option<String>,
+    pub description: Option<TextIn>,
     #[serde(default, rename = "id")]
     _id: Option<IgnoredAny>,
     #[serde(default, rename = "registered_at")]
@@ -37,6 +37,7 @@ impl From<FinderStateIn> for FinderState {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FindersQueryIn {
     pub state: Option<FinderStateIn>,
     pub offset: Option<u64>,
@@ -76,8 +77,8 @@ impl From<AsOf<FinderWithOffers>> for FinderAsOfOut {
         let value = found.value();
 
         Self {
-            finder: FinderOut::from(&value.finder),
-            active_offers: value.active_offers.iter().map(|id| id.value().to_string()).collect(),
+            finder: FinderOut::from(value.finder()),
+            active_offers: value.active_offers().iter().map(|id| id.value().to_string()).collect(),
             events_seq: found.events_seq().value(),
         }
     }

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use broker_domain::order::Content;
@@ -10,7 +11,7 @@ pub fn read_content(raw: &RawValue) -> Result<Content, ApiError> {
     let value: Value = serde_json::from_str(raw.get()).map_err(|error| {
         ApiError::new(
             ErrorCode::Invalid,
-            format!("content can't be read: {error}"),
+            format!("content can't be read, counting from its first character: {error}"),
         )
     })?;
 
@@ -33,18 +34,20 @@ pub fn content_out(content: &Content) -> Box<RawValue> {
     }
 }
 
-pub fn canonical_value(value: Value) -> Value {
+fn canonical_value(value: Value) -> Value {
     match value {
         Value::Number(number) => Value::Number(canonical_number(&number)),
         Value::Array(items) => Value::Array(items.into_iter().map(canonical_value).collect()),
-        Value::Object(fields) => Value::Object(
-            fields.into_iter().map(|(key, value)| (key, canonical_value(value))).collect(),
-        ),
+        Value::Object(fields) => {
+            let sorted: BTreeMap<String, Value> =
+                fields.into_iter().map(|(key, value)| (key, canonical_value(value))).collect();
+            Value::Object(sorted.into_iter().collect())
+        }
         Value::Null | Value::Bool(_) | Value::String(_) => value,
     }
 }
 
-pub fn canonical_number(number: &Number) -> Number {
+fn canonical_number(number: &Number) -> Number {
     let text = number.to_string();
     let (sign, unsigned) = match text.strip_prefix('-') {
         Some(unsigned) => ("-", unsigned),

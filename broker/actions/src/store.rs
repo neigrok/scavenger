@@ -30,7 +30,9 @@ pub trait Snapshot: Send + Sync {
 
 #[async_trait]
 pub trait UnitOfWork: Snapshot {
-    async fn commit(self: Box<Self>, batch: Batch) -> Result<Seq, StoreError>;
+    async fn apply(&mut self, batch: Batch) -> Result<(), StoreError>;
+
+    async fn commit(self: Box<Self>) -> Result<Seq, StoreError>;
 }
 
 pub trait Clock: Send + Sync {
