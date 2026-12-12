@@ -1,59 +1,61 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use serde_json::json;
+use time::macros::datetime;
+use uuid::uuid;
 
-use crate::harness::{FakeBroker, asked, get};
+use crate::harness::{FakeBroker, FindingOf, get};
 
 #[tokio::test]
 async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_files_linked() {
-    let red_bicycle = json!({
-        "order_id": "11111111-1111-1111-1111-111111111111",
-        "n": 1,
-        "holder": "finder-one",
-        "reservation": "99999999-9999-9999-9999-999999999991",
-        "state": "ready",
-        "files": [
-            {"name": "photos/front 1.jpg", "media_type": "image/jpeg", "size": 2048, "sha256": "00", "role": "photo"},
-            {"name": "photos/back.jpg", "media_type": "image/jpeg", "size": 2048, "sha256": "00", "role": "photo"},
-            {"name": "page.html", "media_type": "text/html", "size": 1536, "sha256": "00", "role": "page"},
+    let red_bicycle = FindingOf {
+        order: uuid!("11111111-1111-1111-1111-111111111111"),
+        n: 1,
+        finder: "finder-one",
+        title: "Red bicycle",
+        observed_at: datetime!(2026-01-01 10:00 UTC),
+        url: Some("https://example.com/bike/1"),
+        reference: Some("bike 1"),
+        files: vec![
+            ("photos/front 1.jpg", "image/jpeg", 2048),
+            ("photos/back.jpg", "image/jpeg", 2048),
+            ("page.html", "text/html", 1536),
         ],
-        "reserved_at": "2026-01-01T10:00:00.000Z",
-        "closed_at": "2026-01-01T10:01:00.000Z",
-        "envelope": {"observed_at": "2026-01-01T10:00:00.000Z", "title": "Red bicycle", "url": "https://example.com/bike/1", "ref": "bike 1"},
-        "posted_seq": 10,
-    });
-    let blue_kettle = json!({
-        "order_id": "11111111-1111-1111-1111-111111111111",
-        "n": 2,
-        "holder": "finder-two",
-        "reservation": "99999999-9999-9999-9999-999999999992",
-        "state": "ready",
-        "files": [{"name": "record.json", "media_type": "application/json", "size": 100, "sha256": "00", "role": null}],
-        "reserved_at": "2026-01-01T11:00:00.000Z",
-        "closed_at": "2026-01-01T11:01:00.000Z",
-        "envelope": {"observed_at": "2026-01-01T11:00:00.000Z", "title": "Blue kettle", "url": "javascript:alert(1)", "ref": null},
-        "posted_seq": 11,
-    });
-    let green_lamp = json!({
-        "order_id": "22222222-2222-2222-2222-222222222222",
-        "n": 1,
-        "holder": "finder-one",
-        "reservation": "99999999-9999-9999-9999-999999999993",
-        "state": "ready",
-        "files": [{"name": "lamp.png", "media_type": "image/png", "size": 4096, "sha256": "00", "role": null}],
-        "reserved_at": "2026-01-01T12:00:00.000Z",
-        "closed_at": "2026-01-01T12:01:00.000Z",
-        "envelope": {"observed_at": "2026-01-01T12:00:00.000Z", "title": "Green lamp", "url": null, "ref": null},
-        "posted_seq": 12,
-    });
-    let broker = Arc::new(FakeBroker::new(vec![red_bicycle, blue_kettle, green_lamp]));
+        posted_seq: 10,
+    };
+    let blue_kettle = FindingOf {
+        order: uuid!("11111111-1111-1111-1111-111111111111"),
+        n: 2,
+        finder: "finder-two",
+        title: "Blue kettle",
+        observed_at: datetime!(2026-01-01 11:00 UTC),
+        url: Some("javascript:alert(1)"),
+        reference: None,
+        files: vec![("record.json", "application/json", 100)],
+        posted_seq: 11,
+    };
+    let green_lamp = FindingOf {
+        order: uuid!("22222222-2222-2222-2222-222222222222"),
+        n: 1,
+        finder: "finder-one",
+        title: "Green lamp",
+        observed_at: datetime!(2026-01-01 12:00 UTC),
+        url: None,
+        reference: None,
+        files: vec![("lamp.png", "image/png", 4096)],
+        posted_seq: 12,
+    };
+    let broker = Arc::new(FakeBroker::new(vec![
+        red_bicycle.build(),
+        blue_kettle.build(),
+        green_lamp.build(),
+    ]));
 
     let answer = get(broker.clone(), "/?order=&series=&finder=finder-one&ref=").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(
-        asked(&broker),
+        broker.asked(),
         [
             "finder=finder-one offset=0 limit=1",
             "finder=finder-one offset=0 limit=3"
@@ -138,6 +140,169 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
             "/files/11111111-1111-1111-1111-111111111111/1/page.html",
         ]
     );
+}
+
+#[tokio::test]
+async fn older_pages_count_back_from_the_end_the_first_page_saw() {
+    let titles = [
+        "Finding 1",
+        "Finding 2",
+        "Finding 3",
+        "Finding 4",
+        "Finding 5",
+        "Finding 6",
+        "Finding 7",
+        "Finding 8",
+        "Finding 9",
+        "Finding 10",
+        "Finding 11",
+        "Finding 12",
+        "Finding 13",
+        "Finding 14",
+        "Finding 15",
+        "Finding 16",
+        "Finding 17",
+        "Finding 18",
+        "Finding 19",
+        "Finding 20",
+        "Finding 21",
+        "Finding 22",
+        "Finding 23",
+        "Finding 24",
+        "Finding 25",
+    ];
+    let findings = titles
+        .iter()
+        .zip(1..)
+        .map(|(title, seq)| {
+            let finding = FindingOf {
+                order: uuid!("11111111-1111-1111-1111-111111111111"),
+                n: seq,
+                finder: "finder-one",
+                title,
+                observed_at: datetime!(2026-01-01 10:00 UTC),
+                url: None,
+                reference: None,
+                files: vec![],
+                posted_seq: seq,
+            };
+            finding.build()
+        })
+        .collect();
+    let broker = Arc::new(FakeBroker::new(findings));
+
+    let newest = get(broker.clone(), "/").await;
+    let older = get(broker.clone(), "/?upto=5").await;
+
+    assert_eq!(
+        newest.titles(),
+        [
+            "Finding 25",
+            "Finding 24",
+            "Finding 23",
+            "Finding 22",
+            "Finding 21",
+            "Finding 20",
+            "Finding 19",
+            "Finding 18",
+            "Finding 17",
+            "Finding 16",
+            "Finding 15",
+            "Finding 14",
+            "Finding 13",
+            "Finding 12",
+            "Finding 11",
+            "Finding 10",
+            "Finding 9",
+            "Finding 8",
+            "Finding 7",
+            "Finding 6",
+        ]
+    );
+    assert_eq!(newest.pager(), ["/?upto=5"]);
+    assert_eq!(
+        older.titles(),
+        [
+            "Finding 5",
+            "Finding 4",
+            "Finding 3",
+            "Finding 2",
+            "Finding 1"
+        ]
+    );
+    assert_eq!(older.pager(), ["/"]);
+    assert_eq!(
+        broker.asked(),
+        [
+            " offset=0 limit=1",
+            " offset=5 limit=20",
+            " offset=0 limit=1",
+            " offset=0 limit=5"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_address_the_ui_cant_read_is_answered_in_its_own_words_without_asking_the_broker() {
+    let broker = Arc::new(FakeBroker::new(Vec::new()));
+
+    let mistyped = get(broker.clone(), "/?order=abc&finder=finder-one").await;
+    let unreadable = get(broker.clone(), "/?upto=abc").await;
+    let climbing = get(
+        broker.clone(),
+        "/files/11111111-1111-1111-1111-111111111111/1/..%2F..%2F..%2Ffinders",
+    )
+    .await;
+    let not_an_order = get(broker.clone(), "/files/abc/1/photo.jpg").await;
+
+    assert_eq!(
+        (mistyped.status, mistyped.main()),
+        (
+            StatusCode::BAD_REQUEST,
+            vec![
+                "Findings".to_string(),
+                "Order: \"abc\" isn't an order id".to_string(),
+                "Order".to_string(),
+                "Series".to_string(),
+                "Finder".to_string(),
+                "Ref".to_string(),
+                "Filter".to_string(),
+                "Clear".to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        (unreadable.status, unreadable.main()),
+        (
+            StatusCode::BAD_REQUEST,
+            vec![
+                "This address can't be read".to_string(),
+                "Failed to deserialize query string: upto: invalid digit found in string"
+                    .to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        (climbing.status, climbing.main()),
+        (
+            StatusCode::NOT_FOUND,
+            vec![
+                "No such file".to_string(),
+                "\"../../../finders\" isn't a file name: it has a `.` or `..` segment".to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        (not_an_order.status, not_an_order.main()),
+        (
+            StatusCode::NOT_FOUND,
+            vec![
+                "No such file".to_string(),
+                "\"abc\" isn't an order id".to_string()
+            ]
+        )
+    );
+    assert_eq!(broker.asked(), Vec::<String>::new());
 }
 
 #[tokio::test]

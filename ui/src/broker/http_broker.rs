@@ -5,25 +5,18 @@ use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{RequestBuilder, Response, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::broker::{
-    Broker, BrokerError, Connection, FileDownload, FileName, Finding, FindingFilter, Listed,
-    OrderId, Window,
-};
+use crate::broker::findings::{FileDownload, Finding, FindingFilter};
+use crate::broker::ids::{FileName, OrderId};
+use crate::broker::port::{Broker, BrokerError, Connection, Listed, Window};
+use crate::broker::wire::{FindingIn, ListedIn, RefusalIn};
 use crate::config::Token;
 
 pub struct HttpBroker {
     connection: Connection,
     token: Token,
     http: reqwest::Client,
-}
-
-#[derive(Deserialize)]
-struct RefusalIn {
-    error: String,
-    message: String,
 }
 
 impl HttpBroker {
@@ -81,7 +74,6 @@ impl HttpBroker {
         path: &str,
         request: RequestBuilder,
     ) -> Result<T, BrokerError> {
-        let request = request.timeout(Duration::from_secs(10));
         let response = self.answer(path, request).await?;
 
         let status = response.status();
@@ -121,22 +113,24 @@ impl Broker for HttpBroker {
         let request = self
             .get(path)
             .query(&filter.pairs())
-            .query(&[("offset", window.offset()), ("limit", window.limit())]);
+            .query(&[("offset", window.offset()), ("limit", window.limit())])
+            .timeout(Duration::from_secs(10));
 
-        self.read(path, request).await
+        let listed: ListedIn<FindingIn> = self.read(path, request).await?;
+        Listed::try_from(listed).map_err(|error| BrokerError::Unreadable {
+            path: path.to_string(),
+            status: StatusCode::OK,
+            reason: error.to_string(),
+        })
     }
 
     async fn file(
         &self,
-        order: &OrderId,
+        order: OrderId,
         n: u64,
         name: &FileName,
     ) -> Result<FileDownload, BrokerError> {
-        let path = format!(
-            "/orders/{}/slots/{n}/files/{}",
-            order.path_segment(),
-            name.path()
-        );
+        let path = format!("/orders/{}/slots/{n}/files/{}", order.uuid(), name.path());
         let response = self.answer(&path, self.get(&path)).await?;
 
         let status = response.status();
@@ -168,14 +162,15 @@ mod tests {
     use axum::extract::{Path, RawQuery};
     use axum::http::HeaderMap;
     use axum::http::header::AUTHORIZATION;
+    use axum::response::IntoResponse;
     use axum::routing::get;
-    use futures_util::TryStreamExt;
     use reqwest::Url;
     use serde_json::{Value, json};
     use tokio::net::TcpListener;
+    use uuid::uuid;
 
     use super::*;
-    use crate::broker::{ClientId, ScheduleId, Seq};
+    use crate::broker::ids::{ClientId, ScheduleId, Seq};
 
     async fn findings(
         headers: HeaderMap,
@@ -185,8 +180,9 @@ mod tests {
             let refusal = json!({"error": "unauthorized", "message": "unknown token"});
             return (StatusCode::UNAUTHORIZED, axum::Json(refusal));
         }
-        if query.as_deref() == Some("series=missing&offset=0&limit=1") {
-            let refusal = json!({"error": "not_found", "message": "no schedule missing"});
+        if query.as_deref() == Some("series=44444444-4444-4444-4444-444444444444&offset=0&limit=1")
+        {
+            let refusal = json!({"error": "not_found", "message": "no schedule 44444444"});
             return (StatusCode::NOT_FOUND, axum::Json(refusal));
         }
 
@@ -196,10 +192,10 @@ mod tests {
             "holder": "finder-one",
             "reservation": "22222222-2222-2222-2222-222222222222",
             "state": "ready",
-            "files": [{"name": "photo.jpg", "media_type": "image/jpeg", "size": 100, "sha256": "00", "role": null}],
+            "files": [{"name": "photos/1.jpg", "media_type": "image/jpeg", "size": 100, "sha256": "00", "role": null}],
             "reserved_at": "2026-01-01T10:00:00.000Z",
             "closed_at": "2026-01-01T10:00:05.000Z",
-            "envelope": {"observed_at": "2026-01-01T09:00:00.000Z", "title": query, "url": null, "ref": null},
+            "envelope": {"observed_at": "2026-01-01T09:00:00.000Z", "title": query, "url": null, "ref": "bike-1"},
             "posted_seq": 7,
         });
         let page =
@@ -208,8 +204,6 @@ mod tests {
     }
 
     async fn file(Path((order, n, name)): Path<(String, u64, String)>) -> axum::response::Response {
-        use axum::response::IntoResponse;
-
         if name == "crash.png" {
             return (StatusCode::INTERNAL_SERVER_ERROR, "").into_response();
         }
@@ -221,6 +215,12 @@ mod tests {
             .into_response()
     }
 
+    async fn broker_at(url: Url, secret: &str) -> HttpBroker {
+        let connection = Connection::new(url, ClientId::new("ui-seeker".to_string()));
+
+        HttpBroker::new(connection, Token::new(secret.to_string())).unwrap()
+    }
+
     async fn broker(secret: &str) -> HttpBroker {
         let router = Router::new()
             .route("/findings", get(findings))
@@ -229,34 +229,43 @@ mod tests {
         let address = listener.local_addr().unwrap();
         tokio::spawn(axum::serve(listener, router).into_future());
 
-        let url = Url::parse(&format!("http://{address}/")).unwrap();
-        let connection = Connection::new(url, ClientId::new("ui-seeker".to_string()));
-        HttpBroker::new(connection, Token::new(secret.to_string())).unwrap()
+        broker_at(Url::parse(&format!("http://{address}/")).unwrap(), secret).await
     }
 
     #[tokio::test]
     async fn reads_findings_with_the_filter_and_window_it_was_given() {
         let broker = broker("big-secret").await;
         let filter = FindingFilter::new(
-            Some(OrderId::new(
-                "11111111-1111-1111-1111-111111111111".to_string(),
-            )),
-            Some(ScheduleId::new(
-                "33333333-3333-3333-3333-333333333333".to_string(),
-            )),
+            Some(OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"))),
+            Some(ScheduleId::new(uuid!(
+                "33333333-3333-3333-3333-333333333333"
+            ))),
             Some(ClientId::new("finder-one".to_string())),
             Some("red bike & co".to_string()),
         );
 
         let listed = broker.findings(&filter, Window::new(20, 10)).await.unwrap();
 
-        let titles: Vec<&str> =
-            listed.items().iter().map(|finding| finding.envelope().title()).collect();
+        let read: Vec<_> = listed
+            .items()
+            .iter()
+            .map(|finding| {
+                (
+                    finding.envelope().title(),
+                    finding.envelope().reference(),
+                    finding.files()[0].name().as_str(),
+                    finding.posted_seq(),
+                )
+            })
+            .collect();
         assert_eq!(
-            titles,
-            [
-                "order=11111111-1111-1111-1111-111111111111&series=33333333-3333-3333-3333-333333333333&finder=finder-one&ref=red+bike+%26+co&offset=20&limit=10"
-            ]
+            read,
+            [(
+                "order=11111111-1111-1111-1111-111111111111&series=33333333-3333-3333-3333-333333333333&finder=finder-one&ref=red+bike+%26+co&offset=20&limit=10",
+                Some("bike-1"),
+                "photos/1.jpg",
+                Seq::new(7),
+            )]
         );
         assert_eq!((listed.total(), listed.events_seq()), (30, Seq::new(42)));
     }
@@ -268,38 +277,30 @@ mod tests {
         let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed_url = Url::parse(&format!("http://{}/", closed.local_addr().unwrap())).unwrap();
         drop(closed);
-        let unreachable = HttpBroker::new(
-            Connection::new(closed_url.clone(), ClientId::new("ui-seeker".to_string())),
-            Token::new("big-secret".to_string()),
-        )
-        .unwrap();
+        let unreachable = broker_at(closed_url.clone(), "big-secret").await;
         let missing = FindingFilter::new(
             None,
-            Some(ScheduleId::new("missing".to_string())),
+            Some(ScheduleId::new(uuid!(
+                "44444444-4444-4444-4444-444444444444"
+            ))),
             None,
             None,
         );
+        let order = OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"));
+        let crash = FileName::new("crash.png".to_string()).unwrap();
 
         let token =
             refused.findings(&FindingFilter::default(), Window::new(0, 1)).await.err().unwrap();
         let not_found = reachable.findings(&missing, Window::new(0, 1)).await.err().unwrap();
-        let crashed = reachable
-            .file(
-                &OrderId::new("o".to_string()),
-                1,
-                &FileName::new("crash.png".to_string()),
-            )
-            .await
-            .err()
-            .unwrap();
+        let crashed = reachable.file(order, 1, &crash).await.err().unwrap();
         let down =
             unreachable.findings(&FindingFilter::default(), Window::new(0, 1)).await.err().unwrap();
 
         assert_eq!(token.to_string(), "the broker refuses ui-seeker's token");
-        assert_eq!(not_found.to_string(), "not_found: no schedule missing");
+        assert_eq!(not_found.to_string(), "not_found: no schedule 44444444");
         assert_eq!(
             crashed.to_string(),
-            "the broker's answer to /orders/o/slots/1/files/crash.png (500 Internal Server Error) can't be read: error decoding response body: EOF while parsing a value at line 1 column 0"
+            "the broker's answer to /orders/11111111-1111-1111-1111-111111111111/slots/1/files/crash.png (500 Internal Server Error) can't be read: error decoding response body: EOF while parsing a value at line 1 column 0"
         );
         let BrokerError::Unreachable { broker, reason } = down else {
             panic!("a closed port is unreachable");
@@ -311,10 +312,10 @@ mod tests {
     #[tokio::test]
     async fn streams_a_file_whose_name_runs_over_several_segments() {
         let broker = broker("big-secret").await;
-        let order = OrderId::new("11111111-1111-1111-1111-111111111111".to_string());
-        let name = FileName::new("photos/front 1 & #2.png".to_string());
+        let order = OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"));
+        let name = FileName::new("photos/front 1 & #2.png".to_string()).unwrap();
 
-        let download = broker.file(&order, 3, &name).await.unwrap();
+        let download = broker.file(order, 3, &name).await.unwrap();
 
         assert_eq!(download.media_type(), "image/png");
         let expected = "11111111-1111-1111-1111-111111111111 3 photos/front 1 & #2.png";

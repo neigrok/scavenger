@@ -6,7 +6,7 @@ use clap::Parser;
 use reqwest::Url;
 use serde::Deserialize;
 
-use crate::broker::ClientId;
+use crate::broker::ids::ClientId;
 use crate::startup_error::StartupError;
 
 #[derive(Parser)]

@@ -5,21 +5,22 @@ use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
-use serde_json::Value;
+use time::OffsetDateTime;
 use tower::ServiceExt;
 use ui::{
-    Broker, BrokerError, ClientId, Connection, FileDownload, FileName, Finding, FindingFilter,
-    Listed, OrderId, Seq, Ui, Window,
+    Broker, BrokerError, ClientId, Connection, Envelope, FileDownload, FileName, Finding,
+    FindingFilter, Listed, OrderId, Seq, StoredFile, Ui, Window,
 };
+use uuid::Uuid;
 
 pub struct FakeBroker {
     connection: Connection,
-    findings: Option<Vec<Value>>,
+    findings: Option<Vec<Finding>>,
     asked: Mutex<Vec<String>>,
 }
 
 impl FakeBroker {
-    pub fn new(findings: Vec<Value>) -> Self {
+    pub fn new(findings: Vec<Finding>) -> Self {
         Self {
             connection: Connection::new(
                 "http://broker.test/".parse().unwrap(),
@@ -35,6 +36,10 @@ impl FakeBroker {
             findings: None,
             ..Self::new(Vec::new())
         }
+    }
+
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
     }
 
     fn unreachable_error(&self) -> BrokerError {
@@ -72,14 +77,14 @@ impl Broker for FakeBroker {
             .iter()
             .skip(window.offset() as usize)
             .take(window.limit() as usize)
-            .map(|finding| serde_json::from_value(finding.clone()).unwrap())
+            .cloned()
             .collect();
         Ok(Listed::new(items, findings.len() as u64, Seq::new(500)))
     }
 
     async fn file(
         &self,
-        order: &OrderId,
+        order: OrderId,
         n: u64,
         name: &FileName,
     ) -> Result<FileDownload, BrokerError> {
@@ -92,7 +97,7 @@ impl Broker for FakeBroker {
                 code: "not_found".to_string(),
                 message: format!(
                     "order {} has no file {} in slot {n}",
-                    order.as_str(),
+                    order.uuid(),
                     name.as_str()
                 ),
             });
@@ -107,6 +112,49 @@ impl Broker for FakeBroker {
             Some(10),
             futures_util::stream::iter(chunks).boxed(),
         ))
+    }
+}
+
+pub struct FindingOf {
+    pub order: Uuid,
+    pub n: u64,
+    pub finder: &'static str,
+    pub title: &'static str,
+    pub observed_at: OffsetDateTime,
+    pub url: Option<&'static str>,
+    pub reference: Option<&'static str>,
+    pub files: Vec<(&'static str, &'static str, u64)>,
+    pub posted_seq: u64,
+}
+
+impl FindingOf {
+    pub fn build(self) -> Finding {
+        let files = self
+            .files
+            .into_iter()
+            .map(|(name, media_type, size)| {
+                StoredFile::new(
+                    FileName::new(name.to_string()).unwrap(),
+                    media_type.to_string(),
+                    size,
+                )
+            })
+            .collect();
+        let envelope = Envelope::new(
+            self.observed_at,
+            self.title.to_string(),
+            self.url.map(str::to_string),
+            self.reference.map(str::to_string),
+        );
+
+        Finding::new(
+            OrderId::new(self.order),
+            self.n,
+            ClientId::new(self.finder.to_string()),
+            files,
+            envelope,
+            Seq::new(self.posted_seq),
+        )
     }
 }
 
@@ -129,14 +177,21 @@ impl Answer {
 
     pub fn links(&self) -> Vec<String> {
         let (_, main) = self.body.split_once("<main>").unwrap();
-        main.split('<')
-            .filter_map(|tag| tag.split_once('>').map(|(inside, _)| inside))
-            .flat_map(|inside| inside.split(' '))
-            .filter_map(|attribute| {
-                attribute.strip_prefix("href=\"").or_else(|| attribute.strip_prefix("src=\""))
-            })
-            .map(|value| unescaped(value.trim_end_matches('"')))
+        links(main)
+    }
+
+    pub fn titles(&self) -> Vec<String> {
+        self.body
+            .split("<h2>")
+            .skip(1)
+            .filter_map(|piece| piece.split_once("</h2>").map(|(title, _)| unescaped(title)))
             .collect()
+    }
+
+    pub fn pager(&self) -> Vec<String> {
+        let (_, pager) = self.body.split_once("<nav class=\"pager\">").unwrap();
+        let (pager, _) = pager.split_once("</nav>").unwrap();
+        links(pager)
     }
 }
 
@@ -156,16 +211,23 @@ pub async fn get(broker: Arc<FakeBroker>, path: &str) -> Answer {
     }
 }
 
-pub fn asked(broker: &FakeBroker) -> Vec<String> {
-    broker.asked.lock().unwrap().clone()
-}
-
 fn visible_text(html: &str) -> Vec<String> {
     html.split('<')
         .filter_map(|piece| piece.split_once('>'))
         .map(|(_, text)| text.trim())
         .filter(|text| !text.is_empty())
         .map(unescaped)
+        .collect()
+}
+
+fn links(html: &str) -> Vec<String> {
+    html.split('<')
+        .filter_map(|tag| tag.split_once('>').map(|(inside, _)| inside))
+        .flat_map(|inside| inside.split(' '))
+        .filter_map(|attribute| {
+            attribute.strip_prefix("href=\"").or_else(|| attribute.strip_prefix("src=\""))
+        })
+        .map(|value| unescaped(value.trim_end_matches('"')))
         .collect()
 }
 

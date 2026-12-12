@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use crate::broker::Window;
+use crate::broker::port::Window;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewestFirst {
@@ -19,13 +19,13 @@ pub enum NewerPage {
 impl NewestFirst {
     pub fn new(upto: Option<u64>, total: u64, size: u64) -> Self {
         match upto {
-            Some(upto) => Self {
-                upto: upto.min(total),
+            Some(upto) if upto > 0 && upto < total => Self {
+                upto,
                 total,
                 size,
                 newest: false,
             },
-            None => Self {
+            Some(_) | None => Self {
                 upto: total,
                 total,
                 size,
@@ -106,10 +106,12 @@ mod tests {
     fn a_page_reaching_the_end_leads_back_to_the_newest_and_an_empty_list_reads_nothing() {
         let near_end = NewestFirst::new(Some(40), 45, 20);
         let past_end = NewestFirst::new(Some(90), 45, 20);
+        let at_start = NewestFirst::new(Some(0), 45, 20);
         let empty = NewestFirst::new(None, 0, 20);
 
         assert_eq!(near_end.newer(), Some(NewerPage::Newest));
-        assert_eq!(past_end.window(), Some(Window::new(25, 20)));
+        assert_eq!(past_end, NewestFirst::new(None, 45, 20));
+        assert_eq!(at_start, NewestFirst::new(None, 45, 20));
         assert_eq!(
             (empty.window(), empty.shown(), empty.older()),
             (None, None, None)

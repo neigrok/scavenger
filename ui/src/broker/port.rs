@@ -1,0 +1,116 @@
+use async_trait::async_trait;
+use axum::http::StatusCode;
+use reqwest::Url;
+
+use crate::broker::findings::{FileDownload, Finding, FindingFilter};
+use crate::broker::ids::{ClientId, FileName, OrderId, Seq};
+
+#[async_trait]
+pub trait Broker: Send + Sync {
+    fn connection(&self) -> &Connection;
+
+    async fn findings(
+        &self,
+        filter: &FindingFilter,
+        window: Window,
+    ) -> Result<Listed<Finding>, BrokerError>;
+
+    async fn file(
+        &self,
+        order: OrderId,
+        n: u64,
+        name: &FileName,
+    ) -> Result<FileDownload, BrokerError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connection {
+    broker: Url,
+    client: ClientId,
+}
+
+impl Connection {
+    pub fn new(broker: Url, client: ClientId) -> Self {
+        Self { broker, client }
+    }
+
+    pub fn broker(&self) -> &Url {
+        &self.broker
+    }
+
+    pub fn client(&self) -> &ClientId {
+        &self.client
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    offset: u64,
+    limit: u64,
+}
+
+impl Window {
+    pub fn new(offset: u64, limit: u64) -> Self {
+        Self { offset, limit }
+    }
+
+    pub fn offset(self) -> u64 {
+        self.offset
+    }
+
+    pub fn limit(self) -> u64 {
+        self.limit
+    }
+}
+
+pub struct Listed<T> {
+    items: Vec<T>,
+    total: u64,
+    events_seq: Seq,
+}
+
+impl<T> Listed<T> {
+    pub fn new(items: Vec<T>, total: u64, events_seq: Seq) -> Self {
+        Self {
+            items,
+            total,
+            events_seq,
+        }
+    }
+
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
+    pub fn into_items(self) -> Vec<T> {
+        self.items
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    pub fn events_seq(&self) -> Seq {
+        self.events_seq
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BrokerError {
+    #[error("the broker at {broker} can't be reached: {reason}")]
+    Unreachable { broker: Url, reason: String },
+    #[error("the broker refuses {}'s token", .client.as_str())]
+    TokenRefused { client: ClientId },
+    #[error("{code}: {message}")]
+    Refused {
+        status: StatusCode,
+        code: String,
+        message: String,
+    },
+    #[error("the broker's answer to {path} ({status}) can't be read: {reason}")]
+    Unreadable {
+        path: String,
+        status: StatusCode,
+        reason: String,
+    },
+}

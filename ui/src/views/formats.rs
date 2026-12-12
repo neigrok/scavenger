@@ -1,5 +1,6 @@
 use time::OffsetDateTime;
 use time::macros::format_description;
+use uuid::Uuid;
 
 pub fn readable_time(at: OffsetDateTime) -> String {
     let format = format_description!("[year]-[month]-[day] [hour]:[minute]:[second] UTC");
@@ -26,8 +27,8 @@ pub fn readable_size(bytes: u64) -> String {
     format!("{size:.1} {}", units[unit])
 }
 
-pub fn short_id(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
+pub fn short_id(id: Uuid) -> String {
+    id.simple().to_string().chars().take(8).collect()
 }
 
 #[cfg(test)]

@@ -1,8 +1,7 @@
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use maud::{DOCTYPE, Markup, html};
 
-use crate::broker::{BrokerError, Connection, Seq};
+use crate::broker::ids::Seq;
+use crate::broker::port::Connection;
 
 pub fn page(title: &str, status: Markup, body: Markup) -> Markup {
     html! {
@@ -37,48 +36,6 @@ pub fn read_status(connection: &Connection, seq: Seq) -> Markup {
             span { "as " b { (connection.client().as_str()) } }
             span { (connection.broker()) }
             span { "seq " (seq.value()) }
-        }
-    }
-}
-
-pub fn trouble(status: StatusCode, heading: &str, detail: &str) -> Response {
-    let body = html! {
-        section.trouble {
-            h1 { (heading) }
-            p { (detail) }
-        }
-    };
-
-    (status, page(heading, html! {}, body)).into_response()
-}
-
-impl IntoResponse for BrokerError {
-    fn into_response(self) -> Response {
-        let detail = self.to_string();
-
-        match self {
-            BrokerError::Unreachable { .. } => trouble(
-                StatusCode::BAD_GATEWAY,
-                "The broker can't be reached",
-                &detail,
-            ),
-            BrokerError::TokenRefused { .. } => trouble(
-                StatusCode::BAD_GATEWAY,
-                "The broker refuses the UI's token",
-                &detail,
-            ),
-            BrokerError::Refused {
-                status: StatusCode::NOT_FOUND,
-                ..
-            } => trouble(StatusCode::NOT_FOUND, "Not found", &detail),
-            BrokerError::Refused { .. } => {
-                trouble(StatusCode::BAD_GATEWAY, "The broker refused", &detail)
-            }
-            BrokerError::Unreadable { .. } => trouble(
-                StatusCode::BAD_GATEWAY,
-                "The broker's answer can't be read",
-                &detail,
-            ),
         }
     }
 }

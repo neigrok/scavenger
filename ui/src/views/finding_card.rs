@@ -1,6 +1,6 @@
 use maud::{Markup, html};
 
-use crate::broker::{Finding, FindingFilter};
+use crate::broker::findings::{Finding, FindingFilter};
 use crate::views::formats::{readable_size, readable_time, short_id};
 use crate::views::links::{file_link, findings_link, order_link};
 
@@ -36,7 +36,7 @@ pub fn finding_card(finding: &Finding) -> Markup {
                     }
                     dt { "Order" }
                     dd {
-                        a href=(order_link(order)) { (short_id(order.as_str())) }
+                        a href=(order_link(order)) { (short_id(order.uuid())) }
                         " · slot " (finding.n())
                     }
                     @if let Some(reference) = envelope.reference() {

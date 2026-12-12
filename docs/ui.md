@@ -37,6 +37,9 @@ In the order of importance the owner gave them.
 
 - Every page carries the same header: the pages, the client it acts as, the broker it reached and the
   `events_seq` of its read. Filters and pages live in the URL, so any view can be linked and reloaded.
+- A filter the UI can tell is wrong, such as an order or series that isn't a UUID, is refused before the
+  broker is asked: the form comes back as typed, with a message naming the field. An address the UI can't
+  read at all gets a page saying so.
 - **A finding** shows its envelope (title, `observed_at`, `ref`, `url`), its finder, its order (linked) and
   its files: a file whose media type is `image/*` shows inline, any other is a link. Its finder and `ref`
   link to the findings filtered by them. Its `url` is a link only when it is `http` or `https`; any other is
@@ -69,6 +72,9 @@ matches (broker §7). An "earlier" link reads the 100 before.
   and `Content-Disposition: attachment` itself: the files are served from the UI's own origin, so keeping a
   finder's page from running as the UI is the UI's job, whatever the broker sends. An `<img>` ignores
   `attachment`, so images still show inline. A ready slot's files never change, so browsers keep them.
+- **Only files go through.** The order must be a UUID, the slot a number and the name a file name by the
+  broker's rules (broker §4.4: no empty, `.` or `..` segment), or the UI answers `404` itself and never
+  asks the broker: a name that climbs out of the slot would otherwise reach any read the broker has.
 
 ## 4. Writes
 
