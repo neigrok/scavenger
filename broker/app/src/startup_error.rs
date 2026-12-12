@@ -2,6 +2,8 @@ use std::io;
 use std::net::SocketAddr;
 
 use broker_store::DatabaseError;
+
+use crate::clients_file::ClientsFileError;
 use tracing_subscriber::filter::FromEnvError;
 use tracing_subscriber::util::TryInitError;
 
@@ -13,6 +15,8 @@ pub enum StartupError {
     Logging(#[from] TryInitError),
     #[error(transparent)]
     Database(#[from] DatabaseError),
+    #[error(transparent)]
+    ClientsFile(#[from] ClientsFileError),
     #[error("can't listen on {address}: {source}")]
     Listen {
         address: SocketAddr,

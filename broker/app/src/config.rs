@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use clap::Parser;
 
@@ -10,4 +11,7 @@ pub struct Config {
 
     #[arg(long, env = "DATABASE_URL")]
     pub database_url: String,
+
+    #[arg(long, env = "BROKER_CLIENTS")]
+    pub clients: PathBuf,
 }

@@ -1,0 +1,13 @@
+# Every client of the broker: copy to infra/clients.toml (git ignores it) and give each its own token,
+#   openssl rand -hex 32
+# The broker reads it at start; restart it after a change.
+
+[[client]]
+id = "manual-seeker"
+role = "seeker"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+[[client]]
+id = "manual-finder"
+role = "finder"
+token = "<64 hex characters from openssl rand -hex 32>"

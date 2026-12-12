@@ -12,10 +12,15 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://broker@postgres/broker
+      BROKER_CLIENTS: /etc/broker/clients.toml
     ports:
       - "127.0.0.1:7700:7700"
     volumes:
       - data:/data
+      - type: bind
+        source: ./clients.toml
+        target: /etc/broker/clients.toml
+        read_only: true
     networks:
       - default
       - database

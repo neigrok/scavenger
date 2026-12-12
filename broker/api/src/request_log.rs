@@ -16,7 +16,12 @@ impl<B> MakeSpan<B> for RequestSpan {
             .map(MatchedPath::as_str)
             .unwrap_or("unmatched");
 
-        tracing::info_span!("request", method = %request.method(), route)
+        tracing::info_span!(
+            "request",
+            method = %request.method(),
+            route,
+            client = tracing::field::Empty
+        )
     }
 }
 

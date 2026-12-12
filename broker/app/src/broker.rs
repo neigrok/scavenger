@@ -1,38 +1,33 @@
+use std::net::SocketAddr;
+
 use axum::Router;
-use broker_api::{ApiState, router};
+use broker_api::{ApiState, Clients, router};
 use broker_store::Database;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::config::Config;
 use crate::startup_error::StartupError;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Broker {
-    config: Config,
     database: Database,
     router: Router,
 }
 
 impl Broker {
-    pub fn new(config: Config, database: Database) -> Self {
-        let api_state = ApiState::new(VERSION);
+    pub fn new(database: Database, clients: Clients) -> Self {
+        let api_state = ApiState::new(VERSION, clients);
         let router = router(api_state);
 
-        Self {
-            config,
-            database,
-            router,
-        }
+        Self { database, router }
     }
 
     pub fn router(&self) -> Router {
         self.router.clone()
     }
 
-    pub async fn serve(self) -> Result<(), StartupError> {
-        let address = self.config.listen;
+    pub async fn serve(self, address: SocketAddr) -> Result<(), StartupError> {
         let listener = TcpListener::bind(address)
             .await
             .map_err(|source| StartupError::Listen { address, source })?;

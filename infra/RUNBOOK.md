@@ -5,6 +5,15 @@ root.
 
 ## Start
 
+The first time, write the clients file from its example and give each client a token:
+
+```
+cp infra/clients.example.toml infra/clients.toml
+openssl rand -hex 32
+```
+
+Then:
+
 ```
 docker compose -f infra/compose.yaml up -d --build
 curl http://127.0.0.1:7700/health
@@ -21,6 +30,21 @@ every connection without a password.
 
 Pull the new code and run the start command again: compose rebuilds the image and replaces the container.
 The broker stops gracefully on SIGTERM.
+
+## Clients
+
+Every bot, and anyone calling the broker by hand, is a client in `infra/clients.toml`: an id, a role
+(`seeker` or `finder`) and a token of at least 32 characters. Git ignores the file. Every request except
+`/health` needs `Authorization: Bearer <token>`.
+
+To add a client, add a `[[client]]` entry with a new `openssl rand -hex 32` token, then restart the broker:
+
+```
+docker compose -f infra/compose.yaml restart broker
+```
+
+The broker refuses to start on an id listed twice, a token shared by two clients or one that is too short,
+and says which client is wrong. It never logs a token.
 
 ## Data
 

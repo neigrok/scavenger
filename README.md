@@ -21,6 +21,7 @@ ui/                   the web UI
 infra/                starts everything, anywhere Docker runs
   compose.yaml          the broker and its Postgres
   compose.test.yaml     a throwaway Postgres for the tests
+  clients.example.toml  the shape of clients.toml: every client, its role and token
   RUNBOOK.md
 Cargo.toml            the Rust workspace: the broker and every Rust bot
 ```
@@ -37,13 +38,17 @@ Cargo.toml            the Rust workspace: the broker and every Rust bot
 
 ## Run it
 
+The first time, copy `infra/clients.example.toml` to `infra/clients.toml` and give each client a token
+(`openssl rand -hex 32`). Then:
+
 ```
 docker compose -f infra/compose.yaml up -d --build
 curl http://127.0.0.1:7700/health
 ```
 
-[infra/RUNBOOK.md](infra/RUNBOOK.md) covers upgrades, logs and restarts. The broker answers `/health` and
-nothing else yet: the plan is the Windmill tree
+[infra/RUNBOOK.md](infra/RUNBOOK.md) covers clients, upgrades, logs and restarts. The broker answers
+`/health`, and refuses every other request without a client's token; it has no other routes yet. The plan
+is the Windmill tree
 [Scavenger · the order broker](https://windmill.works/#/app/t_a229c6035940b807).
 
 ## Check it
