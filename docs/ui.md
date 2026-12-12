@@ -97,20 +97,24 @@ matches (broker §7). An "earlier" link reads the 100 before.
 
 ## 5. Live
 
-- **One follower** reads the broker's log for the whole UI by long poll, sending `log_id` with every read.
-  It starts at the log's end, which it learns from the `events_seq` of a read. However many browsers are
-  open, the broker sees one reader.
+- **One follower** reads the broker's log for the whole UI by long poll, sending `log_id` with every read
+  and asking for as many events as it keeps. It learns where to start, the log's end and its `log_id`
+  together, from the `409 cursor_unknown` a read past the end gets. However many browsers are open, the
+  broker sees one reader.
 - After a broker outage it resumes from its cursor: the log loses nothing meanwhile (broker §3.4). Only a
   `409 cursor_unknown`, a log that isn't the one it was reading, breaks the sequence: it starts again from
   that answer's `last_seq` and `log_id`, and every open page says it missed a stretch, with a reload link.
-- **The page's stream.** A live page opens a server-sent stream, `/live/findings` with its filters and
-  `since`, the `events_seq` it was drawn at. Each message carries a rendered piece of the page, with the log
-  seq it came from as its id. A stretch of the log with nothing for the page ends in a `seen` message that
-  carries only an id, so a reconnect resumes from the last seq looked at, not the last one shown. The
-  follower keeps the last 1000 log events, so a page that opens, or reconnects with its last id, gets
-  everything after its seq; if its seq is older than that, or the follower started on a new log since, it
-  says it missed a stretch. A UI that restarts follows from the log's end again, so a page whose seq is
-  older than that end hears it missed a stretch, and one that is current goes on.
+- An event the UI can't read, such as a `finding.posted` whose data doesn't parse, is kept as unreadable and
+  followed past, with a warning in the UI's log; it never stops the follower.
+- **The page's stream.** A live page opens a server-sent stream, `/live/findings` with its filters, `since`,
+  the `events_seq` it was drawn at, and `log`, the `log_id` the follower was on when the page was drawn.
+  Each message carries a rendered item of the page, with the log seq it came from as its id. A stretch of
+  the log with nothing for the page ends in a `seen` message that carries only an id, so a reconnect resumes
+  from the last seq looked at, not the last one shown. The follower keeps the last 1000 log events, so a
+  page that opens, or reconnects with its last id, gets everything after its seq; if its seq is older than
+  that, or its `log` isn't the one the follower is on, it says it missed a stretch. A UI that restarts
+  follows from the log's end again, so a page whose seq is older than that end hears it missed a stretch,
+  and one that is current goes on.
 - Stopping the UI ends every stream, so it stops at once instead of waiting on open pages.
 - Two pages are live: the findings page, on its newest page, adds a `finding.posted` that matches its
   filters as a card at the top; the log page appends every event that matches its types. Other pages are

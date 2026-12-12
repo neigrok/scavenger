@@ -5,6 +5,7 @@ use axum::Router;
 use axum::routing::get;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio_util::sync::CancellationToken;
 
 use crate::broker::port::Broker;
 use crate::live::follower::{FollowedLog, Follower};
@@ -13,6 +14,8 @@ use crate::routes::get_file::get_file;
 use crate::routes::get_findings::get_findings;
 use crate::routes::get_health::get_health;
 use crate::routes::get_live_findings::get_live_findings;
+use crate::routes::get_order::get_order;
+use crate::routes::get_orders::get_orders;
 use crate::routes::not_found::not_found;
 use crate::startup_error::StartupError;
 
@@ -20,6 +23,7 @@ use crate::startup_error::StartupError;
 pub struct UiState {
     broker: Arc<dyn Broker>,
     log: Arc<FollowedLog>,
+    stopping: CancellationToken,
 }
 
 impl UiState {
@@ -30,6 +34,10 @@ impl UiState {
     pub fn log(&self) -> &Arc<FollowedLog> {
         &self.log
     }
+
+    pub fn stopping(&self) -> &CancellationToken {
+        &self.stopping
+    }
 }
 
 pub struct Ui {
@@ -37,9 +45,17 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(broker: Arc<dyn Broker>, log: Arc<FollowedLog>) -> Self {
+    pub fn new(
+        broker: Arc<dyn Broker>,
+        log: Arc<FollowedLog>,
+        stopping: CancellationToken,
+    ) -> Self {
         Self {
-            state: UiState { broker, log },
+            state: UiState {
+                broker,
+                log,
+                stopping,
+            },
         }
     }
 
@@ -47,6 +63,8 @@ impl Ui {
         Router::new()
             .route("/", get(get_findings))
             .route("/live/findings", get(get_live_findings))
+            .route("/orders", get(get_orders))
+            .route("/orders/{id}", get(get_order))
             .route("/files/{order}/{n}/{*name}", get(get_file))
             .route("/assets/{name}", get(get_asset))
             .route("/health", get(get_health))
@@ -60,7 +78,7 @@ impl Ui {
             .map_err(|source| StartupError::Listen { address, source })?;
 
         let mut terminate = signal(SignalKind::terminate()).map_err(StartupError::StopSignals)?;
-        let stopping = self.state.log.stopping().clone();
+        let stopping = self.state.stopping.clone();
         let stop_signal = async move {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
@@ -70,12 +88,19 @@ impl Ui {
             stopping.cancel();
         };
 
-        let follower = Follower::new(self.state.broker.clone(), self.state.log.clone());
+        let follower = Follower::new(
+            self.state.broker.clone(),
+            self.state.log.clone(),
+            self.state.stopping.clone(),
+        );
         let following = tokio::spawn(follower.run());
         tracing::info!(listen = %address, "ui started");
 
         axum::serve(listener, self.router()).with_graceful_shutdown(stop_signal).await?;
-        following.await.ok();
+        match following.await {
+            Ok(()) => {}
+            Err(error) => tracing::error!(%error, "the UI's log follower ended abnormally"),
+        }
 
         Ok(())
     }

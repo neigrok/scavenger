@@ -2,7 +2,8 @@ use maud::{Markup, html};
 
 use crate::broker::findings::{Finding, FindingFilter};
 use crate::views::formats::{readable_size, readable_time, short_id};
-use crate::views::links::{file_link, findings_link, order_link};
+use crate::views::links::{file_link, finder_link, order_link};
+use crate::views::pager::Paged;
 
 pub fn finding_card(finding: &Finding) -> Markup {
     let envelope = finding.envelope();
@@ -30,7 +31,7 @@ pub fn finding_card(finding: &Finding) -> Markup {
                 dl.facts {
                     dt { "Finder" }
                     dd {
-                        a href=(findings_link(&FindingFilter::by_finder(finding.holder().clone()), None)) {
+                        a href=(finder_link(finding.holder())) {
                             (finding.holder().as_str())
                         }
                     }
@@ -42,7 +43,7 @@ pub fn finding_card(finding: &Finding) -> Markup {
                     @if let Some(reference) = envelope.reference() {
                         dt { "Ref" }
                         dd {
-                            a href=(findings_link(&FindingFilter::by_reference(reference.to_string()), None)) {
+                            a href=(FindingFilter::by_reference(reference.to_string()).page_link(None)) {
                                 (reference)
                             }
                         }

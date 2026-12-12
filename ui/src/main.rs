@@ -25,7 +25,7 @@ async fn main() -> Result<(), StartupError> {
     let token = Token::read(&config.clients, &client)?;
     let broker = HttpBroker::new(Connection::new(config.broker, client), token)?;
 
-    let log = FollowedLog::new(1000, CancellationToken::new());
+    let log = FollowedLog::new(1000);
 
-    Ui::new(Arc::new(broker), Arc::new(log)).serve(config.listen).await
+    Ui::new(Arc::new(broker), Arc::new(log), CancellationToken::new()).serve(config.listen).await
 }

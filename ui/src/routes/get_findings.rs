@@ -4,12 +4,13 @@ use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
 
 use crate::broker::port::{BrokerError, Window};
-use crate::newest_first::{NewerPage, NewestFirst};
+use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{FindingsQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::finding_card::finding_card;
 use crate::views::layout::{page, read_status};
-use crate::views::links::{findings_link, live_findings_link};
+use crate::views::links::live_findings_link;
+use crate::views::pager::{Paged, count_line, pager};
 
 pub async fn get_findings(
     State(state): State<UiState>,
@@ -24,6 +25,7 @@ pub async fn get_findings(
         }
     };
     let broker = state.broker();
+    let followed_log = state.log().cursor().map(|cursor| cursor.log_id().clone());
 
     let counted = broker.findings(&filter, Window::new(0, 1)).await?;
     let newest_first = NewestFirst::new(query.upto, counted.total(), 20);
@@ -32,43 +34,27 @@ pub async fn get_findings(
         None => Vec::new(),
     };
 
-    let count = html! {
-        p.count {
-            @match newest_first.shown() {
-                Some(shown) if shown.start() == shown.end() => {
-                    (shown.start()) " of " (counted.total())
-                }
-                Some(shown) => {
-                    (shown.start()) "–" (shown.end()) " of " (counted.total()) ", newest first"
-                }
-                None if filter.is_empty() => "No findings yet.",
-                None => "No findings match.",
-            }
-        }
+    let empty = match filter.is_empty() {
+        true => "No findings yet.",
+        false => "No findings match.",
     };
+    let count = count_line(&newest_first, empty);
     let body = html! {
         (findings_head(&query, count, !filter.is_empty()))
         @if newest_first.is_newest() {
             p.missed hidden {
                 "This page missed a stretch of the log. "
-                a href=(findings_link(&filter, None)) { "Reload" }
+                a href=(filter.page_link(None)) { "Reload" }
             }
         }
-        section.cards data-live=[newest_first.is_newest().then(|| live_findings_link(&filter, counted.events_seq()))] {
+        section.cards
+            data-live=[newest_first.is_newest().then(|| live_findings_link(&filter, counted.events_seq(), followed_log.as_ref()))]
+            data-live-insert="afterbegin" {
             @for finding in findings.iter().rev() {
                 (finding_card(finding))
             }
         }
-        nav.pager {
-            @match newest_first.newer() {
-                Some(NewerPage::Newest) => a.newer href=(findings_link(&filter, None)) { "← Newest" },
-                Some(NewerPage::Upto(upto)) => a.newer href=(findings_link(&filter, Some(upto))) { "← Newer" },
-                None => {}
-            }
-            @if let Some(older) = newest_first.older() {
-                a.older href=(findings_link(&filter, Some(older))) { "Older →" }
-            }
-        }
+        (pager(&newest_first, &filter))
     };
 
     let status = read_status(broker.connection(), counted.events_seq());
@@ -77,7 +63,7 @@ pub async fn get_findings(
 
 fn findings_head(query: &FindingsQueryIn, note: Markup, filtered: bool) -> Markup {
     html! {
-        section.findings-head {
+        section.list-head {
             h1 { "Findings" }
             (note)
             form.filters method="get" action="/" {

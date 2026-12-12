@@ -2,23 +2,34 @@ use async_trait::async_trait;
 use axum::http::StatusCode;
 use reqwest::Url;
 
-use crate::broker::findings::{FileDownload, Finding, FindingFilter};
+use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, Seq};
 use crate::broker::log::{Cursor, EventPage};
+use crate::broker::orders::{Order, OrderFilter, OrderRead};
 
 #[async_trait]
 pub trait Broker: Send + Sync {
     fn connection(&self) -> &Connection;
 
-    async fn log_end(&self) -> Result<Seq, BrokerError>;
+    async fn log_end(&self) -> Result<Cursor, BrokerError>;
 
-    async fn events(&self, cursor: &Cursor) -> Result<EventPage, BrokerError>;
+    async fn events(&self, cursor: &Cursor, limit: usize) -> Result<EventPage, BrokerError>;
 
     async fn findings(
         &self,
         filter: &FindingFilter,
         window: Window,
     ) -> Result<Listed<Finding>, BrokerError>;
+
+    async fn orders(
+        &self,
+        filter: &OrderFilter,
+        window: Window,
+    ) -> Result<Listed<Order>, BrokerError>;
+
+    async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError>;
+
+    async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError>;
 
     async fn file(
         &self,

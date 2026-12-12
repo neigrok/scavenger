@@ -1,14 +1,16 @@
+use time::OffsetDateTime;
+
 use crate::broker::findings::FindingPosted;
 use crate::broker::ids::{LogId, Seq};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
     after: Seq,
-    log_id: Option<LogId>,
+    log_id: LogId,
 }
 
 impl Cursor {
-    pub fn new(after: Seq, log_id: Option<LogId>) -> Self {
+    pub fn new(after: Seq, log_id: LogId) -> Self {
         Self { after, log_id }
     }
 
@@ -16,8 +18,8 @@ impl Cursor {
         self.after
     }
 
-    pub fn log_id(&self) -> Option<&LogId> {
-        self.log_id.as_ref()
+    pub fn log_id(&self) -> &LogId {
+        &self.log_id
     }
 }
 
@@ -32,6 +34,10 @@ impl EventPage {
         Self { events, cursor }
     }
 
+    pub fn events(&self) -> &[LoggedEvent] {
+        &self.events
+    }
+
     pub fn into_parts(self) -> (Vec<LoggedEvent>, Cursor) {
         (self.events, self.cursor)
     }
@@ -40,6 +46,7 @@ impl EventPage {
 #[derive(Clone, Debug)]
 pub struct LoggedEvent {
     seq: Seq,
+    at: OffsetDateTime,
     kind: EventKind,
 }
 
@@ -47,15 +54,20 @@ pub struct LoggedEvent {
 pub enum EventKind {
     FindingPosted(FindingPosted),
     Other(String),
+    Unreadable { name: String, reason: String },
 }
 
 impl LoggedEvent {
-    pub fn new(seq: Seq, kind: EventKind) -> Self {
-        Self { seq, kind }
+    pub fn new(seq: Seq, at: OffsetDateTime, kind: EventKind) -> Self {
+        Self { seq, at, kind }
     }
 
     pub fn seq(&self) -> Seq {
         self.seq
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
     }
 
     pub fn kind(&self) -> &EventKind {

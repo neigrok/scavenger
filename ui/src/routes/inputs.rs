@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, OrderId, ScheduleId};
+use crate::broker::orders::{OrderFilter, OrderState};
 use crate::views::trouble::trouble;
 
 pub struct QueryIn<T>(pub T);
@@ -53,6 +54,7 @@ pub struct FindingsQueryIn {
     pub reference: Option<String>,
     pub upto: Option<u64>,
     pub since: Option<u64>,
+    pub log: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +63,8 @@ pub enum FilterError {
     Order(String),
     #[error("Series: {0:?} isn't a schedule id")]
     Series(String),
+    #[error("State: {0:?} isn't active, expired or cancelled")]
+    State(String),
 }
 
 impl FindingsQueryIn {
@@ -89,4 +93,44 @@ impl FindingsQueryIn {
             typed(&self.reference),
         ))
     }
+}
+
+#[derive(Deserialize)]
+pub struct OrdersQueryIn {
+    pub state: Option<String>,
+    pub seeker: Option<String>,
+    pub series: Option<String>,
+    pub upto: Option<u64>,
+}
+
+impl OrdersQueryIn {
+    pub fn filter(&self) -> Result<OrderFilter, FilterError> {
+        let typed = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+
+        let state = match typed(&self.state) {
+            Some(state) => match OrderState::parsed(&state) {
+                Some(state) => Some(state),
+                None => return Err(FilterError::State(state)),
+            },
+            None => None,
+        };
+        let series = match typed(&self.series) {
+            Some(series) => match Uuid::parse_str(&series) {
+                Ok(series) => Some(ScheduleId::new(series)),
+                Err(_) => return Err(FilterError::Series(series)),
+            },
+            None => None,
+        };
+
+        Ok(OrderFilter::new(
+            state,
+            typed(&self.seeker).map(ClientId::new),
+            series,
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PageQueryIn {
+    pub upto: Option<u64>,
 }

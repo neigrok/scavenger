@@ -5,7 +5,6 @@ use crate::broker::log::{Cursor, EventPage, LoggedEvent};
 
 pub struct RecentEvents {
     capacity: usize,
-    era: u64,
     cursor: Option<Cursor>,
     held_after: Seq,
     events: VecDeque<LoggedEvent>,
@@ -21,24 +20,24 @@ impl RecentEvents {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
-            era: 0,
             cursor: None,
             held_after: Seq::new(0),
             events: VecDeque::new(),
         }
     }
 
-    pub fn era(&self) -> u64 {
-        self.era
+    pub fn capacity(&self) -> usize {
+        self.capacity
     }
 
     pub fn cursor(&self) -> Option<&Cursor> {
         self.cursor.as_ref()
     }
 
-    pub fn start(&mut self, end: Seq) {
-        self.cursor = Some(Cursor::new(end, None));
-        self.held_after = end;
+    pub fn start(&mut self, cursor: Cursor) {
+        self.held_after = cursor.after();
+        self.cursor = Some(cursor);
+        self.events.clear();
     }
 
     pub fn append(&mut self, page: EventPage) {
@@ -57,21 +56,11 @@ impl RecentEvents {
         self.cursor = Some(cursor);
     }
 
-    pub fn restart(&mut self, end: Seq, log_id: LogId) {
-        self.era += 1;
-        self.cursor = Some(Cursor::new(end, Some(log_id)));
-        self.held_after = end;
-        self.events.clear();
-    }
-
-    pub fn since(&self, seq: Seq, era: u64) -> Since {
-        if era != self.era {
-            return Since::Missed;
-        }
-        if self.cursor.is_none() {
+    pub fn since(&self, seq: Seq, log_id: &LogId) -> Since {
+        let Some(cursor) = &self.cursor else {
             return Since::Events(Vec::new());
-        }
-        if seq < self.held_after {
+        };
+        if cursor.log_id() != log_id || seq < self.held_after {
             return Since::Missed;
         }
 
@@ -82,25 +71,25 @@ impl RecentEvents {
 
 #[cfg(test)]
 mod tests {
+    use time::macros::datetime;
+
     use super::*;
     use crate::broker::log::EventKind;
 
-    fn page(seqs: &[u64], next_after: u64) -> EventPage {
+    fn page(seqs: &[u64], log_id: &str) -> EventPage {
         let events = seqs
             .iter()
             .map(|seq| {
-                LoggedEvent::new(
-                    Seq::new(*seq),
-                    EventKind::Other("order.published".to_string()),
-                )
+                let kind = EventKind::Other("order.published".to_string());
+                LoggedEvent::new(Seq::new(*seq), datetime!(2026-01-01 10:00 UTC), kind)
             })
             .collect();
-        let cursor = Cursor::new(
-            Seq::new(next_after),
-            Some(LogId::new("big-log".to_string())),
-        );
+        let next_after = seqs.last().copied().unwrap_or(0);
 
-        EventPage::new(events, cursor)
+        EventPage::new(
+            events,
+            Cursor::new(Seq::new(next_after), LogId::new(log_id.to_string())),
+        )
     }
 
     fn seqs(since: Since) -> Option<Vec<u64>> {
@@ -112,39 +101,40 @@ mod tests {
 
     #[test]
     fn holds_the_latest_events_once_each_and_says_when_a_reader_fell_behind_them() {
+        let big_log = LogId::new("big-log".to_string());
         let mut recent = RecentEvents::new(3);
-        let before_start = recent.since(Seq::new(5), 0);
+        let before_start = recent.since(Seq::new(5), &big_log);
 
-        recent.start(Seq::new(10));
-        recent.append(page(&[11, 12], 12));
-        recent.append(page(&[12, 13], 13));
-        let held = recent.since(Seq::new(10), 0);
-        recent.append(page(&[14], 14));
+        recent.start(Cursor::new(Seq::new(10), big_log.clone()));
+        recent.append(page(&[11, 12], "big-log"));
+        recent.append(page(&[12, 13], "big-log"));
+        let held = recent.since(Seq::new(10), &big_log);
+        recent.append(page(&[14], "big-log"));
 
         assert_eq!(seqs(before_start), Some(vec![]));
         assert_eq!(seqs(held), Some(vec![11, 12, 13]));
-        assert_eq!(seqs(recent.since(Seq::new(11), 0)), Some(vec![12, 13, 14]));
-        assert_eq!(seqs(recent.since(Seq::new(10), 0)), None);
         assert_eq!(
-            recent.cursor(),
-            Some(&Cursor::new(
-                Seq::new(14),
-                Some(LogId::new("big-log".to_string()))
-            ))
+            seqs(recent.since(Seq::new(11), &big_log)),
+            Some(vec![12, 13, 14])
         );
+        assert_eq!(seqs(recent.since(Seq::new(10), &big_log)), None);
+        assert_eq!(recent.cursor(), Some(&Cursor::new(Seq::new(14), big_log)));
     }
 
     #[test]
-    fn a_log_it_wasnt_reading_starts_a_new_era_that_older_readers_missed() {
+    fn a_reader_of_another_log_missed_everything_on_this_one() {
+        let big_log = LogId::new("big-log".to_string());
+        let new_log = LogId::new("new-log".to_string());
         let mut recent = RecentEvents::new(3);
-        recent.start(Seq::new(10));
-        recent.append(page(&[11], 11));
+        recent.start(Cursor::new(Seq::new(10), big_log.clone()));
+        recent.append(page(&[11], "big-log"));
 
-        recent.restart(Seq::new(2), LogId::new("new-log".to_string()));
-        recent.append(page(&[3], 3));
+        recent.start(Cursor::new(Seq::new(2), new_log.clone()));
+        recent.append(page(&[3], "new-log"));
 
-        assert_eq!(seqs(recent.since(Seq::new(11), 0)), None);
-        assert_eq!(seqs(recent.since(Seq::new(2), 1)), Some(vec![3]));
-        assert_eq!(seqs(recent.since(Seq::new(1), 1)), None);
+        assert_eq!(seqs(recent.since(Seq::new(11), &big_log)), None);
+        assert_eq!(seqs(recent.since(Seq::new(1), &big_log)), None);
+        assert_eq!(seqs(recent.since(Seq::new(2), &new_log)), Some(vec![3]));
+        assert_eq!(seqs(recent.since(Seq::new(1), &new_log)), None);
     }
 }

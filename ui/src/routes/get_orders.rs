@@ -1,0 +1,78 @@
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use maud::{Markup, html};
+
+use crate::broker::orders::OrderState;
+use crate::broker::port::{BrokerError, Window};
+use crate::newest_first::NewestFirst;
+use crate::routes::inputs::{OrdersQueryIn, QueryIn};
+use crate::ui::UiState;
+use crate::views::layout::{page, read_status};
+use crate::views::orders::orders_table;
+use crate::views::pager::{count_line, pager};
+
+pub async fn get_orders(
+    State(state): State<UiState>,
+    QueryIn(query): QueryIn<OrdersQueryIn>,
+) -> Result<Response, BrokerError> {
+    let filter = match query.filter() {
+        Ok(filter) => filter,
+        Err(error) => {
+            let note = html! { p.problem { (error.to_string()) } };
+            let body = orders_head(&query, note, true);
+            return Ok((StatusCode::BAD_REQUEST, page("Orders", html! {}, body)).into_response());
+        }
+    };
+    let broker = state.broker();
+
+    let counted = broker.orders(&filter, Window::new(0, 1)).await?;
+    let newest_first = NewestFirst::new(query.upto, counted.total(), 50);
+    let orders = match newest_first.window() {
+        Some(window) => broker.orders(&filter, window).await?.into_items(),
+        None => Vec::new(),
+    };
+
+    let empty = match filter.is_empty() {
+        true => "No orders yet.",
+        false => "No orders match.",
+    };
+    let body = html! {
+        (orders_head(&query, count_line(&newest_first, empty), !filter.is_empty()))
+        @if !orders.is_empty() {
+            (orders_table(&orders))
+        }
+        (pager(&newest_first, &filter))
+    };
+
+    let status = read_status(broker.connection(), counted.events_seq());
+    Ok(page("Orders", status, body).into_response())
+}
+
+fn orders_head(query: &OrdersQueryIn, note: Markup, filtered: bool) -> Markup {
+    html! {
+        section.list-head {
+            h1 { "Orders" }
+            (note)
+            form.filters method="get" action="/orders" {
+                label {
+                    "State"
+                    select name="state" {
+                        option value="" { "any" }
+                        @for state in OrderState::all() {
+                            option value=(state.name()) selected[query.state.as_deref() == Some(state.name())] {
+                                (state.name())
+                            }
+                        }
+                    }
+                }
+                label { "Seeker" input name="seeker" value=[query.seeker.as_deref()]; }
+                label { "Series" input name="series" value=[query.series.as_deref()]; }
+                button type="submit" { "Filter" }
+                @if filtered {
+                    a href="/orders" { "Clear" }
+                }
+            }
+        }
+    }
+}

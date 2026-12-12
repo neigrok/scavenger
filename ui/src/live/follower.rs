@@ -5,22 +5,20 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::broker::ids::{LogId, Seq};
-use crate::broker::log::{Cursor, EventPage};
+use crate::broker::log::{Cursor, EventKind, EventPage};
 use crate::broker::port::{Broker, BrokerError};
 use crate::live::recent_events::{RecentEvents, Since};
 
 pub struct FollowedLog {
     recent: Mutex<RecentEvents>,
     changed: watch::Sender<()>,
-    stopping: CancellationToken,
 }
 
 impl FollowedLog {
-    pub fn new(capacity: usize, stopping: CancellationToken) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
             recent: Mutex::new(RecentEvents::new(capacity)),
             changed: watch::Sender::new(()),
-            stopping,
         }
     }
 
@@ -28,28 +26,24 @@ impl FollowedLog {
         self.recent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn capacity(&self) -> usize {
+        self.recent().capacity()
+    }
+
     pub fn cursor(&self) -> Option<Cursor> {
         self.recent().cursor().cloned()
     }
 
-    pub fn era(&self) -> u64 {
-        self.recent().era()
-    }
-
-    pub fn since(&self, seq: Seq, era: u64) -> Since {
-        self.recent().since(seq, era)
+    pub fn since(&self, seq: Seq, log_id: &LogId) -> Since {
+        self.recent().since(seq, log_id)
     }
 
     pub fn changes(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
 
-    pub fn stopping(&self) -> &CancellationToken {
-        &self.stopping
-    }
-
-    pub fn start(&self, end: Seq) {
-        self.recent().start(end);
+    pub fn start(&self, cursor: Cursor) {
+        self.recent().start(cursor);
         self.changed.send_replace(());
     }
 
@@ -57,21 +51,25 @@ impl FollowedLog {
         self.recent().append(page);
         self.changed.send_replace(());
     }
-
-    pub fn restart(&self, end: Seq, log_id: LogId) {
-        self.recent().restart(end, log_id);
-        self.changed.send_replace(());
-    }
 }
 
 pub struct Follower {
     broker: Arc<dyn Broker>,
     log: Arc<FollowedLog>,
+    stopping: CancellationToken,
 }
 
 impl Follower {
-    pub fn new(broker: Arc<dyn Broker>, log: Arc<FollowedLog>) -> Self {
-        Self { broker, log }
+    pub fn new(
+        broker: Arc<dyn Broker>,
+        log: Arc<FollowedLog>,
+        stopping: CancellationToken,
+    ) -> Self {
+        Self {
+            broker,
+            log,
+            stopping,
+        }
     }
 
     pub async fn run(self) {
@@ -79,7 +77,7 @@ impl Follower {
 
         loop {
             let followed = tokio::select! {
-                _ = self.log.stopping().cancelled() => return,
+                _ = self.stopping.cancelled() => return,
                 followed = self.follow() => followed,
             };
 
@@ -96,7 +94,7 @@ impl Follower {
                     failing = true;
 
                     tokio::select! {
-                        _ = self.log.stopping().cancelled() => return,
+                        _ = self.stopping.cancelled() => return,
                         _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                     }
                 }
@@ -111,8 +109,21 @@ impl Follower {
             return Ok(());
         };
 
-        match self.broker.events(&cursor).await {
-            Ok(page) => self.log.append(page),
+        match self.broker.events(&cursor, self.log.capacity()).await {
+            Ok(page) => {
+                for event in page.events() {
+                    match event.kind() {
+                        EventKind::Unreadable { name, reason } => tracing::warn!(
+                            seq = event.seq().value(),
+                            name,
+                            reason,
+                            "an event in the broker's log can't be read; following past it"
+                        ),
+                        EventKind::FindingPosted(_) | EventKind::Other(_) => {}
+                    }
+                }
+                self.log.append(page);
+            }
             Err(BrokerError::CursorUnknown { last_seq, log_id }) => {
                 tracing::warn!(
                     after = cursor.after().value(),
@@ -120,7 +131,7 @@ impl Follower {
                     log_id = log_id.as_str(),
                     "the broker's log isn't the one the UI was reading; following it from its end"
                 );
-                self.log.restart(last_seq, log_id);
+                self.log.start(Cursor::new(last_seq, log_id));
             }
             Err(error) => return Err(error),
         }
@@ -136,15 +147,18 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::broker::findings::{FileDownload, Finding, FindingFilter};
+    use time::macros::datetime;
+
+    use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
     use crate::broker::ids::{ClientId, FileName, OrderId};
-    use crate::broker::log::{EventKind, LoggedEvent};
+    use crate::broker::log::LoggedEvent;
+    use crate::broker::orders::{Order, OrderFilter, OrderRead};
     use crate::broker::port::{Connection, Listed, Window};
 
     struct ScriptedLog {
         connection: Connection,
         reads: Mutex<VecDeque<Result<EventPage, BrokerError>>>,
-        cursors: Mutex<Vec<(u64, Option<String>)>>,
+        asked: Mutex<Vec<String>>,
     }
 
     #[async_trait]
@@ -153,15 +167,31 @@ mod tests {
             &self.connection
         }
 
-        async fn log_end(&self) -> Result<Seq, BrokerError> {
-            Ok(Seq::new(10))
+        async fn log_end(&self) -> Result<Cursor, BrokerError> {
+            Ok(Cursor::new(Seq::new(10), LogId::new("big-log".to_string())))
         }
 
-        async fn events(&self, cursor: &Cursor) -> Result<EventPage, BrokerError> {
-            let log_id = cursor.log_id().map(|log_id| log_id.as_str().to_string());
-            self.cursors.lock().unwrap().push((cursor.after().value(), log_id));
+        async fn events(&self, cursor: &Cursor, limit: usize) -> Result<EventPage, BrokerError> {
+            let read = format!(
+                "after {} in {} up to {limit}",
+                cursor.after().value(),
+                cursor.log_id().as_str()
+            );
+            self.asked.lock().unwrap().push(read);
 
             self.reads.lock().unwrap().pop_front().unwrap()
+        }
+
+        async fn orders(&self, _: &OrderFilter, _: Window) -> Result<Listed<Order>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn order(&self, _: OrderId) -> Result<OrderRead, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn slots(&self, _: OrderId, _: Window) -> Result<Listed<Slot>, BrokerError> {
+            unreachable!("the follower reads only the log")
         }
 
         async fn findings(
@@ -182,21 +212,17 @@ mod tests {
         }
     }
 
-    fn page(seqs: &[u64], log_id: &str) -> EventPage {
-        let events: Vec<_> = seqs
+    fn page(events: &[(u64, EventKind)], log_id: &str) -> EventPage {
+        let at = datetime!(2026-01-01 10:00 UTC);
+        let events: Vec<_> = events
             .iter()
-            .map(|seq| {
-                LoggedEvent::new(
-                    Seq::new(*seq),
-                    EventKind::Other("order.published".to_string()),
-                )
-            })
+            .map(|(seq, kind)| LoggedEvent::new(Seq::new(*seq), at, kind.clone()))
             .collect();
-        let next_after = seqs.last().copied().unwrap_or(0);
+        let next_after = events.last().map_or(0, |event| event.seq().value());
 
         EventPage::new(
             events,
-            Cursor::new(Seq::new(next_after), Some(LogId::new(log_id.to_string()))),
+            Cursor::new(Seq::new(next_after), LogId::new(log_id.to_string())),
         )
     }
 
@@ -208,41 +234,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn follows_the_log_from_its_end_and_from_the_end_of_a_log_it_wasnt_reading() {
+    async fn follows_the_log_past_what_it_cant_read_and_from_the_end_of_a_log_it_wasnt_reading() {
+        let unreadable = EventKind::Unreadable {
+            name: "finding.posted".to_string(),
+            reason: "missing field `envelope`".to_string(),
+        };
+        let published = EventKind::Other("order.published".to_string());
         let broker = Arc::new(ScriptedLog {
             connection: Connection::new(
                 "http://broker.test/".parse().unwrap(),
                 ClientId::new("ui-seeker".to_string()),
             ),
             reads: Mutex::new(VecDeque::from([
-                Ok(page(&[11, 12], "big-log")),
+                Ok(page(
+                    &[(11, unreadable), (12, published.clone())],
+                    "big-log",
+                )),
                 Err(BrokerError::CursorUnknown {
                     last_seq: Seq::new(3),
                     log_id: LogId::new("new-log".to_string()),
                 }),
-                Ok(page(&[4], "new-log")),
+                Ok(page(&[(4, published)], "new-log")),
             ])),
-            cursors: Mutex::new(Vec::new()),
+            asked: Mutex::new(Vec::new()),
         });
-        let log = Arc::new(FollowedLog::new(1000, CancellationToken::new()));
-        let follower = Follower::new(broker.clone(), log.clone());
+        let log = Arc::new(FollowedLog::new(1000));
+        let follower = Follower::new(broker.clone(), log.clone(), CancellationToken::new());
 
         follower.follow().await.unwrap();
         follower.follow().await.unwrap();
-        let before_restart = seqs(log.since(Seq::new(10), 0));
+        let before_restart = seqs(log.since(Seq::new(10), &LogId::new("big-log".to_string())));
         follower.follow().await.unwrap();
         follower.follow().await.unwrap();
 
         assert_eq!(
-            *broker.cursors.lock().unwrap(),
+            *broker.asked.lock().unwrap(),
             [
-                (10, None),
-                (12, Some("big-log".to_string())),
-                (3, Some("new-log".to_string()))
+                "after 10 in big-log up to 1000",
+                "after 12 in big-log up to 1000",
+                "after 3 in new-log up to 1000",
             ]
         );
         assert_eq!(before_restart, Some(vec![11, 12]));
-        assert_eq!(seqs(log.since(Seq::new(12), 0)), None);
-        assert_eq!(seqs(log.since(Seq::new(3), 1)), Some(vec![4]));
+        assert_eq!(
+            seqs(log.since(Seq::new(12), &LogId::new("big-log".to_string()))),
+            None
+        );
+        assert_eq!(
+            seqs(log.since(Seq::new(3), &LogId::new("new-log".to_string()))),
+            Some(vec![4])
+        );
     }
 }

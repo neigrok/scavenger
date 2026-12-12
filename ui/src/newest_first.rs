@@ -34,6 +34,10 @@ impl NewestFirst {
         }
     }
 
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
     pub fn is_newest(&self) -> bool {
         self.newest
     }

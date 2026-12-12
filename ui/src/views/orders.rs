@@ -1,0 +1,141 @@
+use maud::{Markup, html};
+
+use crate::broker::findings::Slot;
+use crate::broker::orders::{Offer, Order, OrderEnd, OrderState, Summary};
+use crate::views::formats::{readable_time, short_id};
+use crate::views::links::{finder_link, order_link, seeker_link, series_link};
+
+pub fn state_badge(state: OrderState) -> Markup {
+    html! { span.state.(state.name()) { (state.name()) } }
+}
+
+pub fn order_end(order: &Order) -> Markup {
+    html! {
+        @match order.end() {
+            None => { "until " (readable_time(order.active_until())) }
+            Some(OrderEnd::Expired { at }) => { "expired " (readable_time(at)) }
+            Some(OrderEnd::Cancelled { at }) => { "cancelled " (readable_time(at)) }
+        }
+    }
+}
+
+pub fn orders_table(orders: &[Order]) -> Markup {
+    html! {
+        table.orders {
+            thead {
+                tr {
+                    th { "Published" }
+                    th { "Order" }
+                    th { "Seeker" }
+                    th { "State" }
+                    th { "Content" }
+                    th { "Ends" }
+                }
+            }
+            tbody {
+                @for order in orders.iter().rev() {
+                    tr {
+                        td { (readable_time(order.published_at())) }
+                        td { a href=(order_link(order.id())) { (short_id(order.id().uuid())) } }
+                        td { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
+                        td { (state_badge(order.state())) }
+                        td { code.glimpse { (order.content().glimpse(80)) } }
+                        td { (order_end(order)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn order_facts(order: &Order) -> Markup {
+    html! {
+        dl.facts {
+            dt { "Id" }
+            dd { code { (order.id().uuid()) } }
+            dt { "Seeker" }
+            dd { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
+            @if let Some(series) = order.series() {
+                dt { "Series" }
+                dd { a href=(series_link(series)) { (short_id(series.uuid())) } }
+            }
+            dt { "Published" }
+            dd { (readable_time(order.published_at())) }
+            dt { "Ends" }
+            dd { (order_end(order)) }
+        }
+    }
+}
+
+pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
+    html! {
+        p.summary {
+            (summary.yes()) " yes · " (summary.no()) " no · " (summary.unanswered()) " unanswered — "
+            "findings: " (summary.findings()) ", slots open: " (summary.slots_open())
+        }
+        table.offers {
+            thead {
+                tr {
+                    th { "Finder" }
+                    th { "Answer" }
+                    th { "Reason" }
+                    th { "Offered" }
+                    th { "Answered" }
+                    th { "Findings" }
+                    th { "Slots open" }
+                }
+            }
+            tbody {
+                @for offer in offers {
+                    tr {
+                        td { a href=(finder_link(offer.finder())) { (offer.finder().as_str()) } }
+                        td { span.answer.(offer.answer().name()) { (offer.answer().name()) } }
+                        td { (offer.reason().unwrap_or("")) }
+                        td { (readable_time(offer.offered_at())) }
+                        td { (offer.answered_at().map(readable_time).unwrap_or_default()) }
+                        td { (offer.findings()) }
+                        td { (offer.slots_open()) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn slots_table(slots: &[Slot]) -> Markup {
+    html! {
+        table.slots {
+            thead {
+                tr {
+                    th { "Slot" }
+                    th { "Holder" }
+                    th { "State" }
+                    th { "Reserved" }
+                    th { "Closed" }
+                    th { "Files" }
+                }
+            }
+            tbody {
+                @for slot in slots.iter().rev() {
+                    tr {
+                        td {
+                            @match slot.finding() {
+                                Some(finding) => a href=(format!("#finding-{}", finding.posted_seq().value())) { (slot.n()) },
+                                None => (slot.n()),
+                            }
+                        }
+                        td { a href=(finder_link(slot.holder())) { (slot.holder().as_str()) } }
+                        td { span.state.(slot.state_name()) { (slot.state_name()) } }
+                        td { (readable_time(slot.reserved_at())) }
+                        td { (slot.end().map(|end| readable_time(end.at())).unwrap_or_default()) }
+                        td.files {
+                            @for file in slot.files() {
+                                span { (file.name().as_str()) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

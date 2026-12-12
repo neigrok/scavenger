@@ -7,11 +7,12 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::broker::findings::{FileDownload, Finding, FindingFilter};
+use crate::broker::findings::{FileDownload, Finding, FindingFilter, Slot};
 use crate::broker::ids::{FileName, LogId, OrderId, Seq};
 use crate::broker::log::{Cursor, EventPage};
+use crate::broker::orders::{Order, OrderFilter, OrderRead};
 use crate::broker::port::{Broker, BrokerError, Connection, Listed, Window};
-use crate::broker::wire::{EventPageIn, EventsSeqIn, FindingIn, ListedIn, RefusalIn};
+use crate::broker::wire::{EventPageIn, ListedIn, OrderIn, OrderReadIn, RefusalIn, SlotIn};
 use crate::config::Token;
 
 pub struct HttpBroker {
@@ -79,19 +80,22 @@ impl HttpBroker {
         })
     }
 
-    async fn read<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        request: RequestBuilder,
-    ) -> Result<T, BrokerError> {
+    async fn read<In, T>(&self, path: &str, request: RequestBuilder) -> Result<T, BrokerError>
+    where
+        In: DeserializeOwned,
+        T: TryFrom<In>,
+        T::Error: ToString,
+    {
         let response = self.answer(path, request).await?;
 
         let status = response.status();
-        response.json().await.map_err(|error| BrokerError::Unreadable {
+        let unreadable = |reason| BrokerError::Unreadable {
             path: path.to_string(),
             status,
-            reason: reason(error),
-        })
+            reason,
+        };
+        let read: In = response.json().await.map_err(|error| unreadable(reason(error)))?;
+        T::try_from(read).map_err(|error| unreadable(error.to_string()))
     }
 }
 
@@ -114,29 +118,36 @@ impl Broker for HttpBroker {
         &self.connection
     }
 
-    async fn log_end(&self) -> Result<Seq, BrokerError> {
-        let path = "/findings";
-        let request = self.get(path).query(&[("limit", 1)]).timeout(Duration::from_secs(10));
+    async fn log_end(&self) -> Result<Cursor, BrokerError> {
+        let path = "/events";
+        let request = self.get(path).query(&[("after", u64::MAX)]).timeout(Duration::from_secs(10));
 
-        let read: EventsSeqIn = self.read(path, request).await?;
-        Ok(Seq::new(read.events_seq))
+        match self.answer(path, request).await {
+            Err(BrokerError::CursorUnknown { last_seq, log_id }) => {
+                Ok(Cursor::new(last_seq, log_id))
+            }
+            Err(error) => Err(error),
+            Ok(response) => Err(BrokerError::Unreadable {
+                path: path.to_string(),
+                status: response.status(),
+                reason: format!(
+                    "a read after {} was answered as if the log went on",
+                    u64::MAX
+                ),
+            }),
+        }
     }
 
-    async fn events(&self, cursor: &Cursor) -> Result<EventPage, BrokerError> {
+    async fn events(&self, cursor: &Cursor, limit: usize) -> Result<EventPage, BrokerError> {
         let path = "/events";
-        let mut request =
-            self.get(path).query(&[("after", cursor.after().value()), ("limit", 1000)]);
-        if let Some(log_id) = cursor.log_id() {
-            request = request.query(&[("log_id", log_id.as_str())]);
-        }
-        let request = request.timeout(Duration::from_secs(45));
+        let request = self
+            .get(path)
+            .query(&[("after", cursor.after().value())])
+            .query(&[("log_id", cursor.log_id().as_str())])
+            .query(&[("limit", limit)])
+            .timeout(Duration::from_secs(45));
 
-        let page: EventPageIn = self.read(path, request).await?;
-        EventPage::try_from(page).map_err(|error| BrokerError::Unreadable {
-            path: path.to_string(),
-            status: StatusCode::OK,
-            reason: error.to_string(),
-        })
+        self.read::<EventPageIn, _>(path, request).await
     }
 
     async fn findings(
@@ -151,12 +162,39 @@ impl Broker for HttpBroker {
             .query(&[("offset", window.offset()), ("limit", window.limit())])
             .timeout(Duration::from_secs(10));
 
-        let listed: ListedIn<FindingIn> = self.read(path, request).await?;
-        Listed::try_from(listed).map_err(|error| BrokerError::Unreadable {
-            path: path.to_string(),
-            status: StatusCode::OK,
-            reason: error.to_string(),
-        })
+        self.read::<ListedIn<SlotIn>, _>(path, request).await
+    }
+
+    async fn orders(
+        &self,
+        filter: &OrderFilter,
+        window: Window,
+    ) -> Result<Listed<Order>, BrokerError> {
+        let path = "/orders";
+        let request = self
+            .get(path)
+            .query(&filter.pairs())
+            .query(&[("offset", window.offset()), ("limit", window.limit())])
+            .timeout(Duration::from_secs(10));
+
+        self.read::<ListedIn<OrderIn>, _>(path, request).await
+    }
+
+    async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
+        let path = format!("/orders/{}", order.uuid());
+        let request = self.get(&path).timeout(Duration::from_secs(10));
+
+        self.read::<OrderReadIn, _>(&path, request).await
+    }
+
+    async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {
+        let path = format!("/orders/{}/slots", order.uuid());
+        let request = self
+            .get(&path)
+            .query(&[("offset", window.offset()), ("limit", window.limit())])
+            .timeout(Duration::from_secs(10));
+
+        self.read::<ListedIn<SlotIn>, _>(&path, request).await
     }
 
     async fn file(
@@ -206,6 +244,8 @@ mod tests {
 
     use super::*;
     use crate::broker::ids::{ClientId, ScheduleId, Seq};
+    use crate::broker::log::EventKind;
+    use crate::broker::orders::{Answer, OrderEnd};
 
     async fn findings(
         headers: HeaderMap,
@@ -256,9 +296,57 @@ mod tests {
         HttpBroker::new(connection, Token::new(secret.to_string())).unwrap()
     }
 
+    async fn events(RawQuery(query): RawQuery) -> (StatusCode, axum::Json<Value>) {
+        let query = query.unwrap_or_default();
+        if query == format!("after={}", u64::MAX) {
+            let refusal = json!({
+                "error": "cursor_unknown",
+                "message": "the cursor is beyond the end of the log",
+                "last_seq": 40,
+                "log_id": "big-log",
+            });
+            return (StatusCode::CONFLICT, axum::Json(refusal));
+        }
+
+        let finding_without_envelope = json!({
+            "order_id": "11111111-1111-1111-1111-111111111111",
+            "n": 1,
+            "finder": "finder-one",
+            "series": null,
+            "files": [],
+        });
+        let events = json!([
+            {"seq": 41, "at": "2026-01-01T10:00:00.000Z", "type": "finding.posted", "data": finding_without_envelope},
+            {"seq": 42, "at": "2026-01-01T10:00:01.000Z", "type": query, "data": {}},
+        ]);
+        let page = json!({"events": events, "next_after": 42, "log_id": "big-log"});
+        (StatusCode::OK, axum::Json(page))
+    }
+
+    async fn order(Path(order): Path<String>) -> axum::response::Response {
+        let (state, ended_at) = match order.as_str() {
+            "11111111-1111-1111-1111-111111111111" => ("cancelled", "\"2026-01-01T11:00:00.000Z\""),
+            _ => ("active", "\"2026-01-01T11:00:00.000Z\""),
+        };
+        let body = format!(
+            r#"{{"order": {{"id": "{order}", "seeker": "ui-seeker", "published_at": "2026-01-01T10:00:00.000Z",
+                "active_until": "2026-01-01T12:00:00.000Z", "content": {{"want": "Red bicycle",  "max_price":1.50e3}},
+                "series": null, "state": "{state}", "ended_at": {ended_at}}},
+            "offers": [{{"order_id": "{order}", "finder": "finder-two", "answer": "no", "reason": "Only sells cars",
+                "offered_at": "2026-01-01T10:00:00.000Z", "answered_at": "2026-01-01T10:02:00.000Z",
+                "findings": 0, "slots_open": 0}}],
+            "summary": {{"answers": {{"yes": 0, "no": 1, "none": 0}}, "findings": 0, "slots_open": 0}},
+            "events_seq": 42}}"#
+        );
+
+        ([(CONTENT_TYPE, "application/json")], body).into_response()
+    }
+
     async fn broker(secret: &str) -> HttpBroker {
         let router = Router::new()
             .route("/findings", get(findings))
+            .route("/events", get(events))
+            .route("/orders/{order}", get(order))
             .route("/orders/{order}/slots/{n}/files/{*name}", get(file));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -357,5 +445,86 @@ mod tests {
         assert_eq!(download.size(), Some(expected.len() as u64));
         let chunks: Vec<_> = download.into_bytes().try_collect().await.unwrap();
         assert_eq!(chunks.concat(), expected.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn follows_the_log_from_the_end_a_read_past_it_names_reading_each_event_on_its_own() {
+        let broker = broker("big-secret").await;
+
+        let end = broker.log_end().await.unwrap();
+        let page = broker.events(&end, 1000).await.unwrap();
+
+        let read: Vec<_> = page
+            .events()
+            .iter()
+            .map(|event| match event.kind() {
+                EventKind::FindingPosted(posted) => format!(
+                    "{}: finding of {}",
+                    event.seq().value(),
+                    posted.finding(event.seq()).holder().as_str()
+                ),
+                EventKind::Other(name) => format!("{}: {name}", event.seq().value()),
+                EventKind::Unreadable { name, reason } => {
+                    format!("{}: {name} can't be read: {reason}", event.seq().value())
+                }
+            })
+            .collect();
+        assert_eq!(
+            end,
+            Cursor::new(Seq::new(40), LogId::new("big-log".to_string()))
+        );
+        assert_eq!(
+            read,
+            [
+                "41: finding.posted can't be read: missing field `envelope`",
+                "42: after=40&log_id=big-log&limit=1000",
+            ]
+        );
+        assert_eq!(
+            page.into_parts().1,
+            Cursor::new(Seq::new(42), LogId::new("big-log".to_string()))
+        );
+    }
+
+    #[tokio::test]
+    async fn reads_an_order_with_its_content_exactly_as_sent() {
+        let broker = broker("big-secret").await;
+
+        let cancelled = broker
+            .order(OrderId::new(uuid!("11111111-1111-1111-1111-111111111111")))
+            .await
+            .unwrap();
+        let contradicted =
+            broker.order(OrderId::new(uuid!("22222222-2222-2222-2222-222222222222"))).await;
+
+        let offers: Vec<_> = cancelled
+            .offers()
+            .iter()
+            .map(|offer| (offer.finder().as_str(), offer.answer(), offer.reason()))
+            .collect();
+        assert_eq!(
+            cancelled.order().content().text(),
+            r#"{"want": "Red bicycle",  "max_price":1.50e3}"#
+        );
+        assert_eq!(
+            cancelled.order().end(),
+            Some(OrderEnd::Cancelled {
+                at: time::macros::datetime!(2026-01-01 11:00 UTC)
+            })
+        );
+        assert_eq!(
+            offers,
+            [("finder-two", Answer::No, Some("Only sells cars"))]
+        );
+        assert_eq!(
+            (cancelled.summary().no(), cancelled.events_seq()),
+            (1, Seq::new(42))
+        );
+        assert_eq!(
+            contradicted.err().map(|error| error.to_string()),
+            Some(
+                "the broker's answer to /orders/22222222-2222-2222-2222-222222222222 (200 OK) can't be read: order 22222222-2222-2222-2222-222222222222 is active but ended at 2026-01-01 11:00:00.0 +00:00:00".to_string()
+            )
+        );
     }
 }

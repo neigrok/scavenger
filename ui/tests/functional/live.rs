@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use time::macros::datetime;
-use tokio_util::sync::CancellationToken;
 use ui::{
     ClientId, Cursor, Envelope, EventKind, EventPage, FileName, FindingPosted, FollowedLog, LogId,
     LoggedEvent, OrderId, Seq, StoredFile,
@@ -42,35 +41,47 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
         ),
         vec![],
     );
-    let log = Arc::new(FollowedLog::new(1000, CancellationToken::new()));
-    log.start(Seq::new(10));
+    let at = datetime!(2026-01-01 12:00 UTC);
+    let log = Arc::new(FollowedLog::new(1000));
+    log.start(Cursor::new(Seq::new(10), LogId::new("big-log".to_string())));
     log.append(EventPage::new(
         vec![
-            LoggedEvent::new(Seq::new(11), EventKind::FindingPosted(red_bicycle)),
+            LoggedEvent::new(Seq::new(11), at, EventKind::FindingPosted(red_bicycle)),
             LoggedEvent::new(
                 Seq::new(12),
+                at,
                 EventKind::Other("order.published".to_string()),
             ),
-            LoggedEvent::new(Seq::new(13), EventKind::FindingPosted(blue_kettle)),
+            LoggedEvent::new(Seq::new(13), at, EventKind::FindingPosted(blue_kettle)),
         ],
-        Cursor::new(Seq::new(13), Some(LogId::new("big-log".to_string()))),
+        Cursor::new(Seq::new(13), LogId::new("big-log".to_string())),
     ));
-    log.stopping().cancel();
 
     let fresh = listen(
         log.clone(),
-        "/live/findings?finder=finder-one&since=10",
+        "/live/findings?finder=finder-one&since=10&log=big-log",
         None,
     )
     .await;
-    let reconnected = listen(log.clone(), "/live/findings?since=10", Some("12")).await;
-    let stale = listen(log, "/live/findings?since=10", Some("5")).await;
+    let reconnected = listen(
+        log.clone(),
+        "/live/findings?since=10&log=big-log",
+        Some("12"),
+    )
+    .await;
+    let stale = listen(
+        log.clone(),
+        "/live/findings?since=10&log=big-log",
+        Some("5"),
+    )
+    .await;
+    let other_log = listen(log, "/live/findings?since=12&log=old-log", None).await;
 
     assert_eq!(
         fresh,
         [
             Message {
-                event: "finding".to_string(),
+                event: "item".to_string(),
                 id: "11".to_string(),
                 text: [
                     "Red bicycle",
@@ -103,7 +114,7 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
         .collect();
     assert_eq!(
         reconnected,
-        [("finding", "13", Some("Blue kettle".to_string()))]
+        [("item", "13", Some("Blue kettle".to_string()))]
     );
     assert_eq!(
         stale,
@@ -113,4 +124,5 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
             text: vec![],
         }]
     );
+    assert_eq!(other_log, stale);
 }

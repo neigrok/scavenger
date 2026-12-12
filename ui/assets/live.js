@@ -1,13 +1,16 @@
-const cards = document.querySelector("[data-live]");
+const list = document.querySelector("[data-live]");
 
-if (cards) {
-  const source = new EventSource(cards.dataset.live);
+if (list) {
+  const source = new EventSource(list.dataset.live);
 
-  source.addEventListener("finding", (message) => {
-    if (document.getElementById(`finding-${message.lastEventId}`)) {
+  source.addEventListener("item", (message) => {
+    const template = document.createElement("template");
+    template.innerHTML = message.data;
+    const item = template.content.firstElementChild;
+    if (item.id && document.getElementById(item.id)) {
       return;
     }
-    cards.insertAdjacentHTML("afterbegin", message.data);
+    list.insertAdjacentElement(list.dataset.liveInsert, item);
   });
 
   source.addEventListener("missed", () => {
