@@ -11,3 +11,30 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "manual-finder"
 role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
+
+# The contract run (`cargo run -p contract-run`) plays these five.
+
+[[client]]
+id = "contract-seeker-1"
+role = "seeker"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+[[client]]
+id = "contract-seeker-2"
+role = "seeker"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+[[client]]
+id = "contract-finder-1"
+role = "finder"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+[[client]]
+id = "contract-finder-2"
+role = "finder"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+[[client]]
+id = "contract-finder-3"
+role = "finder"
+token = "<64 hex characters from openssl rand -hex 32>"

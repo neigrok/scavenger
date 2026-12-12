@@ -7,6 +7,7 @@ members = [
     "broker/files",
     "broker/api",
     "broker/app",
+    "contract",
 ]
 
 [workspace.package]
@@ -45,6 +46,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["trace"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+ureq = { version = "3.6.0", default-features = false }
 uuid = "1.29.3"
 
 [workspace.lints.rust]

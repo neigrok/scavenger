@@ -15,6 +15,7 @@ broker/               the order broker, in Rust
   store/                Postgres: migrations and repositories
   api/                  HTTP: one file per route, identity, errors
   app/                  the binary: config, wiring, the clock tick, the scheduler
+contract/             plays the broker's contract against a running broker, over HTTP, then checks its log
 finders/              one folder per finder, named after the source it searches
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI
@@ -46,9 +47,9 @@ docker compose -f infra/compose.yaml up -d --build
 curl http://127.0.0.1:7700/health
 ```
 
-[infra/RUNBOOK.md](infra/RUNBOOK.md) covers clients, upgrades, logs and restarts. So far the broker serves
-`/health`, finders registering (`/finders`), orders with their offers and answers (`/orders`) and the
-event log (`/events`); every route but `/health` needs a client's token. The plan is the Windmill tree
+[infra/RUNBOOK.md](infra/RUNBOOK.md) covers clients, upgrades, logs, restarts and the contract run. The
+broker serves the whole API of [docs/order-broker.md](docs/order-broker.md) §8; every route but `/health`
+needs a client's token. The plan is the Windmill tree
 [Scavenger · the order broker](https://windmill.works/#/app/t_a229c6035940b807).
 
 ## Check it
@@ -66,3 +67,7 @@ scripts/check-architecture.sh
 
 CI runs the same four on every push. The last one fails when a dependency points the wrong way: a bot on a
 broker crate, `domain` on anything that does IO, or a broker crate out of its order.
+
+Against the broker compose started, `cargo run -p contract-run` plays two seekers and three finders through
+the whole contract in about three minutes, restarting the broker once, then checks the event log
+([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).

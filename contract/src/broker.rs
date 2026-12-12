@@ -1,0 +1,242 @@
+use std::io::Read;
+use std::time::Duration;
+
+use serde_json::Value;
+use ureq::http::{Method, Request};
+use ureq::{Agent, SendBody};
+
+use crate::checks::ensure_equal;
+use crate::clients::Clients;
+use crate::errors::ContractError;
+
+pub struct Broker {
+    agent: Agent,
+    base: String,
+    clients: Clients,
+}
+
+pub struct Client<'a> {
+    broker: &'a Broker,
+    bearer: String,
+}
+
+pub enum Payload<'a> {
+    Empty,
+    Json(Value),
+    File {
+        media_type: &'a str,
+        bytes: &'a [u8],
+    },
+}
+
+pub struct Answer {
+    step: String,
+    status: u16,
+    body: Vec<u8>,
+}
+
+impl Broker {
+    pub fn new(base: String, clients: Clients) -> Self {
+        let agent = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build()
+            .into();
+
+        Self {
+            agent,
+            base,
+            clients,
+        }
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn client(&self, id: &str) -> Result<Client<'_>, ContractError> {
+        let bearer = format!("Bearer {}", self.clients.token(id)?);
+
+        Ok(Client {
+            broker: self,
+            bearer,
+        })
+    }
+
+    pub fn healthy(&self) -> bool {
+        let health = self.agent.get(format!("{}/health", self.base)).call();
+
+        health.is_ok_and(|response| response.status() == 200)
+    }
+}
+
+impl Client<'_> {
+    pub fn get(&self, step: &str, path: &str) -> Result<Answer, ContractError> {
+        self.send(step, Method::GET, path, &Payload::Empty)
+    }
+
+    pub fn post(&self, step: &str, path: &str, payload: Payload) -> Result<Answer, ContractError> {
+        self.send_twice(step, Method::POST, path, &payload)
+    }
+
+    pub fn put(&self, step: &str, path: &str, payload: Payload) -> Result<Answer, ContractError> {
+        self.send_twice(step, Method::PUT, path, &payload)
+    }
+
+    pub fn delete(&self, step: &str, path: &str) -> Result<Answer, ContractError> {
+        self.send_twice(step, Method::DELETE, path, &Payload::Empty)
+    }
+
+    pub fn upload_cut_off(
+        &self,
+        step: &str,
+        path: &str,
+        media_type: &str,
+        body: &mut dyn Read,
+    ) -> Result<Answer, ContractError> {
+        let failed = |source| ContractError::Failed {
+            step: step.to_string(),
+            source,
+        };
+
+        let request = Request::put(format!("{}{path}", self.broker.base))
+            .header("Authorization", &self.bearer)
+            .header("Content-Type", media_type)
+            .body(SendBody::from_reader(body))
+            .map_err(|error| failed(ureq::Error::from(error)))?;
+        let mut response = self.broker.agent.run(request).map_err(failed)?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_vec().map_err(failed)?;
+
+        Ok(Answer {
+            step: step.to_string(),
+            status,
+            body,
+        })
+    }
+
+    fn send_twice(
+        &self,
+        step: &str,
+        method: Method,
+        path: &str,
+        payload: &Payload,
+    ) -> Result<Answer, ContractError> {
+        let first = self.send(step, method.clone(), path, payload)?;
+        let repeat_step = format!("{step}, sent again as if its answer was lost");
+        let repeat = self.send(&repeat_step, method, path, payload)?;
+
+        let wanted_status = match first.status {
+            201 => 200,
+            status => status,
+        };
+        ensure_equal(&repeat_step, wanted_status, repeat.status)?;
+        ensure_equal(&repeat_step, first.object()?, repeat.object()?)?;
+
+        Ok(first)
+    }
+
+    fn send(
+        &self,
+        step: &str,
+        method: Method,
+        path: &str,
+        payload: &Payload,
+    ) -> Result<Answer, ContractError> {
+        let failed = |source| ContractError::Failed {
+            step: step.to_string(),
+            source,
+        };
+
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.broker.base))
+            .header("Authorization", &self.bearer);
+        let bytes = match payload {
+            Payload::Empty => Vec::new(),
+            Payload::Json(body) => {
+                request = request.header("Content-Type", "application/json");
+                body.to_string().into_bytes()
+            }
+            Payload::File { media_type, bytes } => {
+                request = request.header("Content-Type", *media_type);
+                bytes.to_vec()
+            }
+        };
+        let request = request.body(bytes).map_err(|error| failed(ureq::Error::from(error)))?;
+
+        let mut response = self.broker.agent.run(request).map_err(failed)?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().with_config().limit(u64::MAX).read_to_vec();
+
+        Ok(Answer {
+            step: step.to_string(),
+            status,
+            body: body.map_err(failed)?,
+        })
+    }
+}
+
+impl Answer {
+    pub fn status(&self) -> u16 {
+        self.status
+    }
+
+    pub fn checked(self, status: u16) -> Result<Value, ContractError> {
+        if self.status != status {
+            return Err(ContractError::broken(
+                &self.step,
+                format!("{status}"),
+                format!("{} {}", self.status, String::from_utf8_lossy(&self.body)),
+            ));
+        }
+
+        self.json()
+    }
+
+    pub fn refused(self, status: u16, code: &str) -> Result<Value, ContractError> {
+        let step = self.step.clone();
+        let body = self.checked(status)?;
+
+        ensure_equal(&step, Some(code), body["error"].as_str())?;
+
+        Ok(body)
+    }
+
+    pub fn file(self) -> Result<Vec<u8>, ContractError> {
+        if self.status != 200 {
+            return Err(ContractError::broken(
+                &self.step,
+                "200 and the file's bytes".to_string(),
+                format!("{} {}", self.status, String::from_utf8_lossy(&self.body)),
+            ));
+        }
+
+        Ok(self.body)
+    }
+
+    pub fn json(&self) -> Result<Value, ContractError> {
+        if self.body.is_empty() {
+            return Ok(Value::Null);
+        }
+
+        serde_json::from_slice(&self.body).map_err(|error| {
+            ContractError::broken(
+                &self.step,
+                "a JSON body".to_string(),
+                format!("{error}: {}", String::from_utf8_lossy(&self.body)),
+            )
+        })
+    }
+
+    fn object(&self) -> Result<Value, ContractError> {
+        let mut body = self.json()?;
+
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("events_seq");
+            fields.remove("active_offers");
+        }
+
+        Ok(body)
+    }
+}

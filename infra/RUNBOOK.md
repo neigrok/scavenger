@@ -68,6 +68,37 @@ docker compose -f infra/compose.yaml logs -f broker
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a
 body. `RUST_LOG` (default `info`) sets the level.
 
+## Contract run
+
+`contract/` plays the contract of [docs/order-broker.md](../docs/order-broker.md) against the broker
+compose started, over plain HTTP, as the clients `contract-seeker-1`, `contract-seeker-2` and
+`contract-finder-1` to `-3`. Add them to `infra/clients.toml` first, as in the example, and restart the
+broker. Then, from the repository root:
+
+```
+cargo run -p contract-run
+```
+
+It sends every write twice, as a client whose answer was lost would, and wants the same answer back. In
+order, it:
+
+- registers two finders and unregisters the third, so it can register late;
+- publishes an order that one finder answers yes and the other no, and neither answer changes;
+- reserves after the yes and not after the no, uploads a page and photos, readies them, downloads one, and
+  releases a slot;
+- registers the third finder, which is offered the order, says yes and reserves a slot;
+- restarts the broker (`docker compose -f infra/compose.yaml restart broker`) while that finder streams a
+  file, and finds the earlier file of that name untouched;
+- cancels the order, which only its seeker can do;
+- lets an order expire with an open slot, whose file is then gone;
+- runs a schedule every minute for three runs, each cancelling the order before, then ends it;
+- reads the event log from seq 1: no seq is missing, and the run's own events are exactly those it
+  caused, in that order.
+
+It prints one line per step with the seconds since it started, and stops at the first broken promise,
+saying what it wanted and what it got. Its orders all end and its schedule ends, so it can run again at
+any time; every run uses new ids.
+
 ## After a crash, a reboot or a sleep
 
 - The containers restart by themselves unless they were stopped on purpose (`restart: unless-stopped`).
