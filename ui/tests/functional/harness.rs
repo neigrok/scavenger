@@ -13,8 +13,8 @@ use tower::ServiceExt;
 use ui::{
     Answer, Answered, AsOf, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor,
     Envelope, EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed,
-    LogId, NewIds, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderRead, Schedule,
-    ScheduleFilter, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, UiOrigins, Window,
+    LogId, LoggedEvent, NewIds, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderRead,
+    Schedule, ScheduleFilter, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, UiOrigins, Window,
 };
 use uuid::Uuid;
 
@@ -25,6 +25,7 @@ pub struct FakeBroker {
     offers: Vec<Offer>,
     slots: Vec<Slot>,
     schedules: Vec<Schedule>,
+    log: Vec<LoggedEvent>,
     failures: Mutex<VecDeque<BrokerError>>,
     order_ids: Arc<CountedIds>,
     asked: Mutex<Vec<String>>,
@@ -42,11 +43,19 @@ impl FakeBroker {
             offers: Vec::new(),
             slots: Vec::new(),
             schedules: Vec::new(),
+            log: Vec::new(),
             failures: Mutex::new(VecDeque::new()),
             order_ids: Arc::new(CountedIds {
                 made: Mutex::new(0),
             }),
             asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn with_log(log: Vec<LoggedEvent>) -> Self {
+        Self {
+            log,
+            ..Self::new(Vec::new())
         }
     }
 
@@ -125,11 +134,33 @@ impl Broker for FakeBroker {
     }
 
     async fn log_end(&self) -> Result<Cursor, BrokerError> {
-        unreachable!("pages read the followed log, never the broker's")
+        self.asked.lock().unwrap().push("log end".to_string());
+
+        let end = self.log.last().map_or(0, |event| event.seq().value());
+        Ok(Cursor::new(
+            Seq::new(end),
+            LogId::new("big-log".to_string()),
+        ))
     }
 
-    async fn events(&self, _: &Cursor, _: usize) -> Result<EventPage, BrokerError> {
-        unreachable!("pages read the followed log, never the broker's")
+    async fn events(&self, cursor: &Cursor, limit: usize) -> Result<EventPage, BrokerError> {
+        self.asked.lock().unwrap().push(format!(
+            "events after {} up to {limit}",
+            cursor.after().value()
+        ));
+
+        let events: Vec<LoggedEvent> = self
+            .log
+            .iter()
+            .filter(|event| event.seq() > cursor.after())
+            .take(limit)
+            .cloned()
+            .collect();
+        let next_after = events.last().map_or(cursor.after(), LoggedEvent::seq);
+        Ok(EventPage::new(
+            events,
+            Cursor::new(next_after, cursor.log_id().clone()),
+        ))
     }
 
     async fn orders(

@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, InvalidClientId, OrderId, ScheduleId};
+use crate::broker::log::{EventFilter, EventType};
 use crate::broker::orders::{OrderFilter, OrderState};
 use crate::broker::schedules::{ScheduleFilter, ScheduleState};
 use crate::ui::UiState;
@@ -144,6 +145,8 @@ pub enum FilterError {
     OrderState(String),
     #[error("State: {0:?} isn't running, paused or ended")]
     ScheduleState(String),
+    #[error("Type: {0:?} isn't a type of event the log holds")]
+    EventType(String),
     #[error("Finder: {0}")]
     Finder(InvalidClientId),
     #[error("Seeker: {0}")]
@@ -238,6 +241,31 @@ impl SchedulesQueryIn {
             typed(&self.seeker).map(ClientId::typed).transpose().map_err(FilterError::Seeker)?;
 
         Ok(ScheduleFilter::new(state, seeker))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LogQueryIn {
+    #[serde(rename = "type")]
+    pub event_type: Option<String>,
+    pub upto: Option<u64>,
+    pub since: Option<u64>,
+    pub log: Option<String>,
+}
+
+impl LogQueryIn {
+    pub fn filter(&self) -> Result<EventFilter, FilterError> {
+        let typed = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+
+        let event_type = match typed(&self.event_type) {
+            Some(name) => match EventType::parsed(&name) {
+                Some(event_type) => Some(event_type),
+                None => return Err(FilterError::EventType(name)),
+            },
+            None => None,
+        };
+
+        Ok(EventFilter::new(event_type))
     }
 }
 

@@ -81,13 +81,16 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::broker::ids::ClientId;
     use crate::broker::log::EventKind;
 
     fn page(seqs: &[u64], log_id: &str) -> EventPage {
         let events = seqs
             .iter()
             .map(|seq| {
-                let kind = EventKind::Other("order.published".to_string());
+                let kind = EventKind::FinderUnregistered {
+                    finder: ClientId::new("finder-one".to_string()),
+                };
                 LoggedEvent::new(Seq::new(*seq), datetime!(2026-01-01 10:00 UTC), kind)
             })
             .collect();

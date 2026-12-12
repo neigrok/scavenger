@@ -93,9 +93,16 @@ impl LiveView for FindingCards {
             EventKind::FindingPosted(posted) if self.filter.admits(posted) => {
                 Some(finding_card(&posted.finding(event.seq())))
             }
-            EventKind::FindingPosted(_) | EventKind::Other(_) | EventKind::Unreadable { .. } => {
-                None
-            }
+            EventKind::FinderRegistered { .. }
+            | EventKind::FinderUnregistered { .. }
+            | EventKind::OrderPublished { .. }
+            | EventKind::OfferAnswered { .. }
+            | EventKind::OrderEnded { .. }
+            | EventKind::SlotsReserved { .. }
+            | EventKind::FindingPosted(_)
+            | EventKind::SlotReleased { .. }
+            | EventKind::ScheduleChanged { .. }
+            | EventKind::Unreadable { .. } => None,
         }
     }
 }

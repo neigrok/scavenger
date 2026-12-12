@@ -17,7 +17,7 @@ pub use broker::findings::{
 };
 pub use broker::http_broker::HttpBroker;
 pub use broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
-pub use broker::log::{Cursor, EventKind, EventPage, LoggedEvent};
+pub use broker::log::{Cursor, EventFilter, EventKind, EventPage, EventType, LoggedEvent};
 pub use broker::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead,
     OrderState, Summary,

@@ -110,10 +110,12 @@ matches (broker §7). An "earlier" link reads the 100 before.
   `409 cursor_unknown` breaks the sequence, whether the log isn't the one it was reading or it ends before
   the cursor, as a database restored from a backup does: it starts again from that answer's `last_seq` and
   `log_id`, and every open page says it missed a stretch, with a reload link.
-- An event the UI can't read, such as a `finding.posted` whose data doesn't parse, is kept as unreadable and
-  followed past, with a warning in the UI's log; it never stops the follower.
-- **The page's stream.** A live page opens a server-sent stream, `/live/findings` with its filters, `since`,
-  the `events_seq` it was drawn at, and `log`, the `log_id` the follower was on when the page was drawn.
+- An event the UI can't read, such as a `finding.posted` whose data doesn't parse or a type the UI doesn't
+  know, is kept as unreadable and followed past, with a warning in the UI's log; it never stops the
+  follower. The log page shows it with the reason.
+- **The page's stream.** A live page opens a server-sent stream, `/live/findings` or `/live/log` with its
+  filters, `since`, the seq it was drawn at, and `log`, the `log_id` that seq belongs to: the follower's for
+  the findings page, the log's own read for the log page.
   Each message carries a rendered item of the page, with the log seq it came from as its id. A stretch of
   the log with nothing for the page ends in a `seen` message that carries only an id, so a reconnect resumes
   from the last seq looked at, not the last one shown. The follower keeps the last 1000 log events, so a
@@ -123,8 +125,8 @@ matches (broker §7). An "earlier" link reads the 100 before.
   and one that is current goes on. A page drawn before the follower has learned the log isn't live.
 - Stopping the UI ends every stream, so it stops at once instead of waiting on open pages.
 - Two pages are live: the findings page, on its newest page, adds a `finding.posted` that matches its
-  filters as a card at the top; the log page appends every event that matches its types. Other pages are
-  reads, reloaded to see more.
+  filters as a card at the top; the log page, on its latest stretch, appends every event of its type at the
+  bottom. Other pages are reads, reloaded to see more.
 
 ## 6. When the broker can't answer
 

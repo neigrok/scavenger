@@ -512,16 +512,11 @@ mod tests {
         let read: Vec<_> = page
             .events()
             .iter()
-            .map(|event| match event.kind() {
-                EventKind::FindingPosted(posted) => format!(
-                    "{}: finding of {}",
-                    event.seq().value(),
-                    posted.finding(event.seq()).holder().as_str()
-                ),
-                EventKind::Other(name) => format!("{}: {name}", event.seq().value()),
-                EventKind::Unreadable { name, reason } => {
-                    format!("{}: {name} can't be read: {reason}", event.seq().value())
-                }
+            .map(|event| {
+                let EventKind::Unreadable { name, reason } = event.kind() else {
+                    panic!("the mocked log serves only events the UI can't read");
+                };
+                format!("{}: {name} can't be read: {reason}", event.seq().value())
             })
             .collect();
         assert_eq!(
@@ -531,8 +526,8 @@ mod tests {
         assert_eq!(
             read,
             [
-                "41: finding.posted can't be read: missing field `envelope`",
-                "42: after=40&log_id=big-log&limit=1000",
+                "41: finding.posted can't be read: missing field `envelope` at line 1 column 104",
+                "42: after=40&log_id=big-log&limit=1000 can't be read: the UI doesn't know this type of event",
             ]
         );
         assert_eq!(

@@ -123,7 +123,15 @@ impl Follower {
                             reason,
                             "an event in the broker's log can't be read; following past it"
                         ),
-                        EventKind::FindingPosted(_) | EventKind::Other(_) => {}
+                        EventKind::FinderRegistered { .. }
+                        | EventKind::FinderUnregistered { .. }
+                        | EventKind::OrderPublished { .. }
+                        | EventKind::OfferAnswered { .. }
+                        | EventKind::OrderEnded { .. }
+                        | EventKind::SlotsReserved { .. }
+                        | EventKind::FindingPosted(_)
+                        | EventKind::SlotReleased { .. }
+                        | EventKind::ScheduleChanged { .. } => {}
                     }
                 }
                 self.log.append(page);
@@ -272,7 +280,9 @@ mod tests {
             name: "finding.posted".to_string(),
             reason: "missing field `envelope`".to_string(),
         };
-        let published = EventKind::Other("order.published".to_string());
+        let unregistered = EventKind::FinderUnregistered {
+            finder: ClientId::new("finder-one".to_string()),
+        };
         let broker = Arc::new(ScriptedLog {
             connection: Connection::new(
                 "http://broker.test/".parse().unwrap(),
@@ -280,14 +290,14 @@ mod tests {
             ),
             reads: Mutex::new(VecDeque::from([
                 Ok(page(
-                    &[(11, unreadable), (12, published.clone())],
+                    &[(11, unreadable), (12, unregistered.clone())],
                     "big-log",
                 )),
                 Err(BrokerError::CursorUnknown {
                     last_seq: Seq::new(3),
                     log_id: LogId::new("new-log".to_string()),
                 }),
-                Ok(page(&[(4, published)], "new-log")),
+                Ok(page(&[(4, unregistered)], "new-log")),
             ])),
             asked: Mutex::new(Vec::new()),
         });

@@ -18,6 +18,8 @@ use crate::routes::get_file::get_file;
 use crate::routes::get_findings::get_findings;
 use crate::routes::get_health::get_health;
 use crate::routes::get_live_findings::get_live_findings;
+use crate::routes::get_live_log::get_live_log;
+use crate::routes::get_log::get_log;
 use crate::routes::get_new_order::get_new_order;
 use crate::routes::get_order::get_order;
 use crate::routes::get_orders::get_orders;
@@ -96,6 +98,8 @@ impl Ui {
         Router::new()
             .route("/", get(get_findings))
             .route("/live/findings", get(get_live_findings))
+            .route("/live/log", get(get_live_log))
+            .route("/log", get(get_log))
             .route(
                 "/orders",
                 get(get_orders).post(post_orders).layer(DefaultBodyLimit::max(largest_form)),

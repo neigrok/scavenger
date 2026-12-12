@@ -50,7 +50,9 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
             LoggedEvent::new(
                 Seq::new(12),
                 at,
-                EventKind::Other("order.published".to_string()),
+                EventKind::FinderUnregistered {
+                    finder: ClientId::new("finder-one".to_string()),
+                },
             ),
             LoggedEvent::new(Seq::new(13), at, EventKind::FindingPosted(blue_kettle)),
         ],

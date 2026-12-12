@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::broker::findings::{Envelope, Finding, FindingPosted, StoredFile};
 use crate::broker::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{Cursor, EventKind, EventPage, LoggedEvent};
+use crate::broker::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent};
 use crate::broker::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
 };
@@ -101,6 +101,7 @@ pub struct ScheduleAsOfIn {
 
 #[derive(Deserialize)]
 pub struct OfferIn {
+    order_id: Uuid,
     finder: String,
     answer: String,
     reason: Option<String>,
@@ -172,7 +173,39 @@ pub struct LoggedEventIn {
     at: OffsetDateTime,
     #[serde(rename = "type")]
     kind: String,
-    data: serde_json::Value,
+    data: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+pub struct FinderIn {
+    id: String,
+    title: String,
+}
+
+#[derive(Deserialize)]
+pub struct OrderPublishedIn {
+    order: OrderIn,
+    audience: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OrderEndedIn {
+    order_id: Uuid,
+    state: String,
+}
+
+#[derive(Deserialize)]
+pub struct SlotsReservedIn {
+    order_id: Uuid,
+    finder: String,
+    numbers: Vec<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct SlotReleasedIn {
+    order_id: Uuid,
+    n: u64,
+    finder: String,
 }
 
 #[derive(Deserialize)]
@@ -439,22 +472,113 @@ impl From<EventPageIn> for EventPage {
 
 impl From<LoggedEventIn> for LoggedEvent {
     fn from(event: LoggedEventIn) -> Self {
-        let seq = Seq::new(event.seq);
-        if event.kind != "finding.posted" {
-            return LoggedEvent::new(seq, event.at, EventKind::Other(event.kind));
-        }
-
-        let posted = serde_json::from_value::<FindingPostedIn>(event.data)
-            .map_err(WireError::from)
-            .and_then(FindingPosted::try_from);
-        let kind = match posted {
-            Ok(posted) => EventKind::FindingPosted(posted),
+        let kind = match EventKind::try_from(&event) {
+            Ok(kind) => kind,
             Err(error) => EventKind::Unreadable {
                 name: event.kind,
                 reason: error.to_string(),
             },
         };
-        LoggedEvent::new(seq, event.at, kind)
+
+        LoggedEvent::new(Seq::new(event.seq), event.at, kind)
+    }
+}
+
+impl TryFrom<&LoggedEventIn> for EventKind {
+    type Error = WireError;
+
+    fn try_from(event: &LoggedEventIn) -> Result<Self, WireError> {
+        let Some(event_type) = EventType::parsed(&event.kind) else {
+            return Err(WireError::Inconsistent(
+                "the UI doesn't know this type of event".to_string(),
+            ));
+        };
+        let data = event.data.get();
+
+        match event_type {
+            EventType::FinderRegistered => {
+                let finder: FinderIn = serde_json::from_str(data)?;
+                Ok(EventKind::FinderRegistered {
+                    finder: ClientId::new(finder.id),
+                    title: finder.title,
+                })
+            }
+            EventType::FinderUnregistered => {
+                let finder: FinderIn = serde_json::from_str(data)?;
+                Ok(EventKind::FinderUnregistered {
+                    finder: ClientId::new(finder.id),
+                })
+            }
+            EventType::OrderPublished => {
+                let published: OrderPublishedIn = serde_json::from_str(data)?;
+                Ok(EventKind::OrderPublished {
+                    order: OrderId::new(published.order.id),
+                    seeker: ClientId::new(published.order.seeker),
+                    audience: published.audience.len(),
+                })
+            }
+            EventType::OfferAnswered => {
+                let offer: OfferIn = serde_json::from_str(data)?;
+                let order = OrderId::new(offer.order_id);
+                let offer = Offer::try_from(offer)?;
+                let Some(answered) = offer.answered() else {
+                    return Err(WireError::Inconsistent(format!(
+                        "{}'s offer is answered with none",
+                        offer.finder().as_str()
+                    )));
+                };
+                Ok(EventKind::OfferAnswered {
+                    order,
+                    finder: offer.finder().clone(),
+                    answer: answered.answer(),
+                    reason: answered.reason().map(str::to_string),
+                })
+            }
+            EventType::OrderEnded => {
+                let ended: OrderEndedIn = serde_json::from_str(data)?;
+                let state = match OrderState::parsed(&ended.state) {
+                    Some(OrderState::Expired) => OrderState::Expired,
+                    Some(OrderState::Cancelled) => OrderState::Cancelled,
+                    Some(OrderState::Active) | None => {
+                        return Err(WireError::Inconsistent(format!(
+                            "order {} ended with the state {:?}, not expired or cancelled",
+                            ended.order_id, ended.state
+                        )));
+                    }
+                };
+                Ok(EventKind::OrderEnded {
+                    order: OrderId::new(ended.order_id),
+                    state,
+                })
+            }
+            EventType::SlotsReserved => {
+                let reserved: SlotsReservedIn = serde_json::from_str(data)?;
+                Ok(EventKind::SlotsReserved {
+                    order: OrderId::new(reserved.order_id),
+                    finder: ClientId::new(reserved.finder),
+                    numbers: reserved.numbers,
+                })
+            }
+            EventType::FindingPosted => {
+                let posted: FindingPostedIn = serde_json::from_str(data)?;
+                Ok(EventKind::FindingPosted(FindingPosted::try_from(posted)?))
+            }
+            EventType::SlotReleased => {
+                let released: SlotReleasedIn = serde_json::from_str(data)?;
+                Ok(EventKind::SlotReleased {
+                    order: OrderId::new(released.order_id),
+                    n: released.n,
+                    finder: ClientId::new(released.finder),
+                })
+            }
+            EventType::ScheduleChanged => {
+                let schedule = Schedule::try_from(serde_json::from_str::<ScheduleIn>(data)?)?;
+                Ok(EventKind::ScheduleChanged {
+                    schedule: schedule.id(),
+                    state: schedule.state(),
+                })
+            }
+        }
     }
 }
 
@@ -523,6 +647,7 @@ mod tests {
         };
         let offer = |answer: &str, answered_at: Option<&str>, reason: Option<&str>| {
             let offer: OfferIn = serde_json::from_value(json!({
+                "order_id": "11111111-1111-1111-1111-111111111111",
                 "finder": "finder-one",
                 "answer": answer,
                 "reason": reason,
@@ -619,6 +744,184 @@ mod tests {
                 Err(format!(
                     "schedule {schedule} has the state \"stopped\", not running, paused or ended"
                 )),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_every_type_of_event_by_its_subject_and_names_what_it_cant_read() {
+        let order = "11111111-1111-1111-1111-111111111111";
+        let at = "2026-01-01T10:00:00Z";
+        let finder = json!({
+            "id": "finder-one",
+            "title": "Big shop",
+            "description": null,
+            "registered_at": at,
+            "state": "registered",
+        });
+        let schedule = json!({
+            "id": "44444444-4444-4444-4444-444444444444",
+            "seeker": "ui-seeker",
+            "template": {"want": "Blue kettle"},
+            "cron": "0 9 * * mon",
+            "active_for": "P7D",
+            "state": "paused",
+            "current_order": order,
+            "next_fire_at": null,
+            "last_error": null,
+        });
+        let logged = [
+            ("finder.registered", finder.clone()),
+            ("finder.unregistered", finder),
+            (
+                "order.published",
+                json!({
+                    "order": {
+                        "id": order,
+                        "seeker": "ui-seeker",
+                        "series": null,
+                        "published_at": at,
+                        "active_until": "2026-01-01T11:00:00Z",
+                        "content": {"want": "Red bicycle"},
+                        "state": "active",
+                        "ended_at": null,
+                    },
+                    "audience": ["finder-one", "finder-two"],
+                }),
+            ),
+            (
+                "offer.answered",
+                json!({
+                    "order_id": order,
+                    "finder": "finder-two",
+                    "answer": "no",
+                    "reason": "Only sells cars",
+                    "offered_at": at,
+                    "answered_at": "2026-01-01T10:01:00Z",
+                    "findings": 0,
+                    "slots_open": 0,
+                }),
+            ),
+            (
+                "slots.reserved",
+                json!({"order_id": order, "finder": "finder-one", "reservation": "r-1", "numbers": [1, 2]}),
+            ),
+            (
+                "finding.posted",
+                json!({
+                    "order_id": order,
+                    "n": 1,
+                    "finder": "finder-one",
+                    "seeker": "ui-seeker",
+                    "series": null,
+                    "envelope": {"observed_at": at, "title": "Red bicycle, 1500", "url": null, "ref": null},
+                    "files": [],
+                }),
+            ),
+            (
+                "slot.released",
+                json!({"order_id": order, "n": 2, "finder": "finder-one"}),
+            ),
+            (
+                "order.ended",
+                json!({"order_id": order, "state": "cancelled", "ended_at": at, "summary": {}}),
+            ),
+            ("schedule.changed", schedule),
+            (
+                "order.ended",
+                json!({"order_id": order, "state": "active", "ended_at": null, "summary": {}}),
+            ),
+            ("order.moved", json!({})),
+        ];
+
+        let read = logged.map(|(event_type, data)| {
+            let event: LoggedEventIn = serde_json::from_value(json!({
+                "seq": 7,
+                "at": at,
+                "type": event_type,
+                "data": data,
+            }))
+            .unwrap();
+            let event = LoggedEvent::from(event);
+            match event.kind() {
+                EventKind::FinderRegistered { finder, title } => {
+                    format!("{} registered as {title}", finder.as_str())
+                }
+                EventKind::FinderUnregistered { finder } => {
+                    format!("{} unregistered", finder.as_str())
+                }
+                EventKind::OrderPublished {
+                    order,
+                    seeker,
+                    audience,
+                } => {
+                    format!(
+                        "{} published {} to {audience}",
+                        seeker.as_str(),
+                        order.uuid()
+                    )
+                }
+                EventKind::OfferAnswered {
+                    order,
+                    finder,
+                    answer,
+                    reason,
+                } => format!(
+                    "{} answered {} to {}: {reason:?}",
+                    finder.as_str(),
+                    answer.name(),
+                    order.uuid()
+                ),
+                EventKind::OrderEnded { order, state } => {
+                    format!("{} ended {}", order.uuid(), state.name())
+                }
+                EventKind::SlotsReserved {
+                    order,
+                    finder,
+                    numbers,
+                } => {
+                    format!(
+                        "{} reserved {numbers:?} of {}",
+                        finder.as_str(),
+                        order.uuid()
+                    )
+                }
+                EventKind::FindingPosted(posted) => {
+                    let finding = posted.finding(event.seq());
+                    format!(
+                        "{} posted slot {} of {}: {}",
+                        finding.holder().as_str(),
+                        finding.n(),
+                        finding.order_id().uuid(),
+                        finding.envelope().title()
+                    )
+                }
+                EventKind::SlotReleased { order, n, finder } => {
+                    format!("{} released slot {n} of {}", finder.as_str(), order.uuid())
+                }
+                EventKind::ScheduleChanged { schedule, state } => {
+                    format!("schedule {} {}", schedule.uuid(), state.name())
+                }
+                EventKind::Unreadable { name, reason } => format!("{name} can't be read: {reason}"),
+            }
+        });
+
+        assert_eq!(
+            read,
+            [
+                "finder-one registered as Big shop".to_string(),
+                "finder-one unregistered".to_string(),
+                format!("ui-seeker published {order} to 2"),
+                format!("finder-two answered no to {order}: Some(\"Only sells cars\")"),
+                format!("finder-one reserved [1, 2] of {order}"),
+                format!("finder-one posted slot 1 of {order}: Red bicycle, 1500"),
+                format!("finder-one released slot 2 of {order}"),
+                format!("{order} ended cancelled"),
+                "schedule 44444444-4444-4444-4444-444444444444 paused".to_string(),
+                format!(
+                    "order.ended can't be read: order {order} ended with the state \"active\", not expired or cancelled"
+                ),
+                "order.moved can't be read: the UI doesn't know this type of event".to_string(),
             ]
         );
     }

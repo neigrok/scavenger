@@ -1,5 +1,6 @@
 use crate::broker::findings::FindingFilter;
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
+use crate::broker::log::{Cursor, EventFilter};
 use crate::broker::orders::OrderFilter;
 use crate::broker::schedules::ScheduleFilter;
 
@@ -23,6 +24,10 @@ impl ListLink {
 
     pub fn order_slots(order: OrderId) -> Self {
         Self::new(order_link(order), Vec::new())
+    }
+
+    pub fn log(filter: &EventFilter) -> Self {
+        Self::new("/log".to_string(), filter.pairs())
     }
 
     pub fn schedules(filter: &ScheduleFilter) -> Self {
@@ -52,6 +57,14 @@ pub fn live_findings_link(filter: &FindingFilter, since: Seq, log_id: &LogId) ->
     pairs.push(("log", log_id.as_str().to_string()));
 
     ListLink::new("/live/findings".to_string(), pairs).page(None)
+}
+
+pub fn live_log_link(filter: &EventFilter, end: &Cursor) -> String {
+    let mut pairs = filter.pairs();
+    pairs.push(("since", end.after().value().to_string()));
+    pairs.push(("log", end.log_id().as_str().to_string()));
+
+    ListLink::new("/live/log".to_string(), pairs).page(None)
 }
 
 pub fn finder_link(finder: &ClientId) -> String {

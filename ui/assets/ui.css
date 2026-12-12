@@ -472,3 +472,7 @@ form.cancel button {
   color: var(--trouble);
   overflow-wrap: anywhere;
 }
+
+table.log td.seq {
+  color: var(--muted);
+}
