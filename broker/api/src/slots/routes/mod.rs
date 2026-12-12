@@ -1,11 +1,12 @@
 mod delete_slot_file;
+mod get_slot_file;
 mod post_order_slots;
 mod post_slot_ready;
 mod post_slot_release;
 mod put_slot_file;
 
 use axum::Router;
-use axum::routing::{post, put};
+use axum::routing::{get, post};
 
 use crate::router::ApiState;
 
@@ -25,6 +26,8 @@ pub fn routes() -> Router<ApiState> {
         )
         .route(
             "/orders/{id}/slots/{n}/files/{*name}",
-            put(put_slot_file::put_slot_file).delete(delete_slot_file::delete_slot_file),
+            get(get_slot_file::get_slot_file)
+                .put(put_slot_file::put_slot_file)
+                .delete(delete_slot_file::delete_slot_file),
         )
 }

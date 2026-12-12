@@ -23,6 +23,7 @@ pub enum ErrorCode {
     SlotReady,
     SlotReleased,
     SlotExpired,
+    SlotNotReady,
     CursorUnknown,
     TooLarge,
     Invalid,
@@ -47,6 +48,7 @@ impl ErrorCode {
             | ErrorCode::SlotReady
             | ErrorCode::SlotReleased
             | ErrorCode::SlotExpired
+            | ErrorCode::SlotNotReady
             | ErrorCode::CursorUnknown => StatusCode::CONFLICT,
             ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
@@ -145,6 +147,7 @@ impl IntoResponse for ApiError {
             | ErrorCode::SlotReady
             | ErrorCode::SlotReleased
             | ErrorCode::SlotExpired
+            | ErrorCode::SlotNotReady
             | ErrorCode::CursorUnknown
             | ErrorCode::TooLarge
             | ErrorCode::Invalid

@@ -556,6 +556,50 @@ impl Slot {
         Ok(Outcome::new(ready, batch))
     }
 
+    pub fn served_file(
+        &self,
+        order: &Order,
+        name: &str,
+        now: OffsetDateTime,
+    ) -> Result<&SlotFile, FileReadError> {
+        let state = self.judged_state(order, now);
+        match state {
+            SlotState::Ready => {}
+            SlotState::Open => {
+                return Err(FileReadError::NotReady {
+                    order_id: self.order_id,
+                    n: self.n,
+                });
+            }
+            SlotState::Released | SlotState::Expired => {
+                return Err(FileReadError::Gone {
+                    order_id: self.order_id,
+                    n: self.n,
+                    state,
+                });
+            }
+        }
+
+        let folded = name.to_lowercase();
+        let Some(file) = self.files.iter().find(|file| file.name.folded() == folded) else {
+            return Err(FileReadError::Unknown {
+                order_id: self.order_id,
+                n: self.n,
+                name: name.to_string(),
+            });
+        };
+
+        Ok(file)
+    }
+
+    fn judged_state(&self, order: &Order, now: OffsetDateTime) -> SlotState {
+        match (&self.end, order.state(now)) {
+            (Some(end), _) => end.state(),
+            (None, OrderState::Active) => SlotState::Open,
+            (None, OrderState::Expired | OrderState::Cancelled) => SlotState::Expired,
+        }
+    }
+
     fn files_with_roles(
         &self,
         roles: &BTreeMap<String, FileRole>,
@@ -596,11 +640,10 @@ impl Slot {
             });
         }
 
-        let state = match (&self.end, order.state(now)) {
-            (Some(end), _) => end.state(),
-            (None, OrderState::Active) => return Ok(()),
-            (None, OrderState::Expired | OrderState::Cancelled) => SlotState::Expired,
-        };
+        let state = self.judged_state(order, now);
+        if state == SlotState::Open {
+            return Ok(());
+        }
 
         Err(SlotError::NotOpen {
             order_id: self.order_id,
@@ -656,6 +699,24 @@ pub enum SlotError {
     RoleTwice { name: String },
     #[error(transparent)]
     Envelope(#[from] EnvelopeError),
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FileReadError {
+    #[error("slot {} of order {} is open, and its files are served once it is ready", .n.value(), .order_id.value())]
+    NotReady { order_id: OrderId, n: SlotNumber },
+    #[error("slot {} of order {} is {}, and its files were deleted", .n.value(), .order_id.value(), .state.name())]
+    Gone {
+        order_id: OrderId,
+        n: SlotNumber,
+        state: SlotState,
+    },
+    #[error("slot {} of order {} has no file {name:?}", .n.value(), .order_id.value())]
+    Unknown {
+        order_id: OrderId,
+        n: SlotNumber,
+        name: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]

@@ -10,6 +10,7 @@ broker-domain.workspace = true
 broker-actions.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+futures-util.workspace = true
 http-body-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true

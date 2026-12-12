@@ -120,6 +120,34 @@ impl TestBroker {
         )
     }
 
+    pub async fn download(
+        &self,
+        path: &str,
+        client: &str,
+    ) -> (StatusCode, Vec<(String, String)>, String) {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header(
+                "Authorization",
+                format!("Bearer {client}-token-000000000000000000"),
+            )
+            .body(Body::empty())
+            .unwrap();
+
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let mut headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_string()))
+            .collect();
+        headers.sort();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+
+        (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
     pub fn stored_files(&self) -> Vec<String> {
         let mut folders = vec![self.files.path().to_path_buf()];
         let mut contents = Vec::new();

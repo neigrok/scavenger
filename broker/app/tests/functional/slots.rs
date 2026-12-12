@@ -379,7 +379,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
             StatusCode::BAD_REQUEST,
             json!({
                 "error": "bad_request",
-                "message": "the body stopped before its end: the finder hung up"
+                "message": "the bytes stopped before their end: the finder hung up"
             })
         )
     );
@@ -468,6 +468,9 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
         broker.upload(&path, "jane-finder", Some(media_type), Body::from(body)).await;
     }
 
+    let page_path = format!("{order}/slots/1/files/page.html");
+    let before_ready = broker.send(Method::GET, &page_path, "john-seeker", None).await;
+
     let envelope = json!({
         "observed_at": "2026-01-01T09:15:00Z",
         "title": "Toyota Camry 2020 SE, 84,000 km",
@@ -503,6 +506,9 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
         ready_while_streaming
     );
 
+    let page = broker.download(&format!("{order}/slots/1/files/PAGE.HTML"), "john-seeker").await;
+    let missing = broker.send(Method::GET, &second_photo_path, "john-seeker", None).await;
+
     broker.set_clock(datetime!(2026-01-01 10:00:00.001 UTC));
     let late = broker
         .send(
@@ -523,6 +529,14 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
     let mut cheaper = envelope;
     cheaper["title"] = json!("Toyota Camry 2020 SE, 84,000 km, now cheaper");
     let changed = broker.send(Method::POST, &ready_path, "jane-finder", Some(cheaper)).await;
+    let expired = broker
+        .send(
+            Method::GET,
+            &format!("{order}/slots/2/files/page.html"),
+            "john-seeker",
+            None,
+        )
+        .await;
     let (_, log) = broker
         .send(
             Method::GET,
@@ -607,6 +621,47 @@ async fn a_listing_page_becomes_a_finding_once_and_its_envelope_never_changes(po
                     "error": "slot_ready",
                     "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is ready, and only an open slot can change",
                     "state": "ready"
+                })
+            ),
+        ]
+    );
+    assert_eq!(
+        page,
+        (
+            StatusCode::OK,
+            vec![
+                ("content-disposition".to_string(), "attachment".to_string()),
+                ("content-length".to_string(), "18".to_string()),
+                ("content-security-policy".to_string(), "sandbox".to_string()),
+                ("content-type".to_string(), "text/html".to_string()),
+                ("x-content-type-options".to_string(), "nosniff".to_string()),
+            ],
+            "<html>Camry</html>".to_string()
+        )
+    );
+    assert_eq!(
+        [before_ready, missing, expired],
+        [
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "slot_not_ready",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is open, and its files are served once it is ready",
+                    "state": "open"
+                })
+            ),
+            (
+                StatusCode::NOT_FOUND,
+                json!({
+                    "error": "not_found",
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d has no file \"photo-2.jpg\""
+                })
+            ),
+            (
+                StatusCode::NOT_FOUND,
+                json!({
+                    "error": "not_found",
+                    "message": "slot 2 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is expired, and its files were deleted"
                 })
             ),
         ]

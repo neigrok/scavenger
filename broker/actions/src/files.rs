@@ -6,6 +6,8 @@ use bytes::Bytes;
 pub trait FileStore: Send + Sync {
     async fn create(&self, key: FileKey) -> Result<Box<dyn NewFile>, FileStoreError>;
 
+    async fn open(&self, key: FileKey) -> Result<Box<dyn ByteSource>, FileStoreError>;
+
     async fn delete(&self, key: FileKey) -> Result<(), FileStoreError>;
 
     async fn keys(&self) -> Result<Vec<FileKey>, FileStoreError>;
@@ -24,7 +26,7 @@ pub trait ByteSource: Send {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("the body stopped before its end: {0}")]
+#[error("the bytes stopped before their end: {0}")]
 pub struct ByteSourceError(#[source] pub Box<dyn std::error::Error + Send + Sync>);
 
 #[derive(Debug, thiserror::Error)]

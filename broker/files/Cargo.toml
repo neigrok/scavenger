@@ -9,6 +9,7 @@ publish.workspace = true
 broker-domain.workspace = true
 broker-actions.workspace = true
 async-trait.workspace = true
+bytes.workspace = true
 rustix.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
 uuid = { workspace = true, features = ["v4"] }

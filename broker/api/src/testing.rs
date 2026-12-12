@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use broker_actions::files::{FileStore, FileStoreError, NewFile};
+use broker_actions::files::{ByteSource, FileStore, FileStoreError, NewFile};
 use broker_actions::store::{Snapshot, Store, StoreError, UnitOfWork};
 use broker_domain::event::Seq;
 use broker_domain::slot::FileKey;
@@ -32,6 +32,10 @@ pub struct NoFiles;
 #[async_trait]
 impl FileStore for NoFiles {
     async fn create(&self, _key: FileKey) -> Result<Box<dyn NewFile>, FileStoreError> {
+        unreachable!("probe routes keep no files")
+    }
+
+    async fn open(&self, _key: FileKey) -> Result<Box<dyn ByteSource>, FileStoreError> {
         unreachable!("probe routes keep no files")
     }
 

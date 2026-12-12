@@ -2,16 +2,21 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use broker_actions::files::{FileStore, FileStoreError, NewFile};
+use broker_actions::files::{ByteSource, ByteSourceError, FileStore, FileStoreError, NewFile};
 use broker_domain::order::{OrderId, SlotNumber};
 use broker_domain::slot::{FileId, FileKey};
+use bytes::{Bytes, BytesMut};
 use tokio::fs::{self, File};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 pub struct LocalFiles {
     root: PathBuf,
     floor: u64,
+}
+
+struct LocalStoredFile {
+    file: File,
 }
 
 struct LocalNewFile {
@@ -69,6 +74,12 @@ impl FileStore for LocalFiles {
         }))
     }
 
+    async fn open(&self, key: FileKey) -> Result<Box<dyn ByteSource>, FileStoreError> {
+        let file = File::open(self.destination(key)).await?;
+
+        Ok(Box::new(LocalStoredFile { file }))
+    }
+
     async fn delete(&self, key: FileKey) -> Result<(), FileStoreError> {
         let destination = self.destination(key);
 
@@ -119,6 +130,20 @@ impl FileStore for LocalFiles {
         }
 
         Ok(keys)
+    }
+}
+
+#[async_trait]
+impl ByteSource for LocalStoredFile {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, ByteSourceError> {
+        let mut chunk = BytesMut::with_capacity(64 * 1024);
+        let read =
+            self.file.read_buf(&mut chunk).await.map_err(|error| ByteSourceError(error.into()))?;
+        if read == 0 {
+            return Ok(None);
+        }
+
+        Ok(Some(chunk.freeze()))
     }
 }
 
@@ -192,7 +217,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_is_kept_once_finished_and_a_dropped_one_leaves_nothing() {
+    async fn a_file_is_kept_and_read_back_once_finished_and_a_dropped_one_leaves_nothing() {
         let root = tempfile::tempdir().unwrap();
         let files = LocalFiles::new(root.path().to_path_buf(), 0).await.unwrap();
 
@@ -205,6 +230,12 @@ mod tests {
         photo.write(b"half a photo").await.unwrap();
         drop(photo);
 
+        let mut opened = files.open(key(1)).await.unwrap();
+        let mut read = Vec::new();
+        while let Some(chunk) = opened.next_chunk().await.unwrap() {
+            read.extend_from_slice(&chunk);
+        }
+
         let kept = files.keys().await.unwrap();
         let page_path = root.path().join(
             "files/00000000-0000-0000-0000-000000000001/7/00000000-0000-0000-0000-000000000001",
@@ -212,6 +243,7 @@ mod tests {
         let incoming = std::fs::read_dir(root.path().join("incoming")).unwrap().count();
         assert_eq!(kept, [key(1)]);
         assert_eq!(std::fs::read_to_string(page_path).unwrap(), "Big task");
+        assert_eq!(read, b"Big task");
         assert_eq!(incoming, 0);
 
         files.delete(key(1)).await.unwrap();
