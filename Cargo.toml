@@ -4,6 +4,7 @@ members = [
     "broker/domain",
     "broker/actions",
     "broker/store",
+    "broker/files",
     "broker/api",
     "broker/app",
 ]
@@ -19,15 +20,18 @@ broker-domain = { path = "broker/domain" }
 broker-actions = { path = "broker/actions" }
 broker-api = { path = "broker/api" }
 broker-store = { path = "broker/store" }
+broker-files = { path = "broker/files" }
 
 async-trait = "0.1.92"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 http-body-util = "0.1.5"
+rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "uuid"] }
 subtle = "2.6.1"
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 toml = "1.2.3"

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use broker_actions::files::FileStore;
 use broker_api::{ApiState, Clients, router};
 use broker_store::Database;
 use tokio::net::TcpListener;
@@ -21,10 +22,10 @@ pub struct Broker {
 }
 
 impl Broker {
-    pub fn new(database: Database, clients: Clients) -> Self {
+    pub fn new(database: Database, files: Arc<dyn FileStore>, clients: Clients) -> Self {
         let database = Arc::new(database);
         let shutdown = CancellationToken::new();
-        let api_state = ApiState::new(VERSION, clients, database.clone(), shutdown.clone());
+        let api_state = ApiState::new(VERSION, clients, database.clone(), files, shutdown.clone());
         let router = router(api_state);
 
         Self {

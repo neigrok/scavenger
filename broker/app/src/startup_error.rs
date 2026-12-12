@@ -1,6 +1,9 @@
 use std::io;
 use std::net::SocketAddr;
 
+use std::path::PathBuf;
+
+use broker_actions::files::FileStoreError;
 use broker_store::DatabaseError;
 
 use crate::clients_file::ClientsFileError;
@@ -17,6 +20,11 @@ pub enum StartupError {
     Database(#[from] DatabaseError),
     #[error(transparent)]
     ClientsFile(#[from] ClientsFileError),
+    #[error("can't keep files in {}: {source}", .folder.display())]
+    Files {
+        folder: PathBuf,
+        source: FileStoreError,
+    },
     #[error("can't listen on {address}: {source}")]
     Listen {
         address: SocketAddr,

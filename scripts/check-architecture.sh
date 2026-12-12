@@ -7,8 +7,9 @@ rules='{
     "broker-domain": [],
     "broker-actions": ["broker-domain"],
     "broker-store": ["broker-domain", "broker-actions"],
+    "broker-files": ["broker-domain", "broker-actions"],
     "broker-api": ["broker-domain", "broker-actions"],
-    "broker": ["broker-domain", "broker-actions", "broker-store", "broker-api"]
+    "broker": ["broker-domain", "broker-actions", "broker-store", "broker-files", "broker-api"]
   },
   "pure": ["thiserror", "time", "uuid"]
 }'

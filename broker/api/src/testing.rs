@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use broker_actions::files::{FileKey, FileStore, FileStoreError, NewFile};
 use broker_actions::store::{Snapshot, Store, StoreError, UnitOfWork};
 use broker_domain::event::Seq;
 use tokio_util::sync::CancellationToken;
@@ -25,11 +26,29 @@ impl Store for NoStore {
     }
 }
 
+pub struct NoFiles;
+
+#[async_trait]
+impl FileStore for NoFiles {
+    async fn create(&self, _key: FileKey) -> Result<Box<dyn NewFile>, FileStoreError> {
+        unreachable!("probe routes keep no files")
+    }
+
+    async fn delete(&self, _key: FileKey) -> Result<(), FileStoreError> {
+        unreachable!("probe routes keep no files")
+    }
+
+    async fn keys(&self) -> Result<Vec<FileKey>, FileStoreError> {
+        unreachable!("probe routes keep no files")
+    }
+}
+
 pub fn probe_state(clients: Clients) -> ApiState {
     ApiState::new(
         "9.9.9",
         clients,
         Arc::new(NoStore),
+        Arc::new(NoFiles),
         CancellationToken::new(),
     )
 }

@@ -10,6 +10,7 @@ broker-domain.workspace = true
 broker-actions.workspace = true
 broker-api.workspace = true
 broker-store.workspace = true
+broker-files.workspace = true
 axum.workspace = true
 clap.workspace = true
 serde.workspace = true
@@ -26,6 +27,7 @@ broker-domain.workspace = true
 http-body-util.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+tempfile.workspace = true
 tower.workspace = true
 
 [lints]

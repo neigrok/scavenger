@@ -14,4 +14,10 @@ pub struct Config {
 
     #[arg(long, env = "BROKER_CLIENTS")]
     pub clients: PathBuf,
+
+    #[arg(long, env = "BROKER_FILES")]
+    pub files: PathBuf,
+
+    #[arg(long, env = "BROKER_FREE_DISK_FLOOR", default_value_t = 2 * 1024 * 1024 * 1024)]
+    pub free_disk_floor: u64,
 }

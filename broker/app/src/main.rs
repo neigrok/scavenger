@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use broker::{Broker, ClientsFile, Config, StartupError, SystemClock};
 use broker_api::WireEvents;
+use broker_files::LocalFiles;
 use broker_store::Database;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -29,6 +30,13 @@ async fn main() -> Result<(), StartupError> {
         Arc::new(WireEvents),
     )
     .await?;
+    let files =
+        LocalFiles::new(config.files.clone(), config.free_disk_floor).await.map_err(|source| {
+            StartupError::Files {
+                folder: config.files.clone(),
+                source,
+            }
+        })?;
 
-    Broker::new(database, clients).serve(config.listen).await
+    Broker::new(database, Arc::new(files), clients).serve(config.listen).await
 }

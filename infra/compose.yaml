@@ -13,6 +13,7 @@ services:
     environment:
       DATABASE_URL: postgres://broker@postgres/broker
       BROKER_CLIENTS: /etc/broker/clients.toml
+      BROKER_FILES: /data/files
     ports:
       - "127.0.0.1:7700:7700"
     volumes:

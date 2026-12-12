@@ -608,10 +608,12 @@ order is expired. Uploads add the check made when the body is complete (§4.4).
   slot: `slots` keeps the envelope in columns, indexed for the finding filters, with the `seq` of its
   `finding.posted`. Each order holds its next slot number, and its `content` as the JSON text it arrived
   as (`json`, which keeps the text, not `jsonb`). A repeat is compared with what is stored (§4.1).
-- Files live on disk in their slot's own folder, `files/<order>/<n>/<file id>`; slots share no bytes.
-  Names live only in `slot_files` and never reach the disk, so the disk's own rules about case don't
-  matter. An upload is streamed to a temporary file, fsynced, and renamed into place before its row is
-  written.
+- Files sit behind a file store keyed by (order, slot number, file id); slots share no bytes. Names live
+  only in `slot_files` and never reach the store, so a disk's own rules about case don't matter. The
+  store in use keeps files on local disk, in `files/<order>/<n>/<file id>` under the folder it is given:
+  an upload is streamed to a temporary file, fsynced, and renamed into place before its row is written,
+  and the free-disk floor is its own check. Another store, such as S3, can replace it without touching
+  the rest of the broker.
 - Each state change and its events are written in one transaction (an outbox), so a client never sees an
   event for a change that didn't happen, or the reverse.
 - **One write at a time.** `event_log` holds one row: the log's `log_id` and its `last_seq`. Every write

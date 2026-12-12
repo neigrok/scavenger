@@ -3,6 +3,7 @@ use std::sync::Arc;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{Method, Uri};
 use axum::{Router, middleware};
+use broker_actions::files::FileStore;
 use broker_actions::store::Store;
 use tokio_util::sync::CancellationToken;
 use tower_http::trace::TraceLayer;
@@ -18,6 +19,7 @@ pub struct ApiState {
     version: &'static str,
     clients: Clients,
     store: Arc<dyn Store>,
+    files: Arc<dyn FileStore>,
     shutdown: CancellationToken,
 }
 
@@ -26,12 +28,14 @@ impl ApiState {
         version: &'static str,
         clients: Clients,
         store: Arc<dyn Store>,
+        files: Arc<dyn FileStore>,
         shutdown: CancellationToken,
     ) -> Self {
         Self {
             version,
             clients,
             store,
+            files,
             shutdown,
         }
     }
@@ -46,6 +50,10 @@ impl ApiState {
 
     pub fn store(&self) -> &dyn Store {
         &*self.store
+    }
+
+    pub fn files(&self) -> &dyn FileStore {
+        &*self.files
     }
 
     pub fn shutdown(&self) -> &CancellationToken {

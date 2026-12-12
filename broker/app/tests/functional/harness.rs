@@ -7,6 +7,7 @@ use broker::Broker;
 use broker_actions::store::Clock;
 use broker_api::{Clients, Token, WireEvents};
 use broker_domain::client::{Client, ClientId, Role};
+use broker_files::LocalFiles;
 use broker_store::Database;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -26,6 +27,7 @@ impl Clock for SteppedClock {
 pub struct TestBroker {
     router: Router,
     clock: Arc<SteppedClock>,
+    _files: tempfile::TempDir,
 }
 
 impl TestBroker {
@@ -50,9 +52,14 @@ impl TestBroker {
             (token, Client::new(ClientId::new(id.to_string()), role))
         });
 
+        let folder = tempfile::tempdir().unwrap();
+        let files = LocalFiles::new(folder.path().to_path_buf(), 0).await.unwrap();
+        let clients = Clients::new(Vec::from(clients)).unwrap();
+
         Self {
-            router: Broker::new(database, Clients::new(Vec::from(clients)).unwrap()).router(),
+            router: Broker::new(database, Arc::new(files), clients).router(),
             clock,
+            _files: folder,
         }
     }
 
