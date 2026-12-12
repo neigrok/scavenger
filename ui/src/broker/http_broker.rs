@@ -4,7 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt};
 use reqwest::header::CONTENT_TYPE;
-use reqwest::{RequestBuilder, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
 use crate::broker::findings::{FileDownload, Finding, FindingFilter};
@@ -12,11 +12,11 @@ use crate::broker::ids::{FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{Cursor, EventPage};
 use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
 use crate::broker::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
-use crate::broker::schedules::{Schedule, ScheduleFilter};
+use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
 use crate::broker::slots::Slot;
 use crate::broker::wire::{
     EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, ScheduleAsOfIn,
-    ScheduleIn, SlotIn,
+    ScheduleIn, ScheduleTermsOut, SlotIn,
 };
 use crate::config::Token;
 
@@ -40,18 +40,11 @@ impl HttpBroker {
         })
     }
 
-    fn get(&self, path: &str) -> RequestBuilder {
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let mut url = self.connection.broker().clone();
         url.set_path(path);
 
-        self.http.get(url).bearer_auth(self.token.secret())
-    }
-
-    fn post(&self, path: &str) -> RequestBuilder {
-        let mut url = self.connection.broker().clone();
-        url.set_path(path);
-
-        self.http.post(url).bearer_auth(self.token.secret())
+        self.http.request(method, url).bearer_auth(self.token.secret())
     }
 
     async fn answer(&self, path: &str, request: RequestBuilder) -> Result<Response, BrokerError> {
@@ -132,7 +125,10 @@ impl Broker for HttpBroker {
 
     async fn log_end(&self) -> Result<Cursor, BrokerError> {
         let path = "/events";
-        let request = self.get(path).query(&[("after", u64::MAX)]).timeout(Duration::from_secs(10));
+        let request = self
+            .request(Method::GET, path)
+            .query(&[("after", u64::MAX)])
+            .timeout(Duration::from_secs(10));
 
         match self.answer(path, request).await {
             Err(BrokerError::CursorUnknown { last_seq, log_id }) => {
@@ -153,7 +149,7 @@ impl Broker for HttpBroker {
     async fn events(&self, cursor: &Cursor, limit: usize) -> Result<EventPage, BrokerError> {
         let path = "/events";
         let request = self
-            .get(path)
+            .request(Method::GET, path)
             .query(&[("after", cursor.after().value())])
             .query(&[("log_id", cursor.log_id().as_str())])
             .query(&[("limit", limit)])
@@ -169,7 +165,7 @@ impl Broker for HttpBroker {
     ) -> Result<Listed<Finding>, BrokerError> {
         let path = "/findings";
         let request = self
-            .get(path)
+            .request(Method::GET, path)
             .query(&filter.pairs())
             .query(&[("offset", window.offset()), ("limit", window.limit())])
             .timeout(Duration::from_secs(10));
@@ -184,7 +180,7 @@ impl Broker for HttpBroker {
     ) -> Result<Listed<Order>, BrokerError> {
         let path = "/orders";
         let request = self
-            .get(path)
+            .request(Method::GET, path)
             .query(&filter.pairs())
             .query(&[("offset", window.offset()), ("limit", window.limit())])
             .timeout(Duration::from_secs(10));
@@ -194,7 +190,7 @@ impl Broker for HttpBroker {
 
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
         let path = format!("/orders/{}", order.uuid());
-        let request = self.get(&path).timeout(Duration::from_secs(10));
+        let request = self.request(Method::GET, &path).timeout(Duration::from_secs(10));
 
         self.read::<OrderReadIn, _>(&path, request).await
     }
@@ -202,7 +198,7 @@ impl Broker for HttpBroker {
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {
         let path = format!("/orders/{}/slots", order.uuid());
         let request = self
-            .get(&path)
+            .request(Method::GET, &path)
             .query(&[("offset", window.offset()), ("limit", window.limit())])
             .timeout(Duration::from_secs(10));
 
@@ -216,7 +212,7 @@ impl Broker for HttpBroker {
     ) -> Result<Listed<Schedule>, BrokerError> {
         let path = "/schedules";
         let request = self
-            .get(path)
+            .request(Method::GET, path)
             .query(&filter.pairs())
             .query(&[("offset", window.offset()), ("limit", window.limit())])
             .timeout(Duration::from_secs(10));
@@ -226,22 +222,60 @@ impl Broker for HttpBroker {
 
     async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
         let path = format!("/schedules/{}", schedule.uuid());
-        let request = self.get(&path).timeout(Duration::from_secs(10));
+        let request = self.request(Method::GET, &path).timeout(Duration::from_secs(10));
 
         self.read::<ScheduleAsOfIn, _>(&path, request).await
     }
 
+    async fn save_schedule(
+        &self,
+        schedule: ScheduleId,
+        terms: &ScheduleTerms,
+    ) -> Result<AsOf<Schedule>, BrokerError> {
+        let path = format!("/schedules/{}", schedule.uuid());
+        let request = self
+            .request(Method::PUT, &path)
+            .json(&ScheduleTermsOut::from(terms))
+            .timeout(Duration::from_secs(10));
+
+        self.read::<ScheduleAsOfIn, _>(&path, request).await
+    }
+
+    async fn pause_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        let path = format!("/schedules/{}/pause", schedule.uuid());
+        let request = self.request(Method::POST, &path).timeout(Duration::from_secs(10));
+
+        self.read::<ScheduleAsOfIn, _>(&path, request).await
+    }
+
+    async fn resume_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        let path = format!("/schedules/{}/resume", schedule.uuid());
+        let request = self.request(Method::POST, &path).timeout(Duration::from_secs(10));
+
+        self.read::<ScheduleAsOfIn, _>(&path, request).await
+    }
+
+    async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError> {
+        let path = format!("/schedules/{}", schedule.uuid());
+        let request = self.request(Method::DELETE, &path).timeout(Duration::from_secs(10));
+
+        self.answer(&path, request).await?;
+        Ok(())
+    }
+
     async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError> {
         let path = "/orders";
-        let request =
-            self.post(path).json(&NewOrderOut::from(order)).timeout(Duration::from_secs(10));
+        let request = self
+            .request(Method::POST, path)
+            .json(&NewOrderOut::from(order))
+            .timeout(Duration::from_secs(10));
 
         self.read::<OrderReadIn, _>(path, request).await
     }
 
     async fn cancel(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
         let path = format!("/orders/{}/cancel", order.uuid());
-        let request = self.post(&path).timeout(Duration::from_secs(10));
+        let request = self.request(Method::POST, &path).timeout(Duration::from_secs(10));
 
         self.read::<OrderReadIn, _>(&path, request).await
     }
@@ -253,7 +287,7 @@ impl Broker for HttpBroker {
         name: &FileName,
     ) -> Result<FileDownload, BrokerError> {
         let path = format!("/orders/{}/slots/{n}/files/{}", order.uuid(), name.path());
-        let response = self.answer(&path, self.get(&path)).await?;
+        let response = self.answer(&path, self.request(Method::GET, &path)).await?;
 
         let status = response.status();
         let Some(media_type) = response.headers().get(CONTENT_TYPE).cloned() else {
@@ -285,7 +319,7 @@ mod tests {
     use axum::http::HeaderMap;
     use axum::http::header::AUTHORIZATION;
     use axum::response::IntoResponse;
-    use axum::routing::{get, post};
+    use axum::routing::{get, post, put};
     use reqwest::Url;
     use serde_json::{Value, json};
     use tokio::net::TcpListener;
@@ -391,15 +425,19 @@ mod tests {
         ([(CONTENT_TYPE, "application/json")], body).into_response()
     }
 
-    async fn refused_publish(body: String) -> (StatusCode, axum::Json<Value>) {
-        let refusal = json!({"error": "invalid", "message": body});
+    async fn refused_write(method: Method, body: String) -> (StatusCode, axum::Json<Value>) {
+        let refusal = json!({"error": "invalid", "message": format!("{method} {body}")});
         (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(refusal))
     }
 
     async fn broker(secret: &str) -> HttpBroker {
         let router = Router::new()
             .route("/findings", get(findings))
-            .route("/orders", post(refused_publish))
+            .route("/orders", post(refused_write))
+            .route(
+                "/schedules/{schedule}",
+                put(refused_write).delete(|| async { StatusCode::NO_CONTENT }),
+            )
             .route("/events", get(events))
             .route("/orders/{order}", get(order))
             .route("/orders/{order}/slots/{n}/files/{*name}", get(file));
@@ -586,6 +624,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn puts_only_a_schedules_terms_and_ends_it_with_a_delete() {
+        let broker = broker("big-secret").await;
+        let schedule = ScheduleId::new(uuid!("66666666-6666-6666-6666-666666666666"));
+        let terms = ScheduleTerms::new(
+            Content::typed(r#"{"want": "Green lamp",  "max_price":4e1}"#.to_string()).unwrap(),
+            "0 9 * * mon".to_string(),
+            "P7D".to_string(),
+        );
+
+        let refused = broker.save_schedule(schedule, &terms).await;
+        let ended = broker.end_schedule(schedule).await;
+
+        assert_eq!(
+            refused.err().map(|error| error.to_string()),
+            Some(
+                r#"invalid: PUT {"template":{"want": "Green lamp",  "max_price":4e1},"cron":"0 9 * * mon","active_for":"P7D"}"#.to_string()
+            )
+        );
+        assert_eq!(ended.ok(), Some(()));
+    }
+
+    #[tokio::test]
     async fn publishes_the_content_exactly_as_typed() {
         let broker = broker("big-secret").await;
         let content =
@@ -601,7 +661,7 @@ mod tests {
         assert_eq!(
             refused.err().map(|error| error.to_string()),
             Some(
-                r#"invalid: {"id":"55555555-5555-5555-5555-555555555555","active_until":"2026-01-02T18:30:00Z","content":{"want": "Red bicycle",  "max_price":1.50e3}}"#.to_string()
+                r#"invalid: POST {"id":"55555555-5555-5555-5555-555555555555","active_until":"2026-01-02T18:30:00Z","content":{"want": "Red bicycle",  "max_price":1.50e3}}"#.to_string()
             )
         );
     }

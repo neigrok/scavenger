@@ -87,6 +87,30 @@ pub fn schedule_link(schedule: ScheduleId) -> String {
     format!("/schedules/{}", schedule.uuid())
 }
 
+pub fn new_schedule_link() -> String {
+    "/schedules/new".to_string()
+}
+
+pub fn make_schedule_link() -> String {
+    "/schedules".to_string()
+}
+
+pub fn edit_schedule_link(schedule: ScheduleId) -> String {
+    format!("/schedules/{}/edit", schedule.uuid())
+}
+
+pub fn pause_link(schedule: ScheduleId) -> String {
+    format!("/schedules/{}/pause", schedule.uuid())
+}
+
+pub fn resume_link(schedule: ScheduleId) -> String {
+    format!("/schedules/{}/resume", schedule.uuid())
+}
+
+pub fn end_link(schedule: ScheduleId) -> String {
+    format!("/schedules/{}/end", schedule.uuid())
+}
+
 pub fn order_link(order: OrderId) -> String {
     format!("/orders/{}", order.uuid())
 }

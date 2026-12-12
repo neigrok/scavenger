@@ -6,7 +6,7 @@ use crate::broker::findings::{FileDownload, Finding, FindingFilter};
 use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::broker::log::{Cursor, EventPage};
 use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-use crate::broker::schedules::{Schedule, ScheduleFilter};
+use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
 use crate::broker::slots::Slot;
 
 #[async_trait]
@@ -40,6 +40,18 @@ pub trait Broker: Send + Sync {
     ) -> Result<Listed<Schedule>, BrokerError>;
 
     async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError>;
+
+    async fn save_schedule(
+        &self,
+        schedule: ScheduleId,
+        terms: &ScheduleTerms,
+    ) -> Result<AsOf<Schedule>, BrokerError>;
+
+    async fn pause_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError>;
+
+    async fn resume_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError>;
+
+    async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError>;
 
     async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError>;
 

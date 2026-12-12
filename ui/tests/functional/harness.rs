@@ -14,7 +14,8 @@ use ui::{
     Answer, Answered, AsOf, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor,
     Envelope, EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed,
     LogId, LoggedEvent, NewIds, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderRead,
-    Schedule, ScheduleFilter, ScheduleId, Seq, Slot, StoredFile, Summary, Ui, UiOrigins, Window,
+    Schedule, ScheduleFilter, ScheduleId, SchedulePhase, ScheduleTerms, Seq, Slot, StoredFile,
+    Summary, Ui, UiOrigins, Window,
 };
 use uuid::Uuid;
 
@@ -24,10 +25,10 @@ pub struct FakeBroker {
     orders: Mutex<Vec<Order>>,
     offers: Vec<Offer>,
     slots: Vec<Slot>,
-    schedules: Vec<Schedule>,
+    schedules: Mutex<Vec<Schedule>>,
     log: Vec<LoggedEvent>,
     failures: Mutex<VecDeque<BrokerError>>,
-    order_ids: Arc<CountedIds>,
+    new_ids: Arc<CountedIds>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -42,10 +43,10 @@ impl FakeBroker {
             orders: Mutex::new(Vec::new()),
             offers: Vec::new(),
             slots: Vec::new(),
-            schedules: Vec::new(),
+            schedules: Mutex::new(Vec::new()),
             log: Vec::new(),
             failures: Mutex::new(VecDeque::new()),
-            order_ids: Arc::new(CountedIds {
+            new_ids: Arc::new(CountedIds {
                 made: Mutex::new(0),
             }),
             asked: Mutex::new(Vec::new()),
@@ -61,7 +62,7 @@ impl FakeBroker {
 
     pub fn with_schedules(schedules: Vec<Schedule>, orders: Vec<Order>) -> Self {
         Self {
-            schedules,
+            schedules: Mutex::new(schedules),
             ..Self::with_orders(orders, Vec::new(), Vec::new())
         }
     }
@@ -117,6 +118,36 @@ impl FakeBroker {
 
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
+    }
+
+    fn moved_schedule(
+        &self,
+        schedule: ScheduleId,
+        phase: SchedulePhase,
+    ) -> Result<AsOf<Schedule>, BrokerError> {
+        if let Some(failure) = self.failures.lock().unwrap().pop_front() {
+            return Err(failure);
+        }
+
+        let mut schedules = self.schedules.lock().unwrap();
+        let Some(at) = schedules.iter().position(|stored| stored.id() == schedule) else {
+            return Err(BrokerError::Refused {
+                status: StatusCode::NOT_FOUND,
+                code: "not_found".to_string(),
+                message: format!("no schedule {}", schedule.uuid()),
+            });
+        };
+        let stored = schedules.remove(at);
+        let moved = Schedule::new(
+            schedule,
+            stored.seeker().clone(),
+            stored.terms().clone(),
+            phase,
+            stored.current_order(),
+            stored.last_error().map(str::to_string),
+        );
+        schedules.insert(at, moved.clone());
+        Ok(AsOf::new(moved, Seq::new(501)))
     }
 
     fn unreachable_error(&self) -> BrokerError {
@@ -272,24 +303,21 @@ impl Broker for FakeBroker {
             window.limit()
         ));
 
-        let items = self
-            .schedules
+        let schedules = self.schedules.lock().unwrap();
+        let items = schedules
             .iter()
             .skip(window.offset() as usize)
             .take(window.limit() as usize)
             .cloned()
             .collect();
-        Ok(Listed::new(
-            items,
-            self.schedules.len() as u64,
-            Seq::new(500),
-        ))
+        Ok(Listed::new(items, schedules.len() as u64, Seq::new(500)))
     }
 
     async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
         self.asked.lock().unwrap().push(format!("schedule {}", schedule.uuid()));
 
-        let Some(found) = self.schedules.iter().find(|stored| stored.id() == schedule) else {
+        let schedules = self.schedules.lock().unwrap();
+        let Some(found) = schedules.iter().find(|stored| stored.id() == schedule) else {
             return Err(BrokerError::Refused {
                 status: StatusCode::NOT_FOUND,
                 code: "not_found".to_string(),
@@ -297,6 +325,72 @@ impl Broker for FakeBroker {
             });
         };
         Ok(AsOf::new(found.clone(), Seq::new(500)))
+    }
+
+    async fn save_schedule(
+        &self,
+        schedule: ScheduleId,
+        terms: &ScheduleTerms,
+    ) -> Result<AsOf<Schedule>, BrokerError> {
+        self.asked.lock().unwrap().push(format!(
+            "save schedule {} {:?} for {}: {}",
+            schedule.uuid(),
+            terms.cron(),
+            terms.active_for(),
+            terms.template().text()
+        ));
+        if let Some(failure) = self.failures.lock().unwrap().pop_front() {
+            return Err(failure);
+        }
+
+        let mut schedules = self.schedules.lock().unwrap();
+        let saved = match schedules.iter().position(|stored| stored.id() == schedule) {
+            Some(at) => {
+                let stored = schedules.remove(at);
+                Schedule::new(
+                    schedule,
+                    stored.seeker().clone(),
+                    terms.clone(),
+                    stored.phase(),
+                    stored.current_order(),
+                    stored.last_error().map(str::to_string),
+                )
+            }
+            None => Schedule::new(
+                schedule,
+                self.connection.client().clone(),
+                terms.clone(),
+                SchedulePhase::Running {
+                    next_fire_at: datetime!(2026-01-02 09:00 UTC),
+                },
+                None,
+                None,
+            ),
+        };
+        schedules.push(saved.clone());
+        Ok(AsOf::new(saved, Seq::new(501)))
+    }
+
+    async fn pause_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        self.asked.lock().unwrap().push(format!("pause schedule {}", schedule.uuid()));
+
+        self.moved_schedule(schedule, SchedulePhase::Paused)
+    }
+
+    async fn resume_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        self.asked.lock().unwrap().push(format!("resume schedule {}", schedule.uuid()));
+
+        let running = SchedulePhase::Running {
+            next_fire_at: datetime!(2026-01-02 09:00 UTC),
+        };
+        self.moved_schedule(schedule, running)
+    }
+
+    async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError> {
+        self.asked.lock().unwrap().push(format!("end schedule {}", schedule.uuid()));
+
+        self.moved_schedule(schedule, SchedulePhase::Ended)?;
+        Ok(())
     }
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {
@@ -437,6 +531,14 @@ impl NewIds for CountedIds {
         *made += 1;
         OrderId::new(Uuid::from_u128(
             0x55555555_5555_5555_5555_555555555550 + *made,
+        ))
+    }
+
+    fn schedule_id(&self) -> ScheduleId {
+        let mut made = self.made.lock().unwrap();
+        *made += 1;
+        ScheduleId::new(Uuid::from_u128(
+            0x66666666_6666_6666_6666_666666666660 + *made,
         ))
     }
 }
@@ -618,13 +720,13 @@ pub struct Message {
 async fn send(broker: Arc<FakeBroker>, log: Arc<FollowedLog>, request: Request<Body>) -> Reply {
     let stopping = CancellationToken::new();
     stopping.cancel();
-    let order_ids = broker.order_ids.clone();
+    let new_ids = broker.new_ids.clone();
     let origins = UiOrigins::new(vec!["http://127.0.0.1:7701".parse().unwrap()]).unwrap();
     let router = Ui::new(
         broker,
         log,
         Arc::new(FixedClock),
-        order_ids,
+        new_ids,
         Arc::new(origins),
         stopping,
     )

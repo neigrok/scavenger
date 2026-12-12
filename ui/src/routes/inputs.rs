@@ -106,6 +106,42 @@ impl FromRequestParts<UiState> for SameOrigin {
     }
 }
 
+pub struct OrderPath(pub OrderId);
+
+impl<S: Send + Sync> FromRequestParts<S> for OrderPath {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let PathIn(id) = PathIn::<String>::from_request_parts(parts, state).await?;
+
+        match Uuid::parse_str(&id) {
+            Ok(id) => Ok(Self(OrderId::new(id))),
+            Err(_) => {
+                let detail = format!("{id:?} isn't an order id");
+                Err(trouble(StatusCode::NOT_FOUND, "No such order", &detail))
+            }
+        }
+    }
+}
+
+pub struct SchedulePath(pub ScheduleId);
+
+impl<S: Send + Sync> FromRequestParts<S> for SchedulePath {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let PathIn(id) = PathIn::<String>::from_request_parts(parts, state).await?;
+
+        match Uuid::parse_str(&id) {
+            Ok(id) => Ok(Self(ScheduleId::new(id))),
+            Err(_) => {
+                let detail = format!("{id:?} isn't a schedule id");
+                Err(trouble(StatusCode::NOT_FOUND, "No such schedule", &detail))
+            }
+        }
+    }
+}
+
 pub struct PathIn<T>(pub T);
 
 impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for PathIn<T> {

@@ -79,6 +79,13 @@ pub struct OrderReadIn {
     events_seq: u64,
 }
 
+#[derive(Serialize)]
+pub struct ScheduleTermsOut<'a> {
+    template: &'a RawValue,
+    cron: &'a str,
+    active_for: &'a str,
+}
+
 #[derive(Deserialize)]
 pub struct ScheduleIn {
     id: Uuid,
@@ -295,6 +302,16 @@ impl TryFrom<OrderReadIn> for OrderRead {
             summary,
             Seq::new(read.events_seq),
         ))
+    }
+}
+
+impl<'a> From<&'a ScheduleTerms> for ScheduleTermsOut<'a> {
+    fn from(terms: &'a ScheduleTerms) -> Self {
+        Self {
+            template: terms.template().json(),
+            cron: terms.cron(),
+            active_for: terms.active_for(),
+        }
     }
 }
 

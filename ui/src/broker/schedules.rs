@@ -28,6 +28,14 @@ pub enum SchedulePhase {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleMove {
+    Change,
+    Pause,
+    Resume,
+    End,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScheduleState {
     Running,
     Paused,
@@ -85,6 +93,26 @@ impl Schedule {
         self.last_error.as_deref()
     }
 
+    pub fn moves_by(&self, client: &ClientId) -> Vec<ScheduleMove> {
+        if &self.seeker != client {
+            return Vec::new();
+        }
+
+        match self.phase {
+            SchedulePhase::Running { .. } => {
+                vec![ScheduleMove::Change, ScheduleMove::Pause, ScheduleMove::End]
+            }
+            SchedulePhase::Paused => {
+                vec![
+                    ScheduleMove::Change,
+                    ScheduleMove::Resume,
+                    ScheduleMove::End,
+                ]
+            }
+            SchedulePhase::Ended => Vec::new(),
+        }
+    }
+
     pub fn is_failing(&self) -> bool {
         self.state() == ScheduleState::Running && self.last_error.is_some()
     }
@@ -109,6 +137,12 @@ impl ScheduleTerms {
 
     pub fn active_for(&self) -> &str {
         &self.active_for
+    }
+
+    pub fn same_as(&self, other: &ScheduleTerms) -> bool {
+        self.template.same_as(&other.template)
+            && self.cron == other.cron
+            && self.active_for == other.active_for
     }
 }
 

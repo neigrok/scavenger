@@ -173,7 +173,7 @@ mod tests {
     use crate::broker::log::LoggedEvent;
     use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
     use crate::broker::port::{AsOf, Connection, Listed, Window};
-    use crate::broker::schedules::{Schedule, ScheduleFilter};
+    use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
     use crate::broker::slots::Slot;
 
     struct ScriptedLog {
@@ -224,6 +224,26 @@ mod tests {
         }
 
         async fn schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn save_schedule(
+            &self,
+            _: ScheduleId,
+            _: &ScheduleTerms,
+        ) -> Result<AsOf<Schedule>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn pause_schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn resume_schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn end_schedule(&self, _: ScheduleId) -> Result<(), BrokerError> {
             unreachable!("the follower reads only the log")
         }
 

@@ -9,7 +9,7 @@ use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{QueryIn, SchedulesQueryIn};
 use crate::ui::UiState;
 use crate::views::layout::{connection_status, page, read_status};
-use crate::views::links::ListLink;
+use crate::views::links::{ListLink, new_schedule_link};
 use crate::views::pager::{count_line, pager};
 use crate::views::schedules::schedules_table;
 
@@ -54,7 +54,10 @@ pub async fn get_schedules(
 fn schedules_head(query: &SchedulesQueryIn, note: Markup, filtered: bool) -> Markup {
     html! {
         section.list-head {
-            h1 { "Schedules" }
+            h1 {
+                "Schedules"
+                a.action href=(new_schedule_link()) { "Make a schedule" }
+            }
             (note)
             form.filters method="get" action="/schedules" {
                 label {

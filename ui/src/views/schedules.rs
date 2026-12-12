@@ -1,12 +1,19 @@
+use axum::http::StatusCode;
+use axum::response::Response;
 use maud::{Markup, html};
 
-use crate::broker::ids::OrderId;
+use crate::broker::ids::{ClientId, OrderId, ScheduleId};
 use crate::broker::orders::{OrderEnd, OrderRead};
-use crate::broker::port::BrokerError;
-use crate::broker::schedules::{Schedule, SchedulePhase};
+use crate::broker::port::{BrokerError, Connection};
+use crate::broker::schedules::{Schedule, ScheduleMove, SchedulePhase};
+use crate::forms::schedule_form::ScheduleFormIn;
 use crate::views::formats::{readable_time, short_id, state_badge};
-use crate::views::links::{order_link, schedule_link, seeker_schedules_link};
-use crate::views::trouble::failure_note;
+use crate::views::layout::{connection_status, page};
+use crate::views::links::{
+    edit_schedule_link, end_link, make_schedule_link, order_link, pause_link, resume_link,
+    schedule_link, seeker_schedules_link,
+};
+use crate::views::trouble::{failure_note, trouble};
 
 pub struct LatestOrder {
     id: OrderId,
@@ -106,4 +113,109 @@ pub fn schedule_facts(schedule: &Schedule, latest_order: Option<&LatestOrder>) -
             }
         }
     }
+}
+
+pub fn schedule_moves(schedule: &Schedule, client: &ClientId) -> Markup {
+    let id = schedule.id();
+
+    html! {
+        @let moves = schedule.moves_by(client);
+        @if !moves.is_empty() {
+            p.moves {
+                @for schedule_move in moves {
+                    @match schedule_move {
+                        ScheduleMove::Change => a.action href=(edit_schedule_link(id)) { "Change" },
+                        ScheduleMove::Pause => form method="post" action=(pause_link(id)) {
+                            button type="submit" { "Pause" }
+                        },
+                        ScheduleMove::Resume => form method="post" action=(resume_link(id)) {
+                            button type="submit" { "Resume" }
+                        },
+                        ScheduleMove::End => a.action href=(end_link(id)) { "End…" },
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn schedule_form_page(
+    connection: &Connection,
+    form: &ScheduleFormIn,
+    changed: Option<ScheduleId>,
+    note: Markup,
+) -> Markup {
+    let heading = match changed {
+        Some(schedule) => format!("Change schedule {}", schedule.uuid()),
+        None => "Make a schedule".to_string(),
+    };
+    let action = match changed {
+        Some(schedule) => schedule_link(schedule),
+        None => make_schedule_link(),
+    };
+    let body = html! {
+        section.list-head {
+            h1 { (heading) }
+            (note)
+        }
+        form.publish method="post" action=(action) {
+            @if changed.is_none() {
+                input type="hidden" name="id" value=(form.id);
+            }
+            label {
+                "Template, the content of each order, a JSON object, sent as typed"
+                textarea name="template" rows="10" spellcheck="false" { (form.template) }
+            }
+            label {
+                "Cron, five fields in UTC: minute hour day-of-month month day-of-week"
+                input name="cron" value=(form.cron) spellcheck="false";
+            }
+            label {
+                "Active for, each order's duration, at least PT1M"
+                input name="active_for" value=(form.active_for) spellcheck="false";
+            }
+            button type="submit" {
+                @match changed {
+                    Some(_) => "Save",
+                    None => "Make",
+                }
+            }
+        }
+    };
+
+    page(&heading, connection_status(connection), body)
+}
+
+pub fn end_page(connection: &Connection, schedule: &Schedule) -> Markup {
+    let title = format!("End schedule {}", schedule.id().uuid());
+    let body = html! {
+        section.trouble {
+            h1 { (title) "?" }
+            p { "An ended schedule never runs again, and can't be changed, paused or resumed. Its latest order runs out on its own." }
+            form.cancel method="post" action=(end_link(schedule.id())) {
+                button type="submit" { "End this schedule" }
+            }
+            p { a href=(schedule_link(schedule.id())) { "Keep it" } }
+        }
+    };
+
+    page(&title, connection_status(connection), body)
+}
+
+pub fn unmovable(schedule: &Schedule, client: &ClientId) -> Response {
+    if schedule.seeker() != client {
+        let detail = format!(
+            "it is {}'s, and the UI acts as {}",
+            schedule.seeker().as_str(),
+            client.as_str()
+        );
+        return trouble(
+            StatusCode::FORBIDDEN,
+            "This schedule isn't the UI's",
+            &detail,
+        );
+    }
+
+    let detail = "an ended schedule never runs again, and can't be changed, paused or resumed";
+    trouble(StatusCode::CONFLICT, "This schedule has ended", detail)
 }

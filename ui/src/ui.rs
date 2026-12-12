@@ -21,14 +21,22 @@ use crate::routes::get_live_findings::get_live_findings;
 use crate::routes::get_live_log::get_live_log;
 use crate::routes::get_log::get_log;
 use crate::routes::get_new_order::get_new_order;
+use crate::routes::get_new_schedule::get_new_schedule;
 use crate::routes::get_order::get_order;
 use crate::routes::get_orders::get_orders;
 use crate::routes::get_schedule::get_schedule;
+use crate::routes::get_schedule_edit::get_schedule_edit;
+use crate::routes::get_schedule_end::get_schedule_end;
 use crate::routes::get_schedules::get_schedules;
 use crate::routes::inputs::refuse_unknown_hosts;
 use crate::routes::not_found::not_found;
 use crate::routes::post_order_cancel::post_order_cancel;
 use crate::routes::post_orders::post_orders;
+use crate::routes::post_schedule::post_schedule;
+use crate::routes::post_schedule_end::post_schedule_end;
+use crate::routes::post_schedule_pause::post_schedule_pause;
+use crate::routes::post_schedule_resume::post_schedule_resume;
+use crate::routes::post_schedules::post_schedules;
 use crate::startup_error::StartupError;
 
 #[derive(Clone)]
@@ -107,8 +115,22 @@ impl Ui {
             .route("/orders/new", get(get_new_order))
             .route("/orders/{id}", get(get_order))
             .route("/orders/{id}/cancel", post(post_order_cancel))
-            .route("/schedules", get(get_schedules))
-            .route("/schedules/{id}", get(get_schedule))
+            .route(
+                "/schedules",
+                get(get_schedules).post(post_schedules).layer(DefaultBodyLimit::max(largest_form)),
+            )
+            .route("/schedules/new", get(get_new_schedule))
+            .route(
+                "/schedules/{id}",
+                get(get_schedule).post(post_schedule).layer(DefaultBodyLimit::max(largest_form)),
+            )
+            .route("/schedules/{id}/edit", get(get_schedule_edit))
+            .route("/schedules/{id}/pause", post(post_schedule_pause))
+            .route("/schedules/{id}/resume", post(post_schedule_resume))
+            .route(
+                "/schedules/{id}/end",
+                get(get_schedule_end).post(post_schedule_end),
+            )
             .route("/files/{order}/{n}/{*name}", get(get_file))
             .route("/assets/{name}", get(get_asset))
             .route_layer(middleware::from_fn_with_state(

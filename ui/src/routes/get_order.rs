@@ -1,14 +1,11 @@
 use axum::extract::State;
-use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use maud::html;
-use uuid::Uuid;
 
-use crate::broker::ids::OrderId;
 use crate::broker::port::{BrokerError, Window};
 use crate::broker::slots::Slot;
 use crate::newest_first::NewestFirst;
-use crate::routes::inputs::{PageQueryIn, PathIn, QueryIn};
+use crate::routes::inputs::{OrderPath, PageQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::finding_card::finding_card;
 use crate::views::formats::{short_id, state_badge};
@@ -16,18 +13,12 @@ use crate::views::layout::{page, read_status};
 use crate::views::links::ListLink;
 use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table};
 use crate::views::pager::{count_line, pager};
-use crate::views::trouble::trouble;
 
 pub async fn get_order(
     State(state): State<UiState>,
-    PathIn(id): PathIn<String>,
+    OrderPath(order_id): OrderPath,
     QueryIn(query): QueryIn<PageQueryIn>,
 ) -> Result<Response, BrokerError> {
-    let Ok(id) = Uuid::parse_str(&id) else {
-        let detail = format!("{id:?} isn't an order id");
-        return Ok(trouble(StatusCode::NOT_FOUND, "No such order", &detail));
-    };
-    let order_id = OrderId::new(id);
     let broker = state.broker();
 
     let read = broker.order(order_id).await?;

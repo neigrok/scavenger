@@ -31,8 +31,9 @@ In the order of importance the owner gave them.
 | `/orders/{id}` | the order: its content, times, state, summary, each offer with its answer and reason, its slots and its findings | cancel, when it is the UI's own and active |
 | `/orders/new` | the publish form: content and `active_until` | publish |
 | `/schedules` | schedules, newest first, filtered by `state` and `seeker` | |
-| `/schedules/{id}` | the schedule: template, cron, `active_for`, state, `next_fire_at`, its latest order with that order's state, `last_error`, and its orders, newest first | pause, resume, end, when it is the UI's own |
+| `/schedules/{id}` | the schedule: template, cron, `active_for`, state, `next_fire_at`, its latest order with that order's state, `last_error`, and its orders, newest first | change, pause or resume, end, when it is the UI's own and not ended |
 | `/schedules/new` · `/schedules/{id}/edit` | the schedule form: template, cron, `active_for` | create, change |
+| `/schedules/{id}/end` | asks once before ending the schedule | end |
 | `/log` | the log's latest events, oldest at the top; each links to what it changed | |
 
 - Every page carries the same header: the pages, the client it acts as, the broker it reached and the
@@ -90,8 +91,10 @@ matches (broker §7). An "earlier" link reads the 100 before.
   quick duration counts from each send, so a resend ends later. Otherwise the id is another order's, and
   the form draws a new one.
 - **A new schedule is made once.** `PUT /schedules/{id}` creates or changes, so the new-schedule form first
-  reads its id: if that schedule already exists, the form was already sent, and the UI shows the schedule
-  instead of changing it.
+  reads its id. If that schedule is the UI's, with the same terms, the form was already sent, and the UI
+  shows the schedule. Any other schedule under that id is never changed from this form: the form draws a
+  new id. The UI checks only that the template is a JSON object; cron and `active_for` are the broker's to
+  read, and a refusal comes back beside the form.
 - **Refusals.** The broker's are shown as they came, its error code and message beside the form, with what
   was typed kept; the UI never rewords them. A refusal of what was typed keeps the broker's status (`409`,
   `413`, `422`); any other is a `502`, as in §6. The UI refuses what it can tell is wrong before asking the
