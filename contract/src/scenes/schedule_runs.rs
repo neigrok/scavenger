@@ -1,13 +1,11 @@
-use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
-use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::broker::{Broker, Payload};
 use crate::cast::FIRST_SEEKER;
-use crate::checks::{ensure_equal, wait_for};
+use crate::checks::{ensure_equal, instant, wait_for};
 use crate::errors::ContractError;
 use crate::event_log::Logged;
 use crate::ledger::Ledger;
@@ -17,12 +15,7 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
     let schedule = Uuid::new_v4();
     let path = format!("/schedules/{schedule}");
 
-    if OffsetDateTime::now_utc().second() >= 55 {
-        thread::sleep(Duration::from_secs(10));
-    }
-
     let step = "a seeker schedules an order every minute, each active for five";
-    let first_fire = (OffsetDateTime::now_utc().unix_timestamp() / 60 + 1) * 60;
     let terms = json!({
         "template": {"want": "Big red bicycle, every minute", "contract_run": run_id.to_string()},
         "cron": "* * * * *",
@@ -30,6 +23,7 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
     });
     let created = seeker.put(step, &path, Payload::Json(terms))?.checked(201)?;
     ensure_equal(step, Some("running"), created["schedule"]["state"].as_str())?;
+    let first_fire = instant(step, &created, "/schedule/next_fire_at")?.unix_timestamp();
     ledger.expect(Logged::ScheduleChanged {
         schedule: schedule.to_string(),
         state: "running".to_string(),
@@ -58,6 +52,13 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
     let cancelled_by_next_run: Vec<bool> =
         orders.windows(2).map(|pair| pair[0]["ended_at"] == pair[1]["published_at"]).collect();
     ensure_equal(step, vec![true, true], cancelled_by_next_run)?;
+    let active_for = orders
+        .iter()
+        .map(|order| {
+            Ok(instant(step, order, "/active_until")? - instant(step, order, "/published_at")?)
+        })
+        .collect::<Result<Vec<_>, ContractError>>()?;
+    ensure_equal(step, vec![time::Duration::minutes(5); 3], active_for)?;
 
     for (position, run) in runs.iter().enumerate() {
         if position > 0 {

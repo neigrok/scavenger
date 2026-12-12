@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
 use crate::content::{content_out, read_content};
-use crate::wire::{ClientIdIn, parsed_duration, wire_duration};
+use crate::wire::{ClientIdIn, parsed_duration, wire_duration, wire_time};
 
 pub fn parsed_schedule_id(text: &str) -> Option<ScheduleId> {
     Uuid::parse_str(text).ok().map(ScheduleId::new)
@@ -88,6 +88,7 @@ pub struct ScheduleOut {
     active_for: String,
     state: &'static str,
     current_order: Option<String>,
+    next_fire_at: Option<String>,
     last_error: Option<String>,
 }
 
@@ -103,6 +104,7 @@ impl From<&Schedule> for ScheduleOut {
             active_for: wire_duration(terms.active_for()),
             state: schedule.state().name(),
             current_order: schedule.current_order().map(|order_id| order_id.value().to_string()),
+            next_fire_at: schedule.next_fire().at().map(wire_time),
             last_error: schedule.last_error().map(str::to_string),
         }
     }

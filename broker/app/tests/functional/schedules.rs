@@ -86,7 +86,7 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         .await;
     let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe-finder", None).await;
 
-    let schedule = |sent: &Value, active_for: &str, state: &str| {
+    let schedule = |sent: &Value, active_for: &str, state: &str, next_fire_at: Value| {
         json!({
             "id": "5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a",
             "seeker": "john-seeker",
@@ -95,11 +95,19 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
             "active_for": active_for,
             "state": state,
             "current_order": null,
+            "next_fire_at": next_fire_at,
             "last_error": null
         })
     };
-    let hourly_in = |state: &str| schedule(&hourly, "PT3H", state);
-    let daily_in = |state: &str| schedule(&daily, "P1D", state);
+    let hourly_running = schedule(
+        &hourly,
+        "PT3H",
+        "running",
+        json!("2026-01-01T10:00:00.000Z"),
+    );
+    let daily_running = schedule(&daily, "P1D", "running", json!("2026-01-01T09:30:00.000Z"));
+    let daily_paused = schedule(&daily, "P1D", "paused", Value::Null);
+    let daily_ended = schedule(&daily, "P1D", "ended", Value::Null);
     assert_eq!(
         [
             created,
@@ -113,31 +121,31 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         [
             (
                 StatusCode::CREATED,
-                json!({ "schedule": hourly_in("running"), "events_seq": 1 })
+                json!({ "schedule": hourly_running, "events_seq": 1 })
             ),
             (
                 StatusCode::OK,
-                json!({ "schedule": hourly_in("running"), "events_seq": 1 })
+                json!({ "schedule": hourly_running, "events_seq": 1 })
             ),
             (
                 StatusCode::OK,
-                json!({ "schedule": daily_in("running"), "events_seq": 2 })
+                json!({ "schedule": daily_running, "events_seq": 2 })
             ),
             (
                 StatusCode::OK,
-                json!({ "schedule": daily_in("paused"), "events_seq": 3 })
+                json!({ "schedule": daily_paused, "events_seq": 3 })
             ),
             (
                 StatusCode::OK,
-                json!({ "schedule": daily_in("paused"), "events_seq": 3 })
+                json!({ "schedule": daily_paused, "events_seq": 3 })
             ),
             (
                 StatusCode::OK,
-                json!({ "schedule": daily_in("running"), "events_seq": 4 })
+                json!({ "schedule": daily_running, "events_seq": 4 })
             ),
             (
                 StatusCode::OK,
-                json!({ "schedule": daily_in("ended"), "events_seq": 5 })
+                json!({ "schedule": daily_ended, "events_seq": 5 })
             ),
         ]
     );
@@ -263,7 +271,7 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
             (6, "schedule.changed".to_string(), "running".to_string()),
         ]
     );
-    assert_eq!(log["events"][1]["data"], daily_in("running"));
+    assert_eq!(log["events"][1]["data"], daily_running);
 }
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]

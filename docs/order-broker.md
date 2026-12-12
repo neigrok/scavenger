@@ -400,6 +400,7 @@ the same path as `POST /orders`, as the schedule's seeker, setting `series`.
 | `active_for` | duration | yes | at least `PT1M`; each order's `active_until` = run time + `active_for` |
 | `state` | `running` · `paused` · `ended` | *broker* | |
 | `current_order` | id | *broker* | the latest order it published |
+| `next_fire_at` | time | *broker* | the fire time of its next run; `null` while paused or ended |
 | `last_error` | string | *broker* | why the latest run failed; `null` once a run succeeds |
 
 `cron` is the classic five fields, minute hour day-of-month month day-of-week, each a `*`, a number, a
