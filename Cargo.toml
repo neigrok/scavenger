@@ -11,13 +11,10 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-broker-domain = { path = "broker/domain" }
-broker-actions = { path = "broker/actions" }
-broker-store = { path = "broker/store" }
 broker-api = { path = "broker/api" }
 
 axum = "0.8.9"

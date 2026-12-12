@@ -1,6 +1,6 @@
 # Built from the repository root, which holds the workspace's Cargo.lock:
 #   docker compose -f infra/compose.yaml build broker
-FROM rust:1.92.0-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY rust-toolchain.toml .
 RUN rustup toolchain install

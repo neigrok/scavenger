@@ -130,10 +130,7 @@ name = "broker"
 version = "0.1.0"
 dependencies = [
  "axum",
- "broker-actions",
  "broker-api",
- "broker-domain",
- "broker-store",
  "clap",
  "http-body-util",
  "serde_json",
@@ -147,17 +144,12 @@ dependencies = [
 [[package]]
 name = "broker-actions"
 version = "0.1.0"
-dependencies = [
- "broker-domain",
-]
 
 [[package]]
 name = "broker-api"
 version = "0.1.0"
 dependencies = [
  "axum",
- "broker-actions",
- "broker-domain",
  "serde",
  "tower-http",
  "tracing",
@@ -170,10 +162,6 @@ version = "0.1.0"
 [[package]]
 name = "broker-store"
 version = "0.1.0"
-dependencies = [
- "broker-actions",
- "broker-domain",
-]
 
 [[package]]
 name = "bytes"
