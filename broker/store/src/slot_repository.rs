@@ -232,6 +232,10 @@ pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder
     if let Some(order_id) = filter.order_id {
         query.push(" AND order_id = ").push_bind(order_id.value());
     }
+    if let Some(series_orders) = &filter.series_orders {
+        let ids: Vec<Uuid> = series_orders.iter().map(|order_id| order_id.value()).collect();
+        query.push(" AND order_id = ANY(").push_bind(ids).push(")");
+    }
     if let Some(finder) = &filter.finder {
         query.push(" AND holder = ").push_bind(finder.as_str().to_string());
     }

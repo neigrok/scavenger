@@ -5,7 +5,8 @@ use crate::batch::{Batch, Outcome, Write};
 use crate::client::ClientId;
 use crate::cron::Cron;
 use crate::event::Event;
-use crate::order::{Content, OrderId};
+use crate::finder::Finder;
+use crate::order::{Content, Order, OrderId, OrderState, OrderTerms};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScheduleId(Uuid);
@@ -105,6 +106,32 @@ impl NextFire {
             NextFire::At(at) => Some(at),
             NextFire::Paused | NextFire::Never => None,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    fire_time: OffsetDateTime,
+    order_id: OrderId,
+}
+
+impl Run {
+    pub fn new(schedule_id: ScheduleId, fire_time: OffsetDateTime) -> Self {
+        let name = fire_time.unix_timestamp().to_string();
+        let order_id = OrderId::new(Uuid::new_v5(&schedule_id.value(), name.as_bytes()));
+
+        Self {
+            fire_time,
+            order_id,
+        }
+    }
+
+    pub fn fire_time(self) -> OffsetDateTime {
+        self.fire_time
+    }
+
+    pub fn order_id(self) -> OrderId {
+        self.order_id
     }
 }
 
@@ -288,6 +315,93 @@ impl Schedule {
         }
     }
 
+    pub fn due_run(&self, now: OffsetDateTime) -> Option<Run> {
+        let NextFire::At(mut fire_time) = self.next_fire else {
+            return None;
+        };
+        if fire_time > now {
+            return None;
+        }
+
+        while let Some(later) = self.terms.cron.next_after(fire_time).filter(|later| *later <= now)
+        {
+            fire_time = later;
+        }
+
+        Some(Run::new(self.id, fire_time))
+    }
+
+    pub fn run(
+        self,
+        run: Run,
+        run_order: Option<Order>,
+        current_order: Option<Order>,
+        finders: &[Finder],
+        now: OffsetDateTime,
+    ) -> Outcome<Schedule> {
+        let Some(next_fire_at) = self.terms.cron.next_after(now) else {
+            let error = format!(
+                "cron {:?} fires no more before the year 10000",
+                self.terms.cron.text()
+            );
+            return self.failed(error, NextFire::Never);
+        };
+        let next_fire = NextFire::At(next_fire_at);
+
+        let mut batch = Batch::new();
+        let still_active = current_order
+            .filter(|order| order.id() != run.order_id && order.state(now) == OrderState::Active);
+        if let Some(order) = still_active {
+            match order.cancel(&self.seeker, now) {
+                Ok(cancelled) => batch.merge(cancelled.into_parts().1),
+                Err(error) => return self.failed(error.to_string(), next_fire),
+            }
+        }
+
+        if run_order.is_none() {
+            let Some(active_until) = now.checked_add(self.terms.active_for) else {
+                let error =
+                    "active_until, the run's time plus active_for, falls after the year 9999";
+                return self.failed(error.to_string(), next_fire);
+            };
+
+            let terms = OrderTerms::new(active_until, self.terms.template.clone());
+            let series = Some(self.id);
+            match Order::publish(
+                None,
+                run.order_id,
+                self.seeker.clone(),
+                series,
+                terms,
+                finders,
+                now,
+            ) {
+                Ok(published) => batch.merge(published.into_parts().1),
+                Err(error) => return self.failed(error.to_string(), next_fire),
+            }
+        }
+
+        let ran = Schedule {
+            next_fire,
+            current_order: Some(run.order_id),
+            last_error: None,
+            ..self
+        };
+        let (ran, changed) = ran.changed().into_parts();
+        batch.merge(changed);
+
+        Outcome::new(ran, batch)
+    }
+
+    fn failed(self, error: String, next_fire: NextFire) -> Outcome<Schedule> {
+        Schedule {
+            next_fire,
+            last_error: Some(error),
+            ..self
+        }
+        .changed()
+    }
+
     fn check_owner(&self, by: &ClientId) -> Result<(), ScheduleError> {
         if &self.seeker != by {
             return Err(ScheduleError::NotOwner {
@@ -326,12 +440,12 @@ mod tests {
     use time::macros::datetime;
     use uuid::Uuid;
 
-    use super::{NextFire, Saved, Schedule, ScheduleError, ScheduleId, ScheduleTerms};
+    use super::{NextFire, Run, Saved, Schedule, ScheduleError, ScheduleId, ScheduleTerms};
     use crate::batch::{Batch, Outcome, Write};
     use crate::client::ClientId;
     use crate::cron::Cron;
-    use crate::event::Event;
-    use crate::order::Content;
+    use crate::event::{Event, EventKind};
+    use crate::order::{Content, Order, OrderId};
 
     fn terms(cron: &str, active_for: Duration) -> ScheduleTerms {
         ScheduleTerms::new(
@@ -477,6 +591,156 @@ mod tests {
         assert_eq!(
             [ended_pause, ended_resume],
             [Err(ScheduleError::Ended(id)), Err(ScheduleError::Ended(id))]
+        );
+    }
+
+    fn published(outcome: &Outcome<Schedule>) -> Option<Order> {
+        outcome.batch().events().iter().find_map(|event| {
+            if let Event::OrderPublished(order) = event {
+                return Some(order.clone());
+            }
+
+            None
+        })
+    }
+
+    fn kinds(outcome: &Outcome<Schedule>) -> Vec<EventKind> {
+        outcome.batch().events().iter().map(Event::kind).collect()
+    }
+
+    #[test]
+    fn a_run_cancels_the_order_still_active_and_publishes_the_next_one_named_by_its_fire_time() {
+        let john = ClientId::new("john-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let hourly = created(id, &john);
+
+        let early = hourly.due_run(datetime!(2026-01-01 9:59 UTC));
+        let first_run = hourly.due_run(datetime!(2026-01-01 10:00:30 UTC)).unwrap();
+        let first = hourly.run(
+            first_run,
+            None,
+            None,
+            &[],
+            datetime!(2026-01-01 10:00:30 UTC),
+        );
+        let first_order = published(&first).unwrap();
+
+        let second_run = first.value().due_run(datetime!(2026-01-01 11:00:10 UTC)).unwrap();
+        let second = first.value().clone().run(
+            second_run,
+            None,
+            Some(first_order.clone()),
+            &[],
+            datetime!(2026-01-01 11:00:10 UTC),
+        );
+        let second_order = published(&second).unwrap();
+
+        let rerun = first.value().clone().run(
+            second_run,
+            Some(second_order.clone()),
+            Some(first_order.clone()),
+            &[],
+            datetime!(2026-01-01 11:00:20 UTC),
+        );
+
+        let after_a_stop = second.value().due_run(datetime!(2026-01-01 15:30 UTC)).unwrap();
+        let after_expiry = second.value().clone().run(
+            after_a_stop,
+            None,
+            Some(second_order.clone()),
+            &[],
+            datetime!(2026-01-01 15:30 UTC),
+        );
+
+        assert_eq!(early, None);
+        assert_eq!(
+            [first_run, second_run, after_a_stop].map(Run::fire_time),
+            [
+                datetime!(2026-01-01 10:00 UTC),
+                datetime!(2026-01-01 11:00 UTC),
+                datetime!(2026-01-01 15:00 UTC)
+            ]
+        );
+        assert_eq!(
+            first_run.order_id(),
+            OrderId::new(Uuid::new_v5(&id.value(), b"1767261600"))
+        );
+        assert_eq!(
+            (
+                first_order.id(),
+                first_order.series(),
+                first_order.terms().active_until()
+            ),
+            (
+                first_run.order_id(),
+                Some(id),
+                datetime!(2026-01-01 13:00:30 UTC)
+            )
+        );
+        assert_eq!(
+            [&first, &second, &rerun, &after_expiry].map(kinds),
+            [
+                vec![EventKind::OrderPublished, EventKind::ScheduleChanged],
+                vec![
+                    EventKind::OrderEnded,
+                    EventKind::OrderPublished,
+                    EventKind::ScheduleChanged
+                ],
+                vec![EventKind::OrderEnded, EventKind::ScheduleChanged],
+                vec![EventKind::OrderPublished, EventKind::ScheduleChanged],
+            ]
+        );
+        assert_eq!(
+            [&first, &second, &rerun, &after_expiry]
+                .map(|ran| (ran.value().current_order(), ran.value().next_fire())),
+            [
+                (
+                    Some(first_run.order_id()),
+                    NextFire::At(datetime!(2026-01-01 11:00 UTC))
+                ),
+                (
+                    Some(second_run.order_id()),
+                    NextFire::At(datetime!(2026-01-01 12:00 UTC))
+                ),
+                (
+                    Some(second_run.order_id()),
+                    NextFire::At(datetime!(2026-01-01 12:00 UTC))
+                ),
+                (
+                    Some(after_a_stop.order_id()),
+                    NextFire::At(datetime!(2026-01-01 16:00 UTC))
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_that_cannot_publish_records_why_and_waits_for_the_next_fire_time() {
+        let john = ClientId::new("john-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let ages = terms("0 * * * *", Duration::days(3_000_000));
+        let (saved, _) = Schedule::save(None, id, &john, ages, datetime!(2026-01-01 9:10 UTC))
+            .unwrap()
+            .into_parts();
+        let Saved::Created(schedule) = saved else {
+            panic!("a new id creates");
+        };
+
+        let run = schedule.due_run(datetime!(2026-01-01 10:00 UTC)).unwrap();
+        let failed = schedule.run(run, None, None, &[], datetime!(2026-01-01 10:00 UTC));
+
+        assert_eq!(kinds(&failed), [EventKind::ScheduleChanged]);
+        assert_eq!(
+            (
+                failed.value().current_order(),
+                failed.value().next_fire(),
+                failed.value().last_error()
+            ),
+            (
+                None,
+                NextFire::At(datetime!(2026-01-01 11:00 UTC)),
+                Some("active_until, the run's time plus active_for, falls after the year 9999")
+            )
         );
     }
 }

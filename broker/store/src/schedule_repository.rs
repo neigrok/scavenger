@@ -163,4 +163,20 @@ impl ScheduleRepository for PgScheduleRepository {
 
         rows.into_iter().map(Schedule::try_from).collect()
     }
+
+    async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Schedule>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let rows: Vec<ScheduleRow> = sqlx::query_as(
+            "SELECT id, seeker, template::text AS template, template_canonical, cron, active_for, \
+             state, next_fire_at, current_order, last_error FROM schedules \
+             WHERE state = 'running' AND next_fire_at <= $1 ORDER BY next_fire_at, position",
+        )
+        .bind(now)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(|error| StoreError::Database(error.into()))?;
+
+        rows.into_iter().map(Schedule::try_from).collect()
+    }
 }

@@ -738,6 +738,7 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
                 "n": 1,
                 "finder": "jane-finder",
                 "seeker": "john-seeker",
+                "series": null,
                 "envelope": stored_envelope,
                 "files": finding_files
             }

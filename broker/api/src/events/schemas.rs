@@ -2,6 +2,7 @@ use broker_actions::events::read_events::LogPage;
 use broker_actions::repositories::StoredEvent;
 use broker_domain::client::ClientId;
 use broker_domain::order::{Order, Reservation};
+use broker_domain::schedule::ScheduleId;
 use broker_domain::slot::Slot;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -152,17 +153,19 @@ pub struct FindingPostedOut {
     n: u64,
     finder: String,
     seeker: String,
+    series: Option<String>,
     envelope: Option<EnvelopeOut>,
     files: Vec<FileOut>,
 }
 
 impl FindingPostedOut {
-    pub fn new(slot: &Slot, seeker: &ClientId) -> Self {
+    pub fn new(slot: &Slot, seeker: &ClientId, series: Option<ScheduleId>) -> Self {
         Self {
             order_id: slot.order_id().value().to_string(),
             n: slot.n().value(),
             finder: slot.holder().as_str().to_string(),
             seeker: seeker.as_str().to_string(),
+            series: series.map(|series| series.value().to_string()),
             envelope: slot.envelope().map(EnvelopeOut::from),
             files: slot.files().iter().map(FileOut::from).collect(),
         }

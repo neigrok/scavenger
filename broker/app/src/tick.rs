@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use broker_actions::files::FileStore;
 use broker_actions::orders::end_due_orders::EndDueOrders;
+use broker_actions::schedules::run_due_schedules::RunDueSchedules;
 use broker_actions::slots::delete_discarded_files::DeleteDiscardedFiles;
 use broker_actions::store::Store;
 use tokio::time::{MissedTickBehavior, interval};
@@ -42,6 +43,10 @@ impl Tick {
 
             if let Err(error) = EndDueOrders::new(&*self.store).run().await {
                 tracing::error!(%error, "the tick couldn't end due orders");
+            }
+
+            if let Err(error) = RunDueSchedules::new(&*self.store).run().await {
+                tracing::error!(%error, "the tick couldn't run due schedules");
             }
 
             if let Err(error) = DeleteDiscardedFiles::new(&*self.store, &*self.files).run().await {

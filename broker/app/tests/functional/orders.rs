@@ -46,7 +46,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
     let as_sent = concat!(
                 r#"{"order":{"id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","seeker":"john-seeker","#,
                 r#""published_at":"2026-01-01T09:00:00.000Z","active_until":"2026-01-01T10:00:00.000Z","#,
-                r#""content":{"want": "Camry",  "price": 1.50e2},"state":"active","ended_at":null},"#,
+                r#""content":{"want": "Camry",  "price": 1.50e2},"series":null,"state":"active","ended_at":null},"#,
                 r#""offers":[{"order_id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","finder":"jane-finder","#,
                 r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"#,
                 r#""findings":0,"slots_open":0},"#,
@@ -163,6 +163,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         "published_at": "2026-01-01T09:00:00.000Z",
         "active_until": "2026-01-01T10:00:00.000Z",
         "content": serde_json::from_str::<Value>(r#"{"want": "Camry",  "price": 1.50e2}"#).unwrap(),
+        "series": null,
         "state": "expired",
         "ended_at": "2026-01-01T10:00:00.000Z"
     });

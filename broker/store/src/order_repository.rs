@@ -5,6 +5,7 @@ use broker_domain::client::ClientId;
 use broker_domain::order::{
     Content, Offer, Order, OrderEnd, OrderId, OrderState, OrderTerms, SlotNumber,
 };
+use broker_domain::schedule::ScheduleId;
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
@@ -24,6 +25,7 @@ pub struct OrderRow {
     active_until: OffsetDateTime,
     content: String,
     content_canonical: String,
+    series: Option<Uuid>,
     ended: Option<String>,
     ended_at: Option<OffsetDateTime>,
     next_slot: i64,
@@ -68,7 +70,8 @@ impl OrderRow {
             end,
             SlotNumber::new(next_slot),
             offers,
-        ))
+        )
+        .with_series(self.series.map(ScheduleId::new)))
     }
 }
 
@@ -86,8 +89,8 @@ impl PgOrderRepository {
         let content = order.terms().content();
         sqlx::query(
             "INSERT INTO orders \
-             (id, seeker, published_at, active_until, content, content_canonical, next_slot) \
-             VALUES ($1, $2, $3, $4, $5::json, $6, $7)",
+             (id, seeker, published_at, active_until, content, content_canonical, series, next_slot) \
+             VALUES ($1, $2, $3, $4, $5::json, $6, $7, $8)",
         )
         .bind(order.id().value())
         .bind(order.seeker().as_str())
@@ -95,6 +98,7 @@ impl PgOrderRepository {
         .bind(order.terms().active_until())
         .bind(content.text())
         .bind(content.canonical())
+        .bind(order.series().map(ScheduleId::value))
         .bind(order.next_slot().value() as i64)
         .execute(&mut **transaction)
         .await
@@ -139,7 +143,7 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at, next_slot FROM orders WHERE id = $1",
+                 content_canonical, series, ended, ended_at, next_slot FROM orders WHERE id = $1",
             )
             .bind(id.value())
             .fetch_all(&mut **transaction)
@@ -162,12 +166,13 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at, next_slot FROM orders \
+                 content_canonical, series, ended, ended_at, next_slot FROM orders \
                  WHERE ($1::text IS NULL OR seeker = $1) \
                  AND ($2::text IS NULL OR $2 = CASE \
                      WHEN ended IS NOT NULL THEN ended \
                      WHEN active_until <= $3 THEN 'expired' \
                      ELSE 'active' END) \
+                 AND ($6::uuid IS NULL OR series = $6) \
                  ORDER BY position OFFSET $4 LIMIT $5",
             )
             .bind(filter.seeker.as_ref().map(ClientId::as_str))
@@ -175,6 +180,7 @@ impl OrderRepository for PgOrderRepository {
             .bind(now)
             .bind(page.offset() as i64)
             .bind(page.limit() as i64)
+            .bind(filter.series.map(ScheduleId::value))
             .fetch_all(&mut **transaction)
             .await
             .map_err(|error| StoreError::Database(error.into()))?
@@ -188,7 +194,7 @@ impl OrderRepository for PgOrderRepository {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at, next_slot FROM orders \
+                 content_canonical, series, ended, ended_at, next_slot FROM orders \
                  WHERE ended IS NULL AND active_until > $1 ORDER BY position",
             )
             .bind(now)
@@ -200,12 +206,25 @@ impl OrderRepository for PgOrderRepository {
         self.with_offers(rows).await
     }
 
+    async fn list_ids_in_series(&self, series: ScheduleId) -> Result<Vec<OrderId>, StoreError> {
+        let mut transaction = self.transaction.lock().await?;
+
+        let ids: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM orders WHERE series = $1 ORDER BY position")
+                .bind(series.value())
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?;
+
+        Ok(ids.into_iter().map(OrderId::new).collect())
+    }
+
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError> {
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
                 "SELECT id, seeker, published_at, active_until, content::text AS content, \
-                 content_canonical, ended, ended_at, next_slot FROM orders \
+                 content_canonical, series, ended, ended_at, next_slot FROM orders \
                  WHERE ended IS NULL AND active_until <= $1 ORDER BY active_until, position",
             )
             .bind(now)

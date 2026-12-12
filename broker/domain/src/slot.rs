@@ -574,6 +574,7 @@ impl Slot {
         batch.record(Event::FindingPosted {
             slot: ready.clone(),
             seeker: order.seeker().clone(),
+            series: order.series(),
         });
 
         Ok(Outcome::new(ready, batch))
@@ -1155,7 +1156,8 @@ mod tests {
             batch.events(),
             [Event::FindingPosted {
                 slot: ready.clone(),
-                seeker: client("john-seeker")
+                seeker: client("john-seeker"),
+                series: None
             }]
         );
         assert_eq!(repeated, (ready.clone(), Batch::new()));

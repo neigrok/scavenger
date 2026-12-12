@@ -38,5 +38,5 @@ async fn main() -> Result<(), StartupError> {
             }
         })?;
 
-    Broker::new(database, Arc::new(files), clients).serve(config.listen).await
+    Broker::new(Arc::new(database), Arc::new(files), clients).serve(config.listen).await
 }

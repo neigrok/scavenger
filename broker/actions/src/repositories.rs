@@ -34,6 +34,8 @@ pub trait OrderRepository: Send + Sync {
 
     async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 
+    async fn list_ids_in_series(&self, series: ScheduleId) -> Result<Vec<OrderId>, StoreError>;
+
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 }
 
@@ -71,6 +73,7 @@ pub trait SlotFileRepository: Send + Sync {
 pub struct OrderFilter {
     pub state: Option<OrderState>,
     pub seeker: Option<ClientId>,
+    pub series: Option<ScheduleId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -82,6 +85,7 @@ pub struct SlotFilter {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FindingFilter {
     pub order_id: Option<OrderId>,
+    pub series_orders: Option<Vec<OrderId>>,
     pub finder: Option<ClientId>,
     pub reference: Option<String>,
 }
@@ -91,6 +95,8 @@ pub trait ScheduleRepository: Send + Sync {
     async fn find(&self, id: ScheduleId) -> Result<Option<Schedule>, StoreError>;
 
     async fn list(&self, filter: &ScheduleFilter, page: Page) -> Result<Vec<Schedule>, StoreError>;
+
+    async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Schedule>, StoreError>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -182,15 +182,21 @@ mod tests {
     use broker_actions::orders::list_orders::ListOrders;
     use broker_actions::orders::publish_order::PublishOrder;
     use broker_actions::repositories::{FindingFilter, OrderFilter, Page};
+    use broker_actions::schedules::pause_schedule::PauseSchedule;
+    use broker_actions::schedules::put_schedule::PutSchedule;
+    use broker_actions::schedules::resume_schedule::ResumeSchedule;
+    use broker_actions::schedules::run_due_schedules::RunDueSchedules;
     use broker_actions::slots::reserve_slots::ReserveSlots;
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
     use broker_domain::client::ClientId;
+    use broker_domain::cron::Cron;
     use broker_domain::event::{Event, EventKind, Seq};
     use broker_domain::finder::{Finder, FinderState, Profile};
     use broker_domain::order::{
         Answer, Content, OrderId, OrderState, OrderTerms, ReservationId, Reserved,
     };
+    use broker_domain::schedule::{Run, ScheduleId, ScheduleTerms};
     use sqlx::types::Uuid;
     use sqlx::{AssertSqlSafe, PgPool, Row};
     use time::OffsetDateTime;
@@ -485,8 +491,8 @@ mod tests {
         let clock = SteppedClock::at_nine();
         let database = database(pool, &clock).await;
         let johns = OrderFilter {
-            state: None,
             seeker: Some(ClientId::new("john-seeker".to_string())),
+            ..OrderFilter::default()
         };
         let page = |offset: u64| {
             let lister = ListOrders::new(&database);
@@ -724,6 +730,129 @@ mod tests {
                 ["findings_by_order"],
                 ["findings_by_finder"],
                 ["findings_by_ref"]
+            ]
+        );
+    }
+
+    #[sqlx::test]
+    async fn schedules_run_at_fire_times_once_after_a_stop_and_never_while_paused(pool: PgPool) {
+        let clock = SteppedClock::at_nine();
+        let database = database(pool.clone(), &clock).await;
+        let john = ClientId::new("john-seeker".to_string());
+        let long = ScheduleId::new(Uuid::from_u128(1));
+        let short = ScheduleId::new(Uuid::from_u128(2));
+        let hourly = |active_for: time::Duration| {
+            let template = Content::new("{}".to_string(), "{}".to_string());
+            ScheduleTerms::new(template, Cron::parse("0 * * * *").unwrap(), active_for)
+        };
+
+        PutSchedule::new(&database)
+            .run(&john, long, hourly(time::Duration::hours(3)))
+            .await
+            .unwrap();
+        PutSchedule::new(&database)
+            .run(&john, short, hourly(time::Duration::minutes(30)))
+            .await
+            .unwrap();
+
+        for at in [
+            datetime!(2026-01-01 9:59 UTC),
+            datetime!(2026-01-01 10:00 UTC),
+            datetime!(2026-01-01 11:00 UTC),
+        ] {
+            clock.set(at);
+            RunDueSchedules::new(&database).run().await.unwrap();
+        }
+
+        clock.set(datetime!(2026-01-01 11:10 UTC));
+        PauseSchedule::new(&database).run(&john, short).await.unwrap();
+
+        clock.set(datetime!(2026-01-01 14:20 UTC));
+        RunDueSchedules::new(&database).run().await.unwrap();
+
+        clock.set(datetime!(2026-01-01 14:30 UTC));
+        ResumeSchedule::new(&database).run(&john, short).await.unwrap();
+
+        clock.set(datetime!(2026-01-01 15:00 UTC));
+        RunDueSchedules::new(&database).run().await.unwrap();
+
+        type OrderRow = (
+            Uuid,
+            Option<Uuid>,
+            OffsetDateTime,
+            OffsetDateTime,
+            Option<String>,
+            Option<OffsetDateTime>,
+        );
+        let orders: Vec<OrderRow> = sqlx::query_as(
+            "SELECT id, series, published_at, active_until, ended, ended_at FROM orders ORDER BY position",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let run_order = |schedule: ScheduleId, fire_time: OffsetDateTime| {
+            Run::new(schedule, fire_time).order_id().value()
+        };
+        let cancelled = |at: OffsetDateTime| (Some("cancelled".to_string()), Some(at));
+        let expired = |at: OffsetDateTime| (Some("expired".to_string()), Some(at));
+        let ended = |order: &OrderRow| (order.4.clone(), order.5);
+        assert_eq!(
+            orders.iter().map(|order| (order.0, order.1, order.2, order.3)).collect::<Vec<_>>(),
+            [
+                (
+                    run_order(long, datetime!(2026-01-01 10:00 UTC)),
+                    Some(long.value()),
+                    datetime!(2026-01-01 10:00 UTC),
+                    datetime!(2026-01-01 13:00 UTC)
+                ),
+                (
+                    run_order(short, datetime!(2026-01-01 10:00 UTC)),
+                    Some(short.value()),
+                    datetime!(2026-01-01 10:00 UTC),
+                    datetime!(2026-01-01 10:30 UTC)
+                ),
+                (
+                    run_order(long, datetime!(2026-01-01 11:00 UTC)),
+                    Some(long.value()),
+                    datetime!(2026-01-01 11:00 UTC),
+                    datetime!(2026-01-01 14:00 UTC)
+                ),
+                (
+                    run_order(short, datetime!(2026-01-01 11:00 UTC)),
+                    Some(short.value()),
+                    datetime!(2026-01-01 11:00 UTC),
+                    datetime!(2026-01-01 11:30 UTC)
+                ),
+                (
+                    run_order(long, datetime!(2026-01-01 14:00 UTC)),
+                    Some(long.value()),
+                    datetime!(2026-01-01 14:20 UTC),
+                    datetime!(2026-01-01 17:20 UTC)
+                ),
+                (
+                    run_order(long, datetime!(2026-01-01 15:00 UTC)),
+                    Some(long.value()),
+                    datetime!(2026-01-01 15:00 UTC),
+                    datetime!(2026-01-01 18:00 UTC)
+                ),
+                (
+                    run_order(short, datetime!(2026-01-01 15:00 UTC)),
+                    Some(short.value()),
+                    datetime!(2026-01-01 15:00 UTC),
+                    datetime!(2026-01-01 15:30 UTC)
+                ),
+            ]
+        );
+        assert_eq!(
+            orders.iter().map(ended).collect::<Vec<_>>(),
+            [
+                cancelled(datetime!(2026-01-01 11:00 UTC)),
+                expired(datetime!(2026-01-01 10:30 UTC)),
+                expired(datetime!(2026-01-01 14:00 UTC)),
+                expired(datetime!(2026-01-01 11:30 UTC)),
+                cancelled(datetime!(2026-01-01 15:00 UTC)),
+                (None, None),
+                (None, None),
             ]
         );
     }

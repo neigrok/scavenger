@@ -4,6 +4,7 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode};
 use broker::Broker;
+use broker_actions::schedules::run_due_schedules::RunDueSchedules;
 use broker_actions::store::Clock;
 use broker_api::{Clients, Token, WireEvents};
 use broker_domain::client::{Client, ClientId, Role};
@@ -40,6 +41,7 @@ pub fn streamed_body() -> (mpsc::Sender<Bytes>, Body) {
 
 pub struct TestBroker {
     router: Router,
+    database: Arc<Database>,
     clock: Arc<SteppedClock>,
     files: tempfile::TempDir,
 }
@@ -53,6 +55,7 @@ impl TestBroker {
 
         let clock = Arc::new(SteppedClock(Mutex::new(datetime!(2026-01-01 9:00 UTC))));
         let database = Database::new(pool, clock.clone(), Arc::new(WireEvents)).await.unwrap();
+        let database = Arc::new(database);
 
         let clients = [
             ("john-seeker", Role::Seeker),
@@ -71,7 +74,8 @@ impl TestBroker {
         let clients = Clients::new(Vec::from(clients)).unwrap();
 
         Self {
-            router: Broker::new(database, Arc::new(files), clients).router(),
+            router: Broker::new(database.clone(), Arc::new(files), clients).router(),
+            database,
             clock,
             files: folder,
         }
@@ -79,6 +83,10 @@ impl TestBroker {
 
     pub fn set_clock(&self, now: OffsetDateTime) {
         *self.clock.0.lock().unwrap() = now;
+    }
+
+    pub async fn run_due_schedules(&self) {
+        RunDueSchedules::new(&*self.database).run().await.unwrap();
     }
 
     pub async fn send(

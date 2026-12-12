@@ -24,8 +24,7 @@ pub struct Broker {
 }
 
 impl Broker {
-    pub fn new(database: Database, files: Arc<dyn FileStore>, clients: Clients) -> Self {
-        let database = Arc::new(database);
+    pub fn new(database: Arc<Database>, files: Arc<dyn FileStore>, clients: Clients) -> Self {
         let shutdown = CancellationToken::new();
         let api_state = ApiState::new(
             VERSION,

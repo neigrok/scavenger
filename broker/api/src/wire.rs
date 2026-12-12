@@ -4,6 +4,7 @@ use time::format_description::BorrowedFormatItem;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Duration, OffsetDateTime, UtcOffset};
+use uuid::Uuid;
 
 const TIME: &[BorrowedFormatItem<'static>] =
     format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
@@ -109,6 +110,31 @@ impl TryFrom<String> for TextIn {
         }
 
         Ok(Self(text))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+pub struct IdIn(Uuid);
+
+#[derive(Debug, thiserror::Error)]
+#[error("an id is a UUID, not {0:?}")]
+pub struct MalformedId(String);
+
+impl IdIn {
+    pub fn into_uuid(self) -> Uuid {
+        self.0
+    }
+}
+
+impl TryFrom<String> for IdIn {
+    type Error = MalformedId;
+
+    fn try_from(id: String) -> Result<Self, MalformedId> {
+        match Uuid::parse_str(&id) {
+            Ok(uuid) => Ok(Self(uuid)),
+            Err(_) => Err(MalformedId(id)),
+        }
     }
 }
 

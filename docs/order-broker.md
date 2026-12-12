@@ -412,12 +412,12 @@ is refused.
 - At each cron fire time of a running schedule there is one **run**, as one step: if
   `current_order` is still active, it is cancelled; a new order is published with the template as its
   content, `active_until` = run time + `active_for` and `series` = the schedule; and `current_order` points
-  to it. In the log, the old order's `order.ended` comes before the new one's `order.published`, and a
-  schedule never has two orders active at once.
+  to it. In the log, the old order's `order.ended` comes before the new one's `order.published`, and the
+  schedule's `schedule.changed` follows them. A schedule never has two orders active at once.
 - If the seeker already cancelled the last order by hand, the run just publishes.
-- A run's **fire time** names it: the order id is the UUID v5 of the schedule's id and the fire time. A run
-  that finds its order already there has already happened, so a crash in the middle of a run never
-  publishes twice. Its **run time** is when it actually happens, and `active_until` counts from it.
+- A run's **fire time** names it: the order id is the UUID v5 with the schedule's id as namespace and the
+  fire time's Unix seconds, in decimal, as name. A run that finds its order already there has already
+  happened, so a crash in the middle of a run never publishes twice. Its **run time** is when it actually happens, and `active_until` counts from it.
 - **Missed fire times** (the broker was stopped or its host asleep): one run for the latest missed fire time,
   on start or wake, never a burst. Fire times before a schedule was created, changed or resumed are never
   missed: it first runs at the next fire time after.

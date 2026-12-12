@@ -5,6 +5,7 @@ use crate::batch::{Batch, Outcome, Write};
 use crate::client::ClientId;
 use crate::event::Event;
 use crate::finder::{Finder, FinderState};
+use crate::schedule::ScheduleId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OrderId(Uuid);
@@ -336,6 +337,7 @@ pub enum Publication {
 pub struct Order {
     id: OrderId,
     seeker: ClientId,
+    series: Option<ScheduleId>,
     published_at: OffsetDateTime,
     terms: OrderTerms,
     end: Option<OrderEnd>,
@@ -356,6 +358,7 @@ impl Order {
         Self {
             id,
             seeker,
+            series: None,
             published_at,
             terms,
             end,
@@ -364,12 +367,20 @@ impl Order {
         }
     }
 
+    pub fn with_series(self, series: Option<ScheduleId>) -> Self {
+        Self { series, ..self }
+    }
+
     pub fn id(&self) -> OrderId {
         self.id
     }
 
     pub fn seeker(&self) -> &ClientId {
         &self.seeker
+    }
+
+    pub fn series(&self) -> Option<ScheduleId> {
+        self.series
     }
 
     pub fn published_at(&self) -> OffsetDateTime {
@@ -420,6 +431,7 @@ impl Order {
         existing: Option<Order>,
         id: OrderId,
         seeker: ClientId,
+        series: Option<ScheduleId>,
         terms: OrderTerms,
         finders: &[Finder],
         now: OffsetDateTime,
@@ -451,7 +463,8 @@ impl Order {
             .filter(|finder| finder.state() == FinderState::Registered)
             .map(|finder| Offer::new(id, finder.id().clone(), now, None))
             .collect();
-        let order = Order::new(id, seeker, now, terms, None, SlotNumber::new(1), offers);
+        let order = Order::new(id, seeker, now, terms, None, SlotNumber::new(1), offers)
+            .with_series(series);
 
         let mut batch = Batch::new();
         batch.write(Write::NewOrder(order.clone()));
@@ -885,7 +898,7 @@ mod tests {
         let unseen = OrderId::new(Uuid::from_u128(2));
 
         let (published, published_batch) =
-            Order::publish(None, id, client("john-seeker"), sent, &finders, nine)
+            Order::publish(None, id, client("john-seeker"), None, sent, &finders, nine)
                 .unwrap()
                 .into_parts();
         let Publication::New(order) = published else {
@@ -895,6 +908,7 @@ mod tests {
             Some(order.clone()),
             id,
             client("john-seeker"),
+            None,
             resent,
             &finders,
             datetime!(2026-01-01 11:00 UTC),
@@ -903,6 +917,7 @@ mod tests {
             Some(order.clone()),
             id,
             client("john-seeker"),
+            None,
             changed.clone(),
             &finders,
             nine,
@@ -911,15 +926,17 @@ mod tests {
             Some(order.clone()),
             id,
             client("mary-seeker"),
+            None,
             changed,
             &finders,
             nine,
         );
-        let past = Order::publish(None, id, client("john-seeker"), late, &finders, nine);
+        let past = Order::publish(None, id, client("john-seeker"), None, late, &finders, nine);
         let (unoffered, _) = Order::publish(
             None,
             unseen,
             client("john-seeker"),
+            None,
             terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#),
             &[],
             nine,

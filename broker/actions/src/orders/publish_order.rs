@@ -32,7 +32,7 @@ impl<'a> PublishOrder<'a> {
         let now = turn.now();
         let existing = turn.orders().find(id).await?;
         let finders = turn.finders().all().await?;
-        let published = Order::publish(existing, id, seeker.clone(), terms, &finders, now)?;
+        let published = Order::publish(existing, id, seeker.clone(), None, terms, &finders, now)?;
 
         let (publication, batch) = published.into_parts();
         let events_seq = turn.commit(batch).await?;

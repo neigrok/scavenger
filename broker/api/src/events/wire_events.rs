@@ -28,9 +28,11 @@ impl EventEncoder for WireEvents {
             Event::SlotsReserved(reservation) => {
                 serde_json::to_string(&SlotsReservedOut::from(reservation))
             }
-            Event::FindingPosted { slot, seeker } => {
-                serde_json::to_string(&FindingPostedOut::new(slot, seeker))
-            }
+            Event::FindingPosted {
+                slot,
+                seeker,
+                series,
+            } => serde_json::to_string(&FindingPostedOut::new(slot, seeker, *series)),
             Event::SlotReleased(slot) => serde_json::to_string(&SlotReleasedOut::from(slot)),
             Event::ScheduleChanged(schedule) => serde_json::to_string(&ScheduleOut::from(schedule)),
         };

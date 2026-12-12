@@ -1,6 +1,8 @@
+use axum::body::Body;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use time::macros::datetime;
 
 use crate::harness::TestBroker;
 
@@ -262,4 +264,181 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         ]
     );
     assert_eq!(log["events"][1]["data"], daily_in("running"));
+}
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPool) {
+    let broker = TestBroker::new(pool).await;
+    let schedule = "/schedules/5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a";
+    let series = "5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a";
+
+    let profile = json!({ "title": "Cars in Dubai" });
+    broker.send(Method::PUT, "/finders/me", "jane-finder", Some(profile)).await;
+    let hourly = json!({
+        "template": { "want": "Camry" },
+        "cron": "0 * * * *",
+        "active_for": "PT2H"
+    });
+    broker.send(Method::PUT, schedule, "john-seeker", Some(hourly)).await;
+
+    broker.set_clock(datetime!(2026-01-01 10:00 UTC));
+    broker.run_due_schedules().await;
+    let (_, first_run) = broker.send(Method::GET, schedule, "john-seeker", None).await;
+    let first_order = first_run["schedule"]["current_order"].as_str().unwrap().to_string();
+    let order = format!("/orders/{first_order}");
+
+    let yes = json!({ "answer": "yes" });
+    broker
+        .send(
+            Method::PUT,
+            &format!("{order}/answer"),
+            "jane-finder",
+            Some(yes),
+        )
+        .await;
+    let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 1 });
+    broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots"),
+            "jane-finder",
+            Some(reservation),
+        )
+        .await;
+    let page = format!("{order}/slots/1/files/page.html");
+    broker
+        .upload(
+            &page,
+            "jane-finder",
+            Some("text/html"),
+            Body::from("<html>Camry</html>"),
+        )
+        .await;
+    let envelope = json!({
+        "observed_at": "2026-01-01T10:05:00Z",
+        "title": "Toyota Camry 2020 SE",
+        "url": "https://example.com/ad/123",
+        "roles": { "page.html": "page" }
+    });
+    broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots/1/ready"),
+            "jane-finder",
+            Some(envelope),
+        )
+        .await;
+
+    broker.set_clock(datetime!(2026-01-01 11:00 UTC));
+    broker.run_due_schedules().await;
+    let (_, second_run) = broker.send(Method::GET, schedule, "john-seeker", None).await;
+    let second_order = second_run["schedule"]["current_order"].as_str().unwrap().to_string();
+
+    let (_, orders) = broker
+        .send(
+            Method::GET,
+            &format!("/orders?series={series}"),
+            "zoe-finder",
+            None,
+        )
+        .await;
+    let (_, hand_published) = broker
+        .send(
+            Method::GET,
+            "/orders?series=6d5c4b3a-2f1e-4e9d-8c7b-7a6f5e4d3c2b",
+            "zoe-finder",
+            None,
+        )
+        .await;
+    let (_, findings) = broker
+        .send(
+            Method::GET,
+            &format!("/findings?series={series}"),
+            "zoe-finder",
+            None,
+        )
+        .await;
+    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe-finder", None).await;
+    let unreadable = broker.send(Method::GET, "/findings?series=weekly", "zoe-finder", None).await;
+
+    let in_series: Vec<(String, String, String)> = orders["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|order| {
+            (
+                order["id"].as_str().unwrap().to_string(),
+                order["series"].as_str().unwrap().to_string(),
+                order["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let types: Vec<&str> = log["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["type"].as_str().unwrap())
+        .collect();
+    let posted = log["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "finding.posted")
+        .unwrap();
+    assert_eq!(
+        in_series,
+        [
+            (
+                first_order.clone(),
+                series.to_string(),
+                "cancelled".to_string()
+            ),
+            (second_order, series.to_string(), "active".to_string()),
+        ]
+    );
+    assert_eq!(hand_published["items"], json!([]));
+    let finding_slots: Vec<(&str, u64)> = findings["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            (
+                finding["order_id"].as_str().unwrap(),
+                finding["n"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(finding_slots, [(first_order.as_str(), 1)]);
+    assert_eq!(
+        (
+            posted["data"]["order_id"].as_str(),
+            posted["data"]["series"].as_str()
+        ),
+        (Some(first_order.as_str()), Some(series))
+    );
+    assert_eq!(
+        types,
+        [
+            "finder.registered",
+            "schedule.changed",
+            "order.published",
+            "schedule.changed",
+            "offer.answered",
+            "slots.reserved",
+            "finding.posted",
+            "order.ended",
+            "order.published",
+            "schedule.changed",
+        ]
+    );
+    assert_eq!(
+        unreadable,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "bad_request",
+                "message": "Failed to deserialize query string: series: an id is a UUID, not \"weekly\""
+            })
+        )
+    );
 }

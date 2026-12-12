@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
 use crate::content::{content_out, read_content};
-use crate::wire::{ClientIdIn, TextIn, parsed_time, wire_time};
+use crate::wire::{ClientIdIn, IdIn, TextIn, parsed_time, wire_time};
 
 pub fn parsed_order_id(text: &str) -> Option<OrderId> {
     Uuid::parse_str(text).ok().map(OrderId::new)
@@ -87,6 +87,7 @@ impl From<OrderStateIn> for OrderState {
 pub struct OrdersQueryIn {
     pub state: Option<OrderStateIn>,
     pub seeker: Option<ClientIdIn>,
+    pub series: Option<IdIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }
@@ -132,6 +133,7 @@ pub struct OrderOut {
     published_at: String,
     active_until: String,
     content: Box<RawValue>,
+    series: Option<String>,
     state: &'static str,
     ended_at: Option<String>,
 }
@@ -144,6 +146,7 @@ impl OrderOut {
             published_at: wire_time(order.published_at()),
             active_until: wire_time(order.terms().active_until()),
             content: content_out(order.terms().content()),
+            series: order.series().map(|series| series.value().to_string()),
             state: order.state(at).name(),
             ended_at: order.ended_at(at).map(wire_time),
         }
