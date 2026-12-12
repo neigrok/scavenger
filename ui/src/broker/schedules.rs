@@ -35,6 +35,12 @@ pub enum ScheduleMove {
     End,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unmovable {
+    NotOwner(ClientId),
+    Ended,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScheduleState {
     Running,
@@ -93,23 +99,31 @@ impl Schedule {
         self.last_error.as_deref()
     }
 
-    pub fn moves_by(&self, client: &ClientId) -> Vec<ScheduleMove> {
+    pub fn movable_by(&self, client: &ClientId) -> Result<(), Unmovable> {
         if &self.seeker != client {
-            return Vec::new();
+            return Err(Unmovable::NotOwner(self.seeker.clone()));
         }
 
         match self.phase {
-            SchedulePhase::Running { .. } => {
+            SchedulePhase::Running { .. } | SchedulePhase::Paused => Ok(()),
+            SchedulePhase::Ended => Err(Unmovable::Ended),
+        }
+    }
+
+    pub fn moves_by(&self, client: &ClientId) -> Vec<ScheduleMove> {
+        match (self.movable_by(client), self.phase) {
+            (Err(_), _) => Vec::new(),
+            (Ok(()), SchedulePhase::Running { .. }) => {
                 vec![ScheduleMove::Change, ScheduleMove::Pause, ScheduleMove::End]
             }
-            SchedulePhase::Paused => {
+            (Ok(()), SchedulePhase::Paused) => {
                 vec![
                     ScheduleMove::Change,
                     ScheduleMove::Resume,
                     ScheduleMove::End,
                 ]
             }
-            SchedulePhase::Ended => Vec::new(),
+            (Ok(()), SchedulePhase::Ended) => unreachable!("an ended schedule can't be moved"),
         }
     }
 
@@ -137,12 +151,6 @@ impl ScheduleTerms {
 
     pub fn active_for(&self) -> &str {
         &self.active_for
-    }
-
-    pub fn same_as(&self, other: &ScheduleTerms) -> bool {
-        self.template.same_as(&other.template)
-            && self.cron == other.cron
-            && self.active_for == other.active_for
     }
 }
 

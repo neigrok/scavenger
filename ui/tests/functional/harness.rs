@@ -137,6 +137,14 @@ impl FakeBroker {
                 message: format!("no schedule {}", schedule.uuid()),
             });
         };
+        let stored = &schedules[at];
+        if stored.seeker() != self.connection.client() {
+            return Err(not_owner(stored));
+        }
+        if stored.phase() == SchedulePhase::Ended && phase != SchedulePhase::Ended {
+            return Err(schedule_ended(stored));
+        }
+
         let stored = schedules.remove(at);
         let moved = Schedule::new(
             schedule,
@@ -346,6 +354,17 @@ impl Broker for FakeBroker {
         let mut schedules = self.schedules.lock().unwrap();
         let saved = match schedules.iter().position(|stored| stored.id() == schedule) {
             Some(at) => {
+                let stored = &schedules[at];
+                let unchanged = stored.terms().template().text() == terms.template().text()
+                    && stored.terms().cron() == terms.cron()
+                    && stored.terms().active_for() == terms.active_for();
+                if stored.seeker() != self.connection.client() {
+                    return Err(not_owner(stored));
+                }
+                if stored.phase() == SchedulePhase::Ended && !unchanged {
+                    return Err(schedule_ended(stored));
+                }
+
                 let stored = schedules.remove(at);
                 Schedule::new(
                     schedule,
@@ -467,6 +486,26 @@ impl Broker for FakeBroker {
             Some(10),
             futures_util::stream::iter(chunks).boxed(),
         ))
+    }
+}
+
+fn not_owner(schedule: &Schedule) -> BrokerError {
+    BrokerError::Refused {
+        status: StatusCode::FORBIDDEN,
+        code: "not_owner".to_string(),
+        message: format!(
+            "schedule {} is {}'s",
+            schedule.id().uuid(),
+            schedule.seeker().as_str()
+        ),
+    }
+}
+
+fn schedule_ended(schedule: &Schedule) -> BrokerError {
+    BrokerError::Refused {
+        status: StatusCode::CONFLICT,
+        code: "schedule_ended".to_string(),
+        message: format!("schedule {} has ended", schedule.id().uuid()),
     }
 }
 

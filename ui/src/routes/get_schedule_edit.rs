@@ -3,11 +3,10 @@ use axum::response::{IntoResponse, Response};
 use maud::html;
 
 use crate::broker::port::BrokerError;
-use crate::broker::schedules::ScheduleMove;
 use crate::forms::schedule_form::ScheduleFormIn;
 use crate::routes::inputs::SchedulePath;
 use crate::ui::UiState;
-use crate::views::schedules::{schedule_form_page, unmovable};
+use crate::views::schedules::{schedule_form_page, unmovable_page};
 
 pub async fn get_schedule_edit(
     State(state): State<UiState>,
@@ -19,9 +18,10 @@ pub async fn get_schedule_edit(
     let read = broker.schedule(id).await?;
 
     let schedule = read.value();
-    if !schedule.moves_by(client).contains(&ScheduleMove::Change) {
-        return Ok(unmovable(schedule, client));
+    if let Err(unmovable) = schedule.movable_by(client) {
+        return Ok(unmovable_page(&unmovable, client));
     }
+
     let form = ScheduleFormIn::from(schedule);
     Ok(schedule_form_page(broker.connection(), &form, Some(id), html! {}).into_response())
 }

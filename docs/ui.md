@@ -91,11 +91,13 @@ forward would wait up to 30 s when nothing after the cursor matches.
   content by meaning, the form was already sent, and the UI shows that order. Its end is not compared: a
   quick duration counts from each send, so a resend ends later. Otherwise the id is another order's, and
   the form draws a new one.
-- **A new schedule is made once.** `PUT /schedules/{id}` creates or changes, so the new-schedule form first
-  reads its id. If that schedule is the UI's, with the same terms, the form was already sent, and the UI
-  shows the schedule. Any other schedule under that id is never changed from this form: the form draws a
-  new id. The UI checks only that the template is a JSON object; cron and `active_for` are the broker's to
-  read, and a refusal comes back beside the form.
+- **A new schedule is made once.** The new-schedule form carries the id drawn with it and sends
+  `PUT /schedules/{id}`, so a form sent twice lands on the same schedule: unchanged, it changes nothing
+  (broker §8.4); edited, it changes the schedule that form made. A `403 not_owner` means another seeker
+  holds the id: the form shows that refusal and draws a new id. A change first reads the schedule, so it
+  never makes one, and it is refused in the UI's words when the schedule is another seeker's or has
+  ended. The UI checks only that the template is a JSON object; cron and `active_for` are the broker's to
+  read, and its refusal comes back beside the form.
 - **Refusals.** The broker's are shown as they came, its error code and message beside the form, with what
   was typed kept; the UI never rewords them. A refusal of what was typed keeps the broker's status (`409`,
   `413`, `422`); any other is a `502`, as in §6. The UI refuses what it can tell is wrong before asking the

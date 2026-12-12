@@ -454,6 +454,27 @@ form.cancel {
   margin-top: 0.5rem;
 }
 
+.moves {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin: 0.5rem 0 1rem;
+}
+
+.moves form {
+  margin: 0;
+}
+
+.moves button {
+  padding: 0.3rem 0.8rem;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
 form.cancel button {
   background: transparent;
   color: var(--trouble);

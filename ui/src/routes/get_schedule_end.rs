@@ -2,10 +2,9 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 
 use crate::broker::port::BrokerError;
-use crate::broker::schedules::ScheduleMove;
 use crate::routes::inputs::SchedulePath;
 use crate::ui::UiState;
-use crate::views::schedules::{end_page, unmovable};
+use crate::views::schedules::{end_page, unmovable_page};
 
 pub async fn get_schedule_end(
     State(state): State<UiState>,
@@ -17,8 +16,9 @@ pub async fn get_schedule_end(
     let read = broker.schedule(id).await?;
 
     let schedule = read.value();
-    if !schedule.moves_by(client).contains(&ScheduleMove::End) {
-        return Ok(unmovable(schedule, client));
+    if let Err(unmovable) = schedule.movable_by(client) {
+        return Ok(unmovable_page(&unmovable, client));
     }
+
     Ok(end_page(broker.connection(), schedule).into_response())
 }

@@ -35,12 +35,10 @@ pub async fn post_schedules(
 
     match creating {
         Creating::Created(id) => Redirect::to(&schedule_link(id)).into_response(),
-        Creating::IdTaken { owner, next_id } => {
+        Creating::IdTaken { refusal, next_id } => {
             let note = html! {
-                p.problem {
-                    "Schedule " (id.uuid()) " is already made, by " (owner.as_str()) ", with other terms. "
-                    "The form has a new id: send it again to make another."
-                }
+                (failure_note(&refusal))
+                p.problem { "The form has a new id: send it again to make the schedule under it." }
             };
             let form = form.with_id(next_id);
             let page = schedule_form_page(connection, &form, None, note);

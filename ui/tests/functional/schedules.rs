@@ -301,6 +301,9 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
     let asked_to_end = get(broker.clone(), &format!("{lamp_page}/end")).await;
     let ended = post(broker.clone(), &format!("{lamp_page}/end"), ui, &[]).await;
     let shown_ended = get(broker.clone(), lamp_page).await;
+    let paused_after_end = post(broker.clone(), &format!("{lamp_page}/pause"), ui, &[]).await;
+    let edited_after_end = get(broker.clone(), &format!("{lamp_page}/edit")).await;
+    let listed = get(broker.clone(), "/schedules").await;
 
     assert_eq!(drawn.status, StatusCode::OK);
     assert_eq!(
@@ -457,16 +460,48 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
         ]
     );
 
+    assert_eq!(
+        (paused_after_end.status, paused_after_end.main()),
+        (
+            StatusCode::CONFLICT,
+            vec![
+                "The broker refused to pause this schedule".to_string(),
+                "schedule_ended: schedule 66666666-6666-6666-6666-666666666661 has ended"
+                    .to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        (edited_after_end.status, edited_after_end.main()),
+        (
+            StatusCode::CONFLICT,
+            vec![
+                "This schedule has ended".to_string(),
+                "an ended schedule never runs again, and can't be changed, paused or resumed"
+                    .to_string(),
+            ]
+        )
+    );
+    assert_eq!(
+        listed.links(),
+        [
+            "/schedules/new",
+            "/schedules/66666666-6666-6666-6666-666666666661",
+            "/schedules?seeker=ui-seeker",
+        ]
+    );
+
+    let made_by_the_form = r#"save schedule 66666666-6666-6666-6666-666666666661 "0 9 * * mon" for P7D: {"want": "Green lamp"}"#;
     let read_the_lamp = "schedule 66666666-6666-6666-6666-666666666661";
     let read_its_orders = "orders series=66666666-6666-6666-6666-666666666661 offset=0 limit=1";
     assert_eq!(
         broker.asked(),
         [
-            read_the_lamp,
-            r#"save schedule 66666666-6666-6666-6666-666666666661 "0 9 * * mon" for P7D: {"want": "Green lamp"}"#,
-            read_the_lamp,
+            made_by_the_form,
+            made_by_the_form,
             read_the_lamp,
             read_its_orders,
+            read_the_lamp,
             read_the_lamp,
             r#"save schedule 66666666-6666-6666-6666-666666666661 "0 18 * * fri" for P2D: {"want": "Green lamp", "max_price": 40}"#,
             "pause schedule 66666666-6666-6666-6666-666666666661",
@@ -477,6 +512,10 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
             "end schedule 66666666-6666-6666-6666-666666666661",
             read_the_lamp,
             read_its_orders,
+            "pause schedule 66666666-6666-6666-6666-666666666661",
+            read_the_lamp,
+            "schedules  offset=0 limit=1",
+            "schedules  offset=0 limit=1",
         ]
     );
 }
@@ -563,8 +602,9 @@ async fn keeps_the_schedule_form_when_the_broker_refuses_it() {
     assert_eq!(
         on_a_taken_id.main(),
         form_text(&[
-            "Schedule 77777777-7777-7777-7777-777777777777 is already made, by manual-seeker, \
-             with other terms. The form has a new id: send it again to make another."
+            "not_owner",
+            "schedule 77777777-7777-7777-7777-777777777777 is manual-seeker's",
+            "The form has a new id: send it again to make the schedule under it.",
         ])
     );
     assert_eq!(
@@ -586,9 +626,8 @@ async fn keeps_the_schedule_form_when_the_broker_refuses_it() {
     assert_eq!(
         broker.asked(),
         [
-            "schedule 66666666-6666-6666-6666-666666666661",
             r#"save schedule 66666666-6666-6666-6666-666666666661 "every monday" for P7D: {"want": "Green lamp"}"#,
-            "schedule 77777777-7777-7777-7777-777777777777",
+            r#"save schedule 77777777-7777-7777-7777-777777777777 "0 9 * * mon" for P7D: {"want": "Green lamp"}"#,
             "schedule 77777777-7777-7777-7777-777777777777",
         ]
     );

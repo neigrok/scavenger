@@ -5,7 +5,7 @@ use maud::{Markup, html};
 use crate::broker::ids::{ClientId, OrderId, ScheduleId};
 use crate::broker::orders::{OrderEnd, OrderRead};
 use crate::broker::port::{BrokerError, Connection};
-use crate::broker::schedules::{Schedule, ScheduleMove, SchedulePhase};
+use crate::broker::schedules::{Schedule, ScheduleMove, SchedulePhase, Unmovable};
 use crate::forms::schedule_form::ScheduleFormIn;
 use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::layout::{connection_status, page};
@@ -121,7 +121,7 @@ pub fn schedule_moves(schedule: &Schedule, client: &ClientId) -> Markup {
     html! {
         @let moves = schedule.moves_by(client);
         @if !moves.is_empty() {
-            p.moves {
+            div.moves {
                 @for schedule_move in moves {
                     @match schedule_move {
                         ScheduleMove::Change => a.action href=(edit_schedule_link(id)) { "Change" },
@@ -202,20 +202,24 @@ pub fn end_page(connection: &Connection, schedule: &Schedule) -> Markup {
     page(&title, connection_status(connection), body)
 }
 
-pub fn unmovable(schedule: &Schedule, client: &ClientId) -> Response {
-    if schedule.seeker() != client {
-        let detail = format!(
-            "it is {}'s, and the UI acts as {}",
-            schedule.seeker().as_str(),
-            client.as_str()
-        );
-        return trouble(
-            StatusCode::FORBIDDEN,
-            "This schedule isn't the UI's",
-            &detail,
-        );
+pub fn unmovable_page(unmovable: &Unmovable, client: &ClientId) -> Response {
+    match unmovable {
+        Unmovable::NotOwner(owner) => {
+            let detail = format!(
+                "it is {}'s, and the UI acts as {}",
+                owner.as_str(),
+                client.as_str()
+            );
+            trouble(
+                StatusCode::FORBIDDEN,
+                "This schedule isn't the UI's",
+                &detail,
+            )
+        }
+        Unmovable::Ended => {
+            let detail =
+                "an ended schedule never runs again, and can't be changed, paused or resumed";
+            trouble(StatusCode::CONFLICT, "This schedule has ended", detail)
+        }
     }
-
-    let detail = "an ended schedule never runs again, and can't be changed, paused or resumed";
-    trouble(StatusCode::CONFLICT, "This schedule has ended", detail)
 }
