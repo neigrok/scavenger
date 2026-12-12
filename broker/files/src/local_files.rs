@@ -190,7 +190,11 @@ fn free_space(root: &Path) -> Result<u64, FileStoreError> {
 }
 
 async fn names_in(folder: &Path) -> Result<Vec<String>, FileStoreError> {
-    let mut entries = fs::read_dir(folder).await?;
+    let mut entries = match fs::read_dir(folder).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
     let mut names = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
         names.extend(entry.file_name().to_str().map(str::to_string));
