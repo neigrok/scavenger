@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -10,6 +11,19 @@ use crate::client::Document;
 use crate::session::Session;
 
 const SETTLE: Duration = Duration::from_secs(30);
+
+// a page is ready once its document is what the site came for: a challenge's first document is not
+pub trait Ready: Send + Sync {
+    fn ready(&self, html: &str) -> bool;
+}
+
+pub struct Always;
+
+impl Ready for Always {
+    fn ready(&self, _html: &str) -> bool {
+        true
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DoorError {
@@ -30,6 +44,8 @@ pub struct Chromium {
     chrome: Option<PathBuf>,
     headless: bool,
     user_agent: String,
+    ready: Arc<dyn Ready>,
+    profile: Option<PathBuf>,
     running: Mutex<Option<Running>>,
 }
 
@@ -39,27 +55,41 @@ struct Running {
 }
 
 impl Chromium {
-    pub fn new(chrome: Option<PathBuf>, headless: bool, user_agent: String) -> Self {
+    pub fn new(
+        chrome: Option<PathBuf>,
+        headless: bool,
+        user_agent: String,
+        ready: Arc<dyn Ready>,
+        profile: Option<PathBuf>,
+    ) -> Self {
         Self {
             chrome,
             headless,
             user_agent,
+            ready,
+            profile,
             running: Mutex::new(None),
         }
     }
 
     async fn start(&self) -> Result<Running, DoorError> {
         let chrome = self.executable()?;
-        let profile = std::env::temp_dir().join(format!(
-            "scavenger-carswitch-browser-{}",
-            std::process::id()
-        ));
+        let profile = self.profile.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("scavenger-browser-{}", std::process::id()))
+        });
 
         // a lock left by a browser killed earlier keeps a new one from starting
-        let _ = std::fs::remove_dir_all(&profile);
+        if self.profile.is_none() {
+            let _ = std::fs::remove_dir_all(&profile);
+        }
+
         std::fs::create_dir_all(&profile).map_err(|error| DoorError::Launch {
             reason: format!("a profile at {}: {error}", profile.display()),
         })?;
+
+        for lock in ["SingletonLock", "SingletonSocket", "SingletonCookie"] {
+            let _ = std::fs::remove_file(profile.join(lock));
+        }
 
         let connection =
             Connection::launch(&chrome, self.headless, &profile).await.map_err(|error| {
@@ -271,6 +301,8 @@ impl Door for Chromium {
 
         let mut events = running.connection.events();
 
+        let _ = running.connection.call("Page.bringToFront", json!({}), Some(&running.page)).await;
+
         let navigating = running
             .connection
             .call("Page.navigate", json!({ "url": url }), Some(&running.page))
@@ -287,43 +319,72 @@ impl Door for Chromium {
         };
 
         let frame = navigating["frameId"].as_str().unwrap_or_default().to_owned();
+        let deadline = Instant::now() + SETTLE;
 
-        let settled = self.settle(&mut events, &running.page, &frame, url).await;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
 
-        self.keep_cookies(running, url, session).await;
+            if left.is_zero() {
+                self.keep_cookies(running, url, session).await;
 
-        let (request, status) = settled?;
-
-        if status != 200 {
-            return Err(DoorError::Challenged {
-                url: url.to_owned(),
-            });
-        }
-
-        let body = running
-            .connection
-            .call(
-                "Network.getResponseBody",
-                json!({ "requestId": request }),
-                Some(&running.page),
-            )
-            .await
-            .map_err(|error| DoorError::Read {
-                url: url.to_owned(),
-                reason: error.to_string(),
-            })?;
-
-        let html = match body["base64Encoded"].as_bool() {
-            Some(true) => decode(body["body"].as_str().unwrap_or_default()).map_err(|reason| {
-                DoorError::Read {
+                return Err(DoorError::Challenged {
                     url: url.to_owned(),
-                    reason,
-                }
-            })?,
-            _ => body["body"].as_str().unwrap_or_default().to_owned(),
-        };
+                });
+            }
 
-        Ok(Document::new(url.to_owned(), html))
+            let settled =
+                tokio::time::timeout(left, self.settle(&mut events, &running.page, &frame, url))
+                    .await;
+
+            let (request, status) = match settled {
+                Ok(Ok(settled)) => settled,
+                Ok(Err(error)) => return Err(error),
+                Err(_) => {
+                    self.keep_cookies(running, url, session).await;
+
+                    return Err(DoorError::Challenged {
+                        url: url.to_owned(),
+                    });
+                }
+            };
+
+            self.keep_cookies(running, url, session).await;
+
+            if status != 200 {
+                return Err(DoorError::Challenged {
+                    url: url.to_owned(),
+                });
+            }
+
+            let body = running
+                .connection
+                .call(
+                    "Network.getResponseBody",
+                    json!({ "requestId": request }),
+                    Some(&running.page),
+                )
+                .await
+                .map_err(|error| DoorError::Read {
+                    url: url.to_owned(),
+                    reason: error.to_string(),
+                })?;
+
+            let html = match body["base64Encoded"].as_bool() {
+                Some(true) => {
+                    decode(body["body"].as_str().unwrap_or_default()).map_err(|reason| {
+                        DoorError::Read {
+                            url: url.to_owned(),
+                            reason,
+                        }
+                    })?
+                }
+                _ => body["body"].as_str().unwrap_or_default().to_owned(),
+            };
+
+            if self.ready.ready(&html) {
+                return Ok(Document::new(url.to_owned(), html));
+            }
+        }
     }
 }
 
@@ -335,4 +396,73 @@ fn decode(body: &str) -> Result<String, String> {
         .map_err(|error| error.to_string())?;
 
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    struct Marker;
+
+    impl Ready for Marker {
+        fn ready(&self, html: &str) -> bool {
+            html.contains("READY")
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "starts a browser"]
+    async fn a_page_that_reloads_itself_is_read_once_it_is_ready() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut served = 0;
+
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 1024];
+                let read = socket.read(&mut request).await.unwrap_or_default();
+                let request = String::from_utf8_lossy(&request[..read]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+
+                let body = if path.starts_with("/favicon") {
+                    String::new()
+                } else {
+                    let body = match served {
+                        0 => "<html><body><script>setTimeout(() => location.reload(), 100)</script></body></html>".to_owned(),
+                        _ => "<html><body>READY</body></html>".to_owned(),
+                    };
+
+                    served += 1;
+                    body
+                };
+
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let browser = Chromium::new(
+            None,
+            true,
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/131.0.0.0 Safari/537.36"
+                .to_owned(),
+            Arc::new(Marker),
+            None,
+        );
+        let session = Session::new("Chrome".to_owned());
+        let document = browser.read(&format!("http://{address}/"), &session).await.unwrap();
+
+        assert_eq!(document.html(), "<html><body>READY</body></html>");
+    }
 }

@@ -4,10 +4,10 @@ use carswitch_domain::index::Listing;
 use scraper::Html;
 use serde::Deserialize;
 
-use crate::Mismatch;
 use crate::names::Names;
 use crate::pages::document::{schema, selector};
 use crate::pages::venue::Venue;
+use web::Mismatch;
 
 pub fn read(
     html: &str,

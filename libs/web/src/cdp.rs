@@ -140,6 +140,7 @@ impl Connection {
             "--disable-setuid-sandbox".to_owned(),
             "--disable-dev-shm-usage".to_owned(),
             "--disable-gpu".to_owned(),
+            "--disable-blink-features=AutomationControlled".to_owned(),
             "--disable-extensions".to_owned(),
             "--disable-background-networking".to_owned(),
             "--disable-sync".to_owned(),

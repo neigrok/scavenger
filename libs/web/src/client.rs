@@ -23,6 +23,29 @@ impl Document {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    media_type: String,
+    bytes: Vec<u8>,
+}
+
+impl Image {
+    pub fn new(media_type: &str, bytes: Vec<u8>) -> Self {
+        Self {
+            media_type: media_type.to_owned(),
+            bytes,
+        }
+    }
+
+    pub fn media_type(&self) -> &str {
+        &self.media_type
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Challenge,
@@ -54,15 +77,20 @@ pub trait Road: Send + Sync {
     async fn get(&self, ask: Ask) -> Result<Reply, ClientError>;
 }
 
+#[async_trait]
+pub trait Files: Send + Sync {
+    async fn fetch(&self, url: &str) -> Result<Image, ClientError>;
+}
+
 pub struct Client {
     agent: Agent,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("carswitch.com did not answer {url}: {reason}")]
+    #[error("{url} did not answer: {reason}")]
     Unreachable { url: String, reason: String },
-    #[error("carswitch.com answered {url} with {code}")]
+    #[error("{url} answered with {code}")]
     Status { url: String, code: u16 },
 }
 
@@ -90,6 +118,22 @@ impl Road for Client {
         tokio::task::spawn_blocking(move || fetch(&agent, &ask)).await.map_err(|error| {
             ClientError::Unreachable {
                 url,
+                reason: error.to_string(),
+            }
+        })?
+    }
+}
+
+#[async_trait]
+impl Files for Client {
+    async fn fetch(&self, url: &str) -> Result<Image, ClientError> {
+        let agent = self.agent.clone();
+        let url = url.to_owned();
+        let asked = url.clone();
+
+        tokio::task::spawn_blocking(move || fetch_image(&agent, &url)).await.map_err(|error| {
+            ClientError::Unreachable {
+                url: asked,
                 reason: error.to_string(),
             }
         })?
@@ -156,4 +200,38 @@ fn fetch(agent: &Agent, ask: &Ask) -> Result<Reply, ClientError> {
         outcome,
         set_cookies,
     })
+}
+
+fn fetch_image(agent: &Agent, url: &str) -> Result<Image, ClientError> {
+    let mut response =
+        agent.get(url).header("accept", "image/*,*/*;q=0.8").call().map_err(|error| {
+            ClientError::Unreachable {
+                url: url.to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+
+    let code = response.status().as_u16();
+
+    if code != 200 {
+        return Err(ClientError::Status {
+            url: url.to_owned(),
+            code,
+        });
+    }
+
+    let media_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or(value).trim())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+
+    let bytes = response.body_mut().read_to_vec().map_err(|error| ClientError::Unreachable {
+        url: url.to_owned(),
+        reason: error.to_string(),
+    })?;
+
+    Ok(Image::new(&media_type, bytes))
 }

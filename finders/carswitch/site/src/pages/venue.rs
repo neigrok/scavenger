@@ -1,7 +1,7 @@
 use carswitch_domain::ad::{ListingId, Year};
 use carswitch_domain::catalogue::{CitySlug, MakeSlug, ModelSlug};
 
-use crate::Mismatch;
+use web::Mismatch;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Venue {

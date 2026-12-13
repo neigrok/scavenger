@@ -15,5 +15,10 @@ llm_key = "<sk-ant-...>"
 # The answers kept; DUBIZZLE_DATABASE stands over it in a container.
 # database = "data/dubizzle.db"
 
+# The browser that clears dubizzle.com's challenge for every page (README §5): found by itself unless named.
+# DUBIZZLE_CHROME stands over it in a container.
+# chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# headless = true
+
 # How often the hot searches are read again for what's new.
 # search_every_minutes = 10

@@ -12,8 +12,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/dubizzle /usr/local/bin/dubizzle
 
 FROM debian:trixie-slim
+# the browser is the door: dubizzle.com challenges a plain client (§5)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends chromium ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 dubizzle \
     && mkdir /data \
@@ -21,6 +22,7 @@ RUN apt-get update \
 COPY --from=build /usr/local/bin/dubizzle /usr/local/bin/dubizzle
 USER dubizzle
 ENV DUBIZZLE_CONFIG=/etc/dubizzle/dubizzle.toml \
+    DUBIZZLE_CHROME=/usr/bin/chromium \
     DUBIZZLE_DATABASE=/data/dubizzle.db
 VOLUME /data
 ENTRYPOINT ["dubizzle"]

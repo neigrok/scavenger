@@ -105,10 +105,8 @@ services:
         target: /etc/carswitch/clients.toml
         read_only: true
 
-  # starts with the rest once its client reads dubizzle.com (finders/dubizzle/README.md §5): until then,
-  # only with --profile dubizzle
+  # its pages come through a real Chromium, as CarSwitch's do (finders/dubizzle/README.md §5)
   dubizzle:
-    profiles: [dubizzle]
     build:
       context: ..
       dockerfile: finders/dubizzle/Dockerfile

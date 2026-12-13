@@ -19,8 +19,9 @@ pub struct Cli {
     pub config: PathBuf,
 }
 
-// dubizzle.toml: the broker, the model, and how often the hot searches are read. The environment says only
-// where things are, as a container's differ: DUBIZZLE_DATABASE, BROKER_URL and BROKER_CLIENTS
+// dubizzle.toml: the broker, the model, the browser and how often the hot searches are read. The environment
+// says only where things are, as a container's differ: DUBIZZLE_DATABASE, DUBIZZLE_CHROME, BROKER_URL and
+// BROKER_CLIENTS
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -32,6 +33,8 @@ struct ConfigFile {
     order_model: Option<String>,
     fallback_model: Option<String>,
     search_every_minutes: Option<u64>,
+    chrome: Option<PathBuf>,
+    headless: Option<bool>,
 }
 
 // what the finder runs with: a place from the environment first, then dubizzle.toml, then its default
@@ -108,5 +111,15 @@ impl Settings {
 
     pub fn search_every(&self) -> Duration {
         Duration::from_secs(self.file.search_every_minutes.unwrap_or(10) * 60)
+    }
+
+    pub fn chrome(&self) -> Option<PathBuf> {
+        let from_env = std::env::var("DUBIZZLE_CHROME").ok().map(PathBuf::from);
+
+        from_env.or(self.file.chrome.clone())
+    }
+
+    pub fn headless(&self) -> bool {
+        self.file.headless.unwrap_or(true)
     }
 }

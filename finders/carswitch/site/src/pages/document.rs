@@ -1,6 +1,6 @@
 use scraper::{Html, Selector};
 
-use crate::Mismatch;
+use web::Mismatch;
 
 pub fn schema(page: &Html, id: &str, what: &str, url: &str) -> Result<String, Mismatch> {
     let selector = Selector::parse(&format!("script#{id}"))

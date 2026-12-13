@@ -30,6 +30,7 @@ members = [
     "libs/finder-domain",
     "libs/llm",
     "libs/operator",
+    "libs/web",
     "contract",
     "ui",
 ]
@@ -68,6 +69,7 @@ finder = { path = "libs/finder" }
 finder-domain = { path = "libs/finder-domain" }
 llm = { path = "libs/llm" }
 operator = { path = "libs/operator" }
+web = { path = "libs/web" }
 base64 = "0.22.1"
 axum = "0.8.9"
 bytes = "1.12.2"
@@ -88,6 +90,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["macros", "mig
 subtle = "2.6.1"
 tempfile = "3.27.0"
 unicode-normalization = "0.1.26"
+url = "2.5.7"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 toml = "1.2.3"

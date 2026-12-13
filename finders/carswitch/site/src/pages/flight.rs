@@ -4,8 +4,8 @@ use carswitch_domain::ad::ListingId;
 use scraper::Html;
 use serde_json::Value;
 
-use crate::Mismatch;
 use crate::pages::document::scripts;
+use web::Mismatch;
 
 pub struct Rows {
     rows: BTreeMap<String, Value>,

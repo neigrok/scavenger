@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use carswitch_domain::catalogue::{BodySlug, Catalogue, CitySlug, Make, MakeSlug, ModelSlug};
 use scraper::Html;
 
-use crate::Mismatch;
 use crate::names::{Names, written};
 use crate::pages::document::selector;
 use crate::pages::flight::Rows;
+use web::Mismatch;
 
 const ALL_CITIES: &str = "uae";
 

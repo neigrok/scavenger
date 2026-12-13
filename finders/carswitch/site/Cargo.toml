@@ -8,16 +8,14 @@ publish.workspace = true
 [dependencies]
 carswitch-actions.workspace = true
 carswitch-domain.workspace = true
+web.workspace = true
 async-trait.workspace = true
-futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 scraper.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["process", "io-util"] }
-tokio-tungstenite.workspace = true
+tokio.workspace = true
 ureq = { workspace = true, features = ["rustls", "gzip", "json"] }
-base64.workspace = true
 
 [lints]
 workspace = true

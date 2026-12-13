@@ -104,8 +104,17 @@ The finder decides what to search and when; the client only fetches and reads pa
 `SiteError::Changed` is a page that came but no longer reads as expected. The types it fills in live in
 `domain/src/search.rs` and `domain/src/listing.rs`.
 
-Until the client is written its methods are `todo!()`, so compose keeps the finder behind the `dubizzle`
-profile: the first order it answered yes would stop it. If the client needs a browser, the Dockerfile
+Every page comes through a real Chromium: Imperva's Incapsula answers a plain client with *Pardon Our
+Interruption*, so the browser runs the challenge's JavaScript, keeps the cookies it sets, and reads the page
+after the reload. The client then reads the state Dubizzle embeds in `__NEXT_DATA__` rather than its markup:
+
+- a search's `listings/fetchListingDataForQuery/fulfilled`, sorted newest first;
+- a listing's `listings/detailRequest/fulfilled`, or a property's `listings/detailPropertyRequest/fulfilled`.
+
+Photos go straight to `dbz-images.dubizzle.com` through the plain client, which the image host doesn't
+challenge. A search's address is `/{section}/search/?keywords=…&city=…&price_max=…&sorting=date_desc&page=N`:
+classifieds live under `/classified/`, property under `/en/property-for-rent/residential/` or
+`/en/property-for-sale/residential/`. The browser is found by itself unless `chrome` names it; the Dockerfile
 installs one as CarSwitch's does.
 
 ---
@@ -117,7 +126,7 @@ from `dubizzle.example.toml`: the model key is the only one it needs.
 
 ```
 cargo run -p dubizzle
-docker compose -f infra/compose.yaml --profile dubizzle up -d --build dubizzle
+docker compose -f infra/compose.yaml up -d --build dubizzle
 ```
 
 It keeps its answers in its own SQLite file, `data/dubizzle.db` (in a container, the volume
@@ -156,3 +165,5 @@ deliveries/deliver_listing.rs  its page read; reserve, upload its record and pho
 
 - How well a listing fits is Dubizzle's search's to say: the finder checks only its price.
 - The first read of a search goes three pages deep; what Dubizzle lists past that isn't seen.
+- Property is read under its residential pages; commercial space isn't read.
+- Every page needs a Chromium where the finder runs; without one, no page is read.

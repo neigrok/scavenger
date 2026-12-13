@@ -1,10 +1,5 @@
-pub mod browser;
-pub mod cdp;
-pub mod client;
-pub mod limiter;
 pub mod names;
 pub mod pages;
-pub mod session;
 pub mod solver;
 
 use std::path::PathBuf;
@@ -15,12 +10,13 @@ use carswitch_domain::ad::{Ad, ListingId};
 use carswitch_domain::catalogue::{BodySlug, Catalogue};
 use carswitch_domain::delivery::AdPage;
 use carswitch_domain::index::Listing;
+use web::Mismatch;
+use web::browser::{Always, Chromium, Door, DoorError};
+use web::client::{Action, Ask, Client, ClientError, Document, Outcome, Road};
+use web::limiter::Limiter;
+use web::session::Session;
 
-use crate::browser::{Chromium, Door, DoorError};
-use crate::client::{Action, Ask, Client, ClientError, Document, Outcome, Road};
-use crate::limiter::{Limiter, Priority};
 use crate::names::Names;
-use crate::session::Session;
 use crate::solver::{CapSolver, NoSolver, Solver, SolverError};
 
 pub const SITE: &str = "https://carswitch.com";
@@ -29,6 +25,15 @@ pub const CHROME: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KH
                          Chrome/131.0.0.0 Safari/537.36";
 
 const HOST: &str = "carswitch.com";
+
+// pages the finder asks for, most urgent first: a delivery comes before a walk, whatever order they arrive in
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    Walk,
+    Latest,
+    HotAd,
+    Delivery,
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -53,30 +58,6 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{url} no longer parses: {what}")]
-pub struct Mismatch {
-    url: String,
-    what: String,
-}
-
-impl Mismatch {
-    pub fn new(url: &str, what: impl Into<String>) -> Self {
-        Self {
-            url: url.to_owned(),
-            what: what.into(),
-        }
-    }
-
-    pub fn url(&self) -> &str {
-        &self.url
-    }
-
-    pub fn what(&self) -> &str {
-        &self.what
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum SiteError {
     #[error(transparent)]
@@ -95,7 +76,7 @@ pub enum SiteError {
 
 pub struct Site {
     session: Session,
-    limiter: Limiter,
+    limiter: Limiter<Priority>,
     road: Arc<dyn Road>,
     door: Arc<dyn Door>,
     solver: Arc<dyn Solver>,
@@ -108,6 +89,8 @@ impl Site {
             config.chrome.clone(),
             config.headless,
             config.user_agent.clone(),
+            Arc::new(Always),
+            None,
         ));
 
         let solver: Arc<dyn Solver> = match &config.solver_key {
@@ -355,8 +338,8 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::client::{Action, Outcome, Reply};
     use crate::solver::Token;
+    use web::client::{Action, Outcome, Reply};
 
     const LISTED: &str = r#"<html><body>
 <h1>1 Used cars for sale in UAE</h1>

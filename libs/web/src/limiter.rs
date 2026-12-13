@@ -5,36 +5,28 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Notify};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Priority {
-    Walk,
-    Latest,
-    HotAd,
-    Delivery,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Waiter {
-    priority: Priority,
+struct Waiter<P> {
+    priority: P,
     seq: Reverse<u64>,
 }
 
 #[derive(Debug)]
-struct State {
+struct State<P> {
     next_at: Instant,
-    queue: BinaryHeap<Waiter>,
+    queue: BinaryHeap<Waiter<P>>,
     seq: u64,
     pause: Duration,
 }
 
-pub struct Limiter {
+pub struct Limiter<P> {
     interval: Duration,
     changed: Notify,
-    state: Mutex<State>,
+    state: Mutex<State<P>>,
 }
 
 pub const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
-impl Limiter {
+impl<P: Copy + Ord + Send> Limiter<P> {
     pub fn new(interval: Duration) -> Self {
         Self {
             interval,
@@ -48,7 +40,7 @@ impl Limiter {
         }
     }
 
-    pub async fn acquire(&self, priority: Priority) {
+    pub async fn acquire(&self, priority: P) {
         let ticket = {
             let mut state = self.state.lock().await;
             state.seq += 1;
@@ -111,7 +103,7 @@ impl Limiter {
         self.state.lock().await.pause
     }
 
-    async fn head(&self) -> Option<Waiter> {
+    async fn head(&self) -> Option<Waiter<P>> {
         self.state.lock().await.queue.peek().copied()
     }
 
@@ -128,6 +120,13 @@ mod tests {
 
     use super::*;
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Need {
+        Walk,
+        Latest,
+        Delivery,
+    }
+
     fn interval() -> Duration {
         Duration::from_millis(1)
     }
@@ -135,15 +134,15 @@ mod tests {
     #[tokio::test]
     async fn calls_are_served_by_priority_whatever_order_they_arrived_in() {
         let limiter = Arc::new(Limiter::new(Duration::from_millis(100)));
-        limiter.acquire(Priority::Walk).await;
+        limiter.acquire(Need::Walk).await;
 
         let served = Arc::new(StdMutex::new(Vec::new()));
         let mut tasks = Vec::new();
 
         for (priority, name, delay) in [
-            (Priority::Walk, "walk", 0),
-            (Priority::Latest, "latest", 5),
-            (Priority::Delivery, "delivery", 10),
+            (Need::Walk, "walk", 0),
+            (Need::Latest, "latest", 5),
+            (Need::Delivery, "delivery", 10),
         ] {
             let limiter = Arc::clone(&limiter);
             let served = Arc::clone(&served);
@@ -164,7 +163,7 @@ mod tests {
 
     #[tokio::test]
     async fn challenges_double_the_pause_up_to_a_minute_and_a_page_read_clears_it() {
-        let limiter = Limiter::new(interval());
+        let limiter = Limiter::<Need>::new(interval());
 
         limiter.challenged().await;
         assert_eq!(limiter.pause().await, interval());

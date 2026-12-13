@@ -12,7 +12,7 @@ use dubizzle_domain::listing::Listing;
 use dubizzle_domain::query::Query;
 use dubizzle_domain::search::Search;
 use dubizzle_reader::LlmOrderReader;
-use dubizzle_site::DubizzleSite;
+use dubizzle_site::{Config as SiteConfig, DubizzleSite};
 use dubizzle_store::Store;
 use finder::api::{Api, Config as BrokerConfig};
 use finder::broker::{Broker, OrderId};
@@ -45,7 +45,12 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
             .to_owned(),
     }));
 
-    let site = DubizzleSite::new();
+    let site = DubizzleSite::new(SiteConfig {
+        chrome: settings.chrome(),
+        headless: settings.headless(),
+        profile: Some(settings.database().with_file_name("dubizzle-browser")),
+        ..SiteConfig::default()
+    });
 
     let claude = Claude::new(LlmConfig::new(
         &llm_key,
