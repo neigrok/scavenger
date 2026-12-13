@@ -1,9 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use finder::broker::{Broker, Event, Order, OrderId, Registered};
+use finder::broker::{Broker, OrderId};
 use finder::follower::{Followed, Follower};
+use finder::open_orders::OpenOrders;
+use finder::orders::follow_orders::FollowOrders;
 use finder::reservations::Reservations;
 use llm::claude::{Claude, Config as LlmConfig};
 use operator::Operator;
@@ -13,15 +14,13 @@ use telegram_actions::account::sign_in::SignIn;
 use telegram_actions::ads::read_posts::ReadPosts;
 use telegram_actions::chats::watch_chats::WatchChats;
 use telegram_actions::deliveries::deliver_post::{DeliverPost, Delivered};
-use telegram_actions::finders::register::Register;
-use telegram_actions::orders::answer_order::AnswerOrder;
+use telegram_actions::orders::judge_order::JudgeOrder;
 use telegram_actions::orders::match_order::MatchOrder;
 use telegram_actions::posts::catch_up::CatchUp;
 use telegram_actions::posts::take_change::TakeChange;
 use telegram_actions::posts::walk_back::{WalkBack, Walked};
 use telegram_actions::repositories::{ChatRepository, PostRepository};
 use telegram_actions::telegram::{Joined, Telegram};
-use telegram_domain::answer::Answer;
 use telegram_domain::chat::{Chat, History};
 use telegram_domain::delivery::Delivery;
 use telegram_domain::post::Change;
@@ -112,22 +111,13 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         reservations: Reservations::new(),
         horizon: time::Duration::days(i64::from(settings.horizon_days())),
         watched: Vec::new(),
-        orders: BTreeMap::new(),
-        pending: VecDeque::new(),
+        orders: OpenOrders::new(),
     };
 
     watch.sign_in().await?;
 
-    let ours = Register::new(&*broker).run().await?;
-
-    info!(offers = ours.offers().len(), "registered with the broker");
-
-    for order in ours.offers() {
-        watch.take_order(order).await;
-    }
-
     let (followed_by_broker, followed) = mpsc::channel(64);
-    tokio::spawn(Follower::new(Arc::clone(&broker), ours.after()).run(followed_by_broker));
+    tokio::spawn(Follower::new(Arc::clone(&broker)).run(followed_by_broker));
 
     watch.keep(changes, followed, said).await
 }
@@ -148,8 +138,7 @@ struct Watch {
     reservations: Reservations,
     horizon: time::Duration,
     watched: Vec<Chat>,
-    orders: BTreeMap<OrderId, Query>,
-    pending: VecDeque<Order>,
+    orders: OpenOrders<Query>,
 }
 
 impl Watch {
@@ -195,76 +184,37 @@ impl Watch {
     }
 
     async fn take_followed(&mut self, followed: Followed) {
-        match followed {
-            Followed::Event(Event::Published(order)) => self.take_order(&order).await,
-            Followed::Event(Event::Ended(order)) => {
-                self.orders.remove(&order);
-                self.pending.retain(|pending| pending.id() != order);
-                self.reservations.forget(order).await;
+        let judge = JudgeOrder::new(&self.order_reader, &self.chats);
+        let opened = FollowOrders::new(&*self.broker, &judge, &self.answers, &self.reservations)
+            .run(&mut self.orders, followed)
+            .await;
 
-                info!(order = %order, "the order ended");
-            }
-            Followed::Registered(registered) => self.take_registered(registered).await,
-        }
+        self.match_opened(&opened).await;
     }
 
-    // the broker's log was cut over: its offers stand for what happened meanwhile
-    async fn take_registered(&mut self, registered: Registered) {
-        let offers = registered.offers().iter().copied().collect::<BTreeSet<_>>();
+    async fn retry(&mut self) {
+        let judge = JudgeOrder::new(&self.order_reader, &self.chats);
+        let opened = FollowOrders::new(&*self.broker, &judge, &self.answers, &self.reservations)
+            .retry(&mut self.orders, OffsetDateTime::now_utc())
+            .await;
 
-        self.orders.retain(|order, _| offers.contains(order));
-        self.pending.retain(|pending| offers.contains(&pending.id()));
-
-        for order in offers {
-            let waiting = self.pending.iter().any(|pending| pending.id() == order);
-
-            if self.orders.contains_key(&order) || waiting {
-                continue;
-            }
-
-            match self.broker.order(order).await {
-                Ok(Some(order)) => self.take_order(&order).await,
-                Ok(None) => {}
-                Err(error) => warn!(%error, order = %order, "an offer can't be read"),
-            }
-        }
+        self.match_opened(&opened).await;
     }
 
-    // an order is answered, and a yes is handed what the chats already have for it
-    async fn take_order(&mut self, order: &Order) {
-        let answered = AnswerOrder::new(
-            &*self.broker,
-            &self.order_reader,
-            &self.answers,
-            &self.chats,
-        )
-        .run(order)
-        .await;
-
-        let query = match answered {
-            Ok(Answer::Yes { query, .. }) => query,
-            Ok(Answer::No { reason }) => {
-                info!(order = %order.id(), reason, "the order was answered no");
-                return;
-            }
-            Err(error) => {
-                warn!(%error, order = %order.id(), "the order can't be answered yet");
-                self.pending.push_back(order.clone());
-                return;
-            }
-        };
-
-        info!(order = %order.id(), "the order was answered yes");
-
+    // an order just answered yes is handed what the chats already have for it
+    async fn match_opened(&self, opened: &[OrderId]) {
         let since = OffsetDateTime::now_utc() - self.horizon;
-        let matched = MatchOrder::new(&self.ads, &self.chats).run(&query, since).await;
 
-        self.orders.insert(order.id(), query);
+        for order in opened {
+            let Some(open) = self.orders.get(*order) else {
+                continue;
+            };
 
-        match matched {
-            Ok(deliveries) => self.deliver(order.id(), &deliveries).await,
-            Err(error) => {
-                warn!(%error, order = %order.id(), "the posts for the order can't be matched")
+            match MatchOrder::new(&self.ads, &self.chats).run(open.query(), since).await {
+                Ok(deliveries) => self.deliver(*order, &deliveries).await,
+                Err(error) => {
+                    warn!(%error, %order, "the posts for the order can't be matched")
+                }
             }
         }
     }
@@ -442,20 +392,10 @@ impl Watch {
 
             info!(ads = fresh.len(), "read posts");
 
-            for (order, query) in &self.orders {
-                let deliveries = query.deliveries(&fresh, &self.watched);
+            for open in self.orders.all() {
+                let deliveries = open.query().deliveries(&fresh, &self.watched);
 
-                self.deliver(*order, &deliveries).await;
-            }
-        }
-    }
-
-    async fn retry(&mut self) {
-        let waiting = std::mem::take(&mut self.pending);
-
-        for order in waiting {
-            if order.active_until() > OffsetDateTime::now_utc() {
-                self.take_order(&order).await;
+                self.deliver(open.id(), &deliveries).await;
             }
         }
     }
@@ -504,7 +444,7 @@ impl Watch {
         lines.push(format!(
             "Answering yes to {} orders; {} wait to be answered.",
             self.orders.len(),
-            self.pending.len()
+            self.orders.waiting_len()
         ));
 
         lines.join("\n")

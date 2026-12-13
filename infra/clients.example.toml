@@ -26,6 +26,13 @@ id = "carswitch"
 role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
+# The Dubizzle finder (finders/dubizzle/README.md).
+
+[[client]]
+id = "dubizzle"
+role = "finder"
+token = "<64 hex characters from openssl rand -hex 32>"
+
 # The UI acts as this seeker (docs/ui.md).
 
 [[client]]

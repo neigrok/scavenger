@@ -2,37 +2,62 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::broker::{Broker, BrokerError, Event, Registered, Seq};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Followed {
     Event(Event),
-    // the log the cursor belonged to is gone: the finder registered again, and these are its offers now
+    // the finder registered, as it starts or once the log it followed is gone: these are its offers now
     Registered(Registered),
 }
 
+// registers the finder and follows the broker's log from there; a log that changes under it is registered
+// for again, so its offers stand for whatever the finder missed
 pub struct Follower {
     broker: Arc<dyn Broker>,
-    after: Seq,
+    after: Option<Seq>,
     pause: Duration,
 }
 
 impl Follower {
-    pub fn new(broker: Arc<dyn Broker>, after: Seq) -> Self {
+    pub fn new(broker: Arc<dyn Broker>) -> Self {
         Self {
             broker,
-            after,
+            after: None,
             pause: Duration::from_secs(5),
         }
     }
 
     pub async fn run(mut self, followed: mpsc::Sender<Followed>) {
         loop {
-            match self.broker.feed(self.after).await {
+            let Some(after) = self.after else {
+                match self.broker.register().await {
+                    Ok(registered) => {
+                        info!(
+                            offers = registered.offers().len(),
+                            "registered with the broker"
+                        );
+
+                        self.after = Some(registered.after());
+
+                        if followed.send(Followed::Registered(registered)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        warn!(%error, "the finder can't register yet");
+                        tokio::time::sleep(self.pause).await;
+                    }
+                }
+
+                continue;
+            };
+
+            match self.broker.feed(after).await {
                 Ok(feed) => {
-                    self.after = feed.after();
+                    self.after = Some(feed.after());
 
                     for event in feed.events() {
                         if followed.send(Followed::Event(event.clone())).await.is_err() {
@@ -46,19 +71,7 @@ impl Follower {
                         "the broker's log changed, so the finder registers again"
                     );
 
-                    match self.broker.register().await {
-                        Ok(registered) => {
-                            self.after = registered.after();
-
-                            if followed.send(Followed::Registered(registered)).await.is_err() {
-                                return;
-                            }
-                        }
-                        Err(error) => {
-                            warn!(%error, "the finder can't register again yet");
-                            tokio::time::sleep(self.pause).await;
-                        }
-                    }
+                    self.after = None;
                 }
                 Err(error) => {
                     warn!(%error, "the log can't be read yet");
@@ -78,7 +91,7 @@ mod tests {
     use crate::testing::FakeBroker;
 
     #[tokio::test]
-    async fn a_cursor_the_broker_forgot_registers_the_finder_again_and_passes_on_its_offers() {
+    async fn the_finder_registers_and_registers_again_once_the_broker_forgets_its_cursor() {
         let order = OrderId::new(Uuid::from_u128(1));
         let broker = Arc::new(FakeBroker::new());
 
@@ -91,19 +104,27 @@ mod tests {
         ]);
 
         let (sender, mut followed) = mpsc::channel(8);
-        tokio::spawn(Follower::new(broker.clone(), Seq::new(0)).run(sender));
+        tokio::spawn(Follower::new(broker.clone()).run(sender));
 
-        let first = followed.recv().await.unwrap();
-        let second = followed.recv().await.unwrap();
+        let mut received = Vec::new();
 
-        assert_eq!(first, Followed::Event(Event::Ended(order)));
+        for _ in 0..3 {
+            received.push(followed.recv().await.unwrap());
+        }
+
+        let registered = Followed::Registered(Registered::new(Seq::new(7), vec![order]));
+
         assert_eq!(
-            second,
-            Followed::Registered(Registered::new(Seq::new(7), vec![order]))
+            received,
+            [
+                registered.clone(),
+                Followed::Event(Event::Ended(order)),
+                registered
+            ]
         );
         assert_eq!(
             *broker.feeds_after.lock().await,
-            [Seq::new(0), Seq::new(10), Seq::new(7)]
+            [Seq::new(7), Seq::new(10), Seq::new(7)]
         );
     }
 }

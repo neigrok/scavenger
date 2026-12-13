@@ -19,10 +19,13 @@ broker/               the order broker, in Rust
 contract/             plays the broker's contract against a running broker, over HTTP, once
 finders/              one folder per finder, named after the source it searches
   carswitch/            used cars on carswitch.com
+  dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   telegram/             flea-market chats on Telegram, mirrored and read
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
-  finder/               the broker's finder side: its client, following its log, reservations
+  finder/               the broker's finder side: its client, following its log, the order flow every finder
+                        shares, reservations
+  finder-domain/        pure: the answer every finder gives an order
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
   llm/                  Claude, behind a port
 seekers/              one folder per seeker, named after what it looks for

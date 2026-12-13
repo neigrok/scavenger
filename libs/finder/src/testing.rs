@@ -1,13 +1,18 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use async_trait::async_trait;
+use finder_domain::answer::Answer;
 use time::OffsetDateTime;
+use time::macros::datetime;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
+use crate::answers::{Answers, AnswersError};
 use crate::broker::{
     Broker, BrokerError, Envelope, Feed, File, Finding, Order, OrderId, Registered, ReservationId,
     Seq, Slot, SlotNumber, Verdict,
 };
+use crate::judge::{Judge, JudgeError};
 
 // a broker in memory, keeping every call a finder makes; a repeat answers as the broker would
 #[derive(Default)]
@@ -155,5 +160,75 @@ impl Broker for FakeBroker {
         let findings = self.findings.lock().await;
 
         Ok(findings.iter().filter(|finding| finding.closed_at() >= since).cloned().collect())
+    }
+}
+
+pub fn order(id: u128, content: &str) -> Order {
+    Order::new(
+        OrderId::new(Uuid::from_u128(id)),
+        content,
+        None,
+        datetime!(2026-12-11 12:00 UTC),
+        datetime!(2026-12-18 12:00 UTC),
+    )
+}
+
+// answers every order yes, looking for what it says, unless it is told to fail
+#[derive(Default)]
+pub struct FakeJudge {
+    pub judged: Mutex<Vec<OrderId>>,
+    pub failing: Mutex<bool>,
+}
+
+impl FakeJudge {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl Judge<String> for FakeJudge {
+    async fn judge(&self, order: &Order) -> Result<Answer<String>, JudgeError> {
+        if *self.failing.lock().await {
+            return Err(JudgeError::new("the model is unavailable: overloaded"));
+        }
+
+        self.judged.lock().await.push(order.id());
+
+        Ok(Answer::Yes {
+            query: order.content().to_owned(),
+            reason: format!("Looking for {}.", order.content()),
+        })
+    }
+}
+
+pub struct FakeAnswers<Q> {
+    pub kept: Mutex<BTreeMap<OrderId, Answer<Q>>>,
+}
+
+impl<Q> Default for FakeAnswers<Q> {
+    fn default() -> Self {
+        Self {
+            kept: Mutex::new(BTreeMap::new()),
+        }
+    }
+}
+
+impl<Q> FakeAnswers<Q> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl<Q: Clone + Send + Sync> Answers<Q> for FakeAnswers<Q> {
+    async fn kept(&self, order: OrderId) -> Result<Option<Answer<Q>>, AnswersError> {
+        Ok(self.kept.lock().await.get(&order).cloned())
+    }
+
+    async fn keep(&self, order: OrderId, answer: &Answer<Q>) -> Result<(), AnswersError> {
+        self.kept.lock().await.entry(order).or_insert_with(|| answer.clone());
+
+        Ok(())
     }
 }

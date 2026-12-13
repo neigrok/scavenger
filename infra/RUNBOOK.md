@@ -12,6 +12,7 @@ token, and fill in each finder's keys:
 cp infra/clients.example.toml infra/clients.toml
 cp finders/telegram/telegram.example.toml finders/telegram/telegram.toml
 cp finders/carswitch/carswitch.example.toml finders/carswitch/carswitch.toml
+cp finders/dubizzle/dubizzle.example.toml finders/dubizzle/dubizzle.toml
 openssl rand -hex 32
 ```
 
@@ -35,14 +36,18 @@ every connection without a password.
 
 The finders start after the broker is healthy, and each joins the same way:
 
-- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`), mounted read-only; it reads its
-  own token from there;
+- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`), mounted read-only;
+  it reads its own token from there;
 - **how it runs**: its own `finders/<finder>/<finder>.toml`, mounted read-only, the only place its keys are;
 - **what it keeps**: its own volume (see Data).
 
 Their environment says only where things are: `BROKER_URL` and `BROKER_CLIENTS`, as the UI's does. Compose
 won't start a finder whose settings file is missing. On its first start, the Telegram finder asks for the
 account's sign-in through its bot ([finders/telegram/README.md](../finders/telegram/README.md) §3).
+
+The Dubizzle finder waits behind the profile `dubizzle` until its client reads dubizzle.com
+([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5): add `--profile dubizzle` to the start command
+to start it too.
 
 ## Upgrade
 
@@ -67,7 +72,7 @@ The broker refuses to start on an id listed twice, a token shared by two clients
 and says which client is wrong. It never logs a token.
 
 Every other app reads its own entry from the same file at start: the UI `ui-seeker`, a seeker; the finders
-`telegram` and `carswitch`. Each refuses to start if its entry is missing or has the other role, and says
+`telegram`, `carswitch` and `dubizzle`. Each refuses to start if its entry is missing or has the other role, and says
 which. After changing an entry, restart the broker and that app:
 
 ```
@@ -79,7 +84,7 @@ docker compose -f infra/compose.yaml restart broker ui
 The database lives in the volume `scavenger_postgres`, and the findings' files in `scavenger_data`,
 mounted at the broker's `/data`. Each finder keeps its own volume at its `/data`: `scavenger_telegram` holds
 the mirror and the account's session, which is the account itself and as secret as `telegram.toml`;
-`scavenger_carswitch` holds the answers. `down` and `up` keep them all; only
+`scavenger_carswitch` and `scavenger_dubizzle` hold the answers. `down` and `up` keep them all; only
 `docker compose -f infra/compose.yaml down --volumes` deletes them. There are no backups.
 
 To move a mirror made by `cargo run -p telegram` into its volume, once, stop that finder first (Telegram
@@ -101,7 +106,7 @@ docker compose -f infra/compose.yaml exec postgres psql --username broker
 
 ```
 docker compose -f infra/compose.yaml logs -f broker
-docker compose -f infra/compose.yaml logs -f telegram carswitch
+docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle
 ```
 
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a

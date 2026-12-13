@@ -53,10 +53,13 @@ a car the seeker has already seen: both are the seeker's job.
    - `order.published` whose `audience` names the finder: the order is read and answered (§4).
    - `order.ended`: nothing more is delivered on it.
 
-The cursor lives in memory. A restart starts again from step 1 and misses nothing. Following is `libs/finder`'s
-`Follower`, shared by every finder: when the broker answers `cursor_unknown`, its log is no longer the one the
-cursor came from, so the finder registers again, and its offers become the orders it watches. An order it
-watched that is no longer offered ended unseen, and one it didn't watch is read and answered.
+The cursor lives in memory. A restart starts again from step 1 and misses nothing. All of this is
+`libs/finder`'s, shared by every finder: its `Follower` registers and follows, and when the broker answers
+`cursor_unknown`, its log is no longer the one the cursor came from, so the finder registers again.
+`FollowOrders` takes what the follower hears into the open orders: an order offered is answered (§4), an order
+held that is no longer offered ended unseen, and one that couldn't be read or answered waits and is tried
+again every 15 s until it ends. CarSwitch brings only its judging, `JudgeOrder`, and the table its answers
+are kept in.
 
 ---
 
@@ -470,15 +473,14 @@ heat.rs        Heat and its rules: which ads are hot, and when each is due
 catalogue.rs   Catalogue, CitySlug, MakeSlug, ModelSlug, BodySlug
 reading.rs     Reading: alternatives proposed in slugs, or why the order can't be served
 query.rs       CarQuery, Alternative, ModelChoice, Bounds: admits(ad), misses only on price
-answer.rs      Answer: Answer::new(reading, budget, catalogue), and the text of its reason; a budget read in dirhams
+answer.rs      reading.answer(budget, catalogue): the shared Answer, and the text of its reason; a budget read in dirhams
 delivery.rs    AdPage, the page an ad uploads, and DeliveryKey: an ad at one price, the item a reservation is named by
 ```
 
 **actions**
 
 ```
-finders/register.rs          PUT /finders/me: the active offers, and where to follow the log from
-orders/answer_order.rs       a kept answer, or read, decide and keep one; then send it
+orders/judge_order.rs        an order read against the catalogue, its budget capping the yes: what libs/finder keeps and sends
 orders/match_order.rs        a yes-order against the whole index, or an ad against every yes-order: its Deliveries
 index/walk_site.rs           the daily walk, into a fresh index
 index/check_latest.rs        the latest listings against the index: new ads added

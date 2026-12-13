@@ -1,8 +1,10 @@
 use async_trait::async_trait;
+use finder::answers::{Answers, AnswersError};
 use finder::broker::OrderId;
+use finder_domain::answer::Answer;
 use sqlx::SqlitePool;
-use telegram_actions::repositories::{AnswerRepository, StoreError};
-use telegram_domain::answer::Answer;
+use telegram_actions::repositories::StoreError;
+use telegram_domain::query::Query;
 use time::OffsetDateTime;
 
 use crate::json::QueryJson;
@@ -19,7 +21,7 @@ struct AnswerRow {
 }
 
 impl AnswerRow {
-    fn into_answer(self) -> Result<Answer, StoreError> {
+    fn into_answer(self) -> Result<Answer<Query>, StoreError> {
         let unreadable = |reason: String| StoreError::new("read an answer", &reason);
 
         match (self.verdict.as_str(), self.query) {
@@ -53,8 +55,8 @@ impl AnswerStore {
 }
 
 #[async_trait]
-impl AnswerRepository for AnswerStore {
-    async fn find(&self, order: OrderId) -> Result<Option<Answer>, StoreError> {
+impl Answers<Query> for AnswerStore {
+    async fn kept(&self, order: OrderId) -> Result<Option<Answer<Query>>, AnswersError> {
         let row = sqlx::query_as::<_, AnswerRow>(
             "SELECT verdict, reason, query FROM answers WHERE order_id = ?",
         )
@@ -63,11 +65,12 @@ impl AnswerRepository for AnswerStore {
         .await
         .map_err(|error| StoreError::new("find an answer", &error.to_string()))?;
 
-        row.map(AnswerRow::into_answer).transpose()
+        let kept = row.map(AnswerRow::into_answer).transpose()?;
+
+        Ok(kept)
     }
 
-    // the first answer kept stands: the broker takes an order's answer once
-    async fn keep(&self, order: OrderId, answer: &Answer) -> Result<(), StoreError> {
+    async fn keep(&self, order: OrderId, answer: &Answer<Query>) -> Result<(), AnswersError> {
         let failed = |reason: String| StoreError::new("keep an answer", &reason);
 
         let (verdict, query) = match answer {
@@ -132,6 +135,6 @@ mod tests {
         answers.keep(order, &yes).await.unwrap();
         answers.keep(order, &no).await.unwrap();
 
-        assert_eq!(answers.find(order).await.unwrap(), Some(yes));
+        assert_eq!(answers.kept(order).await.unwrap(), Some(yes));
     }
 }

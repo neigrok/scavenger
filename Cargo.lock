@@ -426,6 +426,7 @@ dependencies = [
  "async-trait",
  "carswitch-domain",
  "finder",
+ "finder-domain",
  "thiserror",
  "time",
  "tokio",
@@ -436,6 +437,7 @@ dependencies = [
 name = "carswitch-domain"
 version = "0.1.0"
 dependencies = [
+ "finder-domain",
  "thiserror",
  "time",
 ]
@@ -477,9 +479,9 @@ name = "carswitch-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "carswitch-actions",
  "carswitch-domain",
  "finder",
+ "finder-domain",
  "serde",
  "serde_json",
  "sqlx",
@@ -964,6 +966,92 @@ dependencies = [
 ]
 
 [[package]]
+name = "dubizzle"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clients",
+ "dubizzle-actions",
+ "dubizzle-domain",
+ "dubizzle-reader",
+ "dubizzle-site",
+ "dubizzle-store",
+ "finder",
+ "llm",
+ "serde",
+ "thiserror",
+ "time",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "dubizzle-actions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dubizzle-domain",
+ "finder",
+ "finder-domain",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "dubizzle-domain"
+version = "0.1.0"
+dependencies = [
+ "finder-domain",
+ "thiserror",
+ "time",
+]
+
+[[package]]
+name = "dubizzle-reader"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dubizzle-actions",
+ "dubizzle-domain",
+ "finder",
+ "llm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dubizzle-site"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dubizzle-actions",
+ "dubizzle-domain",
+]
+
+[[package]]
+name = "dubizzle-store"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "dubizzle-domain",
+ "finder",
+ "finder-domain",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1052,6 +1140,7 @@ name = "finder"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "finder-domain",
  "serde",
  "serde_json",
  "thiserror",
@@ -1061,6 +1150,10 @@ dependencies = [
  "ureq",
  "uuid",
 ]
+
+[[package]]
+name = "finder-domain"
+version = "0.1.0"
 
 [[package]]
 name = "flate2"
@@ -3416,6 +3509,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "finder",
+ "finder-domain",
  "operator",
  "telegram-domain",
  "thiserror",
@@ -3429,6 +3523,7 @@ dependencies = [
 name = "telegram-domain"
 version = "0.1.0"
 dependencies = [
+ "finder-domain",
  "thiserror",
  "time",
 ]
@@ -3455,6 +3550,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "finder",
+ "finder-domain",
  "serde",
  "serde_json",
  "sqlx",

@@ -3,4 +3,5 @@
 /data
 /finders/telegram/telegram.toml
 /finders/carswitch/carswitch.toml
+/finders/dubizzle/dubizzle.toml
 *.session

@@ -105,6 +105,32 @@ services:
         target: /etc/carswitch/clients.toml
         read_only: true
 
+  # starts with the rest once its client reads dubizzle.com (finders/dubizzle/README.md §5): until then,
+  # only with --profile dubizzle
+  dubizzle:
+    profiles: [dubizzle]
+    build:
+      context: ..
+      dockerfile: finders/dubizzle/Dockerfile
+    image: scavenger/dubizzle
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/dubizzle/clients.toml
+    volumes:
+      - dubizzle:/data
+      - type: bind
+        source: ../finders/dubizzle/dubizzle.toml
+        target: /etc/dubizzle/dubizzle.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/dubizzle/clients.toml
+        read_only: true
+
   postgres:
     image: postgres:19-trixie
     restart: unless-stopped
@@ -131,3 +157,4 @@ volumes:
   postgres:
   telegram:
   carswitch:
+  dubizzle:

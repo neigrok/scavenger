@@ -101,8 +101,9 @@ over is kept as offering nothing, so it isn't read again until it is edited. Abo
 
 The finder registers at start (`PUT /finders/me`), answers the offers still open, then long-polls the log
 for `order.published` and `order.ended`. When the broker no longer knows its cursor, the finder registers
-again and takes the offers as they stand: an offer it held that is gone has ended. This loop lives in
-`libs/finder`, shared with every finder.
+again and takes the offers as they stand: an offer it held that is gone has ended. An order that can't be
+answered yet waits and is tried again every minute until it ends. This loop lives in `libs/finder`, shared
+with every finder: Telegram brings only its judging, `JudgeOrder`, and the table its answers are kept in.
 
 ## 7. Answering an order
 

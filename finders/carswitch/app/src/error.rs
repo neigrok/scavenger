@@ -1,5 +1,4 @@
 use carswitch_actions::deliveries::DeliverError;
-use carswitch_actions::orders::AnswerOrderError;
 use carswitch_actions::site::SiteError;
 use carswitch_store::StoreError;
 use clients::clients_file::ClientsFileError;
@@ -19,8 +18,6 @@ pub enum Error {
     Broker(#[from] BrokerError),
     #[error(transparent)]
     Site(#[from] SiteError),
-    #[error(transparent)]
-    Answer(#[from] AnswerOrderError),
     #[error(transparent)]
     Deliver(#[from] DeliverError),
 }

@@ -109,6 +109,7 @@ pub struct Order {
     id: OrderId,
     content: String,
     budget: Option<Budget>,
+    published_at: OffsetDateTime,
     active_until: OffsetDateTime,
 }
 
@@ -117,12 +118,14 @@ impl Order {
         id: OrderId,
         content: &str,
         budget: Option<Budget>,
+        published_at: OffsetDateTime,
         active_until: OffsetDateTime,
     ) -> Self {
         Self {
             id,
             content: content.to_owned(),
             budget,
+            published_at,
             active_until,
         }
     }
@@ -137,6 +140,10 @@ impl Order {
 
     pub fn budget(&self) -> Option<&Budget> {
         self.budget.as_ref()
+    }
+
+    pub fn published_at(&self) -> OffsetDateTime {
+        self.published_at
     }
 
     pub fn active_until(&self) -> OffsetDateTime {

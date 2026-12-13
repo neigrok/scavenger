@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use carswitch_domain::catalogue::Catalogue;
 use carswitch_domain::reading::Reading;
 use finder::broker::Order;
+use finder::judge::JudgeError;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReaderError {
@@ -11,6 +12,12 @@ pub enum ReaderError {
     Declined { reason: String },
     #[error("the model's answer is unusable: {reason}")]
     Unusable { reason: String },
+}
+
+impl From<ReaderError> for JudgeError {
+    fn from(error: ReaderError) -> Self {
+        JudgeError::new(&error.to_string())
+    }
 }
 
 #[async_trait]

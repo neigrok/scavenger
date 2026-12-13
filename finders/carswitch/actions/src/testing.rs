@@ -3,7 +3,6 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use carswitch_domain::ad::{Ad, Aed, Car, Kilometres, ListingId, Transmission, Year};
-use carswitch_domain::answer::Answer;
 use carswitch_domain::catalogue::{BodySlug, Catalogue, CitySlug, Make, MakeSlug, ModelSlug};
 use carswitch_domain::delivery::AdPage;
 use carswitch_domain::index::Listing;
@@ -13,7 +12,6 @@ use finder::broker::{Budget, Order, OrderId};
 use time::macros::datetime;
 use uuid::Uuid;
 
-use crate::answers::{Answers, AnswersError};
 use crate::reader::{OrderReader, ReaderError};
 use crate::site::{Site, SiteError};
 
@@ -26,6 +24,7 @@ pub fn order(id: u128, budget: &str) -> Order {
         order_id(id),
         "{\"want\":\"a Camry\"}",
         Some(Budget::new(budget, "AED")),
+        datetime!(2026-12-11 18:00 +04:00),
         datetime!(2026-12-13 18:00 +04:00),
     )
 }
@@ -186,29 +185,5 @@ impl OrderReader for CountingReader {
             vec![alternative(55000)],
             vec!["ceramic coating".to_owned()],
         ))
-    }
-}
-
-#[derive(Default)]
-pub struct FakeAnswers {
-    pub kept: Mutex<BTreeMap<OrderId, Answer>>,
-}
-
-impl FakeAnswers {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-#[async_trait]
-impl Answers for FakeAnswers {
-    async fn kept(&self, order: OrderId) -> Result<Option<Answer>, AnswersError> {
-        Ok(self.kept.lock().unwrap().get(&order).cloned())
-    }
-
-    async fn keep(&self, order: OrderId, answer: &Answer) -> Result<(), AnswersError> {
-        self.kept.lock().unwrap().insert(order, answer.clone());
-
-        Ok(())
     }
 }

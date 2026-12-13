@@ -1,7 +1,7 @@
 use async_trait::async_trait;
-use finder::broker::OrderId;
+use finder::answers::AnswersError;
+use finder::judge::JudgeError;
 use telegram_domain::ad::Ad;
-use telegram_domain::answer::Answer;
 use telegram_domain::chat::{Chat, ChatId};
 use telegram_domain::post::{AlbumId, Post, PostId, PostNumber};
 use time::OffsetDateTime;
@@ -19,6 +19,18 @@ impl StoreError {
             doing: doing.to_owned(),
             reason: reason.to_owned(),
         }
+    }
+}
+
+impl From<StoreError> for AnswersError {
+    fn from(error: StoreError) -> Self {
+        AnswersError::new(&error.to_string())
+    }
+}
+
+impl From<StoreError> for JudgeError {
+    fn from(error: StoreError) -> Self {
+        JudgeError::new(&error.to_string())
     }
 }
 
@@ -63,11 +75,4 @@ pub trait AdRepository: Send + Sync {
     async fn find(&self, post: PostId) -> Result<Option<Ad>, StoreError>;
 
     async fn posted_since(&self, since: OffsetDateTime) -> Result<Vec<Ad>, StoreError>;
-}
-
-#[async_trait]
-pub trait AnswerRepository: Send + Sync {
-    async fn find(&self, order: OrderId) -> Result<Option<Answer>, StoreError>;
-
-    async fn keep(&self, order: OrderId, answer: &Answer) -> Result<(), StoreError>;
 }

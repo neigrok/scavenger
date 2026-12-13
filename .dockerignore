@@ -6,5 +6,6 @@ target
 infra/clients.toml
 finders/telegram/telegram.toml
 finders/carswitch/carswitch.toml
+finders/dubizzle/dubizzle.toml
 data
 *.session

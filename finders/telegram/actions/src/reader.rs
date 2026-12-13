@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use finder::broker::Order;
+use finder::judge::JudgeError;
 use telegram_domain::post::Post;
 use telegram_domain::reading::{AdReading, OrderReading};
 
@@ -14,6 +15,12 @@ pub enum ReaderError {
 }
 
 // reads posts in any language for what they offer, in English
+impl From<ReaderError> for JudgeError {
+    fn from(error: ReaderError) -> Self {
+        JudgeError::new(&error.to_string())
+    }
+}
+
 #[async_trait]
 pub trait AdReader: Send + Sync {
     async fn read(&self, posts: &[Post]) -> Result<Vec<AdReading>, ReaderError>;

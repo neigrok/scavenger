@@ -1,12 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
 use carswitch_actions::catalogue::ReadCatalogue;
 use carswitch_actions::deliveries::DeliverAd;
-use carswitch_actions::finders::Register;
 use carswitch_actions::index::{CheckLatest, RefreshHotAds, WalkSite};
-use carswitch_actions::orders::{AnswerOrder, Delivery, MatchOrder};
+use carswitch_actions::orders::{Delivery, JudgeOrder, MatchOrder};
 use carswitch_domain::ad::ListingId;
 use carswitch_domain::catalogue::Catalogue;
 use carswitch_domain::heat::HeatRules;
@@ -16,8 +15,10 @@ use carswitch_reader::LlmOrderReader;
 use carswitch_site::Site;
 use carswitch_store::Store;
 use finder::api::{Api, Config as BrokerConfig};
-use finder::broker::{Broker, Event, Order, OrderId, Registered, Seq};
+use finder::broker::{Broker, OrderId};
 use finder::follower::{Followed, Follower};
+use finder::open_orders::OpenOrders;
+use finder::orders::follow_orders::FollowOrders;
 use finder::reservations::Reservations;
 use llm::claude::{Claude, Config as LlmConfig};
 use time::OffsetDateTime;
@@ -63,21 +64,20 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     let mut watch = Watch {
         broker: &*broker,
         site: &site,
-        reader: &reader,
+        judge: JudgeOrder::new(&reader, &catalogue),
         answers: &store,
         catalogue: &catalogue,
         index: Index::new(),
-        orders: BTreeMap::new(),
+        orders: OpenOrders::new(),
         deliveries: VecDeque::new(),
-        pending: VecDeque::new(),
         reservations: Reservations::new(),
         rules: HeatRules::default(),
     };
 
-    let after = watch.start().await?;
+    watch.start().await?;
 
     let (followed, inbox) = mpsc::channel(64);
-    tokio::spawn(Follower::new(Arc::clone(&broker), after).run(followed));
+    tokio::spawn(Follower::new(Arc::clone(&broker)).run(followed));
 
     watch.keep(inbox, settings).await
 }
@@ -85,23 +85,18 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 struct Watch<'a> {
     broker: &'a dyn Broker,
     site: &'a Site,
-    reader: &'a LlmOrderReader<'a>,
+    judge: JudgeOrder<'a>,
     answers: &'a Store,
     catalogue: &'a Catalogue,
     index: Index,
-    orders: BTreeMap<OrderId, CarQuery>,
+    orders: OpenOrders<CarQuery>,
     deliveries: VecDeque<Delivery>,
-    pending: VecDeque<Order>,
     reservations: Reservations,
     rules: HeatRules,
 }
 
 impl<'a> Watch<'a> {
-    async fn start(&mut self) -> Result<Seq, Error> {
-        let ours = Register::new(self.broker).run().await?;
-
-        info!(offers = ours.offers().len(), "registered");
-
+    async fn start(&mut self) -> Result<(), Error> {
         self.walk().await?;
 
         // a delivery keeps its ad hot only within the rules' window, so older findings would heat nothing
@@ -119,15 +114,7 @@ impl<'a> Watch<'a> {
             }
         }
 
-        for order in ours.offers() {
-            if let Err(error) = self.watch_order(order.clone()).await {
-                warn!(%error, order = %order.id(), "an offer could not be answered yet");
-
-                self.pending.push_back(order.clone());
-            }
-        }
-
-        Ok(ours.after())
+        Ok(())
     }
 
     async fn keep(
@@ -143,11 +130,11 @@ impl<'a> Watch<'a> {
         loop {
             tokio::select! {
                 followed = inbox.recv() => {
-                    match followed {
-                        Some(Followed::Event(event)) => self.event(event).await,
-                        Some(Followed::Registered(registered)) => self.reconcile(registered).await,
-                        None => return Ok(()),
-                    }
+                    let Some(followed) = followed else {
+                        return Ok(());
+                    };
+
+                    self.follow(followed).await;
                 }
                 _ = latest.tick() => {
                     if let Err(error) = self.check_latest().await {
@@ -175,82 +162,31 @@ impl<'a> Watch<'a> {
         }
     }
 
-    async fn event(&mut self, event: Event) {
-        match event {
-            Event::Published(order) => {
-                let id = order.id();
+    async fn follow(&mut self, followed: Followed) {
+        let opened = FollowOrders::new(self.broker, &self.judge, self.answers, &self.reservations)
+            .run(&mut self.orders, followed)
+            .await;
 
-                if let Err(error) = self.watch_order(order).await {
-                    warn!(%error, order = %id, "an order could not be answered");
-                }
-            }
-            Event::Ended(order) => self.end(order).await,
-        }
-    }
-
-    // the broker's log changed under the cursor: its offers now are the orders to watch
-    async fn reconcile(&mut self, registered: Registered) {
-        let offered = registered.offers().iter().copied().collect::<BTreeSet<_>>();
-        let watched = self
-            .orders
-            .keys()
-            .copied()
-            .chain(self.pending.iter().map(Order::id))
-            .collect::<BTreeSet<_>>();
-
-        for order in &watched - &offered {
-            self.end(order).await;
-        }
-
-        for order in &offered - &watched {
-            match self.broker.order(order).await {
-                Ok(Some(offer)) => {
-                    if let Err(error) = self.watch_order(offer).await {
-                        warn!(%error, %order, "an offer could not be answered");
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => warn!(%error, %order, "an offer could not be read"),
-            }
-        }
-    }
-
-    async fn end(&mut self, order: OrderId) {
-        self.orders.remove(&order);
-        self.pending.retain(|pending| pending.id() != order);
-        self.reservations.forget(order).await;
-
-        info!(%order, "the order ended");
+        self.opened(&opened);
     }
 
     async fn retry(&mut self) {
-        let waiting = std::mem::take(&mut self.pending);
+        let opened = FollowOrders::new(self.broker, &self.judge, self.answers, &self.reservations)
+            .retry(&mut self.orders, OffsetDateTime::now_utc())
+            .await;
 
-        for order in waiting {
-            if let Err(error) = self.watch_order(order.clone()).await {
-                warn!(%error, order = %order.id(), "an order is still unanswered");
-
-                self.pending.push_back(order);
-            }
-        }
+        self.opened(&opened);
     }
 
-    async fn watch_order(&mut self, order: Order) -> Result<(), Error> {
-        let answered = AnswerOrder::new(self.broker, self.reader, self.answers)
-            .run(&order, self.catalogue)
-            .await?;
+    // an order just answered yes is handed what the index already has for it
+    fn opened(&mut self, opened: &[OrderId]) {
+        for order in opened {
+            let Some(open) = self.orders.get(*order) else {
+                continue;
+            };
 
-        info!(order = %order.id(), "answered: {}", answered.answer().reason());
-
-        let Some(query) = answered.answer().query() else {
-            return Ok(());
-        };
-
-        self.orders.insert(order.id(), query.clone());
-
-        self.deliveries.extend(MatchOrder::new(&self.index).for_order(order.id(), query));
-
-        Ok(())
+            self.deliveries.extend(MatchOrder::new(&self.index).for_order(*order, open.query()));
+        }
     }
 
     async fn check_latest(&mut self) -> Result<(), Error> {
@@ -309,7 +245,7 @@ impl<'a> Watch<'a> {
         let orders = delivery
             .orders()
             .iter()
-            .filter_map(|order| self.orders.get(order).map(|query| (*order, query.clone())))
+            .filter_map(|order| self.orders.get(*order).map(|open| (*order, open.query().clone())))
             .collect::<Vec<_>>();
 
         let listing = delivery.ad().listing();
@@ -347,6 +283,6 @@ impl<'a> Watch<'a> {
     }
 
     fn active(&self) -> Vec<(OrderId, CarQuery)> {
-        self.orders.iter().map(|(order, query)| (*order, query.clone())).collect()
+        self.orders.all().map(|open| (open.id(), open.query().clone())).collect()
     }
 }

@@ -3,9 +3,10 @@ mod query;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use carswitch_actions::answers::{Answers, AnswersError};
-use carswitch_domain::answer::Answer;
+use carswitch_domain::query::CarQuery;
+use finder::answers::{Answers, AnswersError};
 use finder::broker::OrderId;
+use finder_domain::answer::Answer;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use time::OffsetDateTime;
@@ -48,8 +49,8 @@ impl Store {
 }
 
 #[async_trait]
-impl Answers for Store {
-    async fn kept(&self, order: OrderId) -> Result<Option<Answer>, AnswersError> {
+impl Answers<CarQuery> for Store {
+    async fn kept(&self, order: OrderId) -> Result<Option<Answer<CarQuery>>, AnswersError> {
         let row: Option<(String, String, Option<String>)> =
             sqlx::query_as("SELECT verdict, reason, query FROM answers WHERE order_id = ?")
                 .bind(order.value().to_string())
@@ -69,7 +70,6 @@ impl Answers for Store {
 
                 Ok(Some(Answer::Yes {
                     query: query.into_query().map_err(|reason| AnswersError::new(&reason))?,
-                    caveats: Vec::new(),
                     reason,
                 }))
             }
@@ -78,9 +78,9 @@ impl Answers for Store {
         }
     }
 
-    async fn keep(&self, order: OrderId, answer: &Answer) -> Result<(), AnswersError> {
+    async fn keep(&self, order: OrderId, answer: &Answer<CarQuery>) -> Result<(), AnswersError> {
         let (verdict, reason, query) = match answer {
-            Answer::Yes { query, reason, .. } => (
+            Answer::Yes { query, reason } => (
                 "yes",
                 reason,
                 Some(
@@ -155,11 +155,8 @@ mod tests {
     #[tokio::test]
     async fn an_answer_is_kept_and_read_back() {
         let (_dir, store) = store().await;
-        let answer = Answer::new(
-            Reading::search(vec![query().alternatives()[0].clone()], vec![]),
-            None,
-            &catalogue(),
-        );
+        let answer = Reading::search(vec![query().alternatives()[0].clone()], vec![])
+            .answer(None, &catalogue());
 
         store.keep(order(), &answer).await.unwrap();
 

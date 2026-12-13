@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use finder_domain::answer::Answer;
+
 use crate::category::Category;
 use crate::chat::Chat;
 use crate::money::Price;
@@ -8,17 +10,10 @@ use crate::reading::OrderReading;
 
 pub const REASON_BYTES: usize = 2000;
 
-// the finder's word on an order: a yes carries the query its ads are matched with from then on
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Yes { query: Query, reason: String },
-    No { reason: String },
-}
-
-impl Answer {
-    // the reading is a proposal: an answer is a yes only once its query narrows the chats to something
-    pub fn new(reading: OrderReading, budget: Option<Price>, chats: &[Chat]) -> Self {
-        let (categories, words, max_price, caveats) = match reading {
+impl OrderReading {
+    // the reading is a proposal: it is a yes only once its query narrows the chats to something
+    pub fn answer(self, budget: Option<Price>, chats: &[Chat]) -> Answer<Query> {
+        let (categories, words, max_price, caveats) = match self {
             OrderReading::Unservable { reason } => return Answer::No { reason },
             OrderReading::Search {
                 categories,
@@ -104,19 +99,6 @@ impl Answer {
 
         Answer::Yes { query, reason }
     }
-
-    pub fn reason(&self) -> &str {
-        match self {
-            Answer::Yes { reason, .. } | Answer::No { reason } => reason,
-        }
-    }
-
-    pub fn query(&self) -> Option<&Query> {
-        match self {
-            Answer::Yes { query, .. } => Some(query),
-            Answer::No { .. } => None,
-        }
-    }
 }
 
 // "a, b or c"
@@ -153,7 +135,7 @@ mod tests {
 
     #[test]
     fn a_yes_names_the_chats_the_words_and_what_the_posts_may_not_say() {
-        let answer = Answer::new(sofas(None, &["the fabric"]), Some(aed(500)), &chats());
+        let answer = sofas(None, &["the fabric"]).answer(Some(aed(500)), &chats());
 
         assert_eq!(
             answer.reason(),
@@ -164,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_order_s_budget_stands_over_a_price_read_from_its_text() {
-        let answer = Answer::new(sofas(Some(aed(900)), &[]), Some(aed(500)), &chats());
+        let answer = sofas(Some(aed(900)), &[]).answer(Some(aed(500)), &chats());
 
         assert_eq!(answer.query().unwrap().max_price(), Some(&aed(500)));
     }
@@ -178,7 +160,7 @@ mod tests {
             caveats: Vec::new(),
         };
 
-        let answer = Answer::new(anything, None, &chats());
+        let answer = anything.answer(None, &chats());
 
         assert_eq!(answer.query(), None);
         assert_eq!(

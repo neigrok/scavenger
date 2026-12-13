@@ -11,6 +11,7 @@ testing = ["finder/testing", "operator/testing"]
 [dependencies]
 async-trait.workspace = true
 finder.workspace = true
+finder-domain.workspace = true
 operator.workspace = true
 telegram-domain.workspace = true
 thiserror.workspace = true

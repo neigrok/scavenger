@@ -13,6 +13,12 @@ members = [
     "finders/carswitch/store",
     "finders/carswitch/app",
     "finders/carswitch/site",
+    "finders/dubizzle/domain",
+    "finders/dubizzle/actions",
+    "finders/dubizzle/site",
+    "finders/dubizzle/reader",
+    "finders/dubizzle/store",
+    "finders/dubizzle/app",
     "finders/telegram/domain",
     "finders/telegram/actions",
     "finders/telegram/store",
@@ -21,6 +27,7 @@ members = [
     "finders/telegram/app",
     "libs/clients",
     "libs/finder",
+    "libs/finder-domain",
     "libs/llm",
     "libs/operator",
     "contract",
@@ -44,6 +51,11 @@ carswitch-domain = { path = "finders/carswitch/domain" }
 carswitch-site = { path = "finders/carswitch/site" }
 carswitch-store = { path = "finders/carswitch/store" }
 carswitch-reader = { path = "finders/carswitch/reader" }
+dubizzle-actions = { path = "finders/dubizzle/actions" }
+dubizzle-domain = { path = "finders/dubizzle/domain" }
+dubizzle-reader = { path = "finders/dubizzle/reader" }
+dubizzle-site = { path = "finders/dubizzle/site" }
+dubizzle-store = { path = "finders/dubizzle/store" }
 telegram-account = { path = "finders/telegram/account" }
 telegram-actions = { path = "finders/telegram/actions" }
 telegram-domain = { path = "finders/telegram/domain" }
@@ -53,6 +65,7 @@ telegram-store = { path = "finders/telegram/store" }
 async-trait = "0.1.92"
 clients = { path = "libs/clients" }
 finder = { path = "libs/finder" }
+finder-domain = { path = "libs/finder-domain" }
 llm = { path = "libs/llm" }
 operator = { path = "libs/operator" }
 base64 = "0.22.1"

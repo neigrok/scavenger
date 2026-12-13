@@ -1,5 +1,7 @@
 use std::fmt;
 
+use finder_domain::answer::Answer;
+
 use crate::ad::Aed;
 use crate::catalogue::Catalogue;
 use crate::query::{Alternative, Bounds, CarQuery};
@@ -81,45 +83,16 @@ pub enum BudgetError {
     Currency(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Yes {
-        query: CarQuery,
-        caveats: Vec<String>,
-        reason: String,
-    },
-    No {
-        reason: String,
-    },
-}
-
-impl Answer {
-    pub fn new(reading: Reading, budget: Option<Budget>, catalogue: &Catalogue) -> Self {
-        match Accepted::new(reading, budget, catalogue) {
-            Ok(accepted) => {
-                let reason = accepted.reason(catalogue);
-
-                Answer::Yes {
-                    query: accepted.query,
-                    caveats: accepted.caveats,
-                    reason,
-                }
-            }
+impl Reading {
+    // the reading is a proposal: it is a yes only once every alternative is in the catalogue, within the
+    // budget, and narrows the search to something
+    pub fn answer(self, budget: Option<Budget>, catalogue: &Catalogue) -> Answer<CarQuery> {
+        match Accepted::new(self, budget, catalogue) {
+            Ok(accepted) => Answer::Yes {
+                reason: accepted.reason(catalogue),
+                query: accepted.query,
+            },
             Err(refused) => Answer::No { reason: refused.0 },
-        }
-    }
-
-    pub fn reason(&self) -> &str {
-        match self {
-            Answer::Yes { reason, .. } => reason,
-            Answer::No { reason } => reason,
-        }
-    }
-
-    pub fn query(&self) -> Option<&CarQuery> {
-        match self {
-            Answer::Yes { query, .. } => Some(query),
-            Answer::No { .. } => None,
         }
     }
 }
@@ -417,7 +390,7 @@ mod tests {
     }
 
     fn refusal(reading: Reading) -> String {
-        let answer = Answer::new(reading, None, &catalogue());
+        let answer = reading.answer(None, &catalogue());
 
         match answer {
             Answer::No { reason } => reason,
@@ -427,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_two_part_order_reads_as_the_seeker_would_say_it() {
-        let answer = Answer::new(order_with_ceramic_coating(), None, &catalogue());
+        let answer = order_with_ceramic_coating().answer(None, &catalogue());
 
         assert_eq!(
             answer.reason(),
@@ -440,11 +413,8 @@ mod tests {
 
     #[test]
     fn an_unservable_order_is_a_no_in_its_own_words() {
-        let answer = Answer::new(
-            Reading::unservable("the order wants a rental".to_owned()),
-            None,
-            &catalogue(),
-        );
+        let answer =
+            Reading::unservable("the order wants a rental".to_owned()).answer(None, &catalogue());
 
         assert_eq!(answer.reason(), "the order wants a rental");
         assert!(answer.query().is_none());
@@ -491,7 +461,7 @@ mod tests {
     #[test]
     fn a_budget_outside_aed_is_a_no_that_names_the_currency() {
         let budget = Budget::parse("15000.00", "usd").unwrap();
-        let answer = Answer::new(order_with_ceramic_coating(), Some(budget), &catalogue());
+        let answer = order_with_ceramic_coating().answer(Some(budget), &catalogue());
 
         assert_eq!(
             answer.reason(),
@@ -502,7 +472,7 @@ mod tests {
     #[test]
     fn a_budget_in_aed_caps_every_alternative() {
         let budget = Budget::new(Aed::new(55000), Currency::aed());
-        let answer = Answer::new(order_with_ceramic_coating(), Some(budget), &catalogue());
+        let answer = order_with_ceramic_coating().answer(Some(budget), &catalogue());
 
         let Some(query) = answer.query() else {
             panic!("expected a yes, got: {}", answer.reason());
@@ -580,7 +550,7 @@ mod tests {
     fn a_yes_stays_within_the_brokers_limit() {
         let caveats = (0..200).map(|n| format!("feature {n}")).collect();
 
-        let answer = Answer::new(Reading::search(vec![camry()], caveats), None, &catalogue());
+        let answer = Reading::search(vec![camry()], caveats).answer(None, &catalogue());
 
         assert!(answer.reason().len() <= REASON_BYTES);
         assert!(answer.reason().is_char_boundary(answer.reason().len()));

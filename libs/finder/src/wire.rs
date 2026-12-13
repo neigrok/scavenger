@@ -20,6 +20,8 @@ pub struct OrderReadIn {
 pub struct OrderIn {
     pub id: OrderId,
     #[serde(with = "rfc3339")]
+    pub published_at: OffsetDateTime,
+    #[serde(with = "rfc3339")]
     pub active_until: OffsetDateTime,
     pub content: Box<RawValue>,
 }
@@ -42,7 +44,13 @@ impl From<OrderIn> for Order {
             .and_then(|content| content.budget)
             .map(|budget| Budget::new(&budget.amount, &budget.currency));
 
-        Order::new(order.id, order.content.get(), budget, order.active_until)
+        Order::new(
+            order.id,
+            order.content.get(),
+            budget,
+            order.published_at,
+            order.active_until,
+        )
     }
 }
 

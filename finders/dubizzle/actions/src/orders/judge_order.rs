@@ -1,0 +1,66 @@
+use async_trait::async_trait;
+use dubizzle_domain::answer::Budget;
+use dubizzle_domain::query::Query;
+use finder::broker::Order;
+use finder::judge::{Judge, JudgeError};
+use finder_domain::answer::Answer;
+
+use crate::reader::OrderReader;
+
+// an order is read into the searches that would find it, kept hot for two days from its publishing
+pub struct JudgeOrder<'a> {
+    reader: &'a dyn OrderReader,
+}
+
+impl<'a> JudgeOrder<'a> {
+    pub fn new(reader: &'a dyn OrderReader) -> Self {
+        Self { reader }
+    }
+}
+
+#[async_trait]
+impl Judge<Query> for JudgeOrder<'_> {
+    async fn judge(&self, order: &Order) -> Result<Answer<Query>, JudgeError> {
+        let budget = order
+            .budget()
+            .map(|budget| Budget::parse(budget.amount(), budget.currency()))
+            .transpose();
+
+        let budget = match budget {
+            Ok(budget) => budget,
+            // an order never changes: a budget that can't be read now never will be
+            Err(error) => {
+                return Ok(Answer::No {
+                    reason: format!("The order can't be served: {error}."),
+                });
+            }
+        };
+
+        let reading = self.reader.read(order).await?;
+
+        Ok(reading.answer(budget, order.published_at()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{ScriptedReader, order};
+
+    #[tokio::test]
+    async fn an_unreadable_budget_is_answered_no_unread() {
+        let reader = ScriptedReader::corollas();
+
+        let answer = JudgeOrder::new(&reader).judge(&order(1, "forty thousand")).await.unwrap();
+
+        assert_eq!(*reader.reads.lock().await, 0);
+        assert_eq!(
+            answer,
+            Answer::No {
+                reason: "The order can't be served: the budget amount `forty thousand` isn't a \
+                         number."
+                    .to_owned()
+            }
+        );
+    }
+}

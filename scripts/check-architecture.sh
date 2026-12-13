@@ -19,6 +19,14 @@ rules='{
     "carswitch-store": ["carswitch-domain", "carswitch-actions"],
     "carswitch": ["carswitch-domain", "carswitch-actions", "carswitch-site", "carswitch-reader", "carswitch-store"]
   },
+  "finders/dubizzle": {
+    "dubizzle-domain": [],
+    "dubizzle-actions": ["dubizzle-domain"],
+    "dubizzle-site": ["dubizzle-domain", "dubizzle-actions"],
+    "dubizzle-reader": ["dubizzle-domain", "dubizzle-actions"],
+    "dubizzle-store": ["dubizzle-domain", "dubizzle-actions"],
+    "dubizzle": ["dubizzle-domain", "dubizzle-actions", "dubizzle-site", "dubizzle-reader", "dubizzle-store"]
+  },
   "finders/telegram": {
     "telegram-domain": [],
     "telegram-actions": ["telegram-domain"],
@@ -27,8 +35,8 @@ rules='{
     "telegram-store": ["telegram-domain", "telegram-actions"],
     "telegram": ["telegram-domain", "telegram-actions", "telegram-account", "telegram-reader", "telegram-store"]
   },
-  "domains": ["broker-domain", "carswitch-domain", "telegram-domain"],
-  "pure": ["thiserror", "time", "unicode-normalization", "uuid"]
+  "domains": ["broker-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain"],
+  "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 
 violations=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --argjson rules "$rules" '

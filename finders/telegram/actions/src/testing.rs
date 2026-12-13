@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, VecDeque};
 use async_trait::async_trait;
 use finder::broker::{Budget, Order, OrderId};
 use telegram_domain::ad::{Ad, AdKind, Item};
-use telegram_domain::answer::Answer;
 use telegram_domain::category::Category;
 use telegram_domain::chat::{Chat, ChatId};
 use telegram_domain::money::{Currency, Price};
@@ -16,9 +15,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::reader::{AdReader, OrderReader, ReaderError};
-use crate::repositories::{
-    AdRepository, AnswerRepository, ChatRepository, PostRepository, StoreError,
-};
+use crate::repositories::{AdRepository, ChatRepository, PostRepository, StoreError};
 use crate::telegram::{Joined, Photo, QrLogin, Step, Telegram, TelegramError};
 
 pub fn watched_chat() -> Chat {
@@ -61,6 +58,7 @@ pub fn order(number: u128, budget: Option<(&str, &str)>) -> Order {
         order_id(number),
         r#"{"category":"other","want":"a sofa"}"#,
         budget.map(|(amount, currency)| Budget::new(amount, currency)),
+        datetime!(2026-12-13 0:00 UTC),
         datetime!(2026-12-20 0:00 UTC),
     )
 }
@@ -322,30 +320,6 @@ impl AdRepository for FakeAds {
         let ads = self.ads.lock().await;
 
         Ok(ads.values().filter(|ad| ad.posted_at() >= since).cloned().collect())
-    }
-}
-
-#[derive(Default)]
-pub struct FakeAnswers {
-    pub answers: Mutex<BTreeMap<OrderId, Answer>>,
-}
-
-impl FakeAnswers {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-#[async_trait]
-impl AnswerRepository for FakeAnswers {
-    async fn find(&self, order: OrderId) -> Result<Option<Answer>, StoreError> {
-        Ok(self.answers.lock().await.get(&order).cloned())
-    }
-
-    async fn keep(&self, order: OrderId, answer: &Answer) -> Result<(), StoreError> {
-        self.answers.lock().await.insert(order, answer.clone());
-
-        Ok(())
     }
 }
 
