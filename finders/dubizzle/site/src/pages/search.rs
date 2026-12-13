@@ -12,6 +12,8 @@ use crate::pages::document::{Localized, Money, Text, action, place_line};
 
 pub const RESULTS: &str = "listings/fetchListingDataForQuery/fulfilled";
 
+// the words and the emirate, which Dubizzle's server applies; it applies no price cap from an address, so the cap
+// is the finder's own
 pub fn url(search: &Search, page: u32) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
 
@@ -19,10 +21,6 @@ pub fn url(search: &Search, page: u32) -> String {
 
     if let Some(emirate) = search.emirate() {
         query.append_pair("city", &city(emirate).to_string());
-    }
-
-    if let Some(max_price) = search.max_price() {
-        query.append_pair("price_max", &max_price.value().to_string());
     }
 
     query.append_pair("sorting", "date_desc");
@@ -265,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn a_searchs_address_states_its_section_words_price_and_page() {
+    fn a_searchs_address_states_its_section_words_emirate_and_page_but_not_its_price() {
         let search = Search::new(
             Section::Motors,
             "Toyota Corolla",
@@ -276,7 +274,7 @@ mod tests {
 
         assert_eq!(
             url(&search, 2),
-            "https://uae.dubizzle.com/motors/search/?keywords=toyota+corolla&city=2&price_max=40000&sorting=date_desc&page=2"
+            "https://uae.dubizzle.com/motors/search/?keywords=toyota+corolla&city=2&sorting=date_desc&page=2"
         );
         assert_eq!(
             url(&sofas, 1),

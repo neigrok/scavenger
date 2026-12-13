@@ -165,13 +165,7 @@ impl Watch<'_> {
                     continue;
                 }
 
-                let found = self
-                    .index
-                    .listings(search)
-                    .into_iter()
-                    .filter(|listing| search.admits(listing))
-                    .cloned()
-                    .collect::<Vec<_>>();
+                let found = self.index.listings(search).into_iter().cloned().collect::<Vec<_>>();
 
                 for listing in found {
                     self.deliver(*order, search, &listing).await;
@@ -210,7 +204,7 @@ impl Watch<'_> {
                 info!(search = search.describe(), listings = news.len(), "found");
             }
 
-            for listing in news.iter().filter(|listing| search.admits(listing)) {
+            for listing in &news {
                 for order in hot.orders(search) {
                     self.deliver(*order, search, listing).await;
                 }

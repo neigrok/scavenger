@@ -14,7 +14,9 @@ impl Index {
         Self::default()
     }
 
-    // what a read of the search brought that it hadn't found, or had found at another price
+    // what a read of the search brought that fits it and that it hadn't found, or had found at another price.
+    // Every listing read is kept, fitting or not: Dubizzle's pages list every price, and what a page showed
+    // decides whether the pages after it are known
     pub fn add(&mut self, search: &Search, listings: &[Listing]) -> Vec<Listing> {
         let found = self.found.entry(search.clone()).or_default();
         let mut news = Vec::new();
@@ -27,7 +29,10 @@ impl Index {
             }
 
             found.insert(listing.id().clone(), listing.clone());
-            news.push(listing.clone());
+
+            if search.admits(listing) {
+                news.push(listing.clone());
+            }
         }
 
         news
@@ -48,8 +53,13 @@ impl Index {
         self.found.contains_key(search)
     }
 
+    // what the search found that fits it
     pub fn listings(&self, search: &Search) -> Vec<&Listing> {
-        self.found.get(search).map(|found| found.values().collect()).unwrap_or_default()
+        let Some(found) = self.found.get(search) else {
+            return Vec::new();
+        };
+
+        found.values().filter(|listing| search.admits(listing)).collect()
     }
 
     // a search no order keeps hot is dropped with what it found: an order asking for it again reads it anew
@@ -95,6 +105,31 @@ mod tests {
         assert_eq!(ids(&second), ["dubizzle:101:700"]);
         assert!(index.knows_all(&sofas, &[sofa("101", 700)]));
         assert!(!index.knows_all(&sofas, &[sofa("101", 700), sofa("103", 300)]));
+    }
+
+    #[test]
+    fn a_listing_priced_past_its_search_is_known_but_news_only_once_its_price_fits() {
+        let sofas = Search::new(
+            Section::Classifieds,
+            "corner sofa",
+            Some(Aed::new(800)),
+            None,
+        );
+        let mut index = Index::new();
+
+        let first = index.add(&sofas, &[sofa("101", 900), sofa("102", 500)]);
+        let known_past_its_price = index.knows_all(&sofas, &[sofa("101", 900)]);
+        let second = index.add(&sofas, &[sofa("101", 700)]);
+
+        let first = first.iter().map(Listing::item).collect::<Vec<_>>();
+        let second = second.iter().map(Listing::item).collect::<Vec<_>>();
+        let fitting =
+            index.listings(&sofas).iter().map(|listing| listing.item()).collect::<Vec<_>>();
+
+        assert_eq!(first, ["dubizzle:102:500"]);
+        assert!(known_past_its_price);
+        assert_eq!(second, ["dubizzle:101:700"]);
+        assert_eq!(fitting, ["dubizzle:101:700", "dubizzle:102:500"]);
     }
 
     #[test]

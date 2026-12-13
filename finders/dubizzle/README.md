@@ -118,9 +118,11 @@ side is logged, not taken for every listing gone. Any other status is `Unread`. 
 (*Request unsuccessful*) isn't asked again, and like a challenge it slows every read after it.
 
 Photos go straight to `dbz-images.dubizzle.com` through the plain client, which the image host doesn't
-challenge. A search's address is `/{section}/search/?keywords=…&city=…&price_max=…&sorting=date_desc&page=N`:
-classifieds live under `/classified/`, property under `/en/property-for-rent/residential/` or
-`/en/property-for-sale/residential/`. The browser is found by itself unless `chrome` names it; the Dockerfile
+challenge. A search's address is `/{section}/search/?keywords=…&city=…&sorting=date_desc&page=N`: classifieds
+live under `/classified/`, property under `/en/property-for-rent/residential/` or
+`/en/property-for-sale/residential/`. Dubizzle's server applies the words and the city from an address but no
+price cap: with `price_max=40000` in it, the state still lists cars at 88,000. The cap is the finder's own. The index keeps every listing a page shows, since that's what tells a read where to
+stop, and answers only with those within the cap. The browser is found by itself unless `chrome` names it; the Dockerfile
 installs one as CarSwitch's does.
 
 ---
@@ -170,6 +172,8 @@ deliveries/deliver_listing.rs  its page read; reserve, upload its record and pho
 ## 8. Limits
 
 - How well a listing fits is Dubizzle's search's to say: the finder checks only its price.
-- The first read of a search goes three pages deep; what Dubizzle lists past that isn't seen.
+- The first read of a search goes three pages deep; what Dubizzle lists past that isn't seen. A price cap
+  narrows what's delivered, not what's read: three pages of a capped search hold fewer listings that fit.
+- Dubizzle lists Al Ain apart from Abu Dhabi: a search in Abu Dhabi doesn't read it.
 - Property is read under its residential pages; commercial space isn't read.
 - Every page needs a Chromium where the finder runs; without one, no page is read.

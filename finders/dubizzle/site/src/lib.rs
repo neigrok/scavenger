@@ -416,7 +416,7 @@ mod tests {
             Search::new(
                 Section::Motors,
                 "toyota corolla",
-                Some(Aed::new(60000)),
+                None,
                 Some(Emirate::Dubai),
             ),
             Search::new(
@@ -447,7 +447,9 @@ mod tests {
             let page = site.listing(newest).await.unwrap().expect("its page");
 
             assert!(
-                found.listings().iter().all(|listing| search.admits(listing)),
+                found.listings().iter().all(|listing| listing
+                    .location()
+                    .is_some_and(|place| place.ends_with("Dubai"))),
                 "{}",
                 search.describe()
             );
