@@ -33,7 +33,8 @@ operator ◄──── bot ────► sign-in, alerts, /status, /search
 - **Category**: one of 22 coarse slugs (`furniture`, `baby-kids` …). Posts and orders are read into the same
   ones, so they meet on them.
 - **Query**: what a yes is matched with: categories, phrases of which an item must say one, and a top price.
-- **Horizon**: how far back an order looks, 14 days by default. Older posts are mirrored, but not read.
+- **Horizon**: how far back an order looks, 10 days by default. Older posts are mirrored, but never read or
+  delivered.
 - **Operator**: the person running the finder, who hears from it, and answers it, through the bot.
 
 ## 3. The account
@@ -53,7 +54,12 @@ the finder signs in as a person's account over MTProto, through
 
 A two-step verification password is asked for next when the account has one. The bot deletes the code and
 the password from the chat as soon as it reads them. A wrong one is asked again; a signed-out account found
-on a later catch-up is signed in again the same way.
+on a later catch-up is signed in again the same way. The bot then says which account signed in.
+
+**Signing out** is `/sign_out` to the bot. The finder signs the account out at Telegram, so its session leaves
+the account's devices, and empties `data/telegram.session`; then it asks how to sign in again, with that
+account or another. The account stays in the chats it joined: leaving them is the operator's call, since it
+may have been in them before. The mirror and the chats' progress don't depend on the account, and carry on.
 
 **The session file is the account**, not a cache: anyone with it is that account until it is signed out. It
 lives in `data/telegram.session`, its own SQLite file, apart from the mirror, mode 600. The bot's token and
@@ -146,8 +152,9 @@ cargo run -p telegram -- bot-chats
 Put it in `telegram.toml` as `operator_chat`. The bot reads only that chat. It tells the operator when the
 finder starts, stops or fails, asks for the sign-in, and answers:
 
-- `/status`: each chat's mirrored posts and history, and the orders answered yes.
+- `/status`: the account signed in, each chat's mirrored posts and history, and the orders answered yes.
 - `/search <words>`: the newest posts that say all the words, with their links.
+- `/sign_out`: the account signs out, and the bot asks how to sign in again (§3).
 
 The bot is `libs/operator`, meant for every finder.
 

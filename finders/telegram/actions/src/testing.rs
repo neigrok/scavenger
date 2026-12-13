@@ -68,7 +68,7 @@ pub fn order(number: u128, budget: Option<(&str, &str)>) -> Order {
 // a Telegram account in memory: chats to join, one chat's posts to page through, and a scripted sign-in
 #[derive(Default)]
 pub struct FakeTelegram {
-    pub signed: Mutex<bool>,
+    pub account: Mutex<Option<String>>,
     pub chats: Mutex<Vec<Chat>>,
     pub posts: Mutex<Vec<Post>>,
     pub scans: Mutex<VecDeque<Step>>,
@@ -80,7 +80,7 @@ pub struct FakeTelegram {
 impl FakeTelegram {
     pub fn new() -> Self {
         Self {
-            signed: Mutex::new(true),
+            account: Mutex::new(Some("John Doe (@johndoe)".to_owned())),
             ..Self::default()
         }
     }
@@ -92,8 +92,8 @@ impl FakeTelegram {
 
 #[async_trait]
 impl Telegram for FakeTelegram {
-    async fn signed_in(&self) -> Result<bool, TelegramError> {
-        Ok(*self.signed.lock().await)
+    async fn signed_in_as(&self) -> Result<Option<String>, TelegramError> {
+        Ok(self.account.lock().await.clone())
     }
 
     async fn qr_login(&self) -> Result<QrLogin, TelegramError> {
@@ -107,7 +107,7 @@ impl Telegram for FakeTelegram {
         let step = self.scans.lock().await.pop_front().unwrap_or(Step::Expired);
 
         if step == Step::SignedIn {
-            *self.signed.lock().await = true;
+            *self.account.lock().await = Some("John Doe (@johndoe)".to_owned());
         }
 
         Ok(step)
@@ -123,7 +123,7 @@ impl Telegram for FakeTelegram {
         match self.password_hint.lock().await.clone() {
             Some(hint) => Ok(Step::PasswordNeeded { hint: Some(hint) }),
             None => {
-                *self.signed.lock().await = true;
+                *self.account.lock().await = Some("John Doe (@johndoe)".to_owned());
 
                 Ok(Step::SignedIn)
             }
@@ -132,7 +132,7 @@ impl Telegram for FakeTelegram {
 
     async fn enter_password(&self, password: &str) -> Result<(), TelegramError> {
         self.passwords.lock().await.push(password.to_owned());
-        *self.signed.lock().await = true;
+        *self.account.lock().await = Some("John Doe (@johndoe)".to_owned());
 
         Ok(())
     }

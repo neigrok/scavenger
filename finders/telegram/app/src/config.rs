@@ -173,7 +173,7 @@ impl Settings {
     }
 
     pub fn horizon_days(&self) -> u32 {
-        self.file.horizon_days.unwrap_or(14)
+        self.file.horizon_days.unwrap_or(10)
     }
 
     pub fn broker(&self) -> String {

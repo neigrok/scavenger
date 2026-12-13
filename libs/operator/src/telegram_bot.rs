@@ -2,8 +2,8 @@ use std::io::Cursor;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tracing::warn;
@@ -88,6 +88,53 @@ impl From<ChatIn> for Chat {
             .unwrap_or_else(|| "a chat without a name".to_owned());
 
         Self { id: chat.id, name }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reply {
+    Free,
+    // the operator's app opens a reply to the message, so the answer is told from other messages
+    Forced,
+}
+
+#[derive(Serialize)]
+struct MessageOut {
+    chat_id: i64,
+    text: String,
+    link_preview_options: LinkPreviewOut,
+    // Telegram refuses a null markup: a message that asks for no reply leaves it out
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply_markup: Option<ForceReplyOut>,
+}
+
+#[derive(Serialize)]
+struct LinkPreviewOut {
+    is_disabled: bool,
+}
+
+#[derive(Serialize)]
+struct ForceReplyOut {
+    force_reply: bool,
+}
+
+impl MessageOut {
+    fn new(chat: i64, text: &str, reply: Reply) -> Self {
+        let text = match text.char_indices().nth(LONGEST_MESSAGE) {
+            Some((cut, _)) => format!("{}…", &text[..cut]),
+            None => text.to_owned(),
+        };
+        let reply_markup = match reply {
+            Reply::Free => None,
+            Reply::Forced => Some(ForceReplyOut { force_reply: true }),
+        };
+
+        Self {
+            chat_id: chat,
+            text,
+            link_preview_options: LinkPreviewOut { is_disabled: true },
+            reply_markup,
+        }
     }
 }
 
@@ -207,20 +254,10 @@ impl TelegramBot {
         self.call("getUpdates", Body::Json(body)).await
     }
 
-    async fn say(&self, text: &str, reply_markup: Option<Value>) -> Result<i64, OperatorError> {
-        let text = match text.char_indices().nth(LONGEST_MESSAGE) {
-            Some((cut, _)) => format!("{}…", &text[..cut]),
-            None => text.to_owned(),
-        };
+    async fn say(&self, text: &str, reply: Reply) -> Result<i64, OperatorError> {
+        let message = MessageOut::new(self.config.chat, text, reply);
 
-        let body = json!({
-            "chat_id": self.config.chat,
-            "text": text,
-            "link_preview_options": { "is_disabled": true },
-            "reply_markup": reply_markup,
-        });
-
-        let sent: MessageIn = self.call("sendMessage", Body::Json(body)).await?;
+        let sent: MessageIn = self.call("sendMessage", Body::Json(json!(message))).await?;
 
         Ok(sent.message_id)
     }
@@ -281,7 +318,7 @@ impl TelegramBot {
 #[async_trait]
 impl Operator for TelegramBot {
     async fn tell(&self, text: &str) -> Result<(), OperatorError> {
-        self.say(text, None).await?;
+        self.say(text, Reply::Free).await?;
 
         Ok(())
     }
@@ -316,7 +353,7 @@ impl Operator for TelegramBot {
 
         *self.waiting.lock().await = Some(answer);
 
-        if let Err(error) = self.say(question.text(), Some(json!({ "force_reply": true }))).await {
+        if let Err(error) = self.say(question.text(), Reply::Forced).await {
             self.waiting.lock().await.take();
 
             return Err(error);
@@ -337,5 +374,34 @@ impl Operator for TelegramBot {
         }
 
         Ok(said.text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_question_carries_a_reply_markup() {
+        let told = json!(MessageOut::new(100, "The finder started.", Reply::Free));
+        let asked = json!(MessageOut::new(100, "qr or phone?", Reply::Forced));
+
+        assert_eq!(
+            told,
+            json!({
+                "chat_id": 100,
+                "text": "The finder started.",
+                "link_preview_options": { "is_disabled": true },
+            })
+        );
+        assert_eq!(
+            asked,
+            json!({
+                "chat_id": 100,
+                "text": "qr or phone?",
+                "link_preview_options": { "is_disabled": true },
+                "reply_markup": { "force_reply": true },
+            })
+        );
     }
 }

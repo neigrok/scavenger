@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +20,7 @@ use telegram_domain::post::{Change, Post, PostNumber};
 use telegram_domain::sign_in::{LoginCode, PhoneNumber};
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, mpsc};
+use tokio::task::JoinHandle;
 use tracing::warn;
 
 use crate::message::MirroredMessage;
@@ -46,7 +47,11 @@ impl Api {
 pub struct TelegramAccount {
     client: Client,
     session: Arc<StoredSession>,
+    path: PathBuf,
     api: Api,
+    // the connections to Telegram, and the task passing on the account's updates
+    runner: Mutex<Option<JoinHandle<()>>>,
+    follower: Mutex<Option<JoinHandle<()>>>,
     updates: Mutex<Option<mpsc::Receiver<UpdatesLike>>>,
     peers: Mutex<BTreeMap<ChatId, PeerRef>>,
     login: Mutex<Option<LoginToken>>,
@@ -67,13 +72,15 @@ impl TelegramAccount {
             updates,
         } = SenderPool::new(Arc::clone(&opened), api.id);
         let client = Client::new(handle);
-
-        tokio::spawn(runner.run());
+        let runner = tokio::spawn(runner.run());
 
         Ok(Self {
             client,
             session: opened,
+            path: session.to_owned(),
             api,
+            runner: Mutex::new(Some(runner)),
+            follower: Mutex::new(None),
             updates: Mutex::new(Some(updates)),
             peers: Mutex::new(BTreeMap::new()),
             login: Mutex::new(None),
@@ -81,11 +88,19 @@ impl TelegramAccount {
         })
     }
 
-    // passes on what happens in the account's groups and channels as it happens, for as long as the receiver listens
+    // passes on what happens in the account's groups and channels as it happens, until it signs out;
+    // an account followed already goes on as it was
     pub async fn follow(&self, changes: mpsc::Sender<Change>) -> Result<(), TelegramError> {
+        let mut follower = self.follower.lock().await;
+
+        if follower.is_some() {
+            return Ok(());
+        }
+
         let Some(updates) = self.updates.lock().await.take() else {
             return Err(TelegramError::Unreachable {
-                reason: "the account's updates are followed already".to_owned(),
+                reason: "the account's updates were taken by a start that failed: they come back with a restart"
+                    .to_owned(),
             });
         };
 
@@ -97,64 +112,104 @@ impl TelegramAccount {
                 reason: format!("the updates can't be followed: {error}"),
             })?;
 
-        loop {
-            let update = match stream.next().await {
-                Ok(update) => update,
-                Err(error) => {
-                    warn!(%error, "an update can't be read");
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    continue;
-                }
-            };
-
-            let change = match update {
-                Update::NewMessage(message) | Update::MessageEdited(message)
-                    if message.peer_id().kind() == PeerKind::User =>
-                {
-                    continue;
-                }
-                Update::NewMessage(message) => {
-                    let chat = ChatId::new(message.peer_id().bare_id_unchecked());
-
-                    Change::Posted(MirroredMessage::new(&message).post(chat))
-                }
-                Update::MessageEdited(message) => {
-                    let chat = ChatId::new(message.peer_id().bare_id_unchecked());
-
-                    Change::Edited(MirroredMessage::new(&message).post(chat))
-                }
-                Update::MessageDeleted(deletion) => {
-                    // a deletion in a private chat or a small group names no chat: none the finder watches
-                    let Some(chat) = deletion.channel_id() else {
+        *follower = Some(tokio::spawn(async move {
+            loop {
+                let update = match stream.next().await {
+                    Ok(update) => update,
+                    Err(error) => {
+                        warn!(%error, "an update can't be read");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
                         continue;
-                    };
-
-                    Change::Deleted {
-                        chat: ChatId::new(chat),
-                        numbers: deletion
-                            .messages()
-                            .iter()
-                            .map(|number| PostNumber::new(*number))
-                            .collect(),
                     }
+                };
+
+                let change = match update {
+                    Update::NewMessage(message) | Update::MessageEdited(message)
+                        if message.peer_id().kind() == PeerKind::User =>
+                    {
+                        continue;
+                    }
+                    Update::NewMessage(message) => {
+                        let chat = ChatId::new(message.peer_id().bare_id_unchecked());
+
+                        Change::Posted(MirroredMessage::new(&message).post(chat))
+                    }
+                    Update::MessageEdited(message) => {
+                        let chat = ChatId::new(message.peer_id().bare_id_unchecked());
+
+                        Change::Edited(MirroredMessage::new(&message).post(chat))
+                    }
+                    Update::MessageDeleted(deletion) => {
+                        // a deletion in a private chat or a small group names no chat: none the finder watches
+                        let Some(chat) = deletion.channel_id() else {
+                            continue;
+                        };
+
+                        Change::Deleted {
+                            chat: ChatId::new(chat),
+                            numbers: deletion
+                                .messages()
+                                .iter()
+                                .map(|number| PostNumber::new(*number))
+                                .collect(),
+                        }
+                    }
+                    Update::CallbackQuery(_)
+                    | Update::InlineQuery(_)
+                    | Update::InlineSend(_)
+                    | Update::GuestChatQuery(_)
+                    | Update::Raw(_) => continue,
+                    #[allow(clippy::wildcard_enum_match_arm)]
+                    _ => continue,
+                };
+
+                if changes.send(change).await.is_err() {
+                    return;
                 }
-                Update::CallbackQuery(_)
-                | Update::InlineQuery(_)
-                | Update::InlineSend(_)
-                | Update::GuestChatQuery(_)
-                | Update::Raw(_) => continue,
-                #[allow(clippy::wildcard_enum_match_arm)]
-                _ => continue,
-            };
 
-            if changes.send(change).await.is_err() {
-                return Ok(());
+                if let Err(error) = stream.sync_update_state().await {
+                    warn!(%error, "the updates' state can't be saved, so a restart may miss some");
+                }
             }
+        }));
 
-            if let Err(error) = stream.sync_update_state().await {
-                warn!(%error, "the updates' state can't be saved, so a restart may miss some");
+        Ok(())
+    }
+
+    // signs the account out at Telegram, where the session leaves the account's devices, and forgets it here:
+    // what is left is the session, empty, opened afresh for the next account to sign in
+    pub async fn sign_out(&self) -> Result<TelegramAccount, TelegramError> {
+        match self.client.sign_out().await {
+            Ok(_) => {}
+            // signed out already: from the account's devices, or by Telegram
+            Err(InvocationError::Rpc(error)) if error.code == 401 => {}
+            Err(error) => return Err(unreachable(error)),
+        }
+
+        // each task is waited for, so none writes to the session after it is emptied
+        if let Some(follower) = self.follower.lock().await.take() {
+            follower.abort();
+
+            if let Err(error) = follower.await
+                && !error.is_cancelled()
+            {
+                warn!(%error, "the signed-out account's updates ended badly");
             }
         }
+
+        self.client.disconnect();
+
+        if let Some(runner) = self.runner.lock().await.take()
+            && let Err(error) = runner.await
+        {
+            warn!(%error, "the signed-out account's connections ended badly");
+        }
+
+        self.session.forget().await.map_err(|error| TelegramError::Unreachable {
+            reason: error.to_string(),
+        })?;
+
+        TelegramAccount::open(Api::new(self.api.id, &self.api.hash), &self.path).await
     }
 
     async fn peer(&self, chat: &Chat) -> Result<PeerRef, TelegramError> {
@@ -211,8 +266,17 @@ impl TelegramAccount {
 
 #[async_trait]
 impl Telegram for TelegramAccount {
-    async fn signed_in(&self) -> Result<bool, TelegramError> {
-        self.client.is_authorized().await.map_err(unreachable)
+    async fn signed_in_as(&self) -> Result<Option<String>, TelegramError> {
+        let me = match self.client.get_me().await {
+            Ok(me) => me,
+            Err(InvocationError::Rpc(error)) if error.code == 401 => return Ok(None),
+            Err(error) => return Err(unreachable(error)),
+        };
+
+        match me.username() {
+            Some(username) => Ok(Some(format!("{} (@{username})", me.full_name()))),
+            None => Ok(Some(me.full_name())),
+        }
     }
 
     async fn qr_login(&self) -> Result<QrLogin, TelegramError> {

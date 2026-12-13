@@ -22,11 +22,11 @@ impl<'a> MirroredMessage<'a> {
         };
 
         let id = PostId::new(chat, PostNumber::new(message.id()));
-        let sender = message.sender().map(|peer| {
-            Sender::new(
-                peer.id().bare_id_unchecked(),
-                peer.name().map(str::to_owned),
-            )
+        // the account itself has no bare id: its own posts are mirrored without a sender
+        let sender = message.sender().and_then(|peer| {
+            let id = peer.id().bare_id()?;
+
+            Some(Sender::new(id, peer.name().map(str::to_owned)))
         });
 
         let mut post = Post::new(

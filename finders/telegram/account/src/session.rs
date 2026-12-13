@@ -95,6 +95,35 @@ impl StoredSession {
     }
 }
 
+impl StoredSession {
+    // forgets the account: its datacenter, its keys, its peers and its updates' state, as if the file were new
+    pub async fn forget(&self) -> Result<(), SessionError> {
+        let unforgotten = |error: sqlx::Error| SessionError::Store {
+            doing: "forget the account",
+            reason: error.to_string(),
+        };
+
+        let mut transaction = self.pool.begin().await.map_err(unforgotten)?;
+
+        sqlx::raw_sql(
+            "DELETE FROM home_dc; DELETE FROM dc_options; DELETE FROM peers; \
+             DELETE FROM updates_state; DELETE FROM channel_states;",
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(unforgotten)?;
+
+        transaction.commit().await.map_err(unforgotten)?;
+
+        let defaults = SessionData::default();
+
+        *self.home_dc.lock().map_err(|_| SessionError::Poisoned)? = defaults.home_dc;
+        *self.dc_options.lock().map_err(|_| SessionError::Poisoned)? = defaults.dc_options;
+
+        Ok(())
+    }
+}
+
 impl Session for StoredSession {
     type Error = SessionError;
 
@@ -161,8 +190,18 @@ impl Session for StoredSession {
                 reason,
             };
 
-            let info = sqlx::query_scalar::<_, String>("SELECT info FROM peers WHERE peer_id = ?")
-                .bind(peer.bot_api_dialog_id_unchecked())
+            let query = match peer.bot_api_dialog_id() {
+                Some(id) => {
+                    sqlx::query_scalar::<_, String>("SELECT info FROM peers WHERE peer_id = ?")
+                        .bind(id)
+                }
+                // the account itself has no dialog id: it is the user Telegram marked as the session's own
+                None => sqlx::query_scalar::<_, String>(
+                    "SELECT info FROM peers WHERE json_extract(info, '$.User.is_self') = 1 LIMIT 1",
+                ),
+            };
+
+            let info = query
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|error| unread(error.to_string()))?;
@@ -181,13 +220,17 @@ impl Session for StoredSession {
                 reason,
             };
 
+            let Some(dialog) = peer.id().bot_api_dialog_id() else {
+                unreachable!("a peer Telegram describes always has a dialog id")
+            };
+
             let mut info = self.peer(peer.id()).await?.unwrap_or_else(|| peer.clone());
             info.extend_info(&peer);
 
             let json = serde_json::to_string(&info).map_err(|error| unkept(error.to_string()))?;
 
             sqlx::query("INSERT INTO peers (peer_id, info) VALUES (?, ?) ON CONFLICT (peer_id) DO UPDATE SET info = excluded.info")
-                .bind(peer.id().bot_api_dialog_id_unchecked())
+                .bind(dialog)
                 .bind(json)
                 .execute(&self.pool)
                 .await
@@ -344,5 +387,65 @@ mod tests {
         );
         assert_eq!(state.channels, [ChannelState { id: 1, pts: 60 }]);
         assert_eq!(mode, 0o600);
+    }
+
+    #[tokio::test]
+    async fn the_account_itself_is_found_as_the_user_marked_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = StoredSession::open(&folder.path().join("telegram.session")).await.unwrap();
+        let account = PeerInfo::User {
+            id: 100,
+            auth: None,
+            bot: Some(false),
+            is_self: Some(true),
+        };
+        let seller = PeerInfo::User {
+            id: 200,
+            auth: None,
+            bot: Some(false),
+            is_self: Some(false),
+        };
+
+        assert_eq!(session.peer(PeerId::self_user()).await.unwrap(), None);
+
+        session.cache_peer(seller.clone()).await.unwrap();
+        session.cache_peer(account.clone()).await.unwrap();
+
+        assert_eq!(
+            session.peer(PeerId::self_user()).await.unwrap(),
+            Some(account.clone())
+        );
+        assert_eq!(session.peer(account.id()).await.unwrap(), Some(account));
+        assert_eq!(session.peer(seller.id()).await.unwrap(), Some(seller));
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_session_opens_as_a_new_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("telegram.session");
+        let session = StoredSession::open(&path).await.unwrap();
+        let account = PeerInfo::User {
+            id: 100,
+            auth: None,
+            bot: Some(false),
+            is_self: Some(true),
+        };
+
+        session.set_home_dc_id(4).await.unwrap();
+        session.cache_peer(account.clone()).await.unwrap();
+        session.set_update_state(UpdateState::Channel { id: 1, pts: 50 }).await.unwrap();
+
+        session.forget().await.unwrap();
+        drop(session);
+
+        let reopened = StoredSession::open(&path).await.unwrap();
+        let state = reopened.updates_state().await.unwrap();
+
+        assert_eq!(
+            reopened.home_dc_id().unwrap(),
+            SessionData::default().home_dc
+        );
+        assert_eq!(reopened.peer(PeerId::self_user()).await.unwrap(), None);
+        assert_eq!(state.channels, []);
     }
 }

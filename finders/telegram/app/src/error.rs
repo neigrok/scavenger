@@ -36,4 +36,6 @@ pub enum Error {
     Broker(#[from] BrokerError),
     #[error("the bot can't reach the operator: {0}")]
     Operator(#[from] OperatorError),
+    #[error("the finder can't listen for the signals that stop it: {0}")]
+    Signals(#[from] std::io::Error),
 }

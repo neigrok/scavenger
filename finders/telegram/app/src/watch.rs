@@ -34,6 +34,7 @@ use telegram_store::answers::AnswerStore;
 use telegram_store::chats::ChatStore;
 use telegram_store::posts::PostStore;
 use time::OffsetDateTime;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -62,21 +63,11 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     let listening = Arc::clone(&bot);
     tokio::spawn(async move { listening.listen(said_by_operator).await });
 
-    let account = Arc::new(TelegramAccount::open(api, &settings.session()).await?);
-
-    SignIn::new(&*account, &*bot).run().await?;
-
-    let watched = WatchChats::new(&*account, &database.chats()).run(&chats).await?;
-
+    let account = TelegramAccount::open(api, &settings.session()).await?;
     let (changed, changes) = mpsc::channel(256);
-    let following = Arc::clone(&account);
-    tokio::spawn(async move {
-        if let Err(error) = following.follow(changed).await {
-            warn!(%error, "the account's updates can't be followed: the chats are caught up every few minutes instead");
-        }
-    });
 
-    let usernames = watched.iter().map(|chat| format!("@{}", chat.username())).collect::<Vec<_>>();
+    let usernames =
+        chats.iter().map(|chat| format!("@{}", chat.trim_start_matches('@'))).collect::<Vec<_>>();
     let broker: Arc<dyn Broker> = Arc::new(finder::api::Api::new(finder::api::Config {
         base: settings.broker(),
         token: broker_token,
@@ -107,9 +98,11 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     );
 
     let mut watch = Watch {
-        account: Arc::clone(&account),
+        account,
         bot: Arc::clone(&bot),
         broker: Arc::clone(&broker),
+        chat_names: chats,
+        changed,
         chats: database.chats(),
         posts: database.posts(),
         ads: database.ads(),
@@ -118,10 +111,12 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         order_reader,
         reservations: Reservations::new(),
         horizon: time::Duration::days(i64::from(settings.horizon_days())),
-        watched,
+        watched: Vec::new(),
         orders: BTreeMap::new(),
         pending: VecDeque::new(),
     };
+
+    watch.sign_in().await?;
 
     let ours = Register::new(&*broker).run().await?;
 
@@ -144,9 +139,12 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 }
 
 struct Watch {
-    account: Arc<TelegramAccount>,
+    account: TelegramAccount,
     bot: Arc<TelegramBot>,
     broker: Arc<dyn Broker>,
+    // the chats to watch, as configured, and where their live changes go
+    chat_names: Vec<String>,
+    changed: mpsc::Sender<Change>,
     chats: ChatStore,
     posts: PostStore,
     ads: AdStore,
@@ -171,6 +169,9 @@ impl Watch {
         let mut walk = tokio::time::interval(Duration::from_secs(5));
         let mut read = tokio::time::interval(Duration::from_secs(20));
         let mut retry = tokio::time::interval(Duration::from_secs(60));
+        // listened to from here on, so a stop that comes while the finder is busy waits for it
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
 
         loop {
             tokio::select! {
@@ -181,13 +182,14 @@ impl Watch {
                 _ = walk.tick() => self.walk_back().await,
                 _ = read.tick() => self.read().await,
                 _ = retry.tick() => self.retry().await,
-                _ = tokio::signal::ctrl_c() => {
-                    self.bot.tell("The finder stopped.").await?;
-
-                    return Ok(());
-                }
+                _ = interrupt.recv() => break,
+                _ = terminate.recv() => break,
             }
         }
+
+        self.bot.tell("The finder stopped.").await?;
+
+        Ok(())
     }
 
     async fn take_change(&mut self, change: Change) {
@@ -277,7 +279,7 @@ impl Watch {
         let action = DeliverPost::new(
             &*self.broker,
             &self.reservations,
-            &*self.account,
+            &self.account,
             &self.posts,
             &self.chats,
         );
@@ -300,7 +302,7 @@ impl Watch {
         for index in 0..self.watched.len() {
             let chat = self.watched[index].clone();
 
-            match CatchUp::new(&*self.account, &self.posts, &self.chats).run(&chat).await {
+            match CatchUp::new(&self.account, &self.posts, &self.chats).run(&chat).await {
                 Ok(caught) => {
                     if !caught.posts().is_empty() {
                         info!(
@@ -320,14 +322,63 @@ impl Watch {
         }
     }
 
-    async fn sign_in_again(&self) {
-        match self.account.signed_in().await {
-            Ok(true) | Err(_) => {}
-            Ok(false) => {
-                if let Err(error) = SignIn::new(&*self.account, &*self.bot).run().await {
+    // signs the account in if it isn't, joins the chats it watches, and follows them as they're written
+    async fn sign_in(&mut self) -> Result<(), Error> {
+        SignIn::new(&self.account, &*self.bot).run().await?;
+
+        let watched = WatchChats::new(&self.account, &self.chats).run(&self.chat_names).await?;
+        self.watched = watched;
+
+        if let Err(error) = self.account.follow(self.changed.clone()).await {
+            warn!(%error, "the account's updates can't be followed: the chats are caught up every few minutes instead");
+        }
+
+        Ok(())
+    }
+
+    async fn sign_in_again(&mut self) {
+        match self.account.signed_in_as().await {
+            Ok(Some(_)) | Err(_) => {}
+            Ok(None) => {
+                if let Err(error) = self.sign_in().await {
                     warn!(%error, "the account can't sign in again");
                 }
             }
+        }
+    }
+
+    // the account leaves Telegram's devices and this session; another account, or the same, signs in in its place
+    async fn sign_out(&mut self) {
+        let signed_out = match self.account.sign_out().await {
+            Ok(signed_out) => signed_out,
+            Err(error) => {
+                if let Err(error) =
+                    self.bot.tell(&format!("The account can't sign out: {error}")).await
+                {
+                    warn!(%error, "the operator can't be told the account didn't sign out");
+                }
+
+                return;
+            }
+        };
+
+        self.account = signed_out;
+
+        info!("the account signed out");
+
+        let usernames =
+            self.watched.iter().map(|chat| format!("@{}", chat.username())).collect::<Vec<_>>();
+        let told = format!(
+            "Signed out: the finder's session is gone from the account's devices. The account is still in {}: leave it yourself if you like.",
+            usernames.join(" and ")
+        );
+
+        if let Err(error) = self.bot.tell(&told).await {
+            warn!(%error, "the operator can't be told the account signed out");
+        }
+
+        if let Err(error) = self.sign_in().await {
+            warn!(%error, "the account can't sign in after signing out: it is asked again at the next catch-up");
         }
     }
 
@@ -339,7 +390,7 @@ impl Watch {
 
         let chat = self.watched[index].clone();
 
-        match WalkBack::new(&*self.account, &self.posts, &self.chats).run(&chat).await {
+        match WalkBack::new(&self.account, &self.posts, &self.chats).run(&chat).await {
             Ok(Walked::Page(_)) => {}
             Ok(Walked::Complete(complete)) => {
                 info!(
@@ -394,13 +445,15 @@ impl Watch {
         }
     }
 
-    async fn answer_operator(&self, text: &str) {
+    async fn answer_operator(&mut self, text: &str) {
         let (command, words) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
 
         let answer = match command {
             "/status" => self.status().await,
             "/search" => self.search(words.trim()).await,
-            _ => "I know /status, and /search with the words to find.".to_owned(),
+            "/sign_out" => return self.sign_out().await,
+            _ => "I know /status, /search with the words to find, and /sign_out to sign the account out."
+                .to_owned(),
         };
 
         if let Err(error) = self.bot.tell(&answer).await {
@@ -409,7 +462,11 @@ impl Watch {
     }
 
     async fn status(&self) -> String {
-        let mut lines = Vec::new();
+        let mut lines = match self.account.signed_in_as().await {
+            Ok(Some(name)) => vec![format!("Signed in as {name}.")],
+            Ok(None) => vec!["Signed out.".to_owned()],
+            Err(error) => vec![format!("The account can't be reached: {error}")],
+        };
 
         for chat in &self.watched {
             let history = match chat.history() {

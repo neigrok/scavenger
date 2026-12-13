@@ -74,7 +74,8 @@ impl Photo {
 // the finder's own Telegram account: a person's account, reading chats as its owner would
 #[async_trait]
 pub trait Telegram: Send + Sync {
-    async fn signed_in(&self) -> Result<bool, TelegramError>;
+    // the account's name, while one is signed in
+    async fn signed_in_as(&self) -> Result<Option<String>, TelegramError>;
 
     async fn qr_login(&self) -> Result<QrLogin, TelegramError>;
 

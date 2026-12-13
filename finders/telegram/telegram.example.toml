@@ -7,8 +7,8 @@ chats = ["baraholkadubae"]
 # Where the chats' people are: orders for elsewhere are answered no.
 # region = "the UAE"
 
-# How many days back an order looks for posts.
-# horizon_days = 14
+# How many days back an order looks for posts: older ones are mirrored, but never read or delivered.
+# horizon_days = 10
 
 # The application from https://my.telegram.org -> API development tools.
 api_id = 0

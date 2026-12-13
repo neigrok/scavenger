@@ -27,16 +27,14 @@ impl<'a> SignIn<'a> {
     }
 
     pub async fn run(&self) -> Result<(), SignInError> {
-        if self.telegram.signed_in().await? {
+        if self.telegram.signed_in_as().await?.is_some() {
             return Ok(());
         }
-
-        self.operator.tell("The finder's Telegram account is signed out.").await?;
 
         loop {
             let answer = self
                 .operator
-                .ask(&Question::new("How should it sign in: \"qr\" to scan a code, or \"phone\" for a code sent to the account?"))
+                .ask(&Question::new("The finder's Telegram account is signed out. How should it sign in: \"qr\" to scan a code, or \"phone\" for a code sent to the account?"))
                 .await?;
 
             let step = match Road::new(&answer) {
@@ -59,8 +57,19 @@ impl<'a> SignIn<'a> {
                 }
             }
 
-            info!("the account is signed in");
-            self.operator.tell("Signed in. The finder is watching its chats.").await?;
+            let Some(name) = self.telegram.signed_in_as().await? else {
+                return Err(TelegramError::SignInRefused {
+                    reason: "Telegram took the sign-in, then didn't know the account".to_owned(),
+                }
+                .into());
+            };
+
+            info!(account = name, "the account is signed in");
+            self.operator
+                .tell(&format!(
+                    "Signed in as {name}. The finder is watching its chats."
+                ))
+                .await?;
 
             return Ok(());
         }
@@ -179,7 +188,10 @@ mod tests {
         assert_eq!(asked, [false, false, true, true]);
         assert_eq!(*telegram.codes.lock().await, ["12345"]);
         assert_eq!(*telegram.passwords.lock().await, ["Big secret"]);
-        assert!(*telegram.signed.lock().await);
+        assert_eq!(
+            operator.told.lock().await.last().map(String::as_str),
+            Some("Signed in as John Doe (@johndoe). The finder is watching its chats.")
+        );
     }
 
     #[tokio::test]
