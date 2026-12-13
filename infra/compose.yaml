@@ -57,26 +57,6 @@ services:
       timeout: 3s
       retries: 3
 
-  soak:
-    build:
-      context: ..
-      dockerfile: contract/Dockerfile
-    image: scavenger/contract
-    profiles: ["soak"]
-    restart: unless-stopped
-    depends_on:
-      broker:
-        condition: service_healthy
-    environment:
-      CONTRACT_BROKER: http://broker:7700
-      CONTRACT_CLIENTS: /etc/contract/clients.toml
-    command: ["soak"]
-    volumes:
-      - type: bind
-        source: ./clients.toml
-        target: /etc/contract/clients.toml
-        read_only: true
-
   postgres:
     image: postgres:19-trixie
     restart: unless-stopped

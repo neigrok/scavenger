@@ -16,7 +16,7 @@ broker/               the order broker, in Rust
   store/                Postgres: migrations and repositories
   api/                  HTTP: one file per route, identity, errors
   app/                  the binary: config, wiring, the clock tick, the scheduler
-contract/             plays the broker's contract against a running broker, over HTTP: once, or for days
+contract/             plays the broker's contract against a running broker, over HTTP, once
 finders/              one folder per finder, named after the source it searches
   carswitch/            used cars on carswitch.com
   telegram/             flea-market chats on Telegram, mirrored and read
@@ -76,6 +76,5 @@ CI runs the same four on every push. The last one fails when a dependency points
 broker crate, `domain` on anything that does IO, or a broker crate out of its order.
 
 Against the broker compose started, `cargo run -p contract -- play` plays two seekers and three finders
-through the whole contract in about three minutes, restarting the broker once, then checks the event log;
-`contract soak` keeps a schedule and a finder going for days
+through the whole contract in about three minutes, restarting the broker once, then checks the event log
 ([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).

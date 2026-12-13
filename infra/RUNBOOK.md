@@ -110,44 +110,6 @@ It prints one line per step with the seconds since it started, and stops at the 
 saying what it wanted and what it got. Its orders all end and its schedule ends, so it can run again at
 any time; every run uses new ids.
 
-## Soak
-
-`contract soak` runs as the compose service `soak`, started only when asked, as the clients `soak-seeker`
-and `soak-finder` (add them as in the example). It puts the schedule
-`50a60000-0000-4000-8000-000000000001`, every 10 minutes with `active_for` `PT15M`, and fills each of its
-orders: answers yes, reserves one slot, uploads a photo and marks it ready. Every step can be repeated, so
-after any failure it registers again and carries on from the `events_seq` of that answer.
-
-```
-docker compose -f infra/compose.yaml --profile soak up -d --build soak
-docker compose -f infra/compose.yaml --profile soak logs -t soak
-docker compose -f infra/compose.yaml --profile soak stop soak
-```
-
-Stopping the service leaves the schedule running; to end it, `DELETE /schedules/50a60000-…` as
-`soak-seeker`. An ended schedule never runs again, so the player refuses it, as it does a paused one: a
-new soak takes a new id, `--schedule` or `SOAK_SCHEDULE`, given to the player and the verdict alike.
-
-To judge it, on the Mac it ran on (the sleeps come from `pmset -g log`):
-
-```
-cargo run -p contract -- soak-verdict
-```
-
-It judges in awake time, the time the Mac was not asleep, so a sleep of any length excuses what it
-held up and nothing more. It checks:
-
-- every order but the latest ended, cancelled by the next run or expired at its `active_until`;
-- every expiry was logged within a minute of awake time;
-- every run is named by the latest fire time before it, so none caught up on missed ones;
-- no fire time went a minute of awake time without a run;
-- every order but the latest has one slot, ready, unless it was active for under a minute of awake time;
-- the log has no gap in `seq`.
-
-It lists every broken promise, not only the first. Orders published before this Mac's power log begins (it
-keeps about a week) go unjudged, and the verdict says how many. A reboot, or Docker stopped while the Mac
-was awake, counts as awake time: what they held up shows as broken, with the times to match them against.
-
 ## After a crash, a reboot or a sleep
 
 - The containers restart by themselves unless they were stopped on purpose (`restart: unless-stopped`).

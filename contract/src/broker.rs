@@ -15,12 +15,6 @@ pub struct Broker {
     agent: Agent,
     base: String,
     clients: Clients,
-    delivery: Delivery,
-}
-
-pub enum Delivery {
-    Once,
-    Twice,
 }
 
 pub struct Client<'a> {
@@ -44,7 +38,7 @@ pub struct Reply {
 }
 
 impl Broker {
-    pub fn new(base: String, clients: Clients, delivery: Delivery) -> Self {
+    pub fn new(base: String, clients: Clients) -> Self {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
@@ -55,7 +49,6 @@ impl Broker {
             agent,
             base,
             clients,
-            delivery,
         }
     }
 
@@ -159,11 +152,8 @@ impl Client<'_> {
         path: &str,
         payload: &Payload,
     ) -> Result<Reply, ContractError> {
+        // every write goes twice, as a client whose answer was lost would send it, and wants the same answer
         let first = self.send(step, method.clone(), path, payload)?;
-        match self.broker.delivery {
-            Delivery::Once => return Ok(first),
-            Delivery::Twice => {}
-        }
 
         let repeat_step = format!("{step}, sent again as if its reply was lost");
         let repeat = self.send(&repeat_step, method, path, payload)?;

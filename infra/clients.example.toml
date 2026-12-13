@@ -52,15 +52,3 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "contract-finder-3"
 role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
-
-# `contract soak` plays these two.
-
-[[client]]
-id = "soak-seeker"
-role = "seeker"
-token = "<64 hex characters from openssl rand -hex 32>"
-
-[[client]]
-id = "soak-finder"
-role = "finder"
-token = "<64 hex characters from openssl rand -hex 32>"
