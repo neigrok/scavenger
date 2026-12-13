@@ -14,7 +14,7 @@ use grammers_client::session::types::{PeerKind, PeerRef};
 use grammers_client::session::updates::UpdatesLike;
 use grammers_client::update::Update;
 use grammers_client::{Client, InvocationError, SenderPool, SignInError, tl};
-use telegram_actions::telegram::{Photo, QrLogin, Step, Telegram, TelegramError};
+use telegram_actions::telegram::{Joined, Photo, QrLogin, Step, Telegram, TelegramError};
 use telegram_domain::chat::{Chat, ChatId};
 use telegram_domain::post::{Change, Post, PostNumber};
 use telegram_domain::sign_in::{LoginCode, PhoneNumber};
@@ -431,7 +431,7 @@ impl Telegram for TelegramAccount {
         }
     }
 
-    async fn join(&self, username: &str) -> Result<Chat, TelegramError> {
+    async fn join(&self, username: &str) -> Result<Joined, TelegramError> {
         let username = username.trim_start_matches('@');
         let unknown = || TelegramError::UnknownChat {
             username: username.to_owned(),
@@ -462,20 +462,22 @@ impl Telegram for TelegramAccount {
             })?
             .ok_or_else(unknown)?;
 
-        match self.client.join_chat(peer_ref).await {
-            Ok(_) => {}
-            Err(error) if error.is("USER_ALREADY_PARTICIPANT") => {}
+        let joined = match self.client.join_chat(peer_ref).await {
+            Ok(_) => Joined::Member(chat),
+            Err(error) if error.is("USER_ALREADY_PARTICIPANT") => Joined::Member(chat),
+            // the chat's admins let members in: the request waits for one of them, as it did if asked before
+            Err(error) if error.is("INVITE_REQUEST_SENT") => Joined::Requested(chat),
             Err(error) => {
                 return Err(TelegramError::Unjoinable {
                     username: username.to_owned(),
                     reason: error.to_string(),
                 });
             }
-        }
+        };
 
-        self.peers.lock().await.insert(chat.id(), peer_ref);
+        self.peers.lock().await.insert(joined.chat().id(), peer_ref);
 
-        Ok(chat)
+        Ok(joined)
     }
 
     async fn page(

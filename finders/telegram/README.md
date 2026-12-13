@@ -75,7 +75,9 @@ walk back ────┘
 ```
 
 - **Live**: every new, edited or deleted message in a watched chat arrives from Telegram as it happens and is
-  mirrored at once. Telegram's updates in other chats, private ones included, are passed over.
+  mirrored at once. Telegram's updates in other chats, private ones included, are passed over. A chat whose
+  admins let members in gets a join request instead; until one of them approves it, the chat's history is
+  still read, but nothing comes live, so its posts arrive with the catch-up. The bot says which chats wait.
 - **Catch-up**, every five minutes and at start: each chat is paged newest first down to its newest mirrored
   post, so what the updates missed while the finder was away is mirrored too.
 - **Walk back**, a page of 100 every five seconds: each chat's past, older than its oldest mirrored post,

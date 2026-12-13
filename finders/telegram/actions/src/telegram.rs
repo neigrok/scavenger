@@ -51,6 +51,30 @@ pub enum Step {
     Expired,
 }
 
+// how the account stands in a chat it set out to join
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joined {
+    // the chat's posts reach the account as they're written
+    Member(Chat),
+    // the chat's admins let members in: until one does, its history is read, but nothing comes live
+    Requested(Chat),
+}
+
+impl Joined {
+    pub fn chat(&self) -> &Chat {
+        match self {
+            Joined::Member(chat) | Joined::Requested(chat) => chat,
+        }
+    }
+
+    pub fn with_chat(self, chat: Chat) -> Self {
+        match self {
+            Joined::Member(_) => Joined::Member(chat),
+            Joined::Requested(_) => Joined::Requested(chat),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Photo {
     number: PostNumber,
@@ -88,7 +112,7 @@ pub trait Telegram: Send + Sync {
     async fn enter_password(&self, password: &str) -> Result<(), TelegramError>;
 
     // the chat with this @username, joined so its posts reach the account as they're written
-    async fn join(&self, username: &str) -> Result<Chat, TelegramError>;
+    async fn join(&self, username: &str) -> Result<Joined, TelegramError>;
 
     // up to a hundred posts, newest first, before the given number or from the chat's newest
     async fn page(

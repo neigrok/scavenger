@@ -19,7 +19,7 @@ use crate::reader::{AdReader, OrderReader, ReaderError};
 use crate::repositories::{
     AdRepository, AnswerRepository, ChatRepository, PostRepository, StoreError,
 };
-use crate::telegram::{Photo, QrLogin, Step, Telegram, TelegramError};
+use crate::telegram::{Joined, Photo, QrLogin, Step, Telegram, TelegramError};
 
 pub fn watched_chat() -> Chat {
     Chat::new(ChatId::new(1), "fleamarket", "Flea market")
@@ -70,6 +70,8 @@ pub fn order(number: u128, budget: Option<(&str, &str)>) -> Order {
 pub struct FakeTelegram {
     pub account: Mutex<Option<String>>,
     pub chats: Mutex<Vec<Chat>>,
+    // the chats whose admins let members in: joining one sends a request
+    pub requested: Mutex<Vec<String>>,
     pub posts: Mutex<Vec<Post>>,
     pub scans: Mutex<VecDeque<Step>>,
     pub password_hint: Mutex<Option<String>>,
@@ -137,15 +139,21 @@ impl Telegram for FakeTelegram {
         Ok(())
     }
 
-    async fn join(&self, username: &str) -> Result<Chat, TelegramError> {
+    async fn join(&self, username: &str) -> Result<Joined, TelegramError> {
         let username = username.trim_start_matches('@');
         let chats = self.chats.lock().await;
 
-        chats.iter().find(|chat| chat.username() == username).cloned().ok_or_else(|| {
-            TelegramError::UnknownChat {
+        let Some(chat) = chats.iter().find(|chat| chat.username() == username).cloned() else {
+            return Err(TelegramError::UnknownChat {
                 username: username.to_owned(),
-            }
-        })
+            });
+        };
+
+        if self.requested.lock().await.iter().any(|requested| requested == username) {
+            return Ok(Joined::Requested(chat));
+        }
+
+        Ok(Joined::Member(chat))
     }
 
     async fn page(

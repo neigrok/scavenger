@@ -20,7 +20,7 @@ use telegram_actions::posts::catch_up::CatchUp;
 use telegram_actions::posts::take_change::TakeChange;
 use telegram_actions::posts::walk_back::{WalkBack, Walked};
 use telegram_actions::repositories::{ChatRepository, PostRepository};
-use telegram_actions::telegram::Telegram;
+use telegram_actions::telegram::{Joined, Telegram};
 use telegram_domain::answer::Answer;
 use telegram_domain::chat::{Chat, History};
 use telegram_domain::delivery::Delivery;
@@ -128,12 +128,6 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
     let (followed_by_broker, followed) = mpsc::channel(64);
     tokio::spawn(Follower::new(Arc::clone(&broker), ours.after()).run(followed_by_broker));
-
-    bot.tell(&format!(
-        "The finder is watching {}.",
-        usernames.join(" and ")
-    ))
-    .await?;
 
     watch.keep(changes, followed, said).await
 }
@@ -322,16 +316,31 @@ impl Watch {
         }
     }
 
-    // signs the account in if it isn't, joins the chats it watches, and follows them as they're written
+    // signs the account in if it isn't, follows what it is sent as it's written, and joins the chats it watches
     async fn sign_in(&mut self) -> Result<(), Error> {
         SignIn::new(&self.account, &*self.bot).run().await?;
-
-        let watched = WatchChats::new(&self.account, &self.chats).run(&self.chat_names).await?;
-        self.watched = watched;
 
         if let Err(error) = self.account.follow(self.changed.clone()).await {
             warn!(%error, "the account's updates can't be followed: the chats are caught up every few minutes instead");
         }
+
+        let joined = WatchChats::new(&self.account, &self.chats).run(&self.chat_names).await?;
+
+        self.watched = joined.iter().map(|joined| joined.chat().clone()).collect();
+
+        let mut lines = Vec::new();
+
+        for joined in &joined {
+            match joined {
+                Joined::Member(chat) => lines.push(format!("Watching @{}.", chat.username())),
+                Joined::Requested(chat) => lines.push(format!(
+                    "Watching @{}, which the account asked to join: until its admins let it in, its posts are caught up every 5 minutes, not as they're written.",
+                    chat.username()
+                )),
+            }
+        }
+
+        self.bot.tell(&lines.join("\n")).await?;
 
         Ok(())
     }
@@ -378,7 +387,13 @@ impl Watch {
         }
 
         if let Err(error) = self.sign_in().await {
-            warn!(%error, "the account can't sign in after signing out: it is asked again at the next catch-up");
+            warn!(%error, "the account signed out, and the next doesn't watch the chats yet");
+
+            if let Err(error) =
+                self.bot.tell(&format!("The chats aren't watched yet: {error}")).await
+            {
+                warn!(%error, "the operator can't be told the chats aren't watched");
+            }
         }
     }
 

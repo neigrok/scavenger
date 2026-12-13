@@ -65,11 +65,7 @@ impl<'a> SignIn<'a> {
             };
 
             info!(account = name, "the account is signed in");
-            self.operator
-                .tell(&format!(
-                    "Signed in as {name}. The finder is watching its chats."
-                ))
-                .await?;
+            self.operator.tell(&format!("Signed in as {name}.")).await?;
 
             return Ok(());
         }
@@ -190,7 +186,7 @@ mod tests {
         assert_eq!(*telegram.passwords.lock().await, ["Big secret"]);
         assert_eq!(
             operator.told.lock().await.last().map(String::as_str),
-            Some("Signed in as John Doe (@johndoe). The finder is watching its chats.")
+            Some("Signed in as John Doe (@johndoe).")
         );
     }
 
