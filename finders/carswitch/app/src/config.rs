@@ -1,43 +1,143 @@
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::Parser;
+use clients::clients_file::{ClientsFile, Role};
+use serde::Deserialize;
 
-#[derive(Clone, Debug, Parser)]
-pub struct Config {
-    #[arg(long, env = "BROKER_URL", default_value = "http://127.0.0.1:8080")]
-    pub broker: String,
-    #[arg(long, env = "BROKER_TOKEN")]
-    pub token: String,
-    #[arg(long, env = "CARSWITCH_FINDER", default_value = "carswitch")]
-    pub finder: String,
-    #[arg(long, env = "CARSWITCH_TITLE", default_value = "CarSwitch")]
-    pub title: String,
+use crate::error::Error;
+
+#[derive(Parser)]
+#[command(about = "Finds the used cars the broker's orders ask for on carswitch.com")]
+pub struct Cli {
     #[arg(
         long,
-        env = "CARSWITCH_DATABASE",
-        default_value = "data/answers.sqlite"
+        env = "CARSWITCH_CONFIG",
+        default_value = "finders/carswitch/carswitch.toml"
     )]
-    pub database: String,
-    #[arg(long, env = "CARSWITCH_SOLVER_KEY")]
-    pub solver: Option<String>,
-    #[arg(long, env = "CARSWITCH_CHROME")]
-    pub chrome: Option<PathBuf>,
-    #[arg(long, env = "CARSWITCH_HEADLESS", default_value_t = true)]
-    pub headless: bool,
-    #[arg(long, env = "CARSWITCH_LLM_KEY")]
-    pub llm_key: String,
-    #[arg(long, env = "CARSWITCH_LLM_MODEL", default_value = "claude-opus-5-5")]
-    pub llm_model: String,
-    #[arg(
-        long,
-        env = "CARSWITCH_LLM_FALLBACK",
-        default_value = "claude-sonnet-5-5"
-    )]
-    pub llm_fallback: String,
-    #[arg(long, env = "CARSWITCH_LATEST_EVERY", default_value_t = 300)]
-    pub latest_every: u64,
-    #[arg(long, env = "CARSWITCH_HOT_EVERY", default_value_t = 1800)]
-    pub hot_every: u64,
-    #[arg(long, env = "CARSWITCH_WALK_EVERY", default_value_t = 86_400)]
-    pub walk_every: u64,
+    pub config: PathBuf,
+}
+
+// carswitch.toml: the broker, the model, the browser and how often the site is read. The environment says
+// only where things are, as a container's differ: CARSWITCH_DATABASE, CARSWITCH_CHROME, BROKER_URL and
+// BROKER_CLIENTS
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigFile {
+    broker: Option<String>,
+    clients: Option<PathBuf>,
+    client: Option<String>,
+    database: Option<PathBuf>,
+    llm_key: Option<String>,
+    order_model: Option<String>,
+    fallback_model: Option<String>,
+    solver_key: Option<String>,
+    chrome: Option<PathBuf>,
+    headless: Option<bool>,
+    latest_every_minutes: Option<u64>,
+    hot_every_minutes: Option<u64>,
+    walk_every_hours: Option<u64>,
+}
+
+// what the finder runs with: a place from the environment first, then carswitch.toml, then its default
+pub struct Settings {
+    path: PathBuf,
+    file: ConfigFile,
+}
+
+impl Settings {
+    pub fn read(path: &Path) -> Result<Self, Error> {
+        let unreadable = |reason: String| Error::Config {
+            path: path.display().to_string(),
+            reason,
+        };
+
+        let file = match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|error| unreadable(error.to_string()))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => ConfigFile::default(),
+            Err(error) => return Err(unreadable(error.to_string())),
+        };
+
+        Ok(Self {
+            path: path.to_owned(),
+            file,
+        })
+    }
+
+    pub fn broker(&self) -> String {
+        let from_env = std::env::var("BROKER_URL").ok();
+
+        from_env.or(self.file.broker.clone()).unwrap_or_else(|| "http://127.0.0.1:7700".to_owned())
+    }
+
+    pub fn clients(&self) -> PathBuf {
+        let from_env = std::env::var("BROKER_CLIENTS").ok().map(PathBuf::from);
+
+        from_env
+            .or(self.file.clients.clone())
+            .unwrap_or_else(|| PathBuf::from("infra/clients.toml"))
+    }
+
+    pub fn client(&self) -> String {
+        self.file.client.clone().unwrap_or_else(|| "carswitch".to_owned())
+    }
+
+    // the finder's token, from the broker's own clients file
+    pub fn broker_token(&self) -> Result<String, Error> {
+        let clients = ClientsFile::read(&self.clients())?;
+        let token = clients.token(&self.client(), Role::Finder)?;
+
+        Ok(token.to_owned())
+    }
+
+    pub fn database(&self) -> PathBuf {
+        let from_env = std::env::var("CARSWITCH_DATABASE").ok().map(PathBuf::from);
+
+        from_env
+            .or(self.file.database.clone())
+            .unwrap_or_else(|| PathBuf::from("data/carswitch.db"))
+    }
+
+    pub fn llm_key(&self) -> Result<String, Error> {
+        self.file.llm_key.clone().ok_or_else(|| Error::Missing {
+            key: "llm_key",
+            path: self.path.display().to_string(),
+        })
+    }
+
+    pub fn order_model(&self) -> String {
+        self.file.order_model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
+    }
+
+    pub fn fallback_model(&self) -> String {
+        self.file.fallback_model.clone().unwrap_or_else(|| "claude-sonnet-5-5".to_owned())
+    }
+
+    // the captcha solver's key: without one, a challenged page stays unread
+    pub fn solver_key(&self) -> Option<String> {
+        self.file.solver_key.clone()
+    }
+
+    pub fn chrome(&self) -> Option<PathBuf> {
+        let from_env = std::env::var("CARSWITCH_CHROME").ok().map(PathBuf::from);
+
+        from_env.or(self.file.chrome.clone())
+    }
+
+    pub fn headless(&self) -> bool {
+        self.file.headless.unwrap_or(true)
+    }
+
+    pub fn latest_every(&self) -> Duration {
+        Duration::from_secs(self.file.latest_every_minutes.unwrap_or(5) * 60)
+    }
+
+    pub fn hot_every(&self) -> Duration {
+        Duration::from_secs(self.file.hot_every_minutes.unwrap_or(30) * 60)
+    }
+
+    pub fn walk_every(&self) -> Duration {
+        Duration::from_secs(self.file.walk_every_hours.unwrap_or(24) * 3600)
+    }
 }

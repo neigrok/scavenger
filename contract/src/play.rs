@@ -18,7 +18,7 @@ pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
     let run_id = Uuid::new_v4();
     let started = Instant::now();
 
-    let reader = broker.client(FIRST_SEEKER)?;
+    let reader = broker.seeker(FIRST_SEEKER)?;
     let step = "read the log's end before the run";
     let before = number(
         step,

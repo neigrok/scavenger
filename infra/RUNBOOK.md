@@ -5,14 +5,17 @@ root.
 
 ## Start
 
-The first time, write the clients file from its example and give each client a token:
+The first time, write the clients file and each finder's settings from their examples, give each client a
+token, and fill in each finder's keys:
 
 ```
 cp infra/clients.example.toml infra/clients.toml
+cp finders/telegram/telegram.example.toml finders/telegram/telegram.toml
+cp finders/carswitch/carswitch.example.toml finders/carswitch/carswitch.toml
 openssl rand -hex 32
 ```
 
-Then:
+Then one command starts everything: Postgres, the broker, the UI and every finder.
 
 ```
 docker compose -f infra/compose.yaml up -d --build
@@ -30,10 +33,22 @@ Postgres starts first; the broker waits until it is healthy, then applies any ne
 serves. Postgres is on a network only the broker joins, and nothing publishes its port, so it trusts
 every connection without a password.
 
+The finders start after the broker is healthy, and each joins the same way:
+
+- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`), mounted read-only; it reads its
+  own token from there;
+- **how it runs**: its own `finders/<finder>/<finder>.toml`, mounted read-only, the only place its keys are;
+- **what it keeps**: its own volume (see Data).
+
+Their environment says only where things are: `BROKER_URL` and `BROKER_CLIENTS`, as the UI's does. Compose
+won't start a finder whose settings file is missing. On its first start, the Telegram finder asks for the
+account's sign-in through its bot ([finders/telegram/README.md](../finders/telegram/README.md) §3).
+
 ## Upgrade
 
-Pull the new code and run the start command again: compose rebuilds the image and replaces the container.
-The broker stops gracefully on SIGTERM.
+Pull the new code and run the start command again: compose rebuilds the images and replaces the containers.
+The broker stops gracefully on SIGTERM; the Telegram finder ends the step it is on first, for up to two
+minutes. The images build in one shared cargo cache and take turns in it.
 
 ## Clients
 
@@ -51,8 +66,9 @@ docker compose -f infra/compose.yaml restart broker
 The broker refuses to start on an id listed twice, a token shared by two clients or one that is too short,
 and says which client is wrong. It never logs a token.
 
-The UI reads its own entry, `ui-seeker`, from the same file at start, and refuses to start if the entry is
-missing or isn't a seeker. After changing that entry, restart both:
+Every other app reads its own entry from the same file at start: the UI `ui-seeker`, a seeker; the finders
+`telegram` and `carswitch`. Each refuses to start if its entry is missing or has the other role, and says
+which. After changing an entry, restart the broker and that app:
 
 ```
 docker compose -f infra/compose.yaml restart broker ui
@@ -61,8 +77,19 @@ docker compose -f infra/compose.yaml restart broker ui
 ## Data
 
 The database lives in the volume `scavenger_postgres`, and the findings' files in `scavenger_data`,
-mounted at the broker's `/data`. `down` and `up` keep both; only
+mounted at the broker's `/data`. Each finder keeps its own volume at its `/data`: `scavenger_telegram` holds
+the mirror and the account's session, which is the account itself and as secret as `telegram.toml`;
+`scavenger_carswitch` holds the answers. `down` and `up` keep them all; only
 `docker compose -f infra/compose.yaml down --volumes` deletes them. There are no backups.
+
+To move a mirror made by `cargo run -p telegram` into its volume, once, stop that finder first (Telegram
+revokes a session two finders use at once), then:
+
+```
+docker compose -f infra/compose.yaml run --rm --no-deps --user root --entrypoint sh \
+  --volume "$PWD/data:/from:ro" telegram \
+  -c 'cp /from/telegram.db* /from/telegram.session* /data/ && chown telegram /data/* && chmod 600 /data/telegram.session*'
+```
 
 To look inside:
 
@@ -74,6 +101,7 @@ docker compose -f infra/compose.yaml exec postgres psql --username broker
 
 ```
 docker compose -f infra/compose.yaml logs -f broker
+docker compose -f infra/compose.yaml logs -f telegram carswitch
 ```
 
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a

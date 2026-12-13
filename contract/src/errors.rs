@@ -1,3 +1,5 @@
+use clients::clients_file::ClientsFileError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ContractError {
     #[error("{step}: wanted {wanted}, got {got}")]
@@ -12,8 +14,8 @@ pub enum ContractError {
         #[source]
         source: ureq::Error,
     },
-    #[error("the clients file {path} {reason}")]
-    Clients { path: String, reason: String },
+    #[error(transparent)]
+    Clients(#[from] ClientsFileError),
     #[error("{step}: `{command}` {reason}")]
     Command {
         step: String,

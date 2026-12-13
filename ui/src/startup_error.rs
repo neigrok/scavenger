@@ -1,6 +1,7 @@
 use std::io;
 use std::net::SocketAddr;
 
+use clients::clients_file::ClientsFileError;
 use tracing_subscriber::filter::FromEnvError;
 use tracing_subscriber::util::TryInitError;
 
@@ -10,8 +11,8 @@ pub enum StartupError {
     LogFilter(#[from] FromEnvError),
     #[error("logging can't start: {0}")]
     Logging(#[from] TryInitError),
-    #[error("the clients file {path} {reason}")]
-    Clients { path: String, reason: String },
+    #[error(transparent)]
+    Clients(#[from] ClientsFileError),
     #[error("UI_ORIGINS: {0} isn't an http or https origin like http://127.0.0.1:7701")]
     Origin(String),
     #[error("the HTTP client can't be built: {0}")]

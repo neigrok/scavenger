@@ -5,8 +5,9 @@ WORKDIR /src
 COPY rust-toolchain.toml .
 RUN rustup toolchain install
 COPY . .
+# every image builds in the workspace's one target cache: built together, they take turns and share it
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/src/target,sharing=locked \
     cargo build --release --locked -p broker \
     && cp target/release/broker /usr/local/bin/broker
 

@@ -25,11 +25,13 @@ llm_key = "<sk-ant-...>"
 # order_model = "claude-opus-5-5"
 # fallback_model = "claude-sonnet-5-5"
 
-# The broker, and the client it knows the finder as in its clients file.
+# The broker, and the client it knows the finder as in its clients file. In a container, BROKER_URL and
+# BROKER_CLIENTS stand over these.
 # broker = "http://127.0.0.1:7700"
 # clients = "infra/clients.toml"
 # client = "telegram"
 
-# The session (the account itself, mode 600) and the mirror. Both default to these.
+# The session (the account itself, mode 600) and the mirror. Both default to these; TELEGRAM_SESSION and
+# TELEGRAM_DATABASE stand over them in a container.
 # session = "data/telegram.session"
 # database = "data/telegram.db"

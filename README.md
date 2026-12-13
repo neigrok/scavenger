@@ -21,13 +21,14 @@ finders/              one folder per finder, named after the source it searches
   carswitch/            used cars on carswitch.com
   telegram/             flea-market chats on Telegram, mirrored and read
 libs/                 what every bot shares
+  clients/              infra/clients.toml, read the same way by the broker and by every client of it
   finder/               the broker's finder side: its client, following its log, reservations
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
   llm/                  Claude, behind a port
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
-  compose.yaml          the broker, its Postgres and the UI
+  compose.yaml          everything: the broker, its Postgres, the UI and every finder
   compose.test.yaml     a throwaway Postgres for the tests
   clients.example.toml  the shape of clients.toml: every client, its role and token
   RUNBOOK.md
@@ -43,11 +44,15 @@ Cargo.toml            the Rust workspace: the broker and every Rust bot
 - Each bot picks its language. A Rust bot joins the root Cargo workspace; a Python bot is its own uv
   project.
 - Every part that runs has a Dockerfile in its own folder. `infra/compose.yaml` builds and starts them all.
+- Every app joins the same way: its client in `infra/clients.toml`, whose token it reads from there; its own
+  git-ignored `<app>.toml` for its settings and secrets; its own volume for what it keeps. The environment
+  only says where things are: `BROKER_URL`, `BROKER_CLIENTS` and the app's own paths.
 
 ## Run it
 
 The first time, copy `infra/clients.example.toml` to `infra/clients.toml` and give each client a token
-(`openssl rand -hex 32`). Then:
+(`openssl rand -hex 32`), and copy each finder's `<finder>.example.toml` next to it as `<finder>.toml` and fill
+it in. Then one command starts the broker, the UI and every finder:
 
 ```
 docker compose -f infra/compose.yaml up -d --build

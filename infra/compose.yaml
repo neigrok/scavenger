@@ -41,8 +41,8 @@ services:
       broker:
         condition: service_healthy
     environment:
-      UI_BROKER: http://broker:7700
-      UI_CLIENTS: /etc/ui/clients.toml
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/ui/clients.toml
       UI_CLIENT: ui-seeker
     ports:
       - "127.0.0.1:7701:7701"
@@ -56,6 +56,54 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
+
+  telegram:
+    build:
+      context: ..
+      dockerfile: finders/telegram/Dockerfile
+    image: scavenger/telegram
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/telegram/clients.toml
+    volumes:
+      - telegram:/data
+      - type: bind
+        source: ../finders/telegram/telegram.toml
+        target: /etc/telegram/telegram.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/telegram/clients.toml
+        read_only: true
+    # a step under way (a batch of posts read, a page of history) ends before the finder does
+    stop_grace_period: 2m
+
+  carswitch:
+    build:
+      context: ..
+      dockerfile: finders/carswitch/Dockerfile
+    image: scavenger/carswitch
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/carswitch/clients.toml
+    volumes:
+      - carswitch:/data
+      - type: bind
+        source: ../finders/carswitch/carswitch.toml
+        target: /etc/carswitch/carswitch.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/carswitch/clients.toml
+        read_only: true
 
   postgres:
     image: postgres:19-trixie
@@ -81,3 +129,5 @@ networks:
 volumes:
   data:
   postgres:
+  telegram:
+  carswitch:

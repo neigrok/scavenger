@@ -9,9 +9,9 @@ use crate::event_log::Logged;
 use crate::ledger::Ledger;
 
 pub fn play(broker: &Broker, ledger: &mut Ledger, order: &str) -> Result<(), ContractError> {
-    let seeker = broker.client(FIRST_SEEKER)?;
-    let other_seeker = broker.client(SECOND_SEEKER)?;
-    let finder = broker.client(FIRST_FINDER)?;
+    let seeker = broker.seeker(FIRST_SEEKER)?;
+    let other_seeker = broker.seeker(SECOND_SEEKER)?;
+    let finder = broker.finder(FIRST_FINDER)?;
     let cancel = format!("/orders/{order}/cancel");
 
     let step = "another seeker can't cancel the order";

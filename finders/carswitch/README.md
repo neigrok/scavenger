@@ -384,7 +384,7 @@ Chromium ships in the finder's image, and `site` is the only crate that knows ei
 
 ## 9. Its own database
 
-A SQLite file in the volume `scavenger_carswitch`, with one table:
+A SQLite file, `data/carswitch.db`, or in a container the volume `scavenger_carswitch`, with one table:
 
 | Table | Holds |
 |---|---|
@@ -410,7 +410,23 @@ their reservations, and its findings.
 
 ---
 
-## 11. Layout
+## 11. Running it
+
+```
+cp finders/carswitch/carswitch.example.toml finders/carswitch/carswitch.toml   # then fill it in
+cargo run -p carswitch
+```
+
+The broker needs a `[[client]]` with id `carswitch` and role `finder` in `infra/clients.toml`, and a restart
+to read it; the finder reads its token from there. Its keys, the model's and the captcha solver's, live in
+`carswitch.toml` only. In a container, `CARSWITCH_DATABASE`, `CARSWITCH_CHROME`, `BROKER_URL` and
+`BROKER_CLIENTS` say where things are, and `CARSWITCH_CONFIG` names another file.
+`docker compose -f infra/compose.yaml up -d` runs it with everything else
+([infra/RUNBOOK.md](../../infra/RUNBOOK.md)).
+
+---
+
+## 12. Layout
 
 ```
 libs/
@@ -422,7 +438,7 @@ finders/carswitch/
   site/               carswitch-site       carswitch.com through one session: the client that takes its pages, the browser that answers a challenge, the solver behind it, the limiter; its listings, its pages and the flight rows they carry, parsed into the domain
   reader/             carswitch-reader     OrderReader over an Llm: the instructions, the reading's schema, its parsing
   store/              carswitch-store      SQLite: the answers
-  app/                carswitch            the binary: config, wiring, the index's task, the log loop, the timers
+  app/                carswitch            the binary: carswitch.toml, wiring, the index's task, the log loop, the timers
   Dockerfile
 ```
 
@@ -475,7 +491,7 @@ Each refresh returns the ads it added or changed, and those are matched against 
 
 ---
 
-## 12. Tests
+## 13. Tests
 
 - **domain**: the answer rules, bounds, admitting ads against several alternatives, heat and when an ad is due,
   what each refresh changes in the index, once per price; beside the code.
@@ -507,7 +523,7 @@ Each refresh returns the ads it added or changed, and those are matched against 
 
 ---
 
-## 13. Decisions
+## 14. Decisions
 
 - The finder learns of orders by long-polling the log, and of late offers by registering.
 - An LLM reads the order; the domain's rules decide. The LLM proposes in the catalogue's slugs, so no display
@@ -540,7 +556,7 @@ Each refresh returns the ads it added or changed, and those are matched against 
 - A crate per adapter. One task owns the index; everything else sends it what it found. The rate limit, the
   session, the browser and the solver live in `site`, beside the requests.
 
-## 14. Risks
+## 15. Risks
 
 - **The client's TLS is not Chrome's.** The wall checks the token, which the client carries under the browser's
   headers; if it starts weighing the handshake instead, the door becomes the road and every page is rendered for

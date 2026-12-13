@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+clients.workspace = true
 clap.workspace = true
 finder.workspace = true
 llm.workspace = true

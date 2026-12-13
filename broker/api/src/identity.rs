@@ -6,6 +6,7 @@ use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
 use broker_domain::client::{Client, ClientId, MalformedClientId, Role};
+use clients::clients_file::{self, ClientsFile};
 use subtle::ConstantTimeEq;
 use tracing::Span;
 
@@ -40,6 +41,25 @@ pub enum ClientsError {
 }
 
 impl Clients {
+    // everyone the clients file lists, once no two share an id or a token
+    pub fn listed(file: &ClientsFile) -> Result<Self, ClientsError> {
+        let entries = file
+            .clients()
+            .iter()
+            .map(|entry| {
+                let role = match entry.role() {
+                    clients_file::Role::Seeker => Role::Seeker,
+                    clients_file::Role::Finder => Role::Finder,
+                };
+                let client = Client::new(ClientId::new(entry.id().to_owned()), role);
+
+                (Token::new(entry.token().to_owned()), client)
+            })
+            .collect();
+
+        Self::new(entries)
+    }
+
     pub fn new(entries: Vec<(Token, Client)>) -> Result<Self, ClientsError> {
         for (index, (token, client)) in entries.iter().enumerate() {
             let id = client.id().as_str();

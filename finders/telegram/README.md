@@ -168,9 +168,11 @@ cargo run -p telegram
 ```
 
 The broker needs a `[[client]]` with id `telegram` and role `finder` in `infra/clients.toml`, and a restart
-to read it. In a container, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_BOT_TOKEN`,
-`TELEGRAM_OPERATOR_CHAT`, `TELEGRAM_LLM_KEY`, `TELEGRAM_SESSION`, `TELEGRAM_DATABASE`, `BROKER_URL` and
-`BROKER_TOKEN` stand over the file, and `TELEGRAM_CONFIG` names another file.
+to read it; the finder reads its token from there. Its keys live in `telegram.toml` only. In a container,
+`TELEGRAM_SESSION`, `TELEGRAM_DATABASE`, `BROKER_URL` and `BROKER_CLIENTS` say where things are, and
+`TELEGRAM_CONFIG` names another file. `docker compose -f infra/compose.yaml up -d` runs it with everything
+else ([infra/RUNBOOK.md](../../infra/RUNBOOK.md)): its mirror and session then live in the volume
+`scavenger_telegram`.
 
 ```
 cargo run -p telegram -- search 'диван'

@@ -14,7 +14,7 @@ pub fn play(
     order: &str,
     run_id: Uuid,
 ) -> Result<u64, ContractError> {
-    let late = broker.client(LATE_FINDER)?;
+    let late = broker.finder(LATE_FINDER)?;
 
     let step = "a finder registers after the order was published, and is offered it";
     let registration = json!({

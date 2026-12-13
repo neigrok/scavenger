@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::time::Duration;
 
+use clients::clients_file::{ClientsFile, Role};
 use serde_json::Value;
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
@@ -8,13 +9,12 @@ use ureq::http::{Method, Request};
 use ureq::{Agent, SendBody};
 
 use crate::checks::ensure_equal;
-use crate::clients::Clients;
 use crate::errors::ContractError;
 
 pub struct Broker {
     agent: Agent,
     base: String,
-    clients: Clients,
+    clients: ClientsFile,
 }
 
 pub struct Client<'a> {
@@ -38,7 +38,7 @@ pub struct Reply {
 }
 
 impl Broker {
-    pub fn new(base: String, clients: Clients) -> Self {
+    pub fn new(base: String, clients: ClientsFile) -> Self {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
@@ -56,12 +56,21 @@ impl Broker {
         &self.base
     }
 
-    pub fn client(&self, id: &str) -> Result<Client<'_>, ContractError> {
-        let bearer = format!("Bearer {}", self.clients.token(id)?);
+    pub fn seeker(&self, id: &str) -> Result<Client<'_>, ContractError> {
+        let token = self.clients.token(id, Role::Seeker)?;
 
         Ok(Client {
             broker: self,
-            bearer,
+            bearer: format!("Bearer {token}"),
+        })
+    }
+
+    pub fn finder(&self, id: &str) -> Result<Client<'_>, ContractError> {
+        let token = self.clients.token(id, Role::Finder)?;
+
+        Ok(Client {
+            broker: self,
+            bearer: format!("Bearer {token}"),
         })
     }
 

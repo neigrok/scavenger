@@ -11,9 +11,9 @@ use crate::event_log::Logged;
 use crate::ledger::Ledger;
 
 pub fn play(broker: &Broker, ledger: &mut Ledger, order: &str) -> Result<(), ContractError> {
-    let seeker = broker.client(FIRST_SEEKER)?;
-    let first = broker.client(FIRST_FINDER)?;
-    let second = broker.client(SECOND_FINDER)?;
+    let seeker = broker.seeker(FIRST_SEEKER)?;
+    let first = broker.finder(FIRST_FINDER)?;
+    let second = broker.finder(SECOND_FINDER)?;
     let slots = format!("/orders/{order}/slots");
 
     let step = "the finder that said no can't reserve slots";

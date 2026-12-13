@@ -2,6 +2,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+use clients::clients_file::{ClientsFile, Role};
 use serde::Deserialize;
 
 use crate::error::Error;
@@ -50,8 +51,8 @@ impl Command {
     }
 }
 
-// telegram.toml: the account, its bot, the chats to watch and the broker. Secrets may come from the
-// environment instead, as a container gets them
+// telegram.toml: the account, its bot, the chats to watch and the broker. The environment says only where
+// things are, as a container's differ: TELEGRAM_SESSION, TELEGRAM_DATABASE, BROKER_URL and BROKER_CLIENTS
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -74,19 +75,7 @@ struct ConfigFile {
     fallback_model: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct ClientsFile {
-    client: Vec<ClientEntry>,
-}
-
-#[derive(Deserialize)]
-struct ClientEntry {
-    id: String,
-    role: String,
-    token: String,
-}
-
-// what the finder runs with, each value from the environment first, then telegram.toml, then its default
+// what the finder runs with: a place from the environment first, then telegram.toml, then its default
 pub struct Settings {
     path: PathBuf,
     file: ConfigFile,
@@ -112,32 +101,23 @@ impl Settings {
     }
 
     pub fn api_id(&self) -> Result<i32, Error> {
-        let from_env = std::env::var("TELEGRAM_API_ID").ok().and_then(|id| id.parse().ok());
-
-        from_env.or(self.file.api_id).ok_or_else(|| self.missing("api_id", "TELEGRAM_API_ID"))
+        self.file.api_id.ok_or_else(|| self.missing("api_id"))
     }
 
     pub fn api_hash(&self) -> Result<String, Error> {
-        self.secret(self.file.api_hash.clone(), "api_hash", "TELEGRAM_API_HASH")
+        self.file.api_hash.clone().ok_or_else(|| self.missing("api_hash"))
     }
 
     pub fn bot_token(&self) -> Result<String, Error> {
-        self.secret(
-            self.file.bot_token.clone(),
-            "bot_token",
-            "TELEGRAM_BOT_TOKEN",
-        )
+        self.file.bot_token.clone().ok_or_else(|| self.missing("bot_token"))
     }
 
     pub fn llm_key(&self) -> Result<String, Error> {
-        self.secret(self.file.llm_key.clone(), "llm_key", "TELEGRAM_LLM_KEY")
+        self.file.llm_key.clone().ok_or_else(|| self.missing("llm_key"))
     }
 
     pub fn operator_chat(&self) -> Result<i64, Error> {
-        let from_env =
-            std::env::var("TELEGRAM_OPERATOR_CHAT").ok().and_then(|chat| chat.parse().ok());
-
-        from_env.or(self.file.operator_chat).ok_or_else(|| Error::NoOperatorChat {
+        self.file.operator_chat.ok_or_else(|| Error::NoOperatorChat {
             path: self.path.display().to_string(),
         })
     }
@@ -186,39 +166,20 @@ impl Settings {
         self.file.client.clone().unwrap_or_else(|| "telegram".to_owned())
     }
 
-    // the finder's token, as the broker knows it: from the environment, or from the broker's own clients file
+    pub fn clients(&self) -> PathBuf {
+        let from_env = std::env::var("BROKER_CLIENTS").ok().map(PathBuf::from);
+
+        from_env
+            .or(self.file.clients.clone())
+            .unwrap_or_else(|| PathBuf::from("infra/clients.toml"))
+    }
+
+    // the finder's token, from the broker's own clients file
     pub fn broker_token(&self) -> Result<String, Error> {
-        if let Ok(token) = std::env::var("BROKER_TOKEN") {
-            return Ok(token);
-        }
+        let clients = ClientsFile::read(&self.clients())?;
+        let token = clients.token(&self.client(), Role::Finder)?;
 
-        let clients =
-            self.file.clients.clone().unwrap_or_else(|| PathBuf::from("infra/clients.toml"));
-        let client = self.client();
-        let unreadable = |reason: String| Error::Clients {
-            path: clients.display().to_string(),
-            reason,
-        };
-
-        let text =
-            std::fs::read_to_string(&clients).map_err(|error| unreadable(error.to_string()))?;
-        let file =
-            toml::from_str::<ClientsFile>(&text).map_err(|error| unreadable(error.to_string()))?;
-
-        let Some(entry) = file.client.into_iter().find(|entry| entry.id == client) else {
-            return Err(unreadable(format!(
-                "has no client \"{client}\": add it with role \"finder\" and restart the broker"
-            )));
-        };
-
-        if entry.role != "finder" {
-            return Err(unreadable(format!(
-                "lists \"{client}\" as a {}, but it finds",
-                entry.role
-            )));
-        }
-
-        Ok(entry.token)
+        Ok(token.to_owned())
     }
 
     pub fn ad_model(&self) -> String {
@@ -233,19 +194,9 @@ impl Settings {
         self.file.fallback_model.clone().unwrap_or_else(|| "claude-sonnet-5-5".to_owned())
     }
 
-    fn secret(
-        &self,
-        kept: Option<String>,
-        key: &'static str,
-        variable: &'static str,
-    ) -> Result<String, Error> {
-        std::env::var(variable).ok().or(kept).ok_or_else(|| self.missing(key, variable))
-    }
-
-    fn missing(&self, key: &'static str, variable: &'static str) -> Error {
+    fn missing(&self, key: &'static str) -> Error {
         Error::Missing {
             key,
-            variable,
             path: self.path.display().to_string(),
         }
     }

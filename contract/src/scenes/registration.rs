@@ -13,7 +13,7 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
         (FIRST_FINDER, "Contract finder 1"),
         (SECOND_FINDER, "Contract finder 2"),
     ] {
-        let finder = broker.client(finder_id)?;
+        let finder = broker.finder(finder_id)?;
         let step = format!("{finder_id} registers");
         let registration = json!({
             "title": title,
@@ -33,7 +33,7 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
         });
     }
 
-    let late = broker.client(LATE_FINDER)?;
+    let late = broker.finder(LATE_FINDER)?;
     let step = format!("{LATE_FINDER} unregisters, to register late");
 
     let finder_read = late.get(&step, &format!("/finders/{LATE_FINDER}"))?;

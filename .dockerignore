@@ -1,5 +1,10 @@
 .git
 target
-infra/clients.toml
 **/node_modules
 .env
+# what holds a secret or an account never enters a build: compose mounts it into the container that needs it
+infra/clients.toml
+finders/telegram/telegram.toml
+finders/carswitch/carswitch.toml
+data
+*.session

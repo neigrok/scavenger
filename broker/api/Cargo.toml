@@ -9,6 +9,7 @@ publish.workspace = true
 broker-domain.workspace = true
 broker-actions.workspace = true
 async-trait.workspace = true
+clients.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 http-body-util.workspace = true

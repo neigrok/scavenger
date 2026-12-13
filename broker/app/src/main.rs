@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use broker::{Broker, ClientsFile, Config, StartupError, SystemClock};
-use broker_api::WireEvents;
+use broker::{Broker, Config, StartupError, SystemClock};
+use broker_api::{Clients, WireEvents};
 use broker_files::{LocalFiles, VolumeFreeSpace};
 use broker_store::Database;
 use clap::Parser;
+use clients::clients_file::ClientsFile;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -23,7 +24,12 @@ async fn main() -> Result<(), StartupError> {
         .finish()
         .try_init()?;
 
-    let clients = ClientsFile::read(&config.clients)?;
+    let listed = ClientsFile::read(&config.clients)?;
+    let clients = Clients::listed(&listed).map_err(|source| StartupError::Clients {
+        path: config.clients.clone(),
+        source,
+    })?;
+
     let database = Database::connect(
         &config.database_url,
         Arc::new(SystemClock),

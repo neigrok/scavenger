@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use broker_actions::files::FileStoreError;
 use broker_actions::slots::delete_stray_files::DeleteStrayFilesError;
+use broker_api::ClientsError;
 use broker_store::DatabaseError;
 
-use crate::clients_file::ClientsFileError;
+use clients::clients_file::ClientsFileError;
 use tracing_subscriber::filter::FromEnvError;
 use tracing_subscriber::util::TryInitError;
 
@@ -21,6 +22,8 @@ pub enum StartupError {
     Database(#[from] DatabaseError),
     #[error(transparent)]
     ClientsFile(#[from] ClientsFileError),
+    #[error("{}: {source}", .path.display())]
+    Clients { path: PathBuf, source: ClientsError },
     #[error("can't keep files in {}: {source}", .folder.display())]
     Files {
         folder: PathBuf,

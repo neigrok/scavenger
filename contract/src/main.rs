@@ -1,7 +1,6 @@
 mod broker;
 mod cast;
 mod checks;
-mod clients;
 mod compose;
 mod errors;
 mod event_log;
@@ -9,12 +8,13 @@ mod ledger;
 mod play;
 mod scenes;
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use clients::clients_file::ClientsFile;
 
 use crate::broker::Broker;
-use crate::clients::Clients;
 use crate::compose::Compose;
 
 #[derive(Parser)]
@@ -42,7 +42,7 @@ enum Command {
 fn main() -> ExitCode {
     let args = Args::parse();
 
-    let clients = match Clients::read(&args.clients) {
+    let clients = match ClientsFile::read(Path::new(&args.clients)) {
         Ok(clients) => clients,
         Err(error) => {
             eprintln!("{error}");

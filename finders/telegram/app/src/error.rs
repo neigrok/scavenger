@@ -1,3 +1,4 @@
+use clients::clients_file::ClientsFileError;
 use finder::broker::BrokerError;
 use operator::OperatorError;
 use telegram_actions::account::sign_in::SignInError;
@@ -9,12 +10,8 @@ use telegram_actions::telegram::TelegramError;
 pub enum Error {
     #[error("the config at {path} can't be read: {reason}")]
     Config { path: String, reason: String },
-    #[error("no {key}: set it in {path}, or {variable}")]
-    Missing {
-        key: &'static str,
-        variable: &'static str,
-        path: String,
-    },
+    #[error("no {key} in {path}")]
+    Missing { key: &'static str, path: String },
     #[error(
         "no operator_chat in {path}: write to the bot, then `cargo run -p telegram -- bot-chats` prints \
          your chat's id"
@@ -22,8 +19,8 @@ pub enum Error {
     NoOperatorChat { path: String },
     #[error("no chats to watch: list their usernames in {path}, as chats = [\"baraholkadubae\"]")]
     NoChats { path: String },
-    #[error("the broker's clients at {path}: {reason}")]
-    Clients { path: String, reason: String },
+    #[error(transparent)]
+    Clients(#[from] ClientsFileError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]

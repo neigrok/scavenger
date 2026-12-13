@@ -266,9 +266,9 @@ dependencies = [
  "broker-files",
  "broker-store",
  "clap",
+ "clients",
  "futures-util",
  "http-body-util",
- "serde",
  "serde_json",
  "sqlx",
  "tempfile",
@@ -276,7 +276,6 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml",
  "tower",
  "tracing",
  "tracing-subscriber",
@@ -305,6 +304,7 @@ dependencies = [
  "axum",
  "broker-actions",
  "broker-domain",
+ "clients",
  "futures-util",
  "http-body-util",
  "serde",
@@ -407,11 +407,14 @@ dependencies = [
  "carswitch-site",
  "carswitch-store",
  "clap",
+ "clients",
  "finder",
  "llm",
+ "serde",
  "thiserror",
  "time",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]
@@ -586,6 +589,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clients"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -617,12 +630,11 @@ name = "contract"
 version = "0.1.0"
 dependencies = [
  "clap",
- "serde",
+ "clients",
  "serde_json",
  "sha2",
  "thiserror",
  "time",
- "toml",
  "ureq",
  "uuid",
 ]
@@ -3361,6 +3373,7 @@ name = "telegram"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "clients",
  "finder",
  "llm",
  "operator",
@@ -3825,6 +3838,7 @@ dependencies = [
  "async-trait",
  "axum",
  "clap",
+ "clients",
  "form_urlencoded",
  "futures-util",
  "http-body-util",
@@ -3837,7 +3851,6 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml",
  "tower",
  "tracing",
  "tracing-subscriber",

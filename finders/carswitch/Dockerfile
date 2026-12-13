@@ -5,8 +5,9 @@ WORKDIR /src
 COPY rust-toolchain.toml .
 RUN rustup toolchain install
 COPY . .
+# every image builds in the workspace's one target cache: built together, they take turns and share it
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/src/target,sharing=locked \
     cargo build --release --locked -p carswitch \
     && cp target/release/carswitch /usr/local/bin/carswitch
 
@@ -20,7 +21,8 @@ RUN apt-get update \
     && chown carswitch /data
 COPY --from=build /usr/local/bin/carswitch /usr/local/bin/carswitch
 USER carswitch
-ENV CARSWITCH_CHROME=/usr/bin/chromium \
-    CARSWITCH_DATABASE=/data/answers.sqlite
+ENV CARSWITCH_CONFIG=/etc/carswitch/carswitch.toml \
+    CARSWITCH_CHROME=/usr/bin/chromium \
+    CARSWITCH_DATABASE=/data/carswitch.db
 VOLUME /data
 ENTRYPOINT ["carswitch"]

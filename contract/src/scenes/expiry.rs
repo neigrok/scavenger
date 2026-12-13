@@ -12,8 +12,8 @@ use crate::event_log::Logged;
 use crate::ledger::Ledger;
 
 pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), ContractError> {
-    let seeker = broker.client(SECOND_SEEKER)?;
-    let finder = broker.client(FIRST_FINDER)?;
+    let seeker = broker.seeker(SECOND_SEEKER)?;
+    let finder = broker.finder(FIRST_FINDER)?;
     let order = Uuid::new_v4().to_string();
     let slot = format!("/orders/{order}/slots/1");
     let photo = format!("{slot}/files/photo.jpg");

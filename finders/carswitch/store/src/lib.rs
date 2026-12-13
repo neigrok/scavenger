@@ -1,6 +1,6 @@
 mod query;
 
-use std::str::FromStr;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use carswitch_actions::answers::{Answers, AnswersError};
@@ -15,8 +15,8 @@ use crate::query::Query;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("the answers' database could not be opened: {reason}")]
-    Open { reason: String },
+    #[error("the answers' database {} can't be opened: {reason}", .path.display())]
+    Open { path: PathBuf, reason: String },
 }
 
 pub struct Store {
@@ -24,23 +24,24 @@ pub struct Store {
 }
 
 impl Store {
-    pub async fn open(path: &str) -> Result<Self, StoreError> {
-        let options = SqliteConnectOptions::from_str(path)
-            .map_err(|error| StoreError::Open {
-                reason: format!("{path}: {error}"),
-            })?
-            .create_if_missing(true);
+    pub async fn open(path: &Path) -> Result<Self, StoreError> {
+        let unopened = |reason: String| StoreError::Open {
+            path: path.to_path_buf(),
+            reason,
+        };
 
-        let pool =
-            SqlitePoolOptions::new().max_connections(1).connect_with(options).await.map_err(
-                |error| StoreError::Open {
-                    reason: error.to_string(),
-                },
-            )?;
+        let options = SqliteConnectOptions::new().filename(path).create_if_missing(true);
 
-        sqlx::migrate!("./migrations").run(&pool).await.map_err(|error| StoreError::Open {
-            reason: error.to_string(),
-        })?;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|error| unopened(error.to_string()))?;
+
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .map_err(|error| unopened(error.to_string()))?;
 
         Ok(Self { pool })
     }
@@ -127,7 +128,7 @@ mod tests {
     async fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("answers.sqlite");
-        let store = Store::open(path.to_str().unwrap()).await.unwrap();
+        let store = Store::open(&path).await.unwrap();
 
         (dir, store)
     }

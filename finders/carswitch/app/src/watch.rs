@@ -24,31 +24,35 @@ use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::config::Config;
+use crate::config::Settings;
 use crate::error::Error;
 
-pub async fn run(config: Config) -> Result<(), Error> {
-    let store = Store::open(&config.database).await?;
+pub async fn run(settings: &Settings) -> Result<(), Error> {
+    // every setting is read before anything starts, so a missing one fails first
+    let broker_token = settings.broker_token()?;
+    let llm_key = settings.llm_key()?;
+
+    let store = Store::open(&settings.database()).await?;
 
     let broker: Arc<dyn Broker> = Arc::new(Api::new(BrokerConfig {
-        base: config.broker.clone(),
-        token: config.token.clone(),
-        finder: config.finder.clone(),
-        title: config.title.clone(),
+        base: settings.broker(),
+        token: broker_token,
+        finder: settings.client(),
+        title: "CarSwitch".to_owned(),
         description: "Used cars for sale on carswitch.com".to_owned(),
     }));
 
     let site = Site::new(carswitch_site::Config {
-        solver_key: config.solver.clone(),
-        chrome: config.chrome.clone(),
-        headless: config.headless,
+        solver_key: settings.solver_key(),
+        chrome: settings.chrome(),
+        headless: settings.headless(),
         ..carswitch_site::Config::default()
     });
 
     let claude = Claude::new(LlmConfig::new(
-        &config.llm_key,
-        &config.llm_model,
-        &config.llm_fallback,
+        &llm_key,
+        &settings.order_model(),
+        &settings.fallback_model(),
         "high",
         8000,
     ));
@@ -75,7 +79,7 @@ pub async fn run(config: Config) -> Result<(), Error> {
     let (followed, inbox) = mpsc::channel(64);
     tokio::spawn(Follower::new(Arc::clone(&broker), after).run(followed));
 
-    watch.keep(inbox, &config).await
+    watch.keep(inbox, settings).await
 }
 
 struct Watch<'a> {
@@ -129,11 +133,11 @@ impl<'a> Watch<'a> {
     async fn keep(
         &mut self,
         mut inbox: mpsc::Receiver<Followed>,
-        config: &Config,
+        settings: &Settings,
     ) -> Result<(), Error> {
-        let mut latest = tokio::time::interval(Duration::from_secs(config.latest_every));
-        let mut hot = tokio::time::interval(Duration::from_secs(config.hot_every));
-        let mut walk = tokio::time::interval(Duration::from_secs(config.walk_every));
+        let mut latest = tokio::time::interval(settings.latest_every());
+        let mut hot = tokio::time::interval(settings.hot_every());
+        let mut walk = tokio::time::interval(settings.walk_every());
         let mut retry = tokio::time::interval(Duration::from_secs(15));
 
         loop {

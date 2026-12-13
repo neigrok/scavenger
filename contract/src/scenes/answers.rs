@@ -11,9 +11,9 @@ use crate::event_log::Logged;
 use crate::ledger::Ledger;
 
 pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<String, ContractError> {
-    let seeker = broker.client(FIRST_SEEKER)?;
-    let first = broker.client(FIRST_FINDER)?;
-    let second = broker.client(SECOND_FINDER)?;
+    let seeker = broker.seeker(FIRST_SEEKER)?;
+    let first = broker.finder(FIRST_FINDER)?;
+    let second = broker.finder(SECOND_FINDER)?;
     let order = Uuid::new_v4().to_string();
     let answer = format!("/orders/{order}/answer");
 

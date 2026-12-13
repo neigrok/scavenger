@@ -11,7 +11,7 @@ use crate::event_log::Logged;
 use crate::ledger::Ledger;
 
 pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), ContractError> {
-    let seeker = broker.client(FIRST_SEEKER)?;
+    let seeker = broker.seeker(FIRST_SEEKER)?;
     let schedule = Uuid::new_v4();
     let path = format!("/schedules/{schedule}");
 

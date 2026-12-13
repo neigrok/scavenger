@@ -47,7 +47,7 @@ pub fn play(
     order: &str,
     n: u64,
 ) -> Result<(), ContractError> {
-    let late = broker.client(LATE_FINDER)?;
+    let late = broker.finder(LATE_FINDER)?;
     let slot = format!("/orders/{order}/slots/{n}");
     let photo = format!("{slot}/files/photo.jpg");
     let first_photo = b"\xff\xd8 the big red bicycle, first shot".as_slice();

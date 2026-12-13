@@ -7,12 +7,13 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::config::Config;
+use crate::config::{Cli, Settings};
 use crate::error::Error;
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let config = Config::parse();
+    let cli = Cli::parse();
+    let settings = Settings::read(&cli.config)?;
 
     let log_filter =
         EnvFilter::builder().with_default_directive(LevelFilter::INFO.into()).from_env_lossy();
@@ -24,5 +25,5 @@ async fn main() -> Result<(), Error> {
         .finish()
         .init();
 
-    watch::run(config).await
+    watch::run(&settings).await
 }
