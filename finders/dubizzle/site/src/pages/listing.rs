@@ -8,14 +8,13 @@ use time::OffsetDateTime;
 use web::Mismatch;
 
 use crate::pages::document::{Localized, Money, Text, action, english, is_missing, place_line};
+use crate::pages::search::RESULTS;
 
+// a listing's page, or None where Dubizzle shows it's gone: its not-found page, or the search results it sends a
+// taken-down listing's address to. A page that reads as neither no longer reads as Dubizzle's
 pub fn read(state: &Value, url: &str) -> Result<Option<ListingPage>, Mismatch> {
-    if is_missing(state) {
-        return Ok(None);
-    }
-
     if let Some(payload) = action(state, "listings/detailRequest/fulfilled") {
-        let detail: Relisted = serde_json::from_value(payload["listing"].clone())
+        let detail: Detail = serde_json::from_value(payload["listing"].clone())
             .map_err(|error| Mismatch::new(url, format!("the listing's page: {error}")))?;
 
         return Ok(Some(detail.page(url)));
@@ -28,11 +27,19 @@ pub fn read(state: &Value, url: &str) -> Result<Option<ListingPage>, Mismatch> {
         return Ok(Some(detail.page(url)));
     }
 
-    Ok(None)
+    if is_missing(state) || action(state, RESULTS).is_some() {
+        return Ok(None);
+    }
+
+    Err(Mismatch::new(
+        url,
+        "the listing's page: it carries neither a listing nor a sign that it's gone",
+    ))
 }
 
+// a classified's or a car's page
 #[derive(Deserialize)]
-struct Relisted {
+struct Detail {
     uuid: String,
     name: Text,
     #[serde(default)]
@@ -51,7 +58,7 @@ struct Relisted {
     photos: Vec<PhotoLink>,
 }
 
-impl Relisted {
+impl Detail {
     fn page(&self, url: &str) -> ListingPage {
         let listing = Listing::new(
             ListingId::new(&self.uuid),
@@ -60,8 +67,9 @@ impl Relisted {
             url,
         );
 
+        // the country goes, as a search's places drop it: everything here is in the UAE
         let listing = match &self.location {
-            Some(place) => listing.with_location(place.name.english()),
+            Some(place) => listing.with_location(place.name.english().trim_end_matches(", UAE")),
             None => listing,
         };
 
@@ -303,10 +311,7 @@ mod tests {
 
         assert_eq!(page.listing().title(), "Toyota Corolla XLI 2012 GCC Specs");
         assert_eq!(page.listing().price(), Some(Aed::new(19500)));
-        assert_eq!(
-            page.listing().location(),
-            Some("Green Community, Dubai, UAE")
-        );
+        assert_eq!(page.listing().location(), Some("Green Community, Dubai"));
         assert_eq!(
             page.listing().posted_at(),
             OffsetDateTime::from_unix_timestamp(1796931785).ok()
@@ -389,9 +394,42 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_dubizzle_took_down_is_gone() {
-        let gone = json!({"page": "/404", "props": {"pageProps": {}}});
+    fn a_listing_dubizzle_took_down_is_gone_whether_it_shows_not_found_or_search_results() {
+        let not_found = json!({"page": "/404", "props": {"pageProps": {}}});
+        let sent_to_results = json!({
+            "page": "/[...slug]",
+            "props": {"pageProps": {"reduxWrapperActionsGIPP": [{
+                "type": "listings/fetchListingDataForQuery/fulfilled",
+                "payload": {"hits": [], "pagination": {"page": 0, "totalPages": 1}}
+            }]}}
+        });
 
-        assert!(read(&gone, "https://uae.dubizzle.com/classified/101/").unwrap().is_none());
+        assert_eq!(
+            read(&not_found, "https://uae.dubizzle.com/classified/101/"),
+            Ok(None)
+        );
+        assert_eq!(
+            read(&sent_to_results, "https://uae.dubizzle.com/classified/101/"),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_page_that_reads_as_no_listing_and_not_gone_is_a_mismatch() {
+        let renamed = json!({
+            "page": "/[...slug]",
+            "props": {"pageProps": {"reduxWrapperActionsGIPP": [{
+                "type": "listings/listingDetail/fulfilled",
+                "payload": {"uuid": "101"}
+            }]}}
+        });
+
+        assert_eq!(
+            read(&renamed, "https://uae.dubizzle.com/classified/101/"),
+            Err(Mismatch::new(
+                "https://uae.dubizzle.com/classified/101/",
+                "the listing's page: it carries neither a listing nor a sign that it's gone"
+            ))
+        );
     }
 }

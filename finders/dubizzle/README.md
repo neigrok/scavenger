@@ -108,8 +108,14 @@ Every page comes through a real Chromium: Imperva's Incapsula answers a plain cl
 Interruption*, so the browser runs the challenge's JavaScript, keeps the cookies it sets, and reads the page
 after the reload. The client then reads the state Dubizzle embeds in `__NEXT_DATA__` rather than its markup:
 
-- a search's `listings/fetchListingDataForQuery/fulfilled`, sorted newest first;
+- a search's `listings/fetchListingDataForQuery/fulfilled`, sorted newest first. Dubizzle counts its pages
+  from 0: a page numbered other than the one asked for is `Changed`, not read as another;
 - a listing's `listings/detailRequest/fulfilled`, or a property's `listings/detailPropertyRequest/fulfilled`.
+
+A listing is gone when Dubizzle answers its address with 404 or 410, shows its not-found page, or sends it to
+search results; a page that shows neither a listing nor one of those is `Changed`, so a change on Dubizzle's
+side is logged, not taken for every listing gone. Any other status is `Unread`. An Incapsula block
+(*Request unsuccessful*) isn't asked again, and like a challenge it slows every read after it.
 
 Photos go straight to `dbz-images.dubizzle.com` through the plain client, which the image host doesn't
 challenge. A search's address is `/{section}/search/?keywords=…&city=…&price_max=…&sorting=date_desc&page=N`:

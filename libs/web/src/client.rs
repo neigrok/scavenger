@@ -6,16 +6,21 @@ use ureq::Agent;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Document {
     url: String,
+    status: u16,
     html: String,
 }
 
 impl Document {
-    pub fn new(url: String, html: String) -> Self {
-        Self { url, html }
+    pub fn new(url: String, status: u16, html: String) -> Self {
+        Self { url, status, html }
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    pub fn status(&self) -> u16 {
+        self.status
     }
 
     pub fn html(&self) -> &str {
@@ -186,7 +191,7 @@ fn fetch(agent: &Agent, ask: &Ask) -> Result<Reply, ClientError> {
                     reason: error.to_string(),
                 })?;
 
-            Outcome::Page(Document::new(ask.url.clone(), html))
+            Outcome::Page(Document::new(ask.url.clone(), code, html))
         }
         None => {
             return Err(ClientError::Status {

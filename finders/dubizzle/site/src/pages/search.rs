@@ -10,6 +10,8 @@ use web::Mismatch;
 use crate::SITE;
 use crate::pages::document::{Localized, Money, Text, action, place_line};
 
+pub const RESULTS: &str = "listings/fetchListingDataForQuery/fulfilled";
+
 pub fn url(search: &Search, page: u32) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
 
@@ -57,12 +59,22 @@ fn city(emirate: Emirate) -> u8 {
     }
 }
 
-pub fn read(state: &Value, url: &str) -> Result<Found, Mismatch> {
-    let payload = action(state, "listings/fetchListingDataForQuery/fulfilled")
-        .ok_or_else(|| Mismatch::new(url, "a page of results"))?;
+// a page of results, and whether it's the last; Dubizzle counts its pages from 0, the finder from 1, so a page
+// numbered otherwise says the address no longer asks for the page it means
+pub fn read(state: &Value, url: &str, page: u32) -> Result<Found, Mismatch> {
+    let payload = action(state, RESULTS).ok_or_else(|| Mismatch::new(url, "a page of results"))?;
 
     let results: Results = serde_json::from_value(payload.clone())
         .map_err(|error| Mismatch::new(url, format!("its page of results: {error}")))?;
+
+    let sent = results.pagination.page + 1;
+
+    if sent != page {
+        return Err(Mismatch::new(
+            url,
+            format!("page {page} of results, where Dubizzle sent page {sent}"),
+        ));
+    }
 
     let listings = results.hits.iter().map(Hit::listing).collect::<Vec<_>>();
     let last = results.pagination.total_pages == 0
@@ -212,7 +224,7 @@ mod tests {
             }]}}
         });
 
-        let found = read(&state, "https://uae.dubizzle.com/classified/search/").unwrap();
+        let found = read(&state, "https://uae.dubizzle.com/classified/search/", 8).unwrap();
         let listings = found.listings();
 
         assert!(found.is_last());
@@ -230,6 +242,26 @@ mod tests {
             OffsetDateTime::from_unix_timestamp(1797000000).ok()
         );
         assert_eq!(listings[1].price(), None);
+    }
+
+    #[test]
+    fn a_page_dubizzle_numbers_otherwise_than_asked_is_a_mismatch() {
+        let state = json!({
+            "props": {"pageProps": {"reduxWrapperActionsGIPP": [{
+                "type": "listings/fetchListingDataForQuery/fulfilled",
+                "payload": {"hits": [], "pagination": {"page": 2, "totalPages": 8}}
+            }]}}
+        });
+
+        let read = read(&state, "https://uae.dubizzle.com/motors/search/?page=2", 2);
+
+        assert_eq!(
+            read,
+            Err(Mismatch::new(
+                "https://uae.dubizzle.com/motors/search/?page=2",
+                "page 2 of results, where Dubizzle sent page 3"
+            ))
+        );
     }
 
     #[test]

@@ -434,6 +434,7 @@ to read it; the finder reads its token from there. Its keys, the model's and the
 ```
 libs/
   llm/                llm                  the Llm port and its Claude implementation; nothing about cars
+  web/                web                  a site through one session: the plain client, the Chromium that answers a challenge, the limiter; nothing about cars
   finder/             finder               the broker, as every finder uses it: the Broker port, its API, the Follower, Reservations, a fake
 finders/carswitch/
   domain/             carswitch-domain     pure: ads, the index, heat, the catalogue, readings, queries, answers
@@ -452,7 +453,8 @@ depend on nothing of ours. `scripts/check-architecture.sh` gets these rules.
 
 **A crate per adapter.** Each brings its own dependencies (an HTML parser, an HTTP client, a browser, SQLite),
 and as crates the architecture check can forbid one adapter reaching into another, which modules of one crate
-couldn't. Chromium arrives with `site`, since a page a browser fetched is `site`'s business and no one else's.
+couldn't. Chromium arrives with `site`, since a page a browser fetched is `site`'s business and no one else's;
+the browser itself, the client and the limiter are `libs/web`'s, shared with the Dubizzle finder's `site`.
 
 **One task owns the index.** The walk, the latest check, hot refreshes and deliveries all change what the index
 knows; answers and those changes start matching. None of them touches the index: each sends what it found to the

@@ -11,7 +11,7 @@ use carswitch_domain::catalogue::{BodySlug, Catalogue};
 use carswitch_domain::delivery::AdPage;
 use carswitch_domain::index::Listing;
 use web::Mismatch;
-use web::browser::{Always, Chromium, Door, DoorError};
+use web::browser::{Chromium, Door, DoorError, Succeeded};
 use web::client::{Action, Ask, Client, ClientError, Document, Outcome, Road};
 use web::limiter::Limiter;
 use web::session::Session;
@@ -89,7 +89,7 @@ impl Site {
             config.chrome.clone(),
             config.headless,
             config.user_agent.clone(),
-            Arc::new(Always),
+            Arc::new(Succeeded),
             None,
         ));
 
@@ -410,7 +410,7 @@ mod tests {
         async fn read(&self, url: &str, _session: &Session) -> Result<Document, DoorError> {
             self.reads.lock().unwrap().push(url.to_owned());
 
-            Ok(Document::new(url.to_owned(), self.document.clone()))
+            Ok(Document::new(url.to_owned(), 200, self.document.clone()))
         }
     }
 
@@ -460,6 +460,7 @@ mod tests {
     async fn a_captcha_is_bought_and_the_token_carries_the_next_request() {
         let page = Document::new(
             format!("{SITE}/uae/used-cars/search?sort=latest"),
+            200,
             LISTED.to_owned(),
         );
 
@@ -501,6 +502,7 @@ mod tests {
     async fn a_keyword_page_answers_with_the_ad_it_names_and_nothing_else() {
         let page = Document::new(
             format!("{SITE}/uae/used-cars/search?keyword=912717"),
+            200,
             LISTED.to_owned(),
         );
         let road = Arc::new(FakeRoad::new(vec![Outcome::Page(page)]));

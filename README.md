@@ -28,6 +28,8 @@ libs/                 what every bot shares
   finder-domain/        pure: the answer every finder gives an order
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
   llm/                  Claude, behind a port
+  web/                  a site read like a person reads it: a plain client, a real Chromium for its
+                        challenges, one session and a polite pace
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs

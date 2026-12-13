@@ -11,7 +11,7 @@ use dubizzle_domain::search::Search;
 use serde_json::Value;
 use web::Mismatch;
 use web::browser::{Chromium, Door, DoorError, Ready};
-use web::client::{Client, ClientError, Files};
+use web::client::{Client, ClientError, Document, Files};
 use web::limiter::Limiter;
 use web::session::Session;
 
@@ -30,12 +30,12 @@ pub enum Priority {
     Listing,
 }
 
-// the real page carries Dubizzle's state; a challenge page does not, so the browser waits for its reload
+// what Dubizzle answers is the page, whatever its status, unless it's a challenge: the browser waits for its reload
 struct Arrived;
 
 impl Ready for Arrived {
-    fn ready(&self, html: &str) -> bool {
-        !pages::document::is_challenge(html)
+    fn ready(&self, document: &Document) -> bool {
+        !pages::document::is_challenge(document.html())
     }
 }
 
@@ -70,10 +70,29 @@ pub enum SiteError {
     Files(#[from] ClientError),
     #[error(transparent)]
     Parsed(#[from] Mismatch),
+    #[error("dubizzle.com answered {url} with {code}")]
+    Answered { url: String, code: u16 },
     #[error("dubizzle.com blocked {url}")]
     Blocked { url: String },
     #[error("dubizzle.com challenged {url}, and nothing cleared it")]
     Challenged { url: String },
+}
+
+impl From<SiteError> for PortError {
+    fn from(error: SiteError) -> Self {
+        match error {
+            SiteError::Parsed(mismatch) => PortError::Changed {
+                reason: mismatch.to_string(),
+            },
+            other @ (SiteError::Door(_)
+            | SiteError::Files(_)
+            | SiteError::Answered { .. }
+            | SiteError::Blocked { .. }
+            | SiteError::Challenged { .. }) => PortError::Unread {
+                reason: other.to_string(),
+            },
+        }
+    }
 }
 
 pub struct DubizzleSite {
@@ -108,14 +127,23 @@ impl DubizzleSite {
 
     pub async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError> {
         let url = pages::search::url(search, page);
-        let state = self.state(&url, Priority::Search).await?;
 
-        Ok(pages::search::read(&state, &url)?)
+        let Some(state) = self.state(&url, Priority::Search).await? else {
+            let mismatch =
+                Mismatch::new(&url, "a page of results, where Dubizzle has no such page");
+
+            return Err(SiteError::Parsed(mismatch));
+        };
+
+        Ok(pages::search::read(&state, &url, page)?)
     }
 
     pub async fn listing(&self, listing: &Listing) -> Result<Option<ListingPage>, SiteError> {
         let url = listing.url();
-        let state = self.state(url, Priority::Listing).await?;
+
+        let Some(state) = self.state(url, Priority::Listing).await? else {
+            return Ok(None);
+        };
 
         Ok(pages::listing::read(&state, url)?)
     }
@@ -126,7 +154,9 @@ impl DubizzleSite {
         Ok(Photo::new(image.media_type(), image.bytes().to_vec()))
     }
 
-    async fn state(&self, url: &str, priority: Priority) -> Result<Value, SiteError> {
+    // the state a page carries once its challenge clears, or None where Dubizzle answers that it has no such page.
+    // A block, like a challenge, slows every read after it
+    async fn state(&self, url: &str, priority: Priority) -> Result<Option<Value>, SiteError> {
         let mut walls = 0;
 
         loop {
@@ -136,13 +166,23 @@ impl DubizzleSite {
 
             match read {
                 Ok(document) if pages::document::is_block(document.html()) => {
+                    self.limiter.challenged().await;
+
                     return Err(SiteError::Blocked {
                         url: url.to_owned(),
                     });
                 }
                 Ok(document) if !pages::document::is_challenge(document.html()) => {
                     self.limiter.read().await;
-                    return Ok(pages::document::state(document.html(), url)?);
+
+                    return match document.status() {
+                        200 => Ok(Some(pages::document::state(document.html(), url)?)),
+                        404 | 410 => Ok(None),
+                        code => Err(SiteError::Answered {
+                            url: url.to_owned(),
+                            code,
+                        }),
+                    };
                 }
                 Ok(_) | Err(DoorError::Challenged { .. }) => walls += 1,
                 Err(error) => return Err(SiteError::Door(error)),
@@ -162,29 +202,15 @@ impl DubizzleSite {
 #[async_trait]
 impl Port for DubizzleSite {
     async fn search(&self, search: &Search, page: u32) -> Result<Found, PortError> {
-        DubizzleSite::search(self, search, page).await.map_err(unread)
+        Ok(DubizzleSite::search(self, search, page).await?)
     }
 
     async fn listing(&self, listing: &Listing) -> Result<Option<ListingPage>, PortError> {
-        DubizzleSite::listing(self, listing).await.map_err(unread)
+        Ok(DubizzleSite::listing(self, listing).await?)
     }
 
     async fn photo(&self, url: &str) -> Result<Photo, PortError> {
-        DubizzleSite::photo(self, url).await.map_err(unread)
-    }
-}
-
-fn unread(error: SiteError) -> PortError {
-    match error {
-        SiteError::Parsed(mismatch) => PortError::Changed {
-            reason: mismatch.to_string(),
-        },
-        other @ (SiteError::Door(_)
-        | SiteError::Files(_)
-        | SiteError::Blocked { .. }
-        | SiteError::Challenged { .. }) => PortError::Unread {
-            reason: other.to_string(),
-        },
+        Ok(DubizzleSite::photo(self, url).await?)
     }
 }
 
@@ -192,17 +218,13 @@ fn unread(error: SiteError) -> PortError {
 mod tests {
     use std::collections::VecDeque;
 
-    use dubizzle_domain::listing::Aed;
-    use dubizzle_domain::search::Section;
+    use dubizzle_domain::listing::{Aed, ListingId};
+    use dubizzle_domain::search::{Emirate, Section};
     use serde_json::json;
     use tokio::sync::Mutex;
 
     use super::*;
     use web::client::Image;
-
-    const WALL: &str = "<html><body><h1>Pardon Our Interruption</h1></body></html>";
-    const BLOCK: &str =
-        "<html><body>Request unsuccessful. Incapsula incident ID: 526000560413522183</body></html>";
 
     fn config() -> Config {
         Config {
@@ -232,15 +254,19 @@ mod tests {
         )
     }
 
+    fn sofas() -> Search {
+        Search::new(Section::Classifieds, "corner sofa", None, None)
+    }
+
     struct FakeDoor {
-        documents: Mutex<VecDeque<Result<String, DoorError>>>,
+        answers: Mutex<VecDeque<(u16, String)>>,
         reads: Mutex<Vec<String>>,
     }
 
     impl FakeDoor {
-        fn new(documents: Vec<Result<String, DoorError>>) -> Self {
+        fn new(answers: Vec<(u16, String)>) -> Self {
             Self {
-                documents: Mutex::new(documents.into()),
+                answers: Mutex::new(answers.into()),
                 reads: Mutex::new(Vec::new()),
             }
         }
@@ -252,20 +278,16 @@ mod tests {
 
     #[async_trait]
     impl Door for FakeDoor {
-        async fn read(
-            &self,
-            url: &str,
-            _session: &Session,
-        ) -> Result<web::client::Document, DoorError> {
+        async fn read(&self, url: &str, _session: &Session) -> Result<Document, DoorError> {
             self.reads.lock().await.push(url.to_owned());
 
-            let document = self.documents.lock().await.pop_front().unwrap_or_else(|| {
-                Err(DoorError::Challenged {
+            let Some((status, html)) = self.answers.lock().await.pop_front() else {
+                return Err(DoorError::Challenged {
                     url: url.to_owned(),
-                })
-            });
+                });
+            };
 
-            document.map(|html| web::client::Document::new(url.to_owned(), html))
+            Ok(Document::new(url.to_owned(), status, html))
         }
     }
 
@@ -292,18 +314,22 @@ mod tests {
 
     #[tokio::test]
     async fn a_wall_is_asked_again_through_the_browser_and_the_page_read() {
-        let door = Arc::new(FakeDoor::new(vec![Ok(WALL.to_owned()), Ok(search_page())]));
+        let wall = "<html><body><h1>Pardon Our Interruption</h1></body></html>".to_owned();
+        let door = Arc::new(FakeDoor::new(vec![(200, wall), (200, search_page())]));
         let site = DubizzleSite::with_ports(config(), door.clone(), Arc::new(FakeFiles::new()));
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
 
-        let found = DubizzleSite::search(&site, &sofas, 1).await.unwrap();
-        let reads = door.reads().await;
+        let found = site.search(&sofas(), 1).await.unwrap();
 
-        assert_eq!(found.listings()[0].title(), "Grey corner sofa");
-        assert_eq!(found.listings()[0].price(), Some(Aed::new(900)));
+        let listings = found
+            .listings()
+            .iter()
+            .map(|listing| (listing.title(), listing.price()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(listings, [("Grey corner sofa", Some(Aed::new(900)))]);
         assert!(found.is_last());
         assert_eq!(
-            reads,
+            door.reads().await,
             [
                 "https://uae.dubizzle.com/classified/search/?keywords=corner+sofa&sorting=date_desc",
                 "https://uae.dubizzle.com/classified/search/?keywords=corner+sofa&sorting=date_desc"
@@ -313,28 +339,58 @@ mod tests {
 
     #[tokio::test]
     async fn a_wall_that_does_not_clear_leaves_the_page_unread() {
-        let door = Arc::new(FakeDoor::new(vec![
-            Ok(WALL.to_owned()),
-            Ok(WALL.to_owned()),
-        ]));
+        let wall = "<html><body><h1>Pardon Our Interruption</h1></body></html>".to_owned();
+        let door = Arc::new(FakeDoor::new(vec![(200, wall.clone()), (200, wall)]));
         let site = DubizzleSite::with_ports(config(), door, Arc::new(FakeFiles::new()));
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
 
-        let error = DubizzleSite::search(&site, &sofas, 1).await.unwrap_err();
+        let error = PortError::from(site.search(&sofas(), 1).await.unwrap_err());
 
-        assert!(matches!(error, SiteError::Challenged { .. }));
+        assert_eq!(
+            error,
+            PortError::Unread {
+                reason: "dubizzle.com challenged \
+                         https://uae.dubizzle.com/classified/search/?keywords=corner+sofa&sorting=date_desc, \
+                         and nothing cleared it"
+                    .to_owned()
+            }
+        );
     }
 
     #[tokio::test]
-    async fn a_blocked_page_is_not_asked_again() {
-        let door = Arc::new(FakeDoor::new(vec![Ok(BLOCK.to_owned())]));
+    async fn a_block_is_not_asked_again_and_slows_the_reads_after_it() {
+        let block = "<html><body>Request unsuccessful. Incapsula incident ID: 526000560413522183</body></html>";
+        let door = Arc::new(FakeDoor::new(vec![(403, block.to_owned())]));
         let site = DubizzleSite::with_ports(config(), door.clone(), Arc::new(FakeFiles::new()));
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
 
-        let error = DubizzleSite::search(&site, &sofas, 1).await.unwrap_err();
+        let error = site.search(&sofas(), 1).await.unwrap_err();
 
-        assert!(matches!(error, SiteError::Blocked { .. }));
+        assert_eq!(
+            error.to_string(),
+            "dubizzle.com blocked https://uae.dubizzle.com/classified/search/?keywords=corner+sofa&sorting=date_desc"
+        );
         assert_eq!(door.reads().await.len(), 1);
+        assert_eq!(site.limiter.pause().await, Duration::from_millis(1));
+    }
+
+    #[tokio::test]
+    async fn a_listing_dubizzle_has_no_page_for_is_gone_at_once() {
+        let missing = "<html><body>Page not found</body></html>".to_owned();
+        let door = Arc::new(FakeDoor::new(vec![(404, missing)]));
+        let site = DubizzleSite::with_ports(config(), door.clone(), Arc::new(FakeFiles::new()));
+        let sofa = Listing::new(
+            ListingId::new("101"),
+            "Grey corner sofa",
+            Some(Aed::new(900)),
+            "https://uae.dubizzle.com/classified/101/",
+        );
+
+        let page = site.listing(&sofa).await.unwrap();
+
+        assert_eq!(page, None);
+        assert_eq!(
+            door.reads().await,
+            ["https://uae.dubizzle.com/classified/101/"]
+        );
     }
 
     #[tokio::test]
@@ -343,11 +399,9 @@ mod tests {
         let site =
             DubizzleSite::with_ports(config(), Arc::new(FakeDoor::new(Vec::new())), files.clone());
 
-        let photo =
-            DubizzleSite::photo(&site, "https://dbz-images.dubizzle.com/1.jpg").await.unwrap();
+        let photo = site.photo("https://dbz-images.dubizzle.com/1.jpg").await.unwrap();
 
-        assert_eq!(photo.media_type(), "image/jpeg");
-        assert_eq!(photo.bytes(), b"photo");
+        assert_eq!(photo, Photo::new("image/jpeg", b"photo".to_vec()));
         assert_eq!(
             *files.urls.lock().await,
             ["https://dbz-images.dubizzle.com/1.jpg"]
@@ -356,16 +410,57 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "reads dubizzle.com through a browser"]
-    async fn the_live_site_reads_a_search_its_listing_and_a_photo() {
+    async fn the_live_site_reads_a_search_and_its_newest_listing_in_every_section() {
         let site = DubizzleSite::new(Config::default());
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
+        let searches = [
+            Search::new(
+                Section::Motors,
+                "toyota corolla",
+                Some(Aed::new(60000)),
+                Some(Emirate::Dubai),
+            ),
+            Search::new(
+                Section::PropertyForRent,
+                "studio",
+                None,
+                Some(Emirate::Dubai),
+            ),
+            Search::new(
+                Section::PropertyForSale,
+                "apartment",
+                None,
+                Some(Emirate::Dubai),
+            ),
+            Search::new(
+                Section::Classifieds,
+                "corner sofa",
+                None,
+                Some(Emirate::Dubai),
+            ),
+        ];
 
-        let found = DubizzleSite::search(&site, &sofas, 1).await.unwrap();
-        let listing = found.listings().first().expect("a listing");
-        let page = DubizzleSite::listing(&site, listing).await.unwrap().expect("its page");
-        let photo = DubizzleSite::photo(&site, &page.photos()[0]).await.unwrap();
+        let mut photos = Vec::new();
 
-        assert!(!page.description().is_empty());
+        for search in &searches {
+            let found = site.search(search, 1).await.unwrap();
+            let newest = found.listings().first().expect("a listing");
+            let page = site.listing(newest).await.unwrap().expect("its page");
+
+            assert!(
+                found.listings().iter().all(|listing| search.admits(listing)),
+                "{}",
+                search.describe()
+            );
+            assert!(page.listing().location().is_some(), "{}", search.describe());
+            assert!(!page.description().is_empty(), "{}", search.describe());
+
+            photos.extend(page.photos().first().cloned());
+        }
+
+        let second = site.search(&searches[0], 2).await.unwrap();
+        let photo = site.photo(&photos[0]).await.unwrap();
+
+        assert!(!second.listings().is_empty());
         assert!(!photo.bytes().is_empty());
     }
 }

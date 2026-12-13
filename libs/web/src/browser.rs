@@ -12,16 +12,18 @@ use crate::session::Session;
 
 const SETTLE: Duration = Duration::from_secs(30);
 
-// a page is ready once its document is what the site came for: a challenge's first document is not
+// a page is ready once its document is what the site came for: a challenge's first document is not, and the
+// browser waits for the page to reload into one that is
 pub trait Ready: Send + Sync {
-    fn ready(&self, html: &str) -> bool;
+    fn ready(&self, document: &Document) -> bool;
 }
 
-pub struct Always;
+// a site whose challenges answer with an error status: only a success is the page
+pub struct Succeeded;
 
-impl Ready for Always {
-    fn ready(&self, _html: &str) -> bool {
-        true
+impl Ready for Succeeded {
+    fn ready(&self, document: &Document) -> bool {
+        document.status() == 200
     }
 }
 
@@ -167,30 +169,22 @@ impl Chromium {
             })
     }
 
+    // the next document the page's frame finishes loading, with the status the site answered it with
     async fn settle(
         &self,
         events: &mut broadcast::Receiver<Value>,
         page: &str,
         frame: &str,
         url: &str,
-    ) -> Result<(String, i64), DoorError> {
-        let deadline = Instant::now() + SETTLE;
-        let mut document: Option<(String, i64)> = None;
-        let mut wanted: Option<String> = None;
+    ) -> Result<(String, u16), DoorError> {
+        let mut received: Option<(String, u16)> = None;
 
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-
-            if left.is_zero() {
-                break;
-            }
-
-            let Ok(event) = tokio::time::timeout(left, events.recv()).await else {
-                break;
-            };
-
-            let Ok(event) = event else {
-                break;
+            let Ok(event) = events.recv().await else {
+                return Err(DoorError::Read {
+                    url: url.to_owned(),
+                    reason: "the browser stopped telling what it loads".to_owned(),
+                });
             };
 
             if event["sessionId"].as_str() != Some(page) {
@@ -208,29 +202,26 @@ impl Chromium {
                     }
 
                     let request = params["requestId"].as_str().unwrap_or_default().to_owned();
-                    let status = params["response"]["status"].as_i64().unwrap_or_default();
+                    let status = params["response"]["status"]
+                        .as_u64()
+                        .and_then(|status| u16::try_from(status).ok())
+                        .unwrap_or_default();
 
-                    if status == 200 {
-                        wanted = Some(request.clone());
-                    }
-
-                    document = Some((request, status));
+                    received = Some((request, status));
                 }
                 Some("Network.loadingFinished") => {
                     let finished = event["params"]["requestId"].as_str().unwrap_or_default();
 
-                    if wanted.as_deref() == Some(finished) {
-                        return Ok((finished.to_owned(), 200));
+                    match &received {
+                        Some((request, status)) if request == finished => {
+                            return Ok((request.clone(), *status));
+                        }
+                        Some(_) | None => {}
                     }
                 }
                 _ => {}
             }
         }
-
-        document.ok_or_else(|| DoorError::Read {
-            url: url.to_owned(),
-            reason: "no document came back".to_owned(),
-        })
     }
 
     async fn keep_cookies(&self, running: &Running, url: &str, session: &Session) {
@@ -350,12 +341,6 @@ impl Door for Chromium {
 
             self.keep_cookies(running, url, session).await;
 
-            if status != 200 {
-                return Err(DoorError::Challenged {
-                    url: url.to_owned(),
-                });
-            }
-
             let body = running
                 .connection
                 .call(
@@ -381,8 +366,10 @@ impl Door for Chromium {
                 _ => body["body"].as_str().unwrap_or_default().to_owned(),
             };
 
-            if self.ready.ready(&html) {
-                return Ok(Document::new(url.to_owned(), html));
+            let document = Document::new(url.to_owned(), status, html);
+
+            if self.ready.ready(&document) {
+                return Ok(document);
             }
         }
     }
@@ -410,14 +397,14 @@ mod tests {
     struct Marker;
 
     impl Ready for Marker {
-        fn ready(&self, html: &str) -> bool {
-            html.contains("READY")
+        fn ready(&self, document: &Document) -> bool {
+            !document.html().contains("reload")
         }
     }
 
     #[tokio::test]
     #[ignore = "starts a browser"]
-    async fn a_page_that_reloads_itself_is_read_once_it_is_ready() {
+    async fn a_page_is_read_once_it_is_ready_and_one_the_site_has_not_comes_back_with_its_status() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let mut served = 0;
@@ -430,8 +417,13 @@ mod tests {
                 let request = String::from_utf8_lossy(&request[..read]);
                 let path = request.split_whitespace().nth(1).unwrap_or("/");
 
-                let body = if path.starts_with("/favicon") {
-                    String::new()
+                let (status, body) = if path.starts_with("/favicon") {
+                    ("404 Not Found", String::new())
+                } else if path.starts_with("/gone") {
+                    (
+                        "404 Not Found",
+                        "<html><body>Not here</body></html>".to_owned(),
+                    )
                 } else {
                     let body = match served {
                         0 => "<html><body><script>setTimeout(() => location.reload(), 100)</script></body></html>".to_owned(),
@@ -439,11 +431,11 @@ mod tests {
                     };
 
                     served += 1;
-                    body
+                    ("200 OK", body)
                 };
 
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
 
@@ -461,8 +453,19 @@ mod tests {
             None,
         );
         let session = Session::new("Chrome".to_owned());
-        let document = browser.read(&format!("http://{address}/"), &session).await.unwrap();
+        let page = format!("http://{address}/");
+        let gone = format!("http://{address}/gone");
 
-        assert_eq!(document.html(), "<html><body>READY</body></html>");
+        let read = browser.read(&page, &session).await.unwrap();
+        let missing = browser.read(&gone, &session).await.unwrap();
+
+        assert_eq!(
+            read,
+            Document::new(page, 200, "<html><body>READY</body></html>".to_owned())
+        );
+        assert_eq!(
+            missing,
+            Document::new(gone, 404, "<html><body>Not here</body></html>".to_owned())
+        );
     }
 }
