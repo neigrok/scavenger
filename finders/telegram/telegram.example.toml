@@ -1,0 +1,35 @@
+# The Telegram finder. Copy to telegram.toml (git ignores it) and fill it in: it holds the account's
+# application, the bot's token and the model key, so it never leaves this machine.
+
+# The chats to watch, by @username.
+chats = ["baraholkadubae"]
+
+# Where the chats' people are: orders for elsewhere are answered no.
+# region = "the UAE"
+
+# How many days back an order looks for posts.
+# horizon_days = 14
+
+# The application from https://my.telegram.org -> API development tools.
+api_id = 0
+api_hash = "<32 hex characters>"
+
+# The bot the finder talks to you through, from @BotFather. Write to it, then
+# `cargo run -p telegram -- bot-chats` prints your chat's id.
+bot_token = "<bot id>:<35 characters>"
+operator_chat = 123456789
+
+# The Claude API key, and the models that read posts and orders.
+llm_key = "<sk-ant-...>"
+# ad_model = "claude-haiku-5-5"
+# order_model = "claude-opus-5-5"
+# fallback_model = "claude-sonnet-5-5"
+
+# The broker, and the client it knows the finder as in its clients file.
+# broker = "http://127.0.0.1:7700"
+# clients = "infra/clients.toml"
+# client = "telegram"
+
+# The session (the account itself, mode 600) and the mirror. Both default to these.
+# session = "data/telegram.session"
+# database = "data/telegram.db"

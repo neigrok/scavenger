@@ -7,6 +7,21 @@ members = [
     "broker/files",
     "broker/api",
     "broker/app",
+    "finders/carswitch/domain",
+    "finders/carswitch/actions",
+    "finders/carswitch/reader",
+    "finders/carswitch/store",
+    "finders/carswitch/app",
+    "finders/carswitch/site",
+    "finders/telegram/domain",
+    "finders/telegram/actions",
+    "finders/telegram/store",
+    "finders/telegram/reader",
+    "finders/telegram/account",
+    "finders/telegram/app",
+    "libs/finder",
+    "libs/llm",
+    "libs/operator",
     "contract",
     "ui",
 ]
@@ -23,17 +38,37 @@ broker-actions = { path = "broker/actions" }
 broker-api = { path = "broker/api" }
 broker-store = { path = "broker/store" }
 broker-files = { path = "broker/files" }
+carswitch-actions = { path = "finders/carswitch/actions" }
+carswitch-domain = { path = "finders/carswitch/domain" }
+carswitch-site = { path = "finders/carswitch/site" }
+carswitch-store = { path = "finders/carswitch/store" }
+carswitch-reader = { path = "finders/carswitch/reader" }
+telegram-account = { path = "finders/telegram/account" }
+telegram-actions = { path = "finders/telegram/actions" }
+telegram-domain = { path = "finders/telegram/domain" }
+telegram-reader = { path = "finders/telegram/reader" }
+telegram-store = { path = "finders/telegram/store" }
 
 async-trait = "0.1.92"
+finder = { path = "libs/finder" }
+llm = { path = "libs/llm" }
+operator = { path = "libs/operator" }
+base64 = "0.22.1"
 axum = "0.8.9"
 bytes = "1.12.2"
+tokio-tungstenite = "0.28.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 futures-util = "0.3.34"
+grammers-client = "0.12.0"
+# its default sqlite-storage bundles a second SQLite that clashes with sqlx's at link time
+grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
+qrcode = { version = "0.14.1", default-features = false }
 http-body-util = "0.1.5"
 rustix = { version = "1.1.6", features = ["fs"] }
 sha2 = "0.11.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+scraper = "0.29.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "uuid"] }
 subtle = "2.6.1"
 tempfile = "3.27.0"
@@ -41,7 +76,7 @@ unicode-normalization = "0.1.26"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 toml = "1.2.3"
-tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["trace"] }

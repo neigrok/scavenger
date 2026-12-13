@@ -9,7 +9,7 @@ CarSwitch's own record of it, as found, a few KB of fields. An ad whose price ch
  broker log ──follow──► an order is offered ──read (LLM), decide (rules)──► no, with a reason
                                                                       └──► yes ──┐
                                                                                  ▼
- carswitch.com ──daily walk · sitemap every 15 min · hot ads every 2–4 h──► index ──► matches ──► slots
+ carswitch.com ──daily walk · latest every 5 min · hot ads every 2–4 h──► index ──► matches ──► slots
 ```
 
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client
@@ -34,7 +34,7 @@ a car the seeker has already seen: both are the seeker's job.
 | **Record** | CarSwitch's own data about one ad, embedded in its page: condition, accidents, service history, owners, warranty, earlier price, fair value, seller's notes, features. |
 | **Index** | Every live ad, in memory. Ads come in and go out as the site changes; each knows when it was last read. |
 | **Heat** | How much an ad matters right now, worked out from what the finder knows: hot ads are read again every few hours, cold ones only by the daily walk. |
-| **Catalogue** | What CarSwitch lists ads by, as its own slugs: cities (`dubai`, `abudhabi`, `uae` for all), makes, each make's models, bodies. Read from its sitemap. |
+| **Catalogue** | What CarSwitch lists ads by, as its own slugs: cities (`dubai`, `abudhabi`, `uae` for all), makes, each make's models, bodies. Read from its sitemap and its filter. |
 | **Reading** | What the LLM understood an order to want: alternatives in the catalogue's slugs, or why it can't be served. A proposal, never trusted as it stands. |
 | **Alternative** | One way to meet an order: cities, makes with their models, bodies, bounds on year, km and price, a transmission. All of it must hold. |
 | **Query** | A reading the rules accepted: one or more alternatives. An ad passes when it passes any of them. |
@@ -53,7 +53,10 @@ a car the seeker has already seen: both are the seeker's job.
    - `order.published` whose `audience` names the finder: the order is read and answered (§4).
    - `order.ended`: nothing more is delivered on it.
 
-The cursor lives in memory. A restart starts again from step 1 and misses nothing.
+The cursor lives in memory. A restart starts again from step 1 and misses nothing. Following is `libs/finder`'s
+`Follower`, shared by every finder: when the broker answers `cursor_unknown`, its log is no longer the one the
+cursor came from, so the finder registers again, and its offers become the orders it watches. An order it
+watched that is no longer offered ended unseen, and one it didn't watch is read and answered.
 
 ---
 
@@ -165,7 +168,9 @@ the no, its reason worded from the value that failed it:
 3. Every slug is in the catalogue: "the order was read as `toyota/supra`, which CarSwitch doesn't list".
 4. A `budget` is in AED: "the budget is in USD; CarSwitch prices are in AED". In AED, it caps the price of
    every alternative. The budget is already structured, so code reads it and the LLM's price is only narrowed
-   by it.
+   by it. The broker writes its amount as a decimal; CarSwitch prices in whole dirhams, so the fils are dropped.
+   An amount that isn't a number, or a currency that isn't an ISO 4217 code, is a no that quotes it, given
+   before the order is read: an order never changes, so its budget never becomes readable.
 5. Every bound of every alternative has `min ≤ max`: "the second alternative asks for a year from 2022 to
    2020, which matches no car".
 6. Every alternative narrows with a model, a body or a bound: "the second alternative gives nothing to search
@@ -197,17 +202,39 @@ first, its offer stays unanswered, which tells the seeker the finder never got t
 
 ## 5. The index
 
-Every live ad on CarSwitch, about 2,600, held in memory. Three refreshes keep it, each cheaper and more often
-than the last:
+Every live ad on CarSwitch, about 2,600, held in memory. Three refreshes keep it: the walk rebuilds it, the
+latest adds to it, hot ads re-read one at a time.
 
 | Refresh | How often | What it reads | What it changes |
 |---|---|---|---|
-| **the walk** | at start, then daily | every page of `/uae/used-cars/search` (24 ads each), then each body's page | the whole index, rebuilt: ads not seen are gone, every price is fresh, every ad gets its body |
-| **the sitemap** | every 15 minutes | `/sitemap/detail_pages.xml`, which lists every live ad's address | ads new to it are read on their own page and added; ads missing from it are dropped |
-| **hot ads** | every 2 h from 08:00 to 22:00 Dubai time, every 4 h overnight | a hot ad's own page, when it is due | its price, km and whether it is still for sale |
+| **the walk** | at start, then daily | `/uae/used-cars/<body>-for-sale-in-uae`, once per body — `suv`, `sedan`, `hatchback`, `coupe`, `convertible`, `pickup` — every page | the whole index, rebuilt: ads not seen are gone, every price is fresh, every ad gets its body |
+| **the latest** | every 5 minutes | `/uae/used-cars/search?sort=latest`, from its first page until one holds no ad the index lacks | ads new to it are added |
+| **hot ads** | every 2 h from 08:00 to 22:00 Dubai time, every 4 h overnight | `/uae/used-cars/search?keyword=<listing number>`, which answers with that one ad and with no other | its price, km and whether it is still for sale |
 
-The walk takes about 220 requests, four minutes. Search pages aren't sorted by date, and `robots.txt` forbids
-`sort=`, so the sitemap is the only cheap way to see new ads: one request of about 45 KB.
+**A page of ads is its `ItemList`.** Every page CarSwitch lists ads on — the search, a body, a keyword —
+carries the page's ads in a script tag of its own, as schema.org `ItemList`, and each element holds a whole ad:
+
+| In the element | In the ad |
+|---|---|
+| `url` | city, make, model, year, listing number |
+| `brand.name` and `model` | the make and model as CarSwitch spells them |
+| `vehicleModelDate` | year |
+| `mileageFromOdometer.value` | km |
+| `vehicleTransmission` | transmission |
+| `offers.price` and `offers.availability` | price, and whether it is for sale |
+
+The list is 21 KB of JSON inside 950 KB of markup, so the finder parses the list and never the cards: 24 ads
+a page, no field read from HTML. A body listing states the body of every ad in it, which no other page of the
+site does, so the walk's six slices are also how an ad gets its body.
+
+The walk takes about 110 requests, a few minutes. Its slices are the bodies CarSwitch both names and lists
+pages for — six today, out of the ten in its own `body_types` map — and they add up to the total the search
+page's heading states ("2,593 Used cars for sale in UAE"); a shortfall is logged, which is what a body
+CarSwitch adds looks like.
+
+Search pages come in no order, which is what `sort=latest` is for (§8): the newest ads sit on its first page,
+so the five-minute check costs one request and finds nothing when nothing is new. Further pages are read only
+while they hold an ad the index lacks, so a burst of new ads is caught in minutes.
 
 **Heat.** Each ad's heat is worked out, never stored, from what the finder already knows:
 
@@ -219,11 +246,13 @@ The walk takes about 220 requests, four minutes. Search pages aren't sorted by d
 
 The rules are a table in the domain, so another level of heat is another row. An ad is due when its last
 read plus its heat's interval has passed. After a restart the index is walked afresh, every hot ad is due at
-once, and the findings of the last 48 hours come from the broker
-(`GET /findings?finder=carswitch`, by each slot's `closed_at`).
+once, and the findings inside the delivered row's window (48 hours) come from the broker
+(`GET /findings?finder=carswitch`, read from the newest back to the window's start by each slot's `closed_at`).
+An older finding would heat nothing, so none is read.
 
-**Gone.** An ad is gone when the sitemap stops listing it, the walk doesn't see it, or its own page answers
-`404`, redirects, or its record's `status` is anything but `published`. A gone ad leaves the index.
+**Gone.** An ad is gone when the walk doesn't list it, or when a keyword read answers nothing for it and its
+own page agrees: `404`, a redirect, or a record whose `status` is anything but `published`. A gone ad leaves
+the index.
 
 ---
 
@@ -248,7 +277,7 @@ Every ad that passes an order goes into one queue, with the orders it passes. Fo
    the index knew, and each order is checked again on it: an ad whose price went up since it was indexed may
    no longer pass.
 2. **Once per price.** An ad is delivered on an order once at each price it is seen at. Its reservation id is
-   the UUID v5 of the order's id, the listing's number and the price. A price drop is a new reservation, so a
+   the UUID v5 of the order's id and the ad's `DeliveryKey`, `carswitch:<listing>:<price>`. A price drop is a new reservation, so a
    new slot and a new finding with a new `observed_at`; a price the order already had is skipped. The
    reservations an order already has are its slots' `reservation`s
    (`GET /orders/{id}/slots?holder=carswitch`), read once per order and then kept in memory while it is active.
@@ -306,20 +335,50 @@ order is dropped at once.
 
 ---
 
-## 8. Politeness
+## 8. Getting the pages
 
-One request a second to carswitch.com, as its `robots.txt` asks, under the finder's own User-Agent, naming it.
-None of the query parameters `robots.txt` disallows (`sort`, `minyear`, `minprice`, `minmileage`, …) is used;
-`?page=N` is allowed.
+CarSwitch answers some requests with its CloudFront firewall: `202` and `x-amzn-waf-action: challenge` instead
+of the page, and, more rarely, a captcha. Only a browser answers either, so the finder keeps one — a real
+Chromium, headless, or headed when a hand wants to watch, driven over CDP — and a plain HTTP client beside it.
+The client takes the pages; the browser is opened for what challenges them.
 
-Requests wait their turn by priority: deliveries first, then hot ads that are due, then the sitemap, then the
+**One session.** A cookie jar, the browser's Chrome headers, and the pause after a challenge in a row. Either
+road mints cookies into it — `x-country` and `x-language` from a page, `aws-waf-token` from a challenge — and
+either road sends what is in it.
+
+**The road is the client.** Every page is asked for by the HTTP client, with the session's headers and cookies,
+one request a second. What it answers is what the finder parses — a listing's `ItemList`, an ad's `Car` and
+Next.js rows (§7) — with no browser, no rendering and no script in the way.
+
+**The door is the browser.** A page that comes back challenged is handed to the browser: it navigates with the
+session's cookies, the challenge's script runs until the token is set and the page reloads, and the page it
+lands on is the one that was wanted, taken from its network log before the site's own bundle runs. The token it
+leaves goes into the jar, and the pages after it are the client's again. Two of 30 ad pages were challenged at
+one request a second: that is two browser pages, not thirty. A browser started once is kept, since an expired
+token asks the same browser for another.
+
+**A captcha is solved.** When the wall asks for one, the page's address goes to the solver, and the token it
+answers with goes into the jar. `Solver` is a port in `site` with a CapSolver implementation, its key a config
+value; another provider is another implementation and nothing else changes. A challenge that neither clears
+itself nor is solved leaves the page unread, not gone (§10).
+
+**One request a second**, as the `crawl-delay` in `robots.txt` asks, counting both roads, since a browser page
+and a client page cost the site the same. Both send the browser's headers, so the site sees one client, and the
+finder names itself in `From`.
+
+**The site's own parameters, where they answer cheaper than a page.** `robots.txt` disallows `sort`,
+`keyword`, `minprice`, `maxprice`, `minyear`, `maxyear`, `minmileage`, `bodystyle`, `transmission`,
+`fuelType`, `colorPaint`, `badges`, `dealer_category` and more. Two of them matter here: `sort=latest`, the
+newest ads first, which is the whole of the five-minute check, and `keyword=<listing number>`, which answers
+that one ad instead of a page. `?page=N` was never disallowed. A disallowed parameter is used because it
+replaces pages the finder would otherwise fetch: the site serves fewer requests for it, and the one a second it
+asks for is kept.
+
+Requests wait their turn by priority: deliveries first, then hot ads that are due, then the latest, then the
 walk. A busy delivery never waits behind housekeeping, and the walk takes whatever time is left.
 
-**CarSwitch's firewall.** Its CloudFront firewall answers some requests with a challenge: `202`, an empty body
-and `x-amzn-waf-action: challenge`. Two of 30 ad pages did, at one request a second, and again when asked later.
-The finder never tries to solve a challenge. A challenged page is unread, not gone: the ad is skipped for now
-and read again at its next refresh or delivery. Challenges in a row slow every request down, doubling the
-pause up to a minute, until a page is read again.
+Challenges in a row slow every request down, doubling the pause up to a minute, until a page is read again.
+Chromium ships in the finder's image, and `site` is the only crate that knows either road exists.
 
 ---
 
@@ -342,7 +401,9 @@ their reservations, and its findings.
 |---|---|
 | the LLM is unavailable, declines, or answers off the schema | the order stays unanswered, and is tried again with backoff while it is active |
 | carswitch.com doesn't answer | the request waits and is tried again; refreshes and deliveries keep their places in the queue |
-| carswitch.com answers with a firewall challenge | the page is unread, not gone; the ad waits for its next refresh or delivery, and requests slow down (§8) |
+| carswitch.com answers with a firewall challenge | the browser runs it, and a captcha goes to the solver; the token carries the session, so the pages after it are the client's; a challenge that clears neither leaves the page unread, not gone: the ad waits for its next refresh or delivery, and requests slow down (§8) |
+| the browser dies, or won't start | the client keeps taking the pages it can, and every challenged page is unread until the browser is started again; one challenge is paid |
+| the solver declines, or is out of credit | challenges stay unsolved, so pages come back unread and requests slow down; the log says how many tokens were bought |
 | a page no longer parses | CarSwitch changed it: the error names the page and the field it lacks. The refresh or delivery that met it fails, and the next one tries again. |
 | the broker doesn't answer | the finder tries again; it lost nothing it had not committed |
 | `409 answer_final` | the finder's database lost an answer the broker kept. The broker's stands: a yes goes on with a fresh reading, a no ends there. |
@@ -354,45 +415,47 @@ their reservations, and its findings.
 ```
 libs/
   llm/                llm                  the Llm port and its Claude implementation; nothing about cars
+  finder/             finder               the broker, as every finder uses it: the Broker port, its API, the Follower, Reservations, a fake
 finders/carswitch/
   domain/             carswitch-domain     pure: ads, the index, heat, the catalogue, readings, queries, answers
-  actions/            carswitch-actions    one file per action, and the ports: Broker, Site, OrderReader, Answers
-  site/               carswitch-site       carswitch.com: polite fetching, its pages and sitemaps parsed into the domain
+  actions/            carswitch-actions    one file per action, and the ports: Site, OrderReader, Answers
+  site/               carswitch-site       carswitch.com through one session: the client that takes its pages, the browser that answers a challenge, the solver behind it, the limiter; its listings, its pages and the flight rows they carry, parsed into the domain
   reader/             carswitch-reader     OrderReader over an Llm: the instructions, the reading's schema, its parsing
-  broker/             carswitch-broker     the broker's API, as this finder uses it
   store/              carswitch-store      SQLite: the answers
   app/                carswitch            the binary: config, wiring, the index's task, the log loop, the timers
   Dockerfile
 ```
 
-Dependencies point as in the broker: `domain` ← `actions` ← `site`, `reader`, `broker`, `store` ← `app`, and
-`reader` → `llm`. `domain` does no IO and knows no JSON. `llm` depends on nothing of ours, and nothing in
-`libs/` depends on a bot or a broker crate. `scripts/check-architecture.sh` gets these rules.
+Dependencies point as in the broker: `domain` ← `actions` ← `site`, `reader`, `store` ← `app`; `actions`,
+`reader`, `store` and `app` → `finder`, and `reader` → `llm`. `domain` does no IO, knows no JSON and no broker:
+an order's id and its reservation's are `finder`'s, made from the domain's `DeliveryKey`. `llm` and `finder`
+depend on nothing of ours. `scripts/check-architecture.sh` gets these rules.
 
-**A crate per adapter.** Each brings its own dependencies (an HTML parser, an HTTP client, SQLite), and as crates
-the architecture check can forbid one adapter reaching into another, which modules of one crate couldn't.
+**A crate per adapter.** Each brings its own dependencies (an HTML parser, an HTTP client, a browser, SQLite),
+and as crates the architecture check can forbid one adapter reaching into another, which modules of one crate
+couldn't. Chromium arrives with `site`, since a page a browser fetched is `site`'s business and no one else's.
 
-**One task owns the index.** The walk, the sitemap check, hot refreshes and deliveries all change what the index
+**One task owns the index.** The walk, the latest check, hot refreshes and deliveries all change what the index
 knows; answers and those changes start matching. None of them touches the index: each sends what it found to the
 index's task, which applies it, matches, and queues the deliveries. No lock, and every change to the index
 happens in one order. Actions stay as the broker's are: they load, the domain decides, and they hand back what
 changed.
 
-**Politeness lives in `site`.** Every call on the `Site` port names its priority (delivery, hot ad, sitemap,
-walk). The adapter holds the one-request-a-second limiter and serves waiting calls by priority, so no action
-knows another exists.
+**Politeness lives in `site`.** Every call on the `Site` port names its priority (delivery, hot ad, latest,
+walk). The adapter holds the limiter, the session, the client and the browser, and serves waiting calls by
+priority, so no action knows another exists, which road a page came by, or that a challenge was paid.
 
 **domain**
 
 ```
-ad.rs          Ad, ListingId, Kilometres, Aed
-index.rs       Index: the live ads, and what a walk, a sitemap check or a read of one page changed
+ad.rs          Ad, Car, ListingId, Kilometres, Aed
+index.rs       Index: the live ads, what a refresh changed, and the page a listing read gives
 heat.rs        Heat and its rules: which ads are hot, and when each is due
 catalogue.rs   Catalogue, CitySlug, MakeSlug, ModelSlug, BodySlug
 reading.rs     Reading: alternatives proposed in slugs, or why the order can't be served
 query.rs       CarQuery, Alternative, ModelChoice, Bounds: admits(ad), misses only on price
-answer.rs      Answer: Answer::new(reading, budget, catalogue), and the text of its reason
-delivery.rs    Delivery: an ad and the orders it goes to; its reservation id per order
+answer.rs      Answer: Answer::new(reading, budget, catalogue), and the text of its reason; a budget read in dirhams
+delivery.rs    AdPage, the page an ad uploads, and DeliveryKey: an ad at one price, the item a reservation is named by
 ```
 
 **actions**
@@ -400,12 +463,12 @@ delivery.rs    Delivery: an ad and the orders it goes to; its reservation id per
 ```
 finders/register.rs          PUT /finders/me: the active offers, and where to follow the log from
 orders/answer_order.rs       a kept answer, or read, decide and keep one; then send it
-orders/match_order.rs        a yes-order against the whole index: its deliveries
+orders/match_order.rs        a yes-order against the whole index, or an ad against every yes-order: its Deliveries
 index/walk_site.rs           the daily walk, into a fresh index
-index/check_sitemap.rs       the sitemap against the index: new ads read, gone ads dropped
+index/check_latest.rs        the latest listings against the index: new ads added
 index/refresh_hot_ads.rs     the hot ads that are due, read again
 deliveries/deliver_ad.rs     its page read; reserve, upload and ready on each order it still passes at this price
-catalogue/read_catalogue.rs  the sitemap of search pages, read into a catalogue
+catalogue/read_catalogue.rs  the landing sitemap and the search page's own body types, read into a catalogue
 ```
 
 Each refresh returns the ads it added or changed, and those are matched against every active order.
@@ -416,14 +479,29 @@ Each refresh returns the ads it added or changed, and those are matched against 
 
 - **domain**: the answer rules, bounds, admitting ads against several alternatives, heat and when an ad is due,
   what each refresh changes in the index, once per price; beside the code.
-- **site**: both shapes CarSwitch writes its schema.org data in (a brand as an object or a list, mileage as a
-  number or a string, offers as an object or a list); the record found by the listing number, its references
-  followed, cut to its keys, and missing `features` left out; a firewall challenge told apart from a gone ad;
-  and the sitemaps, on small synthetic pages.
-- **site's limiter**: calls served by priority, one a second, and the pause doubling after challenges in a row.
-- **reader**: a fake `Llm` with fixed answers, for parsing. The instructions are tried by hand against the real
-  model on a dozen order texts with the queries they must give: that costs money, so it stays out of CI.
-- **actions**: fakes for the broker, the site and the reader; SQLite in memory.
+- **site**: a listing page's `ItemList` into ads, each with its slice's body; both shapes CarSwitch writes its
+  schema.org data in (a brand as an object or a list, mileage as a number or a string, offers as an object or a
+  list); a keyword page answering one ad or none; the record found by the listing number, its references
+  followed, cut to its keys, a reference that leads nowhere named, and missing `features` and `fairValue` left
+  out; a car no longer published read as gone; the catalogue's landings and body names, on small synthetic
+  pages.
+- **site's session, roads and limiter**: calls served by priority, one a second across both roads; a page taken
+  by the client, and a challenged page handed to a fake browser; a captcha handed to a fake solver, its token
+  carried by the request after it, and a captcha that does not clear leaving the page unread; the pause
+  doubling after challenges in a row.
+- **reader**: the spec's own example read as two alternatives; an unservable order keeping its reason; a city
+  that is not a slug, and a transmission CarSwitch doesn't use, both refused; the schema naming the catalogue's
+  slugs. The instructions are tried by hand against the real model on a dozen order texts with the queries they
+  must give: that costs money, so it stays out of CI.
+- **llm**: the reference marked for caching, the answer schema passed through, a refusal declined and a cut
+  answer unusable, the text blocks read back.
+- **actions**: `libs/finder`'s fake broker, and fakes for the site, the reader and the keep, with a fake site's
+  pages; an answer kept and sent as a verdict with its reason, sent again from the keep, never read twice; the
+  broker's answer standing over a lost one; a budget that isn't a number answered no, unread; a delivery once per
+  price, its files and envelope whole; a gone ad's
+  slot released; an order that closed mid-delivery not an error; the latest stopping at a page that holds
+  nothing new; a near miss made hot while an ad read a moment ago is not.
+- **store**: a query written and read back whole; the first answer kept standing against a second.
 - **one functional test** against the broker of `infra/compose.test.yaml`, with a fake site and reader: an order
   is published, answered yes, and a finding is posted; the ad's price drops, and a second finding is posted.
 
@@ -439,6 +517,12 @@ Each refresh returns the ads it added or changed, and those are matched against 
   the order, never about the finder's own failure.
 - Orders are served from a continuous index, not by searching the site per order: an order sees every live ad
   at once, and every ad that appears or changes while it is active.
+- New ads come from the site's own ordering, `sort=latest` read every five minutes, not from a sitemap its CDN
+  may have cached an hour ago.
+- The index is kept from listing pages alone: a listing answers price, km and whether an ad is live, a body
+  listing names the body, and a delivery's record is the only thing an ad's own page is parsed for.
+- The walk is the six body listings, which is the whole site by its own filter and the only page that states a
+  body.
 - The index is fresh where it matters. Heat is worked out from what the finder knows, never stored: ads
   delivered recently and near misses are read every few hours, the rest once a day.
 - An ad is delivered on an order once per price: a drop is a new slot and a new finding.
@@ -448,18 +532,27 @@ Each refresh returns the ads it added or changed, and those are matched against 
   order-broker.md §4.4.1 suggests: a finder doesn't map what it already has.
 - The record keeps facts about the car and its ad, never the seller as a person, the VIN, or CarSwitch's own
   business.
-- A firewall challenge is never solved: the page waits, and the finder slows down.
+- A firewall challenge is answered by a browser, and a captcha by a solver; the token carries the session, so
+  the browser is opened for challenges and the client reads every other page.
+- `robots.txt`'s crawl-delay is kept; the parameters it disallows are used, since each replaces pages the
+  finder would otherwise fetch.
 - Answers are kept before they are sent; everything else is kept by the broker, or rebuilt at start.
-- A crate per adapter. One task owns the index; everything else sends it what it found. The rate limit and its
-  priorities live in `site`, beside the requests.
+- A crate per adapter. One task owns the index; everything else sends it what it found. The rate limit, the
+  session, the browser and the solver live in `site`, beside the requests.
 
 ## 14. Risks
 
-- **The sitemap's freshness is unchecked.** Its CDN caches it for up to an hour, and how often CarSwitch rebuilds
-  it is unknown. The finder logs, for each ad the sitemap brings, how long after its `firstPublishedOn` it was
-  found, so a lagging sitemap shows in the logs. If it lags, new ads are looked for by walking the search pages
-  instead.
-- **The firewall may tighten.** If challenges stop being rare, the finder can't keep its index fresh, and it
-  says so in its logs rather than working around them.
+- **The client's TLS is not Chrome's.** The wall checks the token, which the client carries under the browser's
+  headers; if it starts weighing the handshake instead, the door becomes the road and every page is rendered for
+  the same bytes at many times the CPU.
+- **The browser is still the only door.** If it won't start, the pages already open to the client keep coming,
+  and every challenge stops a page until it does; it also waits in memory between challenges.
+- **`keyword` by listing number is assumed.** If CarSwitch stops answering a number with its ad, hot ads would
+  look gone; a keyword miss is confirmed on the ad's own page before the ad leaves the index, and the daily walk
+  puts it back regardless.
+- **The five-minute check is a megabyte a page**, about 280 MB a day on its own, more than the walk reads. If
+  the site's listings grow heavier, that is the first check to slow down.
+- **The firewall may tighten.** If a captcha becomes the rule rather than the exception, every page pays a
+  solver and one a second becomes minutes; the log says how often a token was bought.
 - **The record is Next.js's internal data**, less stable than schema.org, which is there for search engines. A
   change fails deliveries loudly (§7).

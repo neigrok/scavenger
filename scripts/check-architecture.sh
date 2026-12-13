@@ -11,6 +11,23 @@ rules='{
     "broker-api": ["broker-domain", "broker-actions"],
     "broker": ["broker-domain", "broker-actions", "broker-store", "broker-files", "broker-api"]
   },
+  "finders/carswitch": {
+    "carswitch-domain": [],
+    "carswitch-actions": ["carswitch-domain"],
+    "carswitch-site": ["carswitch-domain", "carswitch-actions"],
+    "carswitch-reader": ["carswitch-domain", "carswitch-actions"],
+    "carswitch-store": ["carswitch-domain", "carswitch-actions"],
+    "carswitch": ["carswitch-domain", "carswitch-actions", "carswitch-site", "carswitch-reader", "carswitch-store"]
+  },
+  "finders/telegram": {
+    "telegram-domain": [],
+    "telegram-actions": ["telegram-domain"],
+    "telegram-account": ["telegram-domain", "telegram-actions"],
+    "telegram-reader": ["telegram-domain", "telegram-actions"],
+    "telegram-store": ["telegram-domain", "telegram-actions"],
+    "telegram": ["telegram-domain", "telegram-actions", "telegram-account", "telegram-reader", "telegram-store"]
+  },
+  "domains": ["broker-domain", "carswitch-domain", "telegram-domain"],
   "pure": ["thiserror", "time", "unicode-normalization", "uuid"]
 }'
 
@@ -24,21 +41,22 @@ violations=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --argj
       ( $package.dependencies[]
         | select(.path != null)
         | select($parts[.name] != $part)
+        | select($parts[.name] | startswith("libs") | not)
         | "\($package.name) in \($part)/ depends on \(.name) in \($parts[.name])/ (\(.kind // "normal")), but parts talk to each other over HTTP only" ),
-      ( $rules.broker[$package.name] as $allowed
+      ( $rules[$part][$package.name] as $allowed
         | if $allowed != null then
             ( $package.dependencies[]
-              | select(.name as $name | $rules.broker | has($name))
+              | select(.name as $name | $rules[$part] | has($name))
               | select(.name as $name | $allowed | index($name) | not)
               | "\($package.name) depends on \(.name), but may depend only on: \(if $allowed == [] then "none of ours" else $allowed | join(", ") end)" ),
-            ( if $package.name == "broker-domain" then
+            ( if $rules.domains | index($package.name) then
                 $package.dependencies[]
-                | select(.name as $name | $rules.broker | has($name) | not)
+                | select(.name as $name | $rules[$part] | has($name) | not)
                 | select(.name as $name | $rules.pure | index($name) | not)
-                | "broker-domain depends on \(.name) (\(.kind // "normal")), but may use only pure crates: \($rules.pure | join(", "))"
+                | "\($package.name) depends on \(.name) (\(.kind // "normal")), but may use only pure crates: \($rules.pure | join(", "))"
               else empty end )
-          elif $part == "broker" then
-            "\($package.name) lives in broker/ but is missing from the rules in scripts/check-architecture.sh"
+          elif $rules[$part] != null then
+            "\($package.name) lives in \($part)/ but is missing from the rules in scripts/check-architecture.sh"
           else empty end )
     )
 ')

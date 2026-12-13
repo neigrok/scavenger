@@ -1,0 +1,39 @@
+use finder::broker::BrokerError;
+use operator::OperatorError;
+use telegram_actions::account::sign_in::SignInError;
+use telegram_actions::chats::watch_chats::WatchChatsError;
+use telegram_actions::repositories::StoreError;
+use telegram_actions::telegram::TelegramError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("the config at {path} can't be read: {reason}")]
+    Config { path: String, reason: String },
+    #[error("no {key}: set it in {path}, or {variable}")]
+    Missing {
+        key: &'static str,
+        variable: &'static str,
+        path: String,
+    },
+    #[error(
+        "no operator_chat in {path}: write to the bot, then `cargo run -p telegram -- bot-chats` prints \
+         your chat's id"
+    )]
+    NoOperatorChat { path: String },
+    #[error("no chats to watch: list their usernames in {path}, as chats = [\"baraholkadubae\"]")]
+    NoChats { path: String },
+    #[error("the broker's clients at {path}: {reason}")]
+    Clients { path: String, reason: String },
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Telegram(#[from] TelegramError),
+    #[error(transparent)]
+    SignIn(#[from] SignInError),
+    #[error(transparent)]
+    WatchChats(#[from] WatchChatsError),
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
+    #[error("the bot can't reach the operator: {0}")]
+    Operator(#[from] OperatorError),
+}

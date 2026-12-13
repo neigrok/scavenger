@@ -18,6 +18,12 @@ broker/               the order broker, in Rust
   app/                  the binary: config, wiring, the clock tick, the scheduler
 contract/             plays the broker's contract against a running broker, over HTTP: once, or for days
 finders/              one folder per finder, named after the source it searches
+  carswitch/            used cars on carswitch.com
+  telegram/             flea-market chats on Telegram, mirrored and read
+libs/                 what every bot shares
+  finder/               the broker's finder side: its client, following its log, reservations
+  operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
+  llm/                  Claude, behind a port
 seekers/              one folder per seeker, named after what it looks for
 ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs

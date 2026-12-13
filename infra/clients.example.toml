@@ -12,6 +12,13 @@ id = "manual-finder"
 role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
+# The Telegram finder (finders/telegram/README.md).
+
+[[client]]
+id = "telegram"
+role = "finder"
+token = "<64 hex characters from openssl rand -hex 32>"
+
 # The UI acts as this seeker (docs/ui.md).
 
 [[client]]

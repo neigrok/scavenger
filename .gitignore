@@ -1,2 +1,5 @@
 /target
 /infra/clients.toml
+/data
+/finders/telegram/telegram.toml
+*.session
