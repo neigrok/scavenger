@@ -21,6 +21,7 @@ use finder::open_orders::OpenOrders;
 use finder::orders::follow_orders::FollowOrders;
 use finder::reservations::Reservations;
 use llm::claude::{Claude, Config as LlmConfig};
+use llm::remembering::Remembering;
 use time::OffsetDateTime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
@@ -54,7 +55,9 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         "high",
         8000,
     ));
-    let reader = LlmOrderReader::new(&claude);
+    let remembered_answers = store.remembered_answers(&claude.model_and_effort());
+    let model = Remembering::new(Box::new(claude), Box::new(remembered_answers));
+    let reader = LlmOrderReader::new(&model);
 
     let mut watch = Watch {
         broker: &*broker,

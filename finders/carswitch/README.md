@@ -105,6 +105,13 @@ still refuses is `Declined`.
 
 Another provider is another implementation of `Llm`. Nothing else changes.
 
+**Remembering** (`libs/llm`'s `remembering`) asks the model each prompt once. A seeker's schedule publishes
+the same content as a new order every run, and each would cost an Opus call. So the reader reads through
+`Remembering`, which keeps every answer that read in the finder's `remembered_answers` table, by the model
+with its effort and the sha256 of the whole prompt. A prompt asked again is answered from there as long as
+its answer still reads; one that no longer does, after a deploy, is asked again and replaced. A change of
+instructions, catalogue, schema, model or effort is a new prompt, so it is read anew.
+
 ### 4.2 The reading
 
 `OrderReader` is the port the actions use: an order's content and the catalogue in, a reading out.

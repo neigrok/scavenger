@@ -137,7 +137,9 @@ docker compose -f infra/compose.yaml up -d --build dubizzle
 ```
 
 It keeps its answers in its own SQLite file, `data/dubizzle.db` (in a container, the volume
-`scavenger_dubizzle`): an order is read once, however often it is offered.
+`scavenger_dubizzle`): an order is read once, however often it is offered. The model's answers are kept
+there too, by model and prompt, so a schedule's next run of the same content costs no model call (see
+`Remembering` in the CarSwitch README).
 
 ---
 

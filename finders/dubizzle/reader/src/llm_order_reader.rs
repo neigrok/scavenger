@@ -3,19 +3,20 @@ use dubizzle_actions::reader::{OrderReader, ReaderError};
 use dubizzle_domain::reading::OrderReading;
 use dubizzle_domain::search::Emirate;
 use finder::broker::Order;
-use llm::{Llm, LlmError, Prompt};
+use llm::remembering::{AnswerReader, ReadError, Remembering};
+use llm::{LlmError, Prompt};
 
 use crate::answered::Answered;
 use crate::instructions::INSTRUCTIONS;
 use crate::schema::answer_schema;
 
 pub struct LlmOrderReader<'a> {
-    llm: &'a dyn Llm,
+    model: &'a Remembering,
 }
 
 impl<'a> LlmOrderReader<'a> {
-    pub fn new(llm: &'a dyn Llm) -> Self {
-        Self { llm }
+    pub fn new(model: &'a Remembering) -> Self {
+        Self { model }
     }
 }
 
@@ -32,16 +33,26 @@ impl OrderReader for LlmOrderReader<'_> {
             answer_schema(),
         );
 
-        let answered = self.llm.answer(&prompt).await.map_err(|error| match error {
-            LlmError::Unavailable { reason } => ReaderError::Unavailable { reason },
-            LlmError::Declined { explanation } => ReaderError::Declined {
+        self.model.read(&prompt, self).await.map_err(|error| match error {
+            ReadError::Model(LlmError::Unavailable { reason }) => {
+                ReaderError::Unavailable { reason }
+            }
+            ReadError::Model(LlmError::Declined { explanation }) => ReaderError::Declined {
                 reason: explanation,
             },
-            LlmError::Unusable { reason } => ReaderError::Unusable { reason },
-        })?;
+            ReadError::Model(LlmError::Unusable { reason }) => ReaderError::Unusable { reason },
+            ReadError::Answer(error) => error,
+        })
+    }
+}
 
+impl AnswerReader for LlmOrderReader<'_> {
+    type Reading = OrderReading;
+    type Error = ReaderError;
+
+    fn read_answer(&self, answer: &str) -> Result<OrderReading, ReaderError> {
         let answered =
-            serde_json::from_str::<Answered>(&answered).map_err(|error| ReaderError::Unusable {
+            serde_json::from_str::<Answered>(answer).map_err(|error| ReaderError::Unusable {
                 reason: format!("the answer is not the schema: {error}"),
             })?;
 

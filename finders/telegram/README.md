@@ -104,6 +104,8 @@ for `order.published` and `order.ended`. When the broker no longer knows its cur
 again and takes the offers as they stand: an offer it held that is gone has ended. An order that can't be
 answered yet waits and is tried again every minute until it ends. This loop lives in `libs/finder`, shared
 with every finder: Telegram brings only its judging, `JudgeOrder`, and the table its answers are kept in.
+Its order reader reads through `Remembering`, so a schedule's next run of the same content costs no model
+call (see `Remembering` in the CarSwitch README).
 
 ## 7. Answering an order
 

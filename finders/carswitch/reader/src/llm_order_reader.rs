@@ -3,19 +3,20 @@ use carswitch_actions::reader::{OrderReader, ReaderError};
 use carswitch_domain::catalogue::Catalogue;
 use carswitch_domain::reading::Reading;
 use finder::broker::Order;
-use llm::{Llm, LlmError, Prompt};
+use llm::remembering::{AnswerReader, ReadError, Remembering};
+use llm::{LlmError, Prompt};
 
 use crate::catalogue::reference;
 use crate::instructions::INSTRUCTIONS;
 use crate::schema::answer_schema;
 
 pub struct LlmOrderReader<'a> {
-    llm: &'a dyn Llm,
+    model: &'a Remembering,
 }
 
 impl<'a> LlmOrderReader<'a> {
-    pub fn new(llm: &'a dyn Llm) -> Self {
-        Self { llm }
+    pub fn new(model: &'a Remembering) -> Self {
+        Self { model }
     }
 }
 
@@ -29,14 +30,24 @@ impl OrderReader for LlmOrderReader<'_> {
             answer_schema(catalogue),
         );
 
-        let answered = self.llm.answer(&prompt).await.map_err(|error| match error {
-            LlmError::Unavailable { reason } => ReaderError::Unavailable { reason },
-            LlmError::Declined { explanation } => ReaderError::Declined {
+        self.model.read(&prompt, self).await.map_err(|error| match error {
+            ReadError::Model(LlmError::Unavailable { reason }) => {
+                ReaderError::Unavailable { reason }
+            }
+            ReadError::Model(LlmError::Declined { explanation }) => ReaderError::Declined {
                 reason: explanation,
             },
-            LlmError::Unusable { reason } => ReaderError::Unusable { reason },
-        })?;
+            ReadError::Model(LlmError::Unusable { reason }) => ReaderError::Unusable { reason },
+            ReadError::Answer(error) => error,
+        })
+    }
+}
 
-        crate::answer::parse(&answered)
+impl AnswerReader for LlmOrderReader<'_> {
+    type Reading = Reading;
+    type Error = ReaderError;
+
+    fn read_answer(&self, answer: &str) -> Result<Reading, ReaderError> {
+        crate::answer::parse(answer)
     }
 }

@@ -1,4 +1,5 @@
 mod query;
+pub mod remembered_answers;
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +14,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::query::Query;
+use crate::remembered_answers::RememberedAnswers;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -45,6 +47,10 @@ impl Store {
             .map_err(|error| unopened(error.to_string()))?;
 
         Ok(Self { pool })
+    }
+
+    pub fn remembered_answers(&self, model: &str) -> RememberedAnswers {
+        RememberedAnswers::new(self.pool.clone(), model)
     }
 }
 

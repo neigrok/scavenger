@@ -40,6 +40,10 @@ impl Claude {
         Self { config }
     }
 
+    pub fn model_and_effort(&self) -> String {
+        format!("{} at {} effort", self.config.model, self.config.effort)
+    }
+
     pub fn body(&self, prompt: &Prompt, model: &str) -> Value {
         json!({
             "model": model,

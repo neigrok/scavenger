@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use finder::broker::Order;
-use llm::{Llm, Prompt};
+use llm::Prompt;
+use llm::remembering::{AnswerReader, ReadError, Remembering};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use telegram_actions::reader::{OrderReader, ReaderError};
@@ -27,14 +28,14 @@ struct PriceIn {
 }
 
 pub struct LlmOrderReader {
-    llm: Box<dyn Llm>,
+    model: Remembering,
     region: String,
 }
 
 impl LlmOrderReader {
-    pub fn new(llm: Box<dyn Llm>, region: &str) -> Self {
+    pub fn new(model: Remembering, region: &str) -> Self {
         Self {
-            llm,
+            model,
             region: region.to_owned(),
         }
     }
@@ -135,9 +136,19 @@ impl OrderReader for LlmOrderReader {
             Self::answer_schema(),
         );
 
-        let answered = self.llm.answer(&prompt).await.map_err(crate::reader_error)?;
+        self.model.read(&prompt, self).await.map_err(|error| match error {
+            ReadError::Model(error) => crate::reader_error(error),
+            ReadError::Answer(error) => error,
+        })
+    }
+}
 
-        Self::reading(&answered)
+impl AnswerReader for LlmOrderReader {
+    type Reading = OrderReading;
+    type Error = ReaderError;
+
+    fn read_answer(&self, answer: &str) -> Result<OrderReading, ReaderError> {
+        Self::reading(answer)
     }
 }
 

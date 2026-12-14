@@ -3,6 +3,7 @@ pub mod answers;
 pub mod chats;
 mod json;
 pub mod posts;
+pub mod remembered_answers;
 
 use std::path::Path;
 
@@ -14,6 +15,7 @@ use crate::ads::AdStore;
 use crate::answers::AnswerStore;
 use crate::chats::ChatStore;
 use crate::posts::PostStore;
+use crate::remembered_answers::RememberedAnswers;
 
 // the finder's own SQLite file: the mirror of its chats, their readings, and its answers
 pub struct Database {
@@ -61,5 +63,9 @@ impl Database {
 
     pub fn answers(&self) -> AnswerStore {
         AnswerStore::new(self.pool.clone())
+    }
+
+    pub fn remembered_answers(&self, model: &str) -> RememberedAnswers {
+        RememberedAnswers::new(self.pool.clone(), model)
     }
 }

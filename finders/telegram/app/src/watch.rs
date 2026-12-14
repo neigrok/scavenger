@@ -7,6 +7,7 @@ use finder::open_orders::OpenOrders;
 use finder::orders::follow_orders::FollowOrders;
 use finder::reservations::Reservations;
 use llm::claude::{Claude, Config as LlmConfig};
+use llm::remembering::Remembering;
 use operator::Operator;
 use operator::telegram_bot::{Config as BotConfig, TelegramBot};
 use telegram_account::account::{Api, TelegramAccount};
@@ -85,14 +86,16 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         "low",
         16_000,
     ))));
+    let order_model = Claude::new(LlmConfig::new(
+        &llm_key,
+        &settings.order_model(),
+        &settings.fallback_model(),
+        "high",
+        16_000,
+    ));
+    let remembered_answers = database.remembered_answers(&order_model.model_and_effort());
     let order_reader = LlmOrderReader::new(
-        Box::new(Claude::new(LlmConfig::new(
-            &llm_key,
-            &settings.order_model(),
-            &settings.fallback_model(),
-            "high",
-            16_000,
-        ))),
+        Remembering::new(Box::new(order_model), Box::new(remembered_answers)),
         &settings.region(),
     );
 
