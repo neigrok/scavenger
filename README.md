@@ -30,7 +30,8 @@ libs/                 what every bot shares
   llm/                  Claude, behind a port
   web/                  a site read like a person reads it: a plain client, a real Chromium for its
                         challenges, one session and a polite pace
-seekers/              one folder per seeker, named after what it looks for
+seekers/              one folder per seeker, named after the part it plays for people
+  shopper/              a personal shopper over Telegram: asks, has finders look, judges, shows each thing once
 ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
   compose.yaml          everything: the broker, its Postgres, the UI and every finder

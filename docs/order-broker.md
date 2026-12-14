@@ -417,11 +417,11 @@ is refused.
   to it. In the log, the old order's `order.ended` comes before the new one's `order.published`, and the
   schedule's `schedule.changed` follows them. A schedule never has two orders active at once.
 - If the seeker already cancelled the last order by hand, the run just publishes.
-- A run's **fire time** names it: the order id is the UUID v5 with the schedule's id as namespace and the
-  fire time's Unix seconds, in decimal, as name. A run that finds its order already there, in its series,
-  has already happened, so a crash in the middle of a run never publishes twice; an order outside the
-  series under that id fails the run. Its **run time** is when it actually happens, and `active_until`
-  counts from it.
+- A run's **fire time** names it: the order id is the UUID v5 with the schedule's id as namespace and the fire
+  time's Unix seconds, in decimal, as name. A run that finds its order already there, in its series and
+  published at or after its fire time, has already happened, so a crash in the middle of a run never publishes
+  twice; any other order under that id fails the run, as taken. Its **run time** is when it actually happens,
+  and `active_until` counts from it.
 - **Missed fire times** (the broker was stopped or its host asleep): one run for the latest missed fire time,
   on start or wake, never a burst. Fire times before a schedule was created, changed or resumed are never
   missed: it first runs at the next fire time after.
@@ -433,7 +433,17 @@ is refused.
 
 **Changes**
 - `PUT /schedules/{id}` creates a schedule (`201`), or changes its `template`, `cron` and `active_for`
-  (`200`), by its seeker only (`403 not_owner`). A change applies from the next run.
+  (`200`), by its seeker only (`403 not_owner`). A change applies from the next run, or at once when its
+  seeker asks for a run.
+- **Run now:** `POST /schedules/{id}/run` with `{"order": <id>}`, by its seeker, runs a running schedule at
+  once: a run like any other, as one step, whose order takes the id the seeker chose instead of a fire time's.
+  `next_fire_at` doesn't move, unless a fire time is already due: the run takes its place, and the next fire
+  time is the first after now. Asked again by its seeker with an order of its series under that id, the run
+  has already happened: `200`, with the schedule as it is now, whatever changed since. That id outside its
+  series, or another client's, is `409 id_conflict`. A paused schedule is refused (`409 schedule_paused`), and
+  so is an ended one (`409 schedule_ended`); a run whose order can't be published (`active_until` past the
+  year 9999) is refused with `422`, and changes nothing. A seeker names its runs its own way: an id that a
+  later fire time would name makes that fire time's run fail, as taken.
 - **Pause:** no runs; the current order runs out on its own. **Resume:** runs again from the next fire time.
 - **Delete:** the schedule ends. It never runs again, its current order runs out on its own, and it is kept,
   so its orders' `series` still resolve. An ended schedule can't be changed, paused or resumed
@@ -544,6 +554,7 @@ A write answers in the shape of the matching read (§8.2), with `events_seq`: `{
 | `POST` | `/orders/{id}/cancel` | none | cancel one of its own orders | `200` order |
 | `PUT` | `/schedules/{id}` | schedule | create a schedule, or change one of its own | `201` created, `200` changed |
 | `POST` | `/schedules/{id}/pause` · `/resume` | none | pause or resume | `200` schedule |
+| `POST` | `/schedules/{id}/run` | `{"order": <id>}` | run it now (§6) | `200` schedule |
 | `DELETE` | `/schedules/{id}` | none | end it | `204` |
 
 **Finders**
@@ -577,6 +588,7 @@ A request that would change nothing writes no event and answers as a success, wi
 | `PUT /finders/me` | identical body while registered: `200`; while unregistered it registers again | |
 | `DELETE /finders/me` | already unregistered, or never registered: `204` | |
 | pause · resume · `DELETE /schedules/{id}` | already so: `200` · `200` · `204` | pause or resume of an ended schedule: `409 schedule_ended` |
+| `POST /schedules/{id}/run` | an order of its series already under that id, by its seeker: `200`, the schedule as it is now | that id outside its series or by another client: `409 id_conflict`; a paused or ended schedule: `409 schedule_paused` · `schedule_ended` |
 
 Ids are unique per kind of object across all clients: an order id another seeker already used gets
 `409 id_conflict`.
@@ -603,20 +615,22 @@ a slot the slot's `state`, a `not_holder` the slot's `holder`, and a `disk_full`
 | `409` | `needs_yes` | a reservation by a finder that hasn't answered yes |
 | `409` | `slot_ready` · `slot_released` · `slot_expired` | a write to a slot that is no longer open |
 | `409` | `slot_not_ready` | a file of a slot that isn't ready yet |
-| `409` | `schedule_ended` | a change to an ended schedule |
+| `409` | `schedule_ended` | a change to an ended schedule, or a run of one |
+| `409` | `schedule_paused` | a run of a paused schedule |
 | `409` | `cursor_unknown` | an event cursor beyond the end of the log, or another database's `log_id` |
 | `413` | `too_large` | a JSON body over its limit (§9) |
-| `422` | `invalid` | a body that breaks a rule: unknown field, `active_until` in the past, a no without a reason, a bad file name, a ready with no files or with a role naming a missing file, a cron or duration that can't be read |
+| `422` | `invalid` | a body that breaks a rule: unknown field, `active_until` in the past, a no without a reason, a bad file name, a ready with no files or with a role naming a missing file, a cron or duration that can't be read; a run whose order can't be published |
 | `422` | `invalid` | a query parameter out of range, such as `limit` over its maximum |
 | `507` | `disk_full` | an upload that starts below the free-disk floor, or would go below it |
 
 **Order of checks:** `401`, then `403 wrong_role`, then `400` and `413`, then `422` for a body that can't be
 read as what it should be: an unknown or missing field, or a value of the wrong type or form. Such a body is
-never a repeat. Then, for `POST /orders` or a reservation whose id is already known, the answer at once:
-`200` or `409 id_conflict`, checking nothing else. Then `404`, `403`, a repeat that changes nothing (`200`),
-`409`, `422`, `507`. When several `409`s apply, a closed order comes first: `order_not_active` before
-`answer_final` or `needs_yes`. A write to a slot answers with the slot's state, and an open slot of a closed
-order is expired. Uploads add the check made when the body is complete (§4.4).
+never a repeat. Then, for `POST /orders` or a reservation whose id is already known, the answer at once: `200`
+or `409 id_conflict`, checking nothing else; a run whose order id is already known answers so once its
+schedule is found. Then `404`, `403`, a repeat that changes nothing (`200`), `409`, `422`, `507`. When several
+`409`s apply, a closed order comes first: `order_not_active` before `answer_final` or `needs_yes`. A write to
+a slot answers with the slot's state, and an open slot of a closed order is expired. Uploads add the check
+made when the body is complete (§4.4).
 
 ---
 

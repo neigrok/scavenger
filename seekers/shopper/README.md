@@ -1,0 +1,235 @@
+# Shopper
+
+A seeker for a few people, over Telegram. Each of them tells it in a private chat what they want. It asks
+what's missing, has the broker look, and sends back each thing the finders found that fits: once, as soon as
+it has judged it. It learns from what they say about what it sends, and changes both what it asks for and how
+it judges.
+
+```
+ person ◄── Telegram bot ──► agent (Sonnet, tools) ──► requests ──sent──► broker schedules ──► finders
+                                                                                                  │
+ person ◄── cards ◄── judge (Sonnet, text only) ◄── items, each once ◄── finding.posted ◄─────────┘
+```
+
+It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client
+`shopper`, with the role seeker.
+
+---
+
+## 1. Scope
+
+**Serves:** a few people, listed in `shopper.toml` by name and Telegram id, each in a private chat with the
+bot. Anyone else who writes gets one line naming their id, so the owner can add them, and nothing more. A
+group the bot is added to is left.
+
+**Wants:** whatever some finder covers. The agent reads the finders' titles and descriptions before
+promising anything, and says so when no finder covers a want instead of starting a request for it.
+
+**Findings:** only those on its own orders. The broker leaves judging, and recognising what was already seen,
+to seekers (broker §1): both live here.
+
+## 2. Words
+
+- **Person**: someone on the list, and their chat with the bot.
+- **Request**: what one person wants, as it stands now: its terms, its notes and its state, **searching**,
+  **paused** or **ended**. The shopper keeps it; the broker runs it as a schedule under the same id.
+- **Terms**: what finders look for, as an order's content
+  ([order-content.md](../../docs/order-content.md)): the schedule's template.
+- **Notes**: what the person wants that only the judge reads: taste, dislikes, lessons from what they were
+  shown. Terms say what to look for; notes say how to pick among what was found.
+- **Revision**: counts the changes to a request's terms and notes. A judgment made at an older revision is
+  **stale**.
+- **Run**: the shopper asking the broker to run a request's schedule at once (broker §6), so a change is
+  looked for now rather than at the next fire time. A request counts its runs; the order of its n-th run is
+  the UUID v5 of the request's id and `run/n`.
+- **Item**: one thing on offer as one finder knows it, by that finder and its `ref`: an ad, a listing, or a
+  post, which may offer several things. The same thing from two finders, or posted in two chats, is two
+  items, until the judge finds that one repeats the other.
+- **Sighting**: one finding, as one item seen once.
+- **Judgment**: whether an item suits a request. It **fits**, **misses**, or **repeats** another item that
+  fits, with a reason in one line. The judge makes it at a revision; a person's own stands for good.
+- **Card**: one item shown for one request in its person's chat: its first photo, its title, why it fits, and
+  its buttons, Open, ✅ and ❌.
+- **Agent**: the one who talks: Sonnet, with tools.
+- **Judge**: the one who reads an item against a request: Sonnet, one structured answer, text only.
+- **Notice**: something the shopper has to tell a person unasked, which starts an agent turn.
+
+## 3. A request runs as a schedule
+
+The shopper stores every change to a request first, then **sends** it: a request whose latest change the
+broker hasn't taken is sent, in one loop, again until it is. Every call below is a repeat that changes nothing
+when made twice, so a send cut off halfway is made again, whole, and a crash loses nothing.
+
+| The request is | Sent as |
+|---|---|
+| searching | `PUT /schedules/{id}` with its terms, `POST …/resume`, then `POST …/run` with its latest run's order |
+| paused | `PUT /schedules/{id}` with its terms, then `POST …/pause` |
+| ended | `DELETE /schedules/{id}` |
+
+The cadence is the shopper's, `cron` and `active_for` from `shopper.toml`: by default it runs once a day and
+each order is active for two days, so one is always active and a finder that searches only while an order is
+fresh, like Dubizzle, keeps searching.
+
+| The agent | Revision | Run |
+|---|---|---|
+| starts a request | 1 | the first |
+| changes its terms | the next | the next |
+| changes only its notes | the next | none: stale judgments wait for their items' next sighting, the next daily run at the latest |
+| pauses it | | |
+| resumes it | | the next |
+| ends it | | |
+
+A broker whose log the shopper doesn't know (`409 cursor_unknown`: a new database) has none of its
+schedules: every request is sent again, which makes them anew. The findings and files from before are gone.
+
+## 4. Each item once
+
+Every order is new to every finder, so on each run a finder delivers again what it still finds. The shopper
+follows the log's `finding.posted` whose `seeker` is itself, and takes each as one sighting, once by its order
+and slot: the log is at least once. A finding outside its requests' series is passed over.
+
+A sighting's item is its finder's `ref`: one ad, listing or post, however often it is delivered. A finding
+without a `ref` is an item of its own. The sighting then decides whether its item is judged for its request;
+its **text** is the sha256 of its files with role `record`, `message` or `body`:
+
+| The item's judgment for the request | Then |
+|---|---|
+| none | judged |
+| the person's ❌ | nothing, ever |
+| the person's ✅ | its text differs from the item's last sighting: judged for what changed only |
+| stale | judged again |
+| current, and its text differs from the item's last sighting | judged again, as a **change** |
+| current, and the same text | nothing: the same thing, seen again |
+
+Not every finder delivers again all it ever had: Dubizzle keeps what it found per search, so a change of terms
+that changes its searches leaves the older listings unseen. An item not seen again keeps its judgment, stale,
+and is listed as such.
+
+## 5. The judge
+
+One judgment at a time, in one loop, the oldest waiting first, so each item is judged knowing every item that
+fit before it. An item **fits** a request when its latest judgment for it fits, stale or not, or the person
+pressed ✅.
+
+The judge reads the text the finder delivered: the files with role `record`, `message` or `body`. Photos are
+for people only. It is given, in the part a provider caches for the request:
+- the request's terms and notes;
+- the person's own judgments on the request, the latest 20, by title and reason, as examples;
+- the items that fit the request, by id and title;
+
+then the item's text, and for a change the text of its last sighting, while the broker still has it.
+
+It answers with `fits`, `misses`, or `repeats` and the id it repeats; a reason in one line, as the person
+reads it on the card; and for a change, a line saying what changed that the person would care about, or
+nothing, when nothing did.
+
+The judge claims a judgment while it reads. A revision, a newer sighting or a press of ✅ or ❌ meanwhile
+makes its write fail; the judgment is then read again, or left to the person. A claim held when the shopper
+stopped is let go when it starts.
+
+## 6. Cards
+
+An item that fits is shown as soon as it is judged: one card for each request it fits, in the order judged,
+at Telegram's pace of about one message a second in a chat. It is shown again only for a change it still fits
+after, or that a person who pressed ✅ is told of, and only when the judge named what changed: that line
+comes first. A change the judge found nothing in is judged silently. A miss or a repeat is never sent
+unasked: the agent lists and shows them when the person asks.
+
+A card is the item's first photo with a caption, or a message when it has none, as every CarSwitch item.
+The caption is the change, the title and the reason, cut to Telegram's 1024 characters. Its buttons are Open,
+when the finder's `url` is `http` or `https`, and ✅ and ❌, which carry the card's own number. A card is sent
+before it is recorded, so a crash between the two can send it twice but never loses it.
+
+✅ and ❌ record the person's judgment at once, without the agent, and give way to the mark. A reply to a card
+is a message about its item: the agent reads it beside the card.
+
+## 7. The agent
+
+One turn at a time for each person. A turn starts with a person's message, or with a notice. Messages that
+arrive during a turn are read in the next.
+
+It is given, in the part a provider caches:
+- who it is and how it works;
+- order-content.md's conventions;
+- the registered finders, with their titles and descriptions;
+
+then the person's requests, each with its terms, notes and state, the finders' answers on its current order
+with their reasons, and how many items fit, miss, are stale and were judged by the person; and the chat's last
+40 messages, with cards and presses as lines of their own.
+
+How it works:
+- **It asks before it starts:** what, where, the most they would pay, what is a must and what is nice. It
+  doesn't ask what it can safely assume, and starts once a finder could search the want.
+- **It revises freely,** and says in one line what it changed.
+- **What the person says lands where it is used:** a verdict on one item is that item's judgment, an example
+  for the judge; a lesson about what to look for goes into the terms, as a soft constraint when it is a
+  preference, so finders use it too; a lesson about taste goes into the notes, for the judge.
+
+Its tools, each an action:
+
+| Tool | Does |
+|---|---|
+| `list_finders` | who searches what |
+| `start_request` | terms and notes become a request |
+| `revise_request` | new terms, new notes or both |
+| `pause_request` · `resume_request` · `end_request` | as §3 |
+| `request_status` | its state, whether the broker has its latest change, the finders' answers and reasons on its current order, its counts |
+| `list_items` | a request's items by judgment, stale ones marked, a page at a time, with their reasons |
+| `read_item` | an item's text, as the judge reads it |
+| `show_items` | cards for the items named, again or for the first time |
+| `show_photos` | every photo of an item, as an album |
+| `rate_item` | the person's judgment of an item, with why |
+
+**Notices:** so far one, read from the log's `offer.answered`: every finder in the audience of a request's
+current order answered no. It comes once for each revision of the terms, with the finders' reasons, and the
+agent tells the person and may revise. A finder that never answers is never heard.
+
+## 8. Keeps
+
+Its own SQLite file, `data/shopper.db`: requests with their terms, items, sightings, judgments, cards,
+messages, and its cursor in the broker's log with the log's `log_id`. Findings and files are read from the
+broker, never copied.
+
+Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and id, and a press
+once by its id.
+
+## 9. Running it
+
+`shopper.toml`, next to its example, git-ignored:
+
+| Key | Holds |
+|---|---|
+| `bot_token` | the bot's token, from @BotFather |
+| `anthropic_key` | the model key |
+| `agent_model` · `judge_model` | `claude-sonnet-5-5` both |
+| `cron` · `active_for` | the cadence of every request: `0 6 * * *` and `P2D` |
+| `[[person]]` | `name`, `telegram` (their user id), `owner` (hears the shopper's troubles) |
+
+Its broker client `shopper`, role seeker, is in `infra/clients.toml` like every other.
+
+## 10. Layout
+
+```
+seekers/shopper/
+  domain/    requests, items, sightings, judgments, cards: pure
+  actions/   one file per action: send a request, take a sighting, judge, show, hear, press, each tool
+  store/     SQLite: one repository per table
+  judge/     what Sonnet is told about an item, and how its answer is read
+  agent/     what the agent is told, its tools' schemas, and how its calls are read
+  chat/      the bot: messages, cards, buttons, replies
+  app/       config, wiring, the loops: the chat, the log, sending, judging, cards
+```
+
+It shares, with the other bots:
+- `libs/seeker`: the broker's seeker side, which the UI holds today in `ui/src/broker`;
+- `libs/llm`: a conversation with tools, beside the one structured answer it gives now;
+- `libs/telegram-bot`: the Bot API, which `libs/operator` holds today for its own chat, with what the shopper
+  needs added: inline buttons, presses, edits, photos with captions, albums.
+
+## 11. Left out
+
+- A request that ends on a date, or after finding nothing for long: the person ends it.
+- Groups, and a request shared by several people.
+- Photos for the judge.
+- Voice messages.
+- Several judges at once: one loop keeps every judgment aware of the fits before it.
