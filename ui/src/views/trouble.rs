@@ -1,8 +1,8 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
+use seeker::port::BrokerError;
 
-use crate::broker::port::BrokerError;
 use crate::views::layout::page;
 
 pub fn trouble(status: StatusCode, heading: &str, detail: &str) -> Response {
@@ -44,11 +44,21 @@ pub fn failure_note(error: &BrokerError) -> Markup {
     }
 }
 
-impl IntoResponse for BrokerError {
-    fn into_response(self) -> Response {
-        let detail = self.to_string();
+// a broker's failure as the page that tells of it
+pub struct BrokerTrouble(BrokerError);
 
-        match self {
+impl From<BrokerError> for BrokerTrouble {
+    fn from(error: BrokerError) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for BrokerTrouble {
+    fn into_response(self) -> Response {
+        let error = self.0;
+        let detail = error.to_string();
+
+        match error {
             BrokerError::Unreachable { .. } => trouble(
                 StatusCode::BAD_GATEWAY,
                 "The broker can't be reached",
@@ -64,7 +74,7 @@ impl IntoResponse for BrokerError {
                 ..
             } => trouble(StatusCode::NOT_FOUND, "Not found", &detail),
             BrokerError::Refused { .. } => {
-                trouble(failure_status(&self), "The broker refused", &detail)
+                trouble(failure_status(&error), "The broker refused", &detail)
             }
             BrokerError::CursorUnknown { .. } => trouble(
                 StatusCode::BAD_GATEWAY,

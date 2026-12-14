@@ -1,7 +1,7 @@
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
 
-use crate::broker::ids::{ClientId, OrderId, ScheduleId, Seq};
+use crate::ids::{ClientId, OrderId, ScheduleId, Seq};
 
 #[derive(Clone, Debug)]
 pub struct Order {

@@ -2,16 +2,16 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
+use seeker::log::{EventType, LoggedEvent};
 
 use crate::actions::read_log::{ReadLog, ReadLogError};
-use crate::broker::log::{EventType, LoggedEvent};
 use crate::newest_first::{NewerPage, NewestFirst};
 use crate::routes::inputs::{LogQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, live_log_link};
 use crate::views::log::log_row;
-use crate::views::trouble::trouble;
+use crate::views::trouble::{BrokerTrouble, trouble};
 
 pub async fn get_log(
     State(state): State<UiState>,
@@ -97,7 +97,7 @@ impl IntoResponse for ReadLogError {
         let detail = self.to_string();
 
         match self {
-            ReadLogError::Broker(error) => error.into_response(),
+            ReadLogError::Broker(error) => BrokerTrouble::from(error).into_response(),
             ReadLogError::Stalled { .. } => trouble(
                 StatusCode::BAD_GATEWAY,
                 "The broker's log can't be read",

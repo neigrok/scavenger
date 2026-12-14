@@ -4,16 +4,17 @@ use axum::http::header::{HOST, ORIGIN};
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
+use seeker::findings::FindingFilter;
+use seeker::ids::{ClientId, InvalidClientId, LogId, OrderId, ScheduleId, Seq};
+use seeker::log::EventType;
+use seeker::orders::{OrderFilter, OrderState};
+use seeker::schedules::{ScheduleFilter, ScheduleState};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
-use crate::broker::findings::FindingFilter;
-use crate::broker::ids::{ClientId, InvalidClientId, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{EventFilter, EventType};
-use crate::broker::orders::{OrderFilter, OrderState};
-use crate::broker::schedules::{ScheduleFilter, ScheduleState};
 use crate::ui::UiState;
+use crate::views::log::EventFilter;
 use crate::views::trouble::trouble;
 
 pub struct QueryIn<T>(pub T);

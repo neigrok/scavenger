@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
-use crate::broker::ids::{ClientId, OrderId, ScheduleId};
-use crate::broker::orders::Content;
+use crate::ids::{ClientId, OrderId, ScheduleId};
+use crate::orders::Content;
 
 #[derive(Clone, Debug)]
 pub struct Schedule {

@@ -1,10 +1,11 @@
-use axum::body::Bytes;
-use axum::http::HeaderValue;
+use bytes::Bytes;
+use futures_util::TryStreamExt;
 use futures_util::stream::BoxStream;
+use reqwest::header::HeaderValue;
 use time::OffsetDateTime;
 
-use crate::broker::ids::{ClientId, FileName, OrderId, ScheduleId, Seq};
-use crate::broker::port::BrokerError;
+use crate::ids::{ClientId, FileName, OrderId, ScheduleId, Seq};
+use crate::port::BrokerError;
 
 #[derive(Clone, Debug)]
 pub struct Finding {
@@ -283,5 +284,11 @@ impl FileDownload {
 
     pub fn into_bytes(self) -> BoxStream<'static, Result<Bytes, BrokerError>> {
         self.bytes
+    }
+
+    pub async fn read_whole(self) -> Result<Vec<u8>, BrokerError> {
+        let chunks: Vec<Bytes> = self.bytes.try_collect().await?;
+
+        Ok(chunks.concat())
     }
 }

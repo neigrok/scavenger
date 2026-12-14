@@ -1,7 +1,7 @@
 use maud::{DOCTYPE, Markup, html};
 
-use crate::broker::ids::Seq;
-use crate::broker::port::Connection;
+use seeker::ids::Seq;
+use seeker::port::Connection;
 
 pub fn page(title: &str, status: Markup, body: Markup) -> Markup {
     html! {

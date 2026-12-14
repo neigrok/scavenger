@@ -5,11 +5,11 @@ use std::sync::Arc;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use maud::Markup;
+use seeker::ids::{LogId, Seq};
+use seeker::log::LoggedEvent;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::broker::ids::{LogId, Seq};
-use crate::broker::log::LoggedEvent;
 use crate::live::follower::FollowedLog;
 use crate::live::recent_events::Since;
 

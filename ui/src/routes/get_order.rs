@@ -1,9 +1,9 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use maud::html;
+use seeker::port::Window;
+use seeker::slots::Slot;
 
-use crate::broker::port::{BrokerError, Window};
-use crate::broker::slots::Slot;
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrderPath, PageQueryIn, QueryIn};
 use crate::ui::UiState;
@@ -13,12 +13,13 @@ use crate::views::layout::{page, read_status};
 use crate::views::links::ListLink;
 use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table};
 use crate::views::pager::{count_line, pager};
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_order(
     State(state): State<UiState>,
     OrderPath(order_id): OrderPath,
     QueryIn(query): QueryIn<PageQueryIn>,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let broker = state.broker();
 
     let read = broker.order(order_id).await?;

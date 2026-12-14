@@ -1,11 +1,11 @@
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 use clients::clients_file::{ClientsFile, Role};
 use reqwest::Url;
+use seeker::http_broker::Token;
 
-use crate::broker::ids::ClientId;
 use crate::startup_error::StartupError;
 
 #[derive(Parser)]
@@ -32,21 +32,11 @@ pub struct Config {
     pub client: String,
 }
 
-pub struct Token(String);
-
-impl Token {
-    pub fn new(secret: String) -> Self {
-        Self(secret)
-    }
-
-    pub fn read(clients: &Path, client: &ClientId) -> Result<Token, StartupError> {
-        let listed = ClientsFile::read(clients)?;
-        let token = listed.token(client.as_str(), Role::Seeker)?;
+impl Config {
+    pub fn read_token(&self) -> Result<Token, StartupError> {
+        let listed = ClientsFile::read(&self.clients)?;
+        let token = listed.token(&self.client, Role::Seeker)?;
 
         Ok(Token::new(token.to_owned()))
-    }
-
-    pub fn secret(&self) -> &str {
-        &self.0
     }
 }

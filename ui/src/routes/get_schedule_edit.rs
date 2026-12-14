@@ -2,16 +2,16 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use maud::html;
 
-use crate::broker::port::BrokerError;
 use crate::forms::schedule_form::ScheduleFormIn;
 use crate::routes::inputs::SchedulePath;
 use crate::ui::UiState;
 use crate::views::schedules::{schedule_form_page, unmovable_page};
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_schedule_edit(
     State(state): State<UiState>,
     SchedulePath(id): SchedulePath,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let broker = state.broker();
     let client = broker.connection().client();
 

@@ -1,7 +1,7 @@
 use maud::{Markup, html};
+use seeker::findings::{Finding, FindingFilter};
+use seeker::log::LoggedEvent;
 
-use crate::broker::findings::{Finding, FindingFilter};
-use crate::broker::log::LoggedEvent;
 use crate::live::live_stream::LiveView;
 use crate::views::formats::{readable_size, readable_time, short_id};
 use crate::views::links::{file_link, finder_link, order_link, reference_link};

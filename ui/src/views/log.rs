@@ -1,9 +1,15 @@
 use maud::{Markup, html};
+use seeker::log::{EventKind, EventType, LoggedEvent};
 
-use crate::broker::log::{EventFilter, EventKind, LoggedEvent};
 use crate::live::live_stream::LiveView;
 use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::links::{finder_link, order_link, schedule_link, seeker_link};
+
+// the events of the log page: all of them, or those of one type
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventFilter {
+    event_type: Option<EventType>,
+}
 
 pub struct LogRows {
     filter: EventFilter,
@@ -12,6 +18,30 @@ pub struct LogRows {
 impl LogRows {
     pub fn new(filter: EventFilter) -> Self {
         Self { filter }
+    }
+}
+
+impl EventFilter {
+    pub fn new(event_type: Option<EventType>) -> Self {
+        Self { event_type }
+    }
+
+    pub fn admits(&self, event: &LoggedEvent) -> bool {
+        match (self.event_type, event.kind()) {
+            (None, _) => true,
+            (Some(event_type), Ok(kind)) => kind.event_type() == event_type,
+            (Some(_), Err(_)) => false,
+        }
+    }
+
+    pub fn event_type(&self) -> Option<EventType> {
+        self.event_type
+    }
+
+    pub fn pairs(&self) -> Vec<(&'static str, String)> {
+        let event_type = self.event_type.map(|event_type| ("type", event_type.name().to_string()));
+
+        event_type.into_iter().collect()
     }
 }
 
@@ -29,12 +59,12 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
             td { code { (event.type_name()) } }
             td {
                 @match event.kind() {
-                    Ok(EventKind::FinderRegistered { finder, title }) => {
-                        a href=(finder_link(finder)) { (finder.as_str()) }
-                        " is registered as “" (title) "”"
+                    Ok(EventKind::FinderRegistered(finder)) => {
+                        a href=(finder_link(finder.id())) { (finder.id().as_str()) }
+                        " is registered as “" (finder.title()) "”"
                     }
-                    Ok(EventKind::FinderUnregistered { finder }) => {
-                        a href=(finder_link(finder)) { (finder.as_str()) }
+                    Ok(EventKind::FinderUnregistered(finder)) => {
+                        a href=(finder_link(finder.id())) { (finder.id().as_str()) }
                         " unregistered"
                     }
                     Ok(EventKind::OrderPublished { order, seeker, audience }) => {

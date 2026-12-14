@@ -26,8 +26,10 @@ libs/                 what every bot shares
   finder/               the broker's finder side: its client, following its log, the order flow every finder
                         shares, reservations
   finder-domain/        pure: the answer every finder gives an order
+  seeker/               the broker's seeker side: its client, its log, orders, schedules and their runs,
+                        findings and their files, the finders
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
-  llm/                  Claude, behind a port
+  llm/                  Claude, behind a port, asked each prompt once while its answer reads
   web/                  a site read like a person reads it: a plain client, a real Chromium for its
                         challenges, one session and a polite pace
 seekers/              one folder per seeker, named after the part it plays for people

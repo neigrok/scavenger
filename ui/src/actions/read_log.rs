@@ -1,6 +1,6 @@
-use crate::broker::ids::Seq;
-use crate::broker::log::{Cursor, LoggedEvent};
-use crate::broker::port::{Broker, BrokerError, Window};
+use seeker::ids::Seq;
+use seeker::log::{Cursor, LoggedEvent};
+use seeker::port::{Broker, BrokerError, Window};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadLogError {

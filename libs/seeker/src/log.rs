@@ -1,9 +1,10 @@
 use time::OffsetDateTime;
 
-use crate::broker::findings::FindingPosted;
-use crate::broker::ids::{ClientId, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::orders::{Answer, OrderState};
-use crate::broker::schedules::ScheduleState;
+use crate::finders::Finder;
+use crate::findings::FindingPosted;
+use crate::ids::{ClientId, LogId, OrderId, ScheduleId, Seq};
+use crate::orders::{Answer, OrderState};
+use crate::schedules::ScheduleState;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
@@ -60,13 +61,8 @@ pub struct UnreadableEvent {
 
 #[derive(Clone, Debug)]
 pub enum EventKind {
-    FinderRegistered {
-        finder: ClientId,
-        title: String,
-    },
-    FinderUnregistered {
-        finder: ClientId,
-    },
+    FinderRegistered(Finder),
+    FinderUnregistered(Finder),
     OrderPublished {
         order: OrderId,
         seeker: ClientId,
@@ -110,11 +106,6 @@ pub enum EventType {
     FindingPosted,
     SlotReleased,
     ScheduleChanged,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EventFilter {
-    event_type: Option<EventType>,
 }
 
 impl LoggedEvent {
@@ -171,8 +162,8 @@ impl UnreadableEvent {
 impl EventKind {
     pub fn event_type(&self) -> EventType {
         match self {
-            EventKind::FinderRegistered { .. } => EventType::FinderRegistered,
-            EventKind::FinderUnregistered { .. } => EventType::FinderUnregistered,
+            EventKind::FinderRegistered(_) => EventType::FinderRegistered,
+            EventKind::FinderUnregistered(_) => EventType::FinderUnregistered,
             EventKind::OrderPublished { .. } => EventType::OrderPublished,
             EventKind::OfferAnswered { .. } => EventType::OfferAnswered,
             EventKind::OrderEnded { .. } => EventType::OrderEnded,
@@ -186,8 +177,8 @@ impl EventKind {
     pub fn finding_posted(&self) -> Option<&FindingPosted> {
         match self {
             EventKind::FindingPosted(posted) => Some(posted),
-            EventKind::FinderRegistered { .. }
-            | EventKind::FinderUnregistered { .. }
+            EventKind::FinderRegistered(_)
+            | EventKind::FinderUnregistered(_)
             | EventKind::OrderPublished { .. }
             | EventKind::OfferAnswered { .. }
             | EventKind::OrderEnded { .. }
@@ -229,29 +220,5 @@ impl EventType {
             EventType::SlotReleased => "slot.released",
             EventType::ScheduleChanged => "schedule.changed",
         }
-    }
-}
-
-impl EventFilter {
-    pub fn new(event_type: Option<EventType>) -> Self {
-        Self { event_type }
-    }
-
-    pub fn admits(&self, event: &LoggedEvent) -> bool {
-        match (self.event_type, event.kind()) {
-            (None, _) => true,
-            (Some(event_type), Ok(kind)) => kind.event_type() == event_type,
-            (Some(_), Err(_)) => false,
-        }
-    }
-
-    pub fn event_type(&self) -> Option<EventType> {
-        self.event_type
-    }
-
-    pub fn pairs(&self) -> Vec<(&'static str, String)> {
-        let event_type = self.event_type.map(|event_type| ("type", event_type.name().to_string()));
-
-        event_type.into_iter().collect()
     }
 }

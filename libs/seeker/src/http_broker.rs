@@ -7,18 +7,30 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-use crate::broker::ids::{FileName, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{Cursor, EventPage};
-use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-use crate::broker::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
-use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
-use crate::broker::slots::Slot;
-use crate::broker::wire::{
-    EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, ScheduleAsOfIn,
-    ScheduleIn, ScheduleTermsOut, SlotIn,
+use crate::finders::{Finder, FinderState};
+use crate::findings::{FileDownload, Finding, FindingFilter};
+use crate::ids::{FileName, LogId, OrderId, ScheduleId, Seq};
+use crate::log::{Cursor, EventPage};
+use crate::orders::{NewOrder, Order, OrderFilter, OrderRead};
+use crate::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
+use crate::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
+use crate::slots::Slot;
+use crate::wire::{
+    EventPageIn, FinderIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, RunOut,
+    ScheduleAsOfIn, ScheduleIn, ScheduleTermsOut, SlotIn,
 };
-use crate::config::Token;
+
+pub struct Token(String);
+
+impl Token {
+    pub fn new(secret: String) -> Self {
+        Self(secret)
+    }
+
+    pub fn secret(&self) -> &str {
+        &self.0
+    }
+}
 
 pub struct HttpBroker {
     connection: Connection,
@@ -158,6 +170,22 @@ impl Broker for HttpBroker {
         self.read::<EventPageIn, _>(path, request).await
     }
 
+    async fn finders(
+        &self,
+        state: Option<FinderState>,
+        window: Window,
+    ) -> Result<Listed<Finder>, BrokerError> {
+        let path = "/finders";
+        let state: Vec<_> = state.map(|state| ("state", state.name())).into_iter().collect();
+        let request = self
+            .request(Method::GET, path)
+            .query(&state)
+            .query(&[("offset", window.offset()), ("limit", window.limit())])
+            .timeout(Duration::from_secs(10));
+
+        self.read::<ListedIn<FinderIn>, _>(path, request).await
+    }
+
     async fn findings(
         &self,
         filter: &FindingFilter,
@@ -255,6 +283,20 @@ impl Broker for HttpBroker {
         self.read::<ScheduleAsOfIn, _>(&path, request).await
     }
 
+    async fn run_schedule(
+        &self,
+        schedule: ScheduleId,
+        order: OrderId,
+    ) -> Result<AsOf<Schedule>, BrokerError> {
+        let path = format!("/schedules/{}/run", schedule.uuid());
+        let request = self
+            .request(Method::POST, &path)
+            .json(&RunOut::from(order))
+            .timeout(Duration::from_secs(10));
+
+        self.read::<ScheduleAsOfIn, _>(&path, request).await
+    }
+
     async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError> {
         let path = format!("/schedules/{}", schedule.uuid());
         let request = self.request(Method::DELETE, &path).timeout(Duration::from_secs(10));
@@ -326,8 +368,8 @@ mod tests {
     use uuid::uuid;
 
     use super::*;
-    use crate::broker::ids::{ClientId, ScheduleId, Seq};
-    use crate::broker::orders::{Answer, Answered, Content, NewOrder, OrderEnd};
+    use crate::ids::{ClientId, ScheduleId, Seq};
+    use crate::orders::{Answer, Answered, Content, NewOrder, OrderEnd};
 
     async fn findings(
         headers: HeaderMap,
@@ -373,7 +415,7 @@ mod tests {
     }
 
     async fn broker_at(url: Url, secret: &str) -> HttpBroker {
-        let connection = Connection::new(url, ClientId::new("ui-seeker".to_string()));
+        let connection = Connection::new(url, ClientId::new("john-seeker".to_string()));
 
         HttpBroker::new(connection, Token::new(secret.to_string())).unwrap()
     }
@@ -411,7 +453,7 @@ mod tests {
             _ => ("active", "\"2026-01-01T11:00:00.000Z\""),
         };
         let body = format!(
-            r#"{{"order": {{"id": "{order}", "seeker": "ui-seeker", "published_at": "2026-01-01T10:00:00.000Z",
+            r#"{{"order": {{"id": "{order}", "seeker": "john-seeker", "published_at": "2026-01-01T10:00:00.000Z",
                 "active_until": "2026-01-01T12:00:00.000Z", "content": {{"want": "Red bicycle",  "max_price":1.50e3}},
                 "series": null, "state": "{state}", "ended_at": {ended_at}}},
             "offers": [{{"order_id": "{order}", "finder": "finder-two", "answer": "no", "reason": "Only sells cars",
@@ -429,8 +471,48 @@ mod tests {
         (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(refusal))
     }
 
+    async fn finders(RawQuery(query): RawQuery) -> axum::Json<Value> {
+        let shop = json!({
+            "id": "big-shop",
+            "title": query,
+            "description": "Lamps and kettles",
+            "registered_at": "2026-01-01T09:00:00.000Z",
+            "state": "registered",
+        });
+        let market = json!({
+            "id": "flea-market",
+            "title": "Flea market",
+            "description": null,
+            "registered_at": "2026-01-01T08:00:00.000Z",
+            "state": "unregistered",
+        });
+
+        axum::Json(
+            json!({"items": [shop, market], "offset": 0, "limit": 2, "total": 2, "events_seq": 42}),
+        )
+    }
+
+    async fn run(Path(schedule): Path<String>, body: String) -> axum::Json<Value> {
+        let asked: Value = serde_json::from_str(&body).unwrap();
+        let schedule = json!({
+            "id": schedule,
+            "seeker": "john-seeker",
+            "template": {"want": "Green lamp"},
+            "cron": "0 9 * * mon",
+            "active_for": "P7D",
+            "state": "running",
+            "current_order": asked["order"],
+            "next_fire_at": "2026-01-05T09:00:00.000Z",
+            "last_error": body,
+        });
+
+        axum::Json(json!({"schedule": schedule, "events_seq": 43}))
+    }
+
     async fn broker(secret: &str) -> HttpBroker {
         let router = Router::new()
+            .route("/finders", get(finders))
+            .route("/schedules/{schedule}/run", post(run))
             .route("/findings", get(findings))
             .route("/orders", post(refused_write))
             .route(
@@ -511,7 +593,7 @@ mod tests {
         let down =
             unreachable.findings(&FindingFilter::default(), Window::new(0, 1)).await.err().unwrap();
 
-        assert_eq!(token.to_string(), "the broker refuses ui-seeker's token");
+        assert_eq!(token.to_string(), "the broker refuses john-seeker's token");
         assert_eq!(not_found.to_string(), "not_found: no schedule 44444444");
         assert_eq!(
             crashed.to_string(),
@@ -525,18 +607,89 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn streams_a_file_whose_name_runs_over_several_segments() {
+    async fn streams_a_file_whose_name_runs_over_several_segments_or_reads_it_whole() {
         let broker = broker("big-secret").await;
         let order = OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"));
         let name = FileName::new("photos/front 1 & #2.png".to_string()).unwrap();
 
-        let download = broker.file(order, 3, &name).await.unwrap();
+        let streamed = broker.file(order, 3, &name).await.unwrap();
+        let whole = broker.file(order, 3, &name).await.unwrap();
 
-        assert_eq!(download.media_type(), "image/png");
         let expected = "11111111-1111-1111-1111-111111111111 3 photos/front 1 & #2.png";
-        assert_eq!(download.size(), Some(expected.len() as u64));
-        let chunks: Vec<_> = download.into_bytes().try_collect().await.unwrap();
+        assert_eq!(streamed.media_type(), "image/png");
+        assert_eq!(streamed.size(), Some(expected.len() as u64));
+
+        let chunks: Vec<_> = streamed.into_bytes().try_collect().await.unwrap();
         assert_eq!(chunks.concat(), expected.as_bytes());
+
+        assert_eq!(whole.read_whole().await.unwrap(), expected.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn lists_finders_in_the_state_and_window_it_was_given() {
+        let broker = broker("big-secret").await;
+
+        let registered =
+            broker.finders(Some(FinderState::Registered), Window::new(20, 2)).await.unwrap();
+        let any = broker.finders(None, Window::new(0, 2)).await.unwrap();
+
+        let listed: Vec<_> = registered
+            .items()
+            .iter()
+            .map(|finder| {
+                (
+                    finder.id().as_str(),
+                    finder.title(),
+                    finder.description(),
+                    finder.registered_at(),
+                    finder.state(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    "big-shop",
+                    "state=registered&offset=20&limit=2",
+                    Some("Lamps and kettles"),
+                    time::macros::datetime!(2026-01-01 09:00 UTC),
+                    FinderState::Registered,
+                ),
+                (
+                    "flea-market",
+                    "Flea market",
+                    None,
+                    time::macros::datetime!(2026-01-01 08:00 UTC),
+                    FinderState::Unregistered,
+                ),
+            ]
+        );
+
+        let titles: Vec<_> = any.items().iter().map(Finder::title).collect();
+        assert_eq!(titles, ["offset=0&limit=2", "Flea market"]);
+    }
+
+    #[tokio::test]
+    async fn runs_a_schedule_under_the_order_id_its_seeker_chose() {
+        let broker = broker("big-secret").await;
+        let schedule = ScheduleId::new(uuid!("66666666-6666-6666-6666-666666666666"));
+        let order = OrderId::new(uuid!("77777777-7777-7777-7777-777777777777"));
+
+        let ran = broker.run_schedule(schedule, order).await.unwrap();
+
+        assert_eq!(
+            (
+                ran.value().id(),
+                ran.value().current_order(),
+                ran.events_seq()
+            ),
+            (schedule, Some(order), Seq::new(43))
+        );
+        assert_eq!(
+            ran.value().last_error(),
+            Some(r#"{"order":"77777777-7777-7777-7777-777777777777"}"#)
+        );
     }
 
     #[tokio::test]
@@ -551,7 +704,7 @@ mod tests {
             .iter()
             .map(|event| {
                 let Err(unreadable) = event.kind() else {
-                    panic!("the mocked log serves only events the UI can't read");
+                    panic!("the mocked log serves only events this seeker can't read");
                 };
                 format!(
                     "{}: {} can't be read: {}",
@@ -569,7 +722,7 @@ mod tests {
             read,
             [
                 "41: finding.posted can't be read: missing field `envelope` at line 1 column 104",
-                "42: after=40&log_id=big-log&limit=1000 can't be read: the UI doesn't know this type of event",
+                "42: after=40&log_id=big-log&limit=1000 can't be read: this seeker doesn't know this type of event",
             ]
         );
         assert_eq!(

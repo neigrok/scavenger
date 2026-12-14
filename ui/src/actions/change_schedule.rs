@@ -1,6 +1,6 @@
-use crate::broker::ids::ScheduleId;
-use crate::broker::port::{Broker, BrokerError};
-use crate::broker::schedules::{ScheduleTerms, Unmovable};
+use seeker::ids::ScheduleId;
+use seeker::port::{Broker, BrokerError};
+use seeker::schedules::{ScheduleTerms, Unmovable};
 
 pub enum Changing {
     Changed(ScheduleId),

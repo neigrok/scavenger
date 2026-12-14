@@ -30,6 +30,7 @@ members = [
     "libs/finder-domain",
     "libs/llm",
     "libs/operator",
+    "libs/seeker",
     "libs/web",
     "contract",
     "ui",
@@ -69,6 +70,7 @@ finder = { path = "libs/finder" }
 finder-domain = { path = "libs/finder-domain" }
 llm = { path = "libs/llm" }
 operator = { path = "libs/operator" }
+seeker = { path = "libs/seeker" }
 web = { path = "libs/web" }
 base64 = "0.22.1"
 axum = "0.8.9"
@@ -80,6 +82,7 @@ grammers-client = "0.12.0"
 # its default sqlite-storage bundles a second SQLite that clashes with sqlx's at link time
 grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
 qrcode = { version = "0.14.1", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "stream"] }
 http-body-util = "0.1.5"
 rustix = { version = "1.1.6", features = ["fs"] }
 sha2 = "0.11.3"

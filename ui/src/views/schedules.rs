@@ -1,11 +1,11 @@
 use axum::http::StatusCode;
 use axum::response::Response;
 use maud::{Markup, html};
+use seeker::ids::{ClientId, OrderId, ScheduleId};
+use seeker::orders::{OrderEnd, OrderRead};
+use seeker::port::{BrokerError, Connection};
+use seeker::schedules::{Schedule, ScheduleMove, SchedulePhase, Unmovable};
 
-use crate::broker::ids::{ClientId, OrderId, ScheduleId};
-use crate::broker::orders::{OrderEnd, OrderRead};
-use crate::broker::port::{BrokerError, Connection};
-use crate::broker::schedules::{Schedule, ScheduleMove, SchedulePhase, Unmovable};
 use crate::forms::schedule_form::ScheduleFormIn;
 use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::layout::{connection_status, page};

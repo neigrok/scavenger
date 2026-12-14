@@ -6,12 +6,12 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use seeker::ids::{FileName, OrderId};
 use uuid::Uuid;
 
-use crate::broker::ids::{FileName, OrderId};
 use crate::routes::inputs::PathIn;
 use crate::ui::UiState;
-use crate::views::trouble::trouble;
+use crate::views::trouble::{BrokerTrouble, trouble};
 
 pub async fn get_file(
     State(state): State<UiState>,
@@ -32,7 +32,7 @@ pub async fn get_file(
 
     let download = match state.broker().file(OrderId::new(order), n, &name).await {
         Ok(download) => download,
-        Err(error) => return error.into_response(),
+        Err(error) => return BrokerTrouble::from(error).into_response(),
     };
 
     let mut headers = HeaderMap::new();

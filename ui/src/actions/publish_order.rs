@@ -1,6 +1,7 @@
-use crate::broker::ids::OrderId;
-use crate::broker::orders::NewOrder;
-use crate::broker::port::{Broker, BrokerError};
+use seeker::ids::OrderId;
+use seeker::orders::NewOrder;
+use seeker::port::{Broker, BrokerError};
+
 use crate::new_ids::NewIds;
 
 pub enum Publishing {

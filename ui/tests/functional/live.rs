@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
+use seeker::finders::{Finder, FinderState};
+use seeker::findings::{Envelope, FindingPosted, StoredFile};
+use seeker::ids::{ClientId, FileName, LogId, OrderId, Seq};
+use seeker::log::{Cursor, EventKind, EventPage, LoggedEvent};
 use time::macros::datetime;
-use ui::{
-    ClientId, Cursor, Envelope, EventKind, EventPage, FileName, FindingPosted, FollowedLog, LogId,
-    LoggedEvent, OrderId, Seq, StoredFile,
-};
+use ui::FollowedLog;
 use uuid::uuid;
 
 use crate::harness::{Message, listen};
@@ -50,9 +51,13 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
             LoggedEvent::new(
                 Seq::new(12),
                 at,
-                EventKind::FinderUnregistered {
-                    finder: ClientId::new("finder-one".to_string()),
-                },
+                EventKind::FinderUnregistered(Finder::new(
+                    ClientId::new("finder-one".to_string()),
+                    "Finder one".to_string(),
+                    None,
+                    datetime!(2026-01-01 09:00 UTC),
+                    FinderState::Unregistered,
+                )),
             ),
             LoggedEvent::new(Seq::new(13), at, EventKind::FindingPosted(blue_kettle)),
         ],

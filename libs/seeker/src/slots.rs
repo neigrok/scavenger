@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
-use crate::broker::findings::{Envelope, Finding, StoredFile};
-use crate::broker::ids::{ClientId, OrderId, Seq};
+use crate::findings::{Envelope, Finding, StoredFile};
+use crate::ids::{ClientId, OrderId, Seq};
 
 #[derive(Clone, Debug)]
 pub struct Slot {

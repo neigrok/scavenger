@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use crate::broker::ids::{LogId, Seq};
-use crate::broker::log::{Cursor, EventPage, LoggedEvent};
+use seeker::ids::{LogId, Seq};
+use seeker::log::{Cursor, EventPage, LoggedEvent};
 
 pub struct RecentEvents {
     capacity: usize,
@@ -78,19 +78,24 @@ impl RecentEvents {
 
 #[cfg(test)]
 mod tests {
+    use seeker::finders::{Finder, FinderState};
+    use seeker::ids::ClientId;
+    use seeker::log::EventKind;
     use time::macros::datetime;
 
     use super::*;
-    use crate::broker::ids::ClientId;
-    use crate::broker::log::EventKind;
 
     fn page(seqs: &[u64], log_id: &str) -> EventPage {
         let events = seqs
             .iter()
             .map(|seq| {
-                let kind = EventKind::FinderUnregistered {
-                    finder: ClientId::new("finder-one".to_string()),
-                };
+                let kind = EventKind::FinderUnregistered(Finder::new(
+                    ClientId::new("finder-one".to_string()),
+                    "Finder one".to_string(),
+                    None,
+                    datetime!(2026-01-01 09:00 UTC),
+                    FinderState::Unregistered,
+                ));
                 LoggedEvent::new(Seq::new(*seq), datetime!(2026-01-01 10:00 UTC), kind)
             })
             .collect();

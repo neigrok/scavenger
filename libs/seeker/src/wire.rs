@@ -3,15 +3,16 @@ use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::broker::findings::{Envelope, Finding, FindingPosted, StoredFile};
-use crate::broker::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent, UnreadableEvent};
-use crate::broker::orders::{
+use crate::finders::{Finder, FinderState};
+use crate::findings::{Envelope, Finding, FindingPosted, StoredFile};
+use crate::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
+use crate::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent, UnreadableEvent};
+use crate::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
 };
-use crate::broker::port::{AsOf, Listed};
-use crate::broker::schedules::{Schedule, SchedulePhase, ScheduleState, ScheduleTerms};
-use crate::broker::slots::{Slot, SlotEnd, SlotState};
+use crate::port::{AsOf, Listed};
+use crate::schedules::{Schedule, SchedulePhase, ScheduleState, ScheduleTerms};
+use crate::slots::{Slot, SlotEnd, SlotState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
@@ -54,6 +55,21 @@ pub struct ListedIn<T> {
     items: Vec<T>,
     total: u64,
     events_seq: u64,
+}
+
+#[derive(Deserialize)]
+pub struct FinderIn {
+    id: String,
+    title: String,
+    description: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    registered_at: OffsetDateTime,
+    state: String,
+}
+
+#[derive(Serialize)]
+pub struct RunOut {
+    order: Uuid,
 }
 
 #[derive(Deserialize)]
@@ -184,12 +200,6 @@ pub struct LoggedEventIn {
 }
 
 #[derive(Deserialize)]
-pub struct FinderIn {
-    id: String,
-    title: String,
-}
-
-#[derive(Deserialize)]
 pub struct OrderPublishedIn {
     order: OrderIn,
     audience: Vec<String>,
@@ -311,6 +321,35 @@ impl<'a> From<&'a ScheduleTerms> for ScheduleTermsOut<'a> {
             template: terms.template().json(),
             cron: terms.cron(),
             active_for: terms.active_for(),
+        }
+    }
+}
+
+impl TryFrom<FinderIn> for Finder {
+    type Error = WireError;
+
+    fn try_from(finder: FinderIn) -> Result<Self, WireError> {
+        let Some(state) = FinderState::parsed(&finder.state) else {
+            return Err(WireError::Inconsistent(format!(
+                "finder {} has the state {:?}, not registered or unregistered",
+                finder.id, finder.state
+            )));
+        };
+
+        Ok(Finder::new(
+            ClientId::new(finder.id),
+            finder.title,
+            finder.description,
+            finder.registered_at,
+            state,
+        ))
+    }
+}
+
+impl From<OrderId> for RunOut {
+    fn from(order: OrderId) -> Self {
+        Self {
+            order: order.uuid(),
         }
     }
 }
@@ -507,7 +546,7 @@ impl TryFrom<&LoggedEventIn> for EventKind {
     fn try_from(event: &LoggedEventIn) -> Result<Self, WireError> {
         let Some(event_type) = EventType::parsed(&event.kind) else {
             return Err(WireError::Inconsistent(
-                "the UI doesn't know this type of event".to_string(),
+                "this seeker doesn't know this type of event".to_string(),
             ));
         };
         let data = event.data.get();
@@ -515,16 +554,11 @@ impl TryFrom<&LoggedEventIn> for EventKind {
         match event_type {
             EventType::FinderRegistered => {
                 let finder: FinderIn = serde_json::from_str(data)?;
-                Ok(EventKind::FinderRegistered {
-                    finder: ClientId::new(finder.id),
-                    title: finder.title,
-                })
+                Ok(EventKind::FinderRegistered(Finder::try_from(finder)?))
             }
             EventType::FinderUnregistered => {
                 let finder: FinderIn = serde_json::from_str(data)?;
-                Ok(EventKind::FinderUnregistered {
-                    finder: ClientId::new(finder.id),
-                })
+                Ok(EventKind::FinderUnregistered(Finder::try_from(finder)?))
             }
             EventType::OrderPublished => {
                 let published: OrderPublishedIn = serde_json::from_str(data)?;
@@ -683,7 +717,7 @@ mod tests {
         let schedule = |state: &str, next_fire_at: Option<&str>| {
             let schedule: ScheduleIn = serde_json::from_value(json!({
                 "id": "44444444-4444-4444-4444-444444444444",
-                "seeker": "ui-seeker",
+                "seeker": "john-seeker",
                 "template": {"want": "Blue kettle"},
                 "cron": "0 9 * * mon",
                 "active_for": "P7D",
@@ -781,7 +815,7 @@ mod tests {
         });
         let schedule = json!({
             "id": "44444444-4444-4444-4444-444444444444",
-            "seeker": "ui-seeker",
+            "seeker": "john-seeker",
             "template": {"want": "Blue kettle"},
             "cron": "0 9 * * mon",
             "active_for": "P7D",
@@ -798,7 +832,7 @@ mod tests {
                 json!({
                     "order": {
                         "id": order,
-                        "seeker": "ui-seeker",
+                        "seeker": "john-seeker",
                         "series": null,
                         "published_at": at,
                         "active_until": "2026-01-01T11:00:00Z",
@@ -832,7 +866,7 @@ mod tests {
                     "order_id": order,
                     "n": 1,
                     "finder": "finder-one",
-                    "seeker": "ui-seeker",
+                    "seeker": "john-seeker",
                     "series": null,
                     "envelope": {"observed_at": at, "title": "Red bicycle, 1500", "url": null, "ref": null},
                     "files": [],
@@ -864,11 +898,11 @@ mod tests {
             .unwrap();
             let event = LoggedEvent::from(event);
             match event.kind() {
-                Ok(EventKind::FinderRegistered { finder, title }) => {
-                    format!("{} registered as {title}", finder.as_str())
+                Ok(EventKind::FinderRegistered(finder)) => {
+                    format!("{} registered as {}", finder.id().as_str(), finder.title())
                 }
-                Ok(EventKind::FinderUnregistered { finder }) => {
-                    format!("{} unregistered", finder.as_str())
+                Ok(EventKind::FinderUnregistered(finder)) => {
+                    format!("{} unregistered", finder.id().as_str())
                 }
                 Ok(EventKind::OrderPublished {
                     order,
@@ -935,7 +969,7 @@ mod tests {
             [
                 "finder-one registered as Big shop".to_string(),
                 "finder-one unregistered".to_string(),
-                format!("ui-seeker published {order} to 2"),
+                format!("john-seeker published {order} to 2"),
                 format!("finder-two answered no to {order}: Some(\"Only sells cars\")"),
                 format!("finder-one reserved [1, 2] of {order}"),
                 format!("finder-one posted slot 1 of {order}: Red bicycle, 1500"),
@@ -945,7 +979,8 @@ mod tests {
                 format!(
                     "order.ended can't be read: order {order} ended with the state \"active\", not expired or cancelled"
                 ),
-                "order.moved can't be read: the UI doesn't know this type of event".to_string(),
+                "order.moved can't be read: this seeker doesn't know this type of event"
+                    .to_string(),
             ]
         );
     }

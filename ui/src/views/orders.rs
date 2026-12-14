@@ -1,8 +1,8 @@
 use maud::{Markup, html};
+use seeker::orders::{Offer, Order, OrderEnd, Summary};
+use seeker::port::Connection;
+use seeker::slots::Slot;
 
-use crate::broker::orders::{Offer, Order, OrderEnd, Summary};
-use crate::broker::port::Connection;
-use crate::broker::slots::Slot;
 use crate::forms::publish_order_form::PublishFormIn;
 use crate::forms::quick_duration::QuickDuration;
 use crate::views::formats::{readable_time, short_id, state_badge};

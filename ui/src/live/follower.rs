@@ -1,12 +1,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use seeker::ids::{LogId, Seq};
+use seeker::log::{Cursor, EventPage};
+use seeker::port::{Broker, BrokerError};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::broker::ids::{LogId, Seq};
-use crate::broker::log::{Cursor, EventPage};
-use crate::broker::port::{Broker, BrokerError};
 use crate::live::recent_events::{RecentEvents, Since};
 
 pub struct FollowedLog {
@@ -155,17 +155,17 @@ mod tests {
     use std::collections::VecDeque;
 
     use async_trait::async_trait;
-
-    use super::*;
+    use seeker::finders::{Finder, FinderState};
+    use seeker::findings::{FileDownload, Finding, FindingFilter};
+    use seeker::ids::{ClientId, FileName, OrderId, ScheduleId};
+    use seeker::log::{EventKind, LoggedEvent, UnreadableEvent};
+    use seeker::orders::{NewOrder, Order, OrderFilter, OrderRead};
+    use seeker::port::{AsOf, Connection, Listed, Window};
+    use seeker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
+    use seeker::slots::Slot;
     use time::macros::datetime;
 
-    use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-    use crate::broker::ids::{ClientId, FileName, OrderId, ScheduleId};
-    use crate::broker::log::{EventKind, LoggedEvent, UnreadableEvent};
-    use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-    use crate::broker::port::{AsOf, Connection, Listed, Window};
-    use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
-    use crate::broker::slots::Slot;
+    use super::*;
 
     struct ScriptedLog {
         connection: Connection,
@@ -234,7 +234,23 @@ mod tests {
             unreachable!("the follower reads only the log")
         }
 
+        async fn run_schedule(
+            &self,
+            _: ScheduleId,
+            _: OrderId,
+        ) -> Result<AsOf<Schedule>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
         async fn end_schedule(&self, _: ScheduleId) -> Result<(), BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn finders(
+            &self,
+            _: Option<FinderState>,
+            _: Window,
+        ) -> Result<Listed<Finder>, BrokerError> {
             unreachable!("the follower reads only the log")
         }
 
@@ -287,9 +303,13 @@ mod tests {
             "finding.posted".to_string(),
             "missing field `envelope`".to_string(),
         );
-        let unregistered = EventKind::FinderUnregistered {
-            finder: ClientId::new("finder-one".to_string()),
-        };
+        let unregistered = EventKind::FinderUnregistered(Finder::new(
+            ClientId::new("finder-one".to_string()),
+            "Finder one".to_string(),
+            None,
+            datetime!(2026-01-01 09:00 UTC),
+            FinderState::Unregistered,
+        ));
         let broker = Arc::new(ScriptedLog {
             connection: Connection::new(
                 "http://broker.test/".parse().unwrap(),

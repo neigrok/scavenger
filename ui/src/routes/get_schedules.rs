@@ -2,9 +2,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
+use seeker::port::Window;
+use seeker::schedules::ScheduleState;
 
-use crate::broker::port::{BrokerError, Window};
-use crate::broker::schedules::ScheduleState;
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{QueryIn, SchedulesQueryIn};
 use crate::ui::UiState;
@@ -12,11 +12,12 @@ use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, new_schedule_link};
 use crate::views::pager::{count_line, pager};
 use crate::views::schedules::schedules_table;
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_schedules(
     State(state): State<UiState>,
     QueryIn(query): QueryIn<SchedulesQueryIn>,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let filter = match query.filter() {
         Ok(filter) => filter,
         Err(error) => {

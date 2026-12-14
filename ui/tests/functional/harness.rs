@@ -6,17 +6,21 @@ use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
+use seeker::finders::{Finder, FinderState};
+use seeker::findings::{Envelope, FileDownload, Finding, FindingFilter, StoredFile};
+use seeker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
+use seeker::log::{Cursor, EventPage, LoggedEvent};
+use seeker::orders::{
+    Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead, Summary,
+};
+use seeker::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
+use seeker::schedules::{Schedule, ScheduleFilter, SchedulePhase, ScheduleTerms};
+use seeker::slots::Slot;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
-use ui::{
-    Answer, Answered, AsOf, Broker, BrokerError, ClientId, Clock, Connection, Content, Cursor,
-    Envelope, EventPage, FileDownload, FileName, Finding, FindingFilter, FollowedLog, Listed,
-    LogId, LoggedEvent, NewIds, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderId, OrderRead,
-    Schedule, ScheduleFilter, ScheduleId, SchedulePhase, ScheduleTerms, Seq, Slot, StoredFile,
-    Summary, Ui, UiOrigins, Window,
-};
+use ui::{Clock, FollowedLog, NewIds, Ui, UiOrigins};
 use uuid::Uuid;
 
 pub struct FakeBroker {
@@ -403,6 +407,18 @@ impl Broker for FakeBroker {
             next_fire_at: datetime!(2026-01-02 09:00 UTC),
         };
         self.moved_schedule(schedule, running)
+    }
+
+    async fn run_schedule(&self, _: ScheduleId, _: OrderId) -> Result<AsOf<Schedule>, BrokerError> {
+        unreachable!("the UI never runs a schedule by hand")
+    }
+
+    async fn finders(
+        &self,
+        _: Option<FinderState>,
+        _: Window,
+    ) -> Result<Listed<Finder>, BrokerError> {
+        unreachable!("the UI never lists finders")
     }
 
     async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError> {

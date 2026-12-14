@@ -221,7 +221,8 @@ seekers/shopper/
 ```
 
 It shares, with the other bots:
-- `libs/seeker`: the broker's seeker side, which the UI holds today in `ui/src/broker`;
+- `libs/seeker`: the broker's seeker side, the UI's too: orders, schedules and their runs, the log,
+  findings and their files, and the finders;
 - `libs/llm`: a conversation with tools, beside the one structured answer it gives now;
 - `libs/telegram-bot`: the Bot API, which `libs/operator` holds today for its own chat, with what the shopper
   needs added: inline buttons, presses, edits, photos with captions, albums.

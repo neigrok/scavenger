@@ -1,10 +1,10 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use maud::html;
+use seeker::orders::OrderFilter;
+use seeker::port::Window;
+use seeker::schedules::SchedulePhase;
 
-use crate::broker::orders::OrderFilter;
-use crate::broker::port::{BrokerError, Window};
-use crate::broker::schedules::SchedulePhase;
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{PageQueryIn, QueryIn, SchedulePath};
 use crate::ui::UiState;
@@ -14,12 +14,13 @@ use crate::views::links::ListLink;
 use crate::views::orders::orders_table;
 use crate::views::pager::{count_line, pager};
 use crate::views::schedules::{LatestOrder, schedule_facts, schedule_moves};
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_schedule(
     State(state): State<UiState>,
     SchedulePath(schedule_id): SchedulePath,
     QueryIn(query): QueryIn<PageQueryIn>,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let broker = state.broker();
 
     let read = broker.schedule(schedule_id).await?;

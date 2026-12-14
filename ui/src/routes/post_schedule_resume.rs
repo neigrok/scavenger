@@ -1,11 +1,11 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
+use seeker::port::BrokerError;
 
-use crate::broker::port::BrokerError;
 use crate::routes::inputs::{SameOrigin, SchedulePath};
 use crate::ui::UiState;
 use crate::views::links::schedule_link;
-use crate::views::trouble::{failure_status, trouble};
+use crate::views::trouble::{BrokerTrouble, failure_status, trouble};
 
 pub async fn post_schedule_resume(
     State(state): State<UiState>,
@@ -19,6 +19,6 @@ pub async fn post_schedule_resume(
             "The broker refused to resume this schedule",
             &error.to_string(),
         ),
-        Err(error) => error.into_response(),
+        Err(error) => BrokerTrouble::from(error).into_response(),
     }
 }

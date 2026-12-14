@@ -1,8 +1,10 @@
-use crate::broker::findings::FindingFilter;
-use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{Cursor, EventFilter};
-use crate::broker::orders::OrderFilter;
-use crate::broker::schedules::ScheduleFilter;
+use seeker::findings::FindingFilter;
+use seeker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
+use seeker::log::Cursor;
+use seeker::orders::OrderFilter;
+use seeker::schedules::ScheduleFilter;
+
+use crate::views::log::EventFilter;
 
 pub struct ListLink {
     path: String,
@@ -133,11 +135,11 @@ pub fn file_link(order: OrderId, n: u64, name: &FileName) -> String {
 
 #[cfg(test)]
 mod tests {
+    use seeker::orders::OrderState;
+    use seeker::schedules::ScheduleState;
     use uuid::uuid;
 
     use super::*;
-    use crate::broker::orders::OrderState;
-    use crate::broker::schedules::ScheduleState;
 
     #[test]
     fn links_carry_what_they_point_at_encoded() {

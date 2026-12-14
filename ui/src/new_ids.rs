@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::broker::ids::{OrderId, ScheduleId};
+use seeker::ids::{OrderId, ScheduleId};
 
 pub trait NewIds: Send + Sync {
     fn order_id(&self) -> OrderId;

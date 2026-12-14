@@ -2936,6 +2936,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "seeker"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "bytes",
+ "futures-util",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "selectors"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3949,10 +3967,9 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "maud",
- "percent-encoding",
  "reqwest",
+ "seeker",
  "serde",
- "serde_json",
  "thiserror",
  "time",
  "tokio",

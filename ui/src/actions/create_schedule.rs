@@ -1,6 +1,7 @@
-use crate::broker::ids::ScheduleId;
-use crate::broker::port::{Broker, BrokerError};
-use crate::broker::schedules::ScheduleTerms;
+use seeker::ids::ScheduleId;
+use seeker::port::{Broker, BrokerError};
+use seeker::schedules::ScheduleTerms;
+
 use crate::new_ids::NewIds;
 
 pub enum Creating {

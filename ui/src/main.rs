@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use clap::Parser;
+use seeker::http_broker::HttpBroker;
+use seeker::ids::ClientId;
+use seeker::port::Connection;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
-use ui::{
-    ClientId, Config, Connection, FollowedLog, HttpBroker, RandomIds, StartupError, SystemClock,
-    Token, Ui, UiOrigins,
-};
+use ui::{Config, FollowedLog, RandomIds, StartupError, SystemClock, Ui, UiOrigins};
 
 #[tokio::main]
 async fn main() -> Result<(), StartupError> {
@@ -24,8 +24,8 @@ async fn main() -> Result<(), StartupError> {
         .finish()
         .try_init()?;
 
+    let token = config.read_token()?;
     let client = ClientId::new(config.client);
-    let token = Token::read(&config.clients, &client)?;
     let broker = HttpBroker::new(Connection::new(config.broker, client), token)?;
 
     let origins = UiOrigins::new(config.origins)?;

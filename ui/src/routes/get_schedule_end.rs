@@ -1,15 +1,15 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 
-use crate::broker::port::BrokerError;
 use crate::routes::inputs::SchedulePath;
 use crate::ui::UiState;
 use crate::views::schedules::{end_page, unmovable_page};
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_schedule_end(
     State(state): State<UiState>,
     SchedulePath(id): SchedulePath,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let broker = state.broker();
     let client = broker.connection().client();
 

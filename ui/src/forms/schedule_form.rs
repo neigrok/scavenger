@@ -1,9 +1,9 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::broker::ids::ScheduleId;
-use crate::broker::orders::{Content, InvalidContent};
-use crate::broker::schedules::{Schedule, ScheduleTerms};
+use seeker::ids::ScheduleId;
+use seeker::orders::{Content, InvalidContent};
+use seeker::schedules::{Schedule, ScheduleTerms};
 
 #[derive(Deserialize)]
 pub struct ScheduleFormIn {

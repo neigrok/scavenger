@@ -2,9 +2,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
+use seeker::orders::OrderState;
+use seeker::port::Window;
 
-use crate::broker::orders::OrderState;
-use crate::broker::port::{BrokerError, Window};
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrdersQueryIn, QueryIn};
 use crate::ui::UiState;
@@ -12,11 +12,12 @@ use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, new_order_link};
 use crate::views::orders::orders_table;
 use crate::views::pager::{count_line, pager};
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_orders(
     State(state): State<UiState>,
     QueryIn(query): QueryIn<OrdersQueryIn>,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let filter = match query.filter() {
         Ok(filter) => filter,
         Err(error) => {

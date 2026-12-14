@@ -1,13 +1,14 @@
 use async_trait::async_trait;
-use axum::http::StatusCode;
+use reqwest::StatusCode;
 use reqwest::Url;
 
-use crate::broker::findings::{FileDownload, Finding, FindingFilter};
-use crate::broker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
-use crate::broker::log::{Cursor, EventPage};
-use crate::broker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-use crate::broker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
-use crate::broker::slots::Slot;
+use crate::finders::{Finder, FinderState};
+use crate::findings::{FileDownload, Finding, FindingFilter};
+use crate::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
+use crate::log::{Cursor, EventPage};
+use crate::orders::{NewOrder, Order, OrderFilter, OrderRead};
+use crate::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
+use crate::slots::Slot;
 
 #[async_trait]
 pub trait Broker: Send + Sync {
@@ -16,6 +17,12 @@ pub trait Broker: Send + Sync {
     async fn log_end(&self) -> Result<Cursor, BrokerError>;
 
     async fn events(&self, cursor: &Cursor, limit: usize) -> Result<EventPage, BrokerError>;
+
+    async fn finders(
+        &self,
+        state: Option<FinderState>,
+        window: Window,
+    ) -> Result<Listed<Finder>, BrokerError>;
 
     async fn findings(
         &self,
@@ -50,6 +57,12 @@ pub trait Broker: Send + Sync {
     async fn pause_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError>;
 
     async fn resume_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError>;
+
+    async fn run_schedule(
+        &self,
+        schedule: ScheduleId,
+        order: OrderId,
+    ) -> Result<AsOf<Schedule>, BrokerError>;
 
     async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError>;
 
@@ -169,7 +182,7 @@ pub enum BrokerError {
         message: String,
     },
     #[error(
-        "the broker doesn't know the UI's cursor: its log {} ends at {}",
+        "the broker doesn't know this seeker's cursor: its log {} ends at {}",
         .log_id.as_str(),
         .last_seq.value()
     )]

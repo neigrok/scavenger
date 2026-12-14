@@ -2,8 +2,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use maud::{Markup, html};
+use seeker::port::Window;
 
-use crate::broker::port::{BrokerError, Window};
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{FindingsQueryIn, QueryIn};
 use crate::ui::UiState;
@@ -11,11 +11,12 @@ use crate::views::finding_card::finding_card;
 use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, live_findings_link};
 use crate::views::pager::{count_line, pager};
+use crate::views::trouble::BrokerTrouble;
 
 pub async fn get_findings(
     State(state): State<UiState>,
     QueryIn(query): QueryIn<FindingsQueryIn>,
-) -> Result<Response, BrokerError> {
+) -> Result<Response, BrokerTrouble> {
     let filter = match query.filter() {
         Ok(filter) => filter,
         Err(error) => {
