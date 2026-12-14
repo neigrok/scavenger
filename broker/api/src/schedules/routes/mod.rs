@@ -3,6 +3,7 @@ mod get_schedule;
 mod get_schedules;
 mod post_schedule_pause;
 mod post_schedule_resume;
+mod post_schedule_run;
 mod put_schedule;
 
 use axum::Router;
@@ -26,5 +27,9 @@ pub fn routes() -> Router<ApiState> {
         .route(
             "/schedules/{id}/resume",
             post(post_schedule_resume::post_schedule_resume),
+        )
+        .route(
+            "/schedules/{id}/run",
+            post(post_schedule_run::post_schedule_run),
         )
 }

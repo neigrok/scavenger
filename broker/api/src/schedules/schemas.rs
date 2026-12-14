@@ -1,6 +1,7 @@
 use broker_actions::store::AsOf;
 use broker_domain::cron::Cron;
 use broker_domain::event::Seq;
+use broker_domain::order::OrderId;
 use broker_domain::schedule::{Schedule, ScheduleId, ScheduleState, ScheduleTerms};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
 use crate::content::{content_out, read_content};
+use crate::orders::schemas::parsed_order_id;
 use crate::wire::{ClientIdIn, parsed_duration, wire_duration, wire_time};
 
 pub fn parsed_schedule_id(text: &str) -> Option<ScheduleId> {
@@ -49,6 +51,25 @@ impl ScheduleIn {
         };
 
         Ok(ScheduleTerms::new(template, cron, active_for))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunIn {
+    order: String,
+}
+
+impl RunIn {
+    pub fn order(&self) -> Result<OrderId, ApiError> {
+        let Some(order) = parsed_order_id(&self.order) else {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!("order must be a UUID, not {:?}", self.order),
+            ));
+        };
+
+        Ok(order)
     }
 }
 

@@ -25,6 +25,7 @@ pub enum ErrorCode {
     SlotExpired,
     SlotNotReady,
     ScheduleEnded,
+    SchedulePaused,
     CursorUnknown,
     TooLarge,
     Invalid,
@@ -51,6 +52,7 @@ impl ErrorCode {
             | ErrorCode::SlotExpired
             | ErrorCode::SlotNotReady
             | ErrorCode::ScheduleEnded
+            | ErrorCode::SchedulePaused
             | ErrorCode::CursorUnknown => StatusCode::CONFLICT,
             ErrorCode::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
@@ -151,6 +153,7 @@ impl IntoResponse for ApiError {
             | ErrorCode::SlotExpired
             | ErrorCode::SlotNotReady
             | ErrorCode::ScheduleEnded
+            | ErrorCode::SchedulePaused
             | ErrorCode::CursorUnknown
             | ErrorCode::TooLarge
             | ErrorCode::Invalid

@@ -450,3 +450,168 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
         )
     );
 }
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn a_schedule_runs_a_change_at_once_when_its_seeker_asks_and_a_repeat_changes_nothing(
+    pool: PgPool,
+) {
+    let broker = TestBroker::new(pool).await;
+    let schedule = "/schedules/5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a";
+    let run = format!("{schedule}/run");
+    let series = "5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a";
+    let asked = json!({ "order": "00000000-0000-4000-8000-000000000001" });
+
+    let hourly = |want: &str| {
+        json!({
+            "template": { "want": want },
+            "cron": "0 * * * *",
+            "active_for": "PT2H"
+        })
+    };
+    broker.send(Method::PUT, schedule, "john-seeker", Some(hourly("Camry"))).await;
+
+    broker.set_clock(datetime!(2026-01-01 10:00 UTC));
+    broker.run_due_schedules().await;
+    let (_, scheduled) = broker.send(Method::GET, schedule, "john-seeker", None).await;
+    let scheduled_order = scheduled["schedule"]["current_order"].as_str().unwrap().to_string();
+
+    broker.set_clock(datetime!(2026-01-01 10:20 UTC));
+    broker
+        .send(
+            Method::PUT,
+            schedule,
+            "john-seeker",
+            Some(hourly("Camry 2020")),
+        )
+        .await;
+    let ran = broker.send(Method::POST, &run, "john-seeker", Some(asked.clone())).await;
+    let repeated = broker.send(Method::POST, &run, "john-seeker", Some(asked.clone())).await;
+    let repeated_by_another =
+        broker.send(Method::POST, &run, "mary-seeker", Some(asked.clone())).await;
+    let fresh = json!({ "order": "00000000-0000-4000-8000-000000000002" });
+    let by_another = broker.send(Method::POST, &run, "mary-seeker", Some(fresh.clone())).await;
+
+    broker
+        .send(
+            Method::POST,
+            &format!("{schedule}/pause"),
+            "john-seeker",
+            None,
+        )
+        .await;
+    let retried_while_paused = broker.send(Method::POST, &run, "john-seeker", Some(asked)).await;
+    let while_paused = broker.send(Method::POST, &run, "john-seeker", Some(fresh)).await;
+
+    let (_, orders) = broker
+        .send(
+            Method::GET,
+            &format!("/orders?series={series}"),
+            "zoe-finder",
+            None,
+        )
+        .await;
+    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe-finder", None).await;
+
+    let as_of = |state: &str, next_fire_at: Value, events_seq: u64| {
+        json!({
+            "schedule": {
+                "id": series,
+                "seeker": "john-seeker",
+                "template": { "want": "Camry 2020" },
+                "cron": "0 * * * *",
+                "active_for": "PT2H",
+                "state": state,
+                "current_order": "00000000-0000-4000-8000-000000000001",
+                "next_fire_at": next_fire_at,
+                "last_error": null
+            },
+            "events_seq": events_seq
+        })
+    };
+    let running = as_of("running", json!("2026-01-01T11:00:00.000Z"), 7);
+    assert_eq!(
+        [ran, repeated, retried_while_paused],
+        [
+            (StatusCode::OK, running.clone()),
+            (StatusCode::OK, running),
+            (StatusCode::OK, as_of("paused", Value::Null, 8))
+        ]
+    );
+    assert_eq!(
+        [repeated_by_another, by_another, while_paused],
+        [
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "id_conflict",
+                    "message": "order 00000000-0000-4000-8000-000000000001 was published by john-seeker"
+                })
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                json!({
+                    "error": "not_owner",
+                    "message": "schedule 5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a belongs to john-seeker"
+                })
+            ),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "schedule_paused",
+                    "message": "schedule 5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a is paused, and a paused schedule doesn't run"
+                })
+            )
+        ]
+    );
+
+    let in_series: Vec<(&str, &str, &str, &str)> = orders["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|order| {
+            (
+                order["id"].as_str().unwrap(),
+                order["content"]["want"].as_str().unwrap(),
+                order["state"].as_str().unwrap(),
+                order["active_until"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        in_series,
+        [
+            (
+                scheduled_order.as_str(),
+                "Camry",
+                "cancelled",
+                "2026-01-01T12:00:00.000Z"
+            ),
+            (
+                "00000000-0000-4000-8000-000000000001",
+                "Camry 2020",
+                "active",
+                "2026-01-01T12:20:00.000Z"
+            ),
+        ]
+    );
+
+    let types: Vec<&str> = log["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "schedule.changed",
+            "order.published",
+            "schedule.changed",
+            "schedule.changed",
+            "order.ended",
+            "order.published",
+            "schedule.changed",
+            "schedule.changed",
+        ]
+    );
+}

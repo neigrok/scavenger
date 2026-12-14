@@ -74,15 +74,43 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<(), Co
         });
     }
 
+    let step =
+        "its seeker runs it at once under an order id of its own, and asking again changes nothing";
+    let asked = Uuid::new_v4().to_string();
+    let run = format!("{path}/run");
+    let ran = seeker.post(step, &run, Payload::Json(json!({"order": asked})))?.checked(200)?;
+    let repeated = seeker.post(step, &run, Payload::Json(json!({"order": asked})))?.checked(200)?;
+    ensure_equal(
+        step,
+        Some(asked.as_str()),
+        ran["schedule"]["current_order"].as_str(),
+    )?;
+    ensure_equal(step, ran["schedule"].clone(), repeated["schedule"].clone())?;
+    let next_fire = instant(step, &ran, "/schedule/next_fire_at")?.unix_timestamp();
+    ensure_equal(step, first_fire + 180, next_fire)?;
+    let replaced = seeker.get(step, &format!("/orders/{}", runs[2]))?.checked(200)?;
+    ensure_equal(step, Some("cancelled"), replaced["order"]["state"].as_str())?;
+    ledger.expect(Logged::OrderEnded {
+        order: runs[2].clone(),
+        state: "cancelled".to_string(),
+    });
+    ledger.expect(Logged::OrderPublished {
+        order: asked.clone(),
+    });
+    ledger.expect(Logged::ScheduleChanged {
+        schedule: schedule.to_string(),
+        state: "running".to_string(),
+    });
+
     let step = "its seeker ends the schedule, then cancels its last order";
     seeker.delete(step, &path)?.checked(204)?;
     ledger.expect(Logged::ScheduleChanged {
         schedule: schedule.to_string(),
         state: "ended".to_string(),
     });
-    seeker.post(step, &format!("/orders/{}/cancel", runs[2]), Payload::Empty)?.checked(200)?;
+    seeker.post(step, &format!("/orders/{asked}/cancel"), Payload::Empty)?.checked(200)?;
     ledger.expect(Logged::OrderEnded {
-        order: runs[2].clone(),
+        order: asked,
         state: "cancelled".to_string(),
     });
 

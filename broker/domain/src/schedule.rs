@@ -350,63 +350,144 @@ impl Schedule {
 
         let already_published = match run_order {
             None => false,
-            Some(order) if order.series() == Some(self.id) => true,
-            Some(order) => {
-                let error = format!(
-                    "order {} is taken: {} published it outside this schedule",
-                    run.order_id.value(),
-                    order.seeker().as_str()
-                );
-                return self.failed(error, next_fire);
+            Some(order) if order.series() != Some(self.id) => {
+                let taken = RunError::OrderOutsideSeries {
+                    order_id: run.order_id,
+                    seeker: order.seeker().clone(),
+                };
+                return self.failed(taken.to_string(), next_fire);
             }
+            Some(order) if order.published_at() < run.fire_time => {
+                let taken = RunError::OrderAskedEarlier {
+                    order_id: run.order_id,
+                };
+                return self.failed(taken.to_string(), next_fire);
+            }
+            Some(_) => true,
         };
 
-        let mut batch = Batch::new();
-        let still_active = current_order
-            .filter(|order| order.id() != run.order_id && order.state(now) == OrderState::Active);
-        if let Some(order) = still_active {
-            match order.cancel(&self.seeker, now) {
-                Ok(cancelled) => {
-                    let (_, cancel) = cancelled.into_parts();
-                    batch.merge(cancel);
-                }
-                Err(error) => return self.failed(error.to_string(), next_fire),
-            }
-        }
+        let mut batch = self.retire_current(current_order, run.order_id, now);
 
         if !already_published {
-            let Some(active_until) = now.checked_add(self.terms.active_for) else {
-                let error =
-                    "active_until, the run's time plus active_for, falls after the year 9999";
-                return self.failed(error.to_string(), next_fire);
-            };
-
-            let terms = OrderTerms::new(active_until, self.terms.template.clone());
-            let series = Some(self.id);
-            match Order::publish(
-                None,
-                run.order_id,
-                self.seeker.clone(),
-                series,
-                terms,
-                finders,
-                now,
-            ) {
-                Ok(published) => {
-                    let (_, publish) = published.into_parts();
-                    batch.merge(publish);
-                }
+            match self.publish_run(run.order_id, finders, now) {
+                Ok(publish) => batch.merge(publish),
                 Err(error) => return self.failed(error.to_string(), next_fire),
             }
         }
 
-        let ran = Schedule {
-            next_fire,
-            current_order: Some(run.order_id),
+        Schedule { next_fire, ..self }.ran(run.order_id, batch)
+    }
+
+    pub fn run_now(
+        self,
+        by: &ClientId,
+        order_id: OrderId,
+        run_order: Option<Order>,
+        current_order: Option<Order>,
+        finders: &[Finder],
+        now: OffsetDateTime,
+    ) -> Result<Outcome<Schedule>, RunError> {
+        if let Some(order) = run_order {
+            if order.seeker() != by {
+                return Err(RunError::OrderOfAnother {
+                    order_id,
+                    seeker: order.seeker().clone(),
+                });
+            }
+
+            if order.series() != Some(self.id) {
+                return Err(RunError::OrderOutsideSeries {
+                    order_id,
+                    seeker: order.seeker().clone(),
+                });
+            }
+
+            return Ok(Outcome::new(self, Batch::new()));
+        }
+
+        if &self.seeker != by {
+            return Err(RunError::NotOwner {
+                id: self.id,
+                seeker: self.seeker,
+            });
+        }
+
+        let next_fire = match self.next_fire {
+            NextFire::Paused => return Err(RunError::Paused(self.id)),
+            NextFire::Never => return Err(RunError::Ended(self.id)),
+            NextFire::At(at) if at <= now => {
+                self.terms.cron.next_after(now).map_or(NextFire::Never, NextFire::At)
+            }
+            NextFire::At(at) => NextFire::At(at),
+        };
+
+        let mut batch = self.retire_current(current_order, order_id, now);
+        let publish = self.publish_run(order_id, finders, now)?;
+        batch.merge(publish);
+
+        Ok(Schedule { next_fire, ..self }.ran(order_id, batch))
+    }
+
+    // the order still active gives way to the run's
+    fn retire_current(
+        &self,
+        current_order: Option<Order>,
+        run_order: OrderId,
+        now: OffsetDateTime,
+    ) -> Batch {
+        let still_active = current_order
+            .filter(|order| order.id() != run_order && order.state(now) == OrderState::Active);
+        let Some(order) = still_active else {
+            return Batch::new();
+        };
+
+        let Ok(cancelled) = order.cancel(&self.seeker, now) else {
+            unreachable!("a schedule's active order is its seeker's, and its seeker can cancel it")
+        };
+        let (_, cancel) = cancelled.into_parts();
+
+        cancel
+    }
+
+    // the run's order, with the template as it is now
+    fn publish_run(
+        &self,
+        order_id: OrderId,
+        finders: &[Finder],
+        now: OffsetDateTime,
+    ) -> Result<Batch, RunError> {
+        let Some(active_until) = now.checked_add(self.terms.active_for) else {
+            return Err(RunError::ActiveUntilTooLate);
+        };
+
+        let terms = OrderTerms::new(active_until, self.terms.template.clone());
+        let series = Some(self.id);
+        let Ok(published) = Order::publish(
+            None,
+            order_id,
+            self.seeker.clone(),
+            series,
+            terms,
+            finders,
+            now,
+        ) else {
+            unreachable!("a new order active for at least a minute from now always publishes")
+        };
+        let (_, publish) = published.into_parts();
+
+        Ok(publish)
+    }
+
+    fn ran(self, order_id: OrderId, handover: Batch) -> Outcome<Schedule> {
+        let (ran, changed) = Schedule {
+            current_order: Some(order_id),
             last_error: None,
             ..self
-        };
-        let (ran, changed) = ran.changed().into_parts();
+        }
+        .changed()
+        .into_parts();
+
+        let mut batch = handover;
         batch.merge(changed);
 
         Outcome::new(ran, batch)
@@ -453,13 +534,40 @@ pub enum ScheduleError {
     NeverFires(String),
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RunError {
+    #[error("schedule {} belongs to {}", .id.value(), .seeker.as_str())]
+    NotOwner { id: ScheduleId, seeker: ClientId },
+    #[error("schedule {} is paused, and a paused schedule doesn't run", .0.value())]
+    Paused(ScheduleId),
+    #[error("schedule {} has ended, and an ended schedule never runs", .0.value())]
+    Ended(ScheduleId),
+    #[error("order {} was published by {}", .order_id.value(), .seeker.as_str())]
+    OrderOfAnother { order_id: OrderId, seeker: ClientId },
+    #[error(
+        "order {} is taken: {} published it outside this schedule",
+        .order_id.value(),
+        .seeker.as_str()
+    )]
+    OrderOutsideSeries { order_id: OrderId, seeker: ClientId },
+    #[error(
+        "order {} is taken: a run asked for before this fire time took its name",
+        .order_id.value()
+    )]
+    OrderAskedEarlier { order_id: OrderId },
+    #[error("active_until, the run's time plus active_for, falls after the year 9999")]
+    ActiveUntilTooLate,
+}
+
 #[cfg(test)]
 mod tests {
     use time::Duration;
     use time::macros::datetime;
     use uuid::Uuid;
 
-    use super::{NextFire, Run, Saved, Schedule, ScheduleError, ScheduleId, ScheduleTerms};
+    use super::{
+        NextFire, Run, RunError, Saved, Schedule, ScheduleError, ScheduleId, ScheduleTerms,
+    };
     use crate::batch::{Batch, Outcome, Write};
     use crate::client::ClientId;
     use crate::cron::Cron;
@@ -798,6 +906,216 @@ mod tests {
                 NextFire::At(datetime!(2026-01-01 11:00 UTC)),
                 Some("active_until, the run's time plus active_for, falls after the year 9999")
             )
+        );
+    }
+
+    #[test]
+    fn a_run_asked_for_publishes_at_once_under_the_seekers_id_and_leaves_the_next_fire_time() {
+        let john = ClientId::new("john-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let hourly = created(id, &john);
+
+        let due = hourly.due_run(datetime!(2026-01-01 10:00 UTC)).unwrap();
+        let cron_run = hourly.run(due, None, None, &[], datetime!(2026-01-01 10:00 UTC));
+        let cron_order = published(&cron_run).unwrap();
+
+        let asked = OrderId::new(Uuid::from_u128(100));
+        let asked_run = cron_run
+            .value()
+            .clone()
+            .run_now(
+                &john,
+                asked,
+                None,
+                Some(cron_order.clone()),
+                &[],
+                datetime!(2026-01-01 10:20 UTC),
+            )
+            .unwrap();
+        let asked_order = published(&asked_run).unwrap();
+
+        let repeat = asked_run
+            .value()
+            .clone()
+            .run_now(
+                &john,
+                asked,
+                Some(asked_order.clone()),
+                Some(asked_order.clone()),
+                &[],
+                datetime!(2026-01-01 10:21 UTC),
+            )
+            .unwrap();
+
+        assert_eq!(
+            kinds(&asked_run),
+            [
+                EventKind::OrderEnded,
+                EventKind::OrderPublished,
+                EventKind::ScheduleChanged
+            ]
+        );
+        assert_eq!(
+            (
+                asked_order.id(),
+                asked_order.series(),
+                asked_order.terms().active_until()
+            ),
+            (asked, Some(id), datetime!(2026-01-01 13:20 UTC))
+        );
+        assert_eq!(
+            (
+                asked_run.value().current_order(),
+                asked_run.value().next_fire()
+            ),
+            (Some(asked), NextFire::At(datetime!(2026-01-01 11:00 UTC)))
+        );
+        assert_eq!(
+            repeat,
+            Outcome::new(asked_run.value().clone(), Batch::new())
+        );
+    }
+
+    #[test]
+    fn a_run_asked_for_while_a_fire_time_is_due_takes_its_place() {
+        let john = ClientId::new("john-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let hourly = created(id, &john);
+
+        let asked = OrderId::new(Uuid::from_u128(100));
+        let asked_run = hourly
+            .run_now(
+                &john,
+                asked,
+                None,
+                None,
+                &[],
+                datetime!(2026-01-01 10:00:01 UTC),
+            )
+            .unwrap();
+
+        assert_eq!(
+            asked_run.value().next_fire(),
+            NextFire::At(datetime!(2026-01-01 11:00 UTC))
+        );
+        assert_eq!(
+            asked_run.value().due_run(datetime!(2026-01-01 10:00:02 UTC)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_fire_time_whose_order_id_a_run_asked_for_took_earlier_records_it_as_taken() {
+        let john = ClientId::new("john-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let hourly = created(id, &john);
+        let ten_oclock = Run::new(id, datetime!(2026-01-01 10:00 UTC));
+
+        let asked_run = hourly
+            .run_now(
+                &john,
+                ten_oclock.order_id(),
+                None,
+                None,
+                &[],
+                datetime!(2026-01-01 9:30 UTC),
+            )
+            .unwrap();
+        let asked_order = published(&asked_run).unwrap();
+
+        let fired = asked_run.value().clone().run(
+            ten_oclock,
+            Some(asked_order.clone()),
+            Some(asked_order),
+            &[],
+            datetime!(2026-01-01 10:00 UTC),
+        );
+
+        assert_eq!(kinds(&fired), [EventKind::ScheduleChanged]);
+        assert_eq!(
+            (
+                fired.value().current_order(),
+                fired.value().next_fire(),
+                fired.value().last_error()
+            ),
+            (
+                Some(ten_oclock.order_id()),
+                NextFire::At(datetime!(2026-01-01 11:00 UTC)),
+                Some(
+                    "order dbb39765-164b-5673-aebd-7966bda28ab2 is taken: a run asked for before this fire time took its name"
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn a_run_asked_for_is_refused_to_another_seeker_a_paused_or_ended_schedule_and_a_taken_id() {
+        let john = ClientId::new("john-seeker".to_string());
+        let jane = ClientId::new("jane-seeker".to_string());
+        let id = ScheduleId::new(Uuid::from_u128(1));
+        let hourly = created(id, &john);
+        let paused = hourly.clone().pause(&john).unwrap().into_parts().0;
+        let ended = hourly.clone().end(&john).unwrap().into_parts().0;
+        let now = datetime!(2026-01-01 10:20 UTC);
+
+        let asked = OrderId::new(Uuid::from_u128(100));
+        let asked_run = hourly.clone().run_now(&john, asked, None, None, &[], now).unwrap();
+        let asked_order = published(&asked_run).unwrap();
+
+        let content = Content::new(r#"{"want":"Taken"}"#.to_string(), "{}".to_string());
+        let by_hand_terms = OrderTerms::new(datetime!(2026-01-01 12:00 UTC), content);
+        let by_hand = OrderId::new(Uuid::from_u128(200));
+        let (by_hand_order, _) =
+            Order::publish(None, by_hand, john.clone(), None, by_hand_terms, &[], now)
+                .unwrap()
+                .into_parts();
+        let Publication::New(by_hand_order) = by_hand_order else {
+            panic!("a new id publishes");
+        };
+
+        let fresh = OrderId::new(Uuid::from_u128(300));
+        let by_another = hourly.clone().run_now(&jane, fresh, None, None, &[], now);
+        let repeat_by_another =
+            hourly.clone().run_now(&jane, asked, Some(asked_order), None, &[], now);
+        let under_by_hand =
+            hourly.clone().run_now(&john, by_hand, Some(by_hand_order), None, &[], now);
+        let of_paused = paused.run_now(&john, fresh, None, None, &[], now);
+        let of_ended = ended.run_now(&john, fresh, None, None, &[], now);
+
+        let ages = terms("0 * * * *", Duration::days(3_000_000));
+        let (saved, _) = Schedule::save(Some(hourly), id, &john, ages, now).unwrap().into_parts();
+        let Saved::Changed(forever) = saved else {
+            panic!("other terms change the schedule");
+        };
+        let too_late = forever.run_now(&john, fresh, None, None, &[], now);
+
+        assert_eq!(
+            [by_another, repeat_by_another],
+            [
+                Err(RunError::NotOwner {
+                    id,
+                    seeker: john.clone()
+                }),
+                Err(RunError::OrderOfAnother {
+                    order_id: asked,
+                    seeker: john.clone()
+                })
+            ]
+        );
+        assert_eq!(
+            under_by_hand,
+            Err(RunError::OrderOutsideSeries {
+                order_id: by_hand,
+                seeker: john
+            })
+        );
+        assert_eq!(
+            [of_paused, of_ended, too_late],
+            [
+                Err(RunError::Paused(id)),
+                Err(RunError::Ended(id)),
+                Err(RunError::ActiveUntilTooLate)
+            ]
         );
     }
 }

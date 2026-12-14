@@ -5,3 +5,4 @@ pub mod pause_schedule;
 pub mod put_schedule;
 pub mod resume_schedule;
 pub mod run_due_schedules;
+pub mod run_schedule;
