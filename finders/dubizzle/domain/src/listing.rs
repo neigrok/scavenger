@@ -46,6 +46,41 @@ impl fmt::Display for Aed {
     }
 }
 
+// a rental car's rates, those its seller shows: its rent for a day, a week and a month
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rates {
+    day: Option<Aed>,
+    week: Option<Aed>,
+    month: Option<Aed>,
+}
+
+impl Rates {
+    pub fn new(day: Option<Aed>, week: Option<Aed>, month: Option<Aed>) -> Self {
+        Self { day, week, month }
+    }
+
+    // its rent for a month: the month's rate, or else four weeks or thirty days of a shorter one
+    pub fn month(self) -> Option<Aed> {
+        let weeks = self.week.map(|week| Aed::new(week.value().saturating_mul(4)));
+        let days = self.day.map(|day| Aed::new(day.value().saturating_mul(30)));
+
+        self.month.or(weeks).or(days)
+    }
+
+    // 700 AED a week · 2,000 AED a month
+    pub fn describe(self) -> String {
+        [
+            (self.day, "a day"),
+            (self.week, "a week"),
+            (self.month, "a month"),
+        ]
+        .into_iter()
+        .filter_map(|(rent, period)| rent.map(|rent| format!("{rent} {period}")))
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+
 // a listing as a search's page shows it
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
@@ -168,6 +203,42 @@ mod tests {
         let written = [7, 40000, 1250000].map(|dirhams| Aed::new(dirhams).to_string());
 
         assert_eq!(written, ["7 AED", "40,000 AED", "1,250,000 AED"]);
+    }
+
+    #[test]
+    fn a_rental_cars_month_is_its_monthly_rate_or_else_weeks_or_days_of_a_shorter_one() {
+        let shown = [
+            Rates::new(
+                Some(Aed::new(100)),
+                Some(Aed::new(700)),
+                Some(Aed::new(2000)),
+            ),
+            Rates::new(Some(Aed::new(100)), Some(Aed::new(700)), None),
+            Rates::new(Some(Aed::new(100)), None, None),
+            Rates::default(),
+        ];
+
+        let months = shown.map(Rates::month);
+        let described = shown.map(Rates::describe);
+
+        assert_eq!(
+            months,
+            [
+                Some(Aed::new(2000)),
+                Some(Aed::new(2800)),
+                Some(Aed::new(3000)),
+                None
+            ]
+        );
+        assert_eq!(
+            described,
+            [
+                "100 AED a day · 700 AED a week · 2,000 AED a month",
+                "100 AED a day · 700 AED a week",
+                "100 AED a day",
+                "",
+            ]
+        );
     }
 
     #[test]

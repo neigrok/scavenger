@@ -72,6 +72,7 @@ impl<'a> DeliverListing<'a> {
             "id": shown.id().as_str(),
             "title": shown.title(),
             "price_aed": shown.price().map(Aed::value),
+            "rent_period": search.section().rent_period(),
             "url": shown.url(),
             "location": shown.location(),
             "posted_at": shown.posted_at().and_then(|posted_at| posted_at.format(&Rfc3339).ok()),
@@ -80,7 +81,11 @@ impl<'a> DeliverListing<'a> {
             "photos": page.photos(),
         });
         let title = match shown.price() {
-            Some(price) => format!("{}, {price}", shown.title()),
+            Some(price) => format!(
+                "{}, {}",
+                shown.title(),
+                search.section().written_price(price)
+            ),
             None => shown.title().to_owned(),
         };
 
@@ -137,9 +142,10 @@ impl<'a> DeliverListing<'a> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use dubizzle_domain::listing::ListingPage;
+    use dubizzle_domain::listing::{Listing, ListingId, ListingPage};
     use dubizzle_domain::search::Section;
     use finder::testing::FakeBroker;
+    use serde_json::Value;
     use time::macros::datetime;
 
     use super::*;
@@ -204,6 +210,68 @@ mod tests {
                 "photo-3.jpg",
                 "photo-4.jpg"
             ]
+        );
+        assert_eq!(
+            *broker.readies.lock().await,
+            [(order_id(1), SlotNumber::new(1), envelope)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rent_is_delivered_with_the_time_its_price_is_for() {
+        let broker = FakeBroker::new();
+        let reservations = Reservations::new();
+        let site = FakeSite::new();
+        let rentals = Search::new(
+            Section::RentalCars,
+            "toyota corolla",
+            Some(Aed::new(3000)),
+            None,
+        );
+        let rental = Listing::new(
+            ListingId::new("303"),
+            "Toyota Corolla 2025 for rent",
+            Some(Aed::new(2000)),
+            "https://uae.dubizzle.com/motors/rental-cars/303",
+        );
+        let now = datetime!(2026-12-13 12:00 UTC);
+
+        site.pages_of_listings.lock().await.insert(
+            rental.id().clone(),
+            ListingPage::new(
+                rental.clone(),
+                "Monthly rent, insurance included.",
+                BTreeMap::new(),
+                Vec::new(),
+            ),
+        );
+
+        DeliverListing::new(&broker, &reservations, &site)
+            .run(order_id(1), &rentals, &rental, now)
+            .await
+            .unwrap();
+
+        let uploads = broker.uploads.lock().await;
+        let record: Value = serde_json::from_slice(uploads[0].2.bytes()).unwrap();
+        let envelope = Envelope::new(now, "Toyota Corolla 2025 for rent, 2,000 AED a month")
+            .with_url("https://uae.dubizzle.com/motors/rental-cars/303")
+            .with_reference("303")
+            .with_role("listing.json", "record");
+
+        assert_eq!(
+            record,
+            json!({
+                "id": "303",
+                "title": "Toyota Corolla 2025 for rent",
+                "price_aed": 2000,
+                "rent_period": "a month",
+                "url": "https://uae.dubizzle.com/motors/rental-cars/303",
+                "location": null,
+                "posted_at": null,
+                "description": "Monthly rent, insurance included.",
+                "details": {},
+                "photos": [],
+            })
         );
         assert_eq!(
             *broker.readies.lock().await,

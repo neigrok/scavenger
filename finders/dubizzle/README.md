@@ -23,8 +23,9 @@ It reaches the broker only through its API ([order-broker.md](../../docs/order-b
 
 ## 1. Scope
 
-**Serves:** anything Dubizzle lists in the UAE under Motors, Property for Rent, Property for Sale and
-Classifieds, priced in AED.
+**Serves:** anything Dubizzle lists in the UAE under Motors, Rental Cars, Property for Rent, Property for Sale
+and Classifieds, priced in AED. A rent is priced for the time its section states: a rental car's for a month,
+a home's for a year.
 
 **Doesn't:** jobs, services, community posts, anything abroad, or a budget in another currency (Dubizzle
 prices in AED, and the finder doesn't convert). Judging the listings it delivers is the seeker's job.
@@ -42,8 +43,10 @@ cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a re
 
 - `unservable` is a no, in the reader's words.
 - No searches, or a search with no words (it would find everything in its section), is a no.
-- The order's budget stands over a price read from its text, and caps every search. A budget outside AED is a
-  no that names its currency; one that can't be read is a no that quotes it, given before the order is read.
+- The order's budget stands over a price read from its text, and caps every search for a thing to buy. It
+  names no time, so a rent (Rental Cars by the month, Property for Rent by the year) keeps the price the reader
+  made of the order's text for its section's period. A budget outside AED is a no that names its currency; one
+  that can't be read is a no that quotes it, given before the order is read.
 - Two searches spelled alike (case, spacing) are one.
 
 A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, up to 40,000
@@ -79,11 +82,12 @@ A new listing goes to every hot order whose search found it, if its price is sti
 Its own page is read first: a listing gone since, or now priced past the search, is let go. A delivery is a
 slot with:
 
-- `listing.json`, role `record`: its id, title, price, url, location, when it was posted, its description, the
-  details the page lists by name, and every photo's address;
+- `listing.json`, role `record`: its id, title, price (`price_aed`, and `rent_period`, "a month" or "a year",
+  for a rent), url, location, when it was posted, its description, the details the page lists by name, and
+  every photo's address;
 - up to four photos, `photo-1.jpg` and on, role `photo`.
 
-Its envelope's title is the listing's title and price, its url the listing's page, its reference the
+Its envelope's title is the listing's title and price, with its period for a rent, its url the listing's page, its reference the
 listing's id. The item reserved is the listing at its price (`dubizzle:<id>:<price>`): a price drop is
 delivered again. A delivery that fails is tried again every minute while its order is open.
 
@@ -108,17 +112,27 @@ The finder decides what to search and when; the client only fetches and reads an
 No browser is needed. Dubizzle's pages are served behind Imperva, but the data behind them comes from two
 APIs that are not:
 
-- a search is Algolia's public index for the section, `by_added_desc_motors.com`,
+- a search is Algolia's public index for the section, `by_added_desc_motors.com` (rental cars too),
   `by_added_desc_classified.com`, `property-for-rent-residential.com` or
-  `property-for-sale-residential.com`. The request carries the words, the section, the emirate (`site.id` for
-  motors and classifieds, `city.id` for property) and the page. It carries no price cap: Dubizzle's pages list
-  every price, so the cap is the finder's own, applied on delivery. Algolia counts pages from 0 and the finder
-  from 1; a page numbered other than the one asked for is `Changed`;
-- a listing's own page is Dubizzle's listing API, `/{section}/svc/buyer/api/v2/listings/{uuid}/`, for motors
-  and classifieds. A property's is the same Algolia hit, read by `uuid`, which carries its description, every
-  photo and its details. Either way the page keeps the address the search found the listing at, the one a
-  seeker opens. A listing is gone when that API answers 404 or 410, or when Algolia no longer has it; any
-  other non-200 is `Unread`.
+  `property-for-sale-residential.com`. The request carries the words, the section (Motors leaves out
+  `motors/rental-cars`, which is all Rental Cars searches), the emirate (`site.id` for motors, rental cars and
+  classifieds, `city.id` for property) and the page. It carries no price cap: Dubizzle's pages list every
+  price, so the cap is the finder's own, applied on delivery. Algolia counts pages from 0 and the finder from
+  1; a page numbered other than the one asked for is `Changed`;
+- a listing's own page is Dubizzle's listing API, `/{section}/svc/buyer/api/v2/listings/{uuid}/`, for motors,
+  rental cars and classifieds. A property's is the same Algolia hit, read by `uuid`, which carries its
+  description, every photo and its details. Either way the page keeps the address the search found the listing
+  at, the one a seeker opens. A listing is gone when that API answers 404 or 410, or when Algolia no longer has
+  it; any other non-200 is `Unread`. A page that no longer reads is `Changed`, naming the field at fault, e.g.
+  `listing.details.rental_details[0].value.details[0]: missing field rental_type`. A detail is text, a number
+  or a yes or no, or text in English and Arabic; one of another shape is left out rather than failing the page.
+
+A rental car is priced by its rent for a month, from the rates its seller shows: the month's rate, or else
+four weeks or thirty days of a shorter one, so a car rented only by the day is never priced by a cheaper month
+its seller hides. Its hit states `price` for a day and every `*_rental_price`, hidden or not, with
+`rental_type` naming those shown; its page leaves `price` empty and lists the rates under
+`details.rental_details`, each with `hide`. Both read into one `Rates`, and the page shows them as one detail,
+"700 AED a week · 2,000 AED a month".
 
 The Algolia application id and public search key are the ones Dubizzle embeds in its own pages
 (`site/src/pages/algolia.rs`). If Dubizzle rotates them, that is the one place to change. Photos go straight to

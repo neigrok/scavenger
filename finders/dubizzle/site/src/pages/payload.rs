@@ -45,9 +45,21 @@ impl Asking {
     }
 }
 
+// the time a rental car's rate is for, as Dubizzle names it
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RentalPeriod {
+    Daily,
+    Weekly,
+    Monthly,
+    #[serde(other)]
+    Other,
+}
+
+// an amount as Dubizzle writes it, in one of its several shapes
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Money {
+pub enum Money {
     Whole(u64),
     Fraction(f64),
     Text(String),
@@ -55,7 +67,7 @@ enum Money {
 }
 
 impl Money {
-    fn dirhams(&self) -> Option<Aed> {
+    pub fn dirhams(&self) -> Option<Aed> {
         let amount = match self {
             Money::Whole(amount) => *amount,
             Money::Fraction(amount) if amount.is_finite() && *amount >= 0.0 => *amount as u64,

@@ -80,12 +80,13 @@ impl OrderReading {
             }
         };
 
-        // the order's budget is the seeker's own number: it stands over one read from its text
+        // the order's budget is the seeker's own number for a thing to buy: it stands over one read from its
+        // text. It names no time, so a rent keeps the one read for its section's period
         let searches = searches
             .into_iter()
-            .map(|search| match cap {
-                Some(cap) => search.with_max_price(cap),
-                None => search,
+            .map(|search| match (cap, search.section().rent_period()) {
+                (Some(cap), None) => search.with_max_price(cap),
+                (Some(_), Some(_)) | (None, _) => search,
             })
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -174,6 +175,38 @@ mod tests {
                          yours to judge."
                     .to_owned(),
             }
+        );
+    }
+
+    #[test]
+    fn a_budget_caps_what_is_bought_and_leaves_a_rent_its_own_period() {
+        let budget = Budget::parse("45000", "AED").unwrap();
+        let bought_or_rented = OrderReading::Search {
+            searches: vec![
+                Search::new(Section::Motors, "toyota corolla", None, None),
+                Search::new(
+                    Section::RentalCars,
+                    "toyota corolla",
+                    Some(Aed::new(3000)),
+                    None,
+                ),
+                Search::new(
+                    Section::PropertyForRent,
+                    "studio",
+                    Some(Aed::new(60000)),
+                    Some(Emirate::Dubai),
+                ),
+            ],
+            caveats: Vec::new(),
+        };
+
+        let answer = bought_or_rented.answer(Some(budget), datetime!(2026-12-13 10:00 UTC));
+
+        assert_eq!(
+            answer.reason(),
+            "Watching Dubizzle for \"toyota corolla\" in Motors, up to 45,000 AED, anywhere in the \
+             UAE; or \"toyota corolla\" in Rental Cars, up to 3,000 AED a month, anywhere in the UAE; \
+             or \"studio\" in Property for Rent, up to 60,000 AED a year, in Dubai, for two days."
         );
     }
 

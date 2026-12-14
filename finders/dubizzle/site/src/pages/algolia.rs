@@ -11,7 +11,7 @@ const API_KEY: &str = "cdd839b4fdac840289e88633779e8634";
 // every section's index lists its newest first, by `added`: the search's stop rule counts on it
 pub fn request(section: Section, body: Value) -> Request {
     let index = match section {
-        Section::Motors => "by_added_desc_motors.com",
+        Section::Motors | Section::RentalCars => "by_added_desc_motors.com",
         Section::Classifieds => "by_added_desc_classified.com",
         Section::PropertyForRent => "property-for-rent-residential.com",
         Section::PropertyForSale => "property-for-sale-residential.com",

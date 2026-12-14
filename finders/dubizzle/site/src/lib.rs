@@ -94,7 +94,12 @@ impl DubizzleSite {
             });
         }
 
-        Ok(pages::search::read(&response, &url, page)?)
+        Ok(pages::search::read(
+            search.section(),
+            &response,
+            &url,
+            page,
+        )?)
     }
 
     pub async fn listing(
@@ -324,6 +329,12 @@ mod tests {
                 Some(Emirate::Dubai),
             ),
             Search::new(
+                Section::RentalCars,
+                "toyota corolla",
+                Some(Aed::new(5000)),
+                Some(Emirate::Dubai),
+            ),
+            Search::new(
                 Section::PropertyForRent,
                 "studio",
                 None,
@@ -357,7 +368,19 @@ mod tests {
                 "{}",
                 search.describe()
             );
+            assert!(
+                found.listings().iter().all(|listing| listing.url().contains("/rental-cars/")
+                    == (search.section() == Section::RentalCars)),
+                "{}",
+                search.describe()
+            );
             assert_eq!(page.listing().url(), newest.url(), "{}", search.describe());
+            assert_eq!(
+                page.listing().price(),
+                newest.price(),
+                "{}",
+                search.describe()
+            );
             assert!(page.listing().location().is_some(), "{}", search.describe());
             assert!(!page.description().is_empty(), "{}", search.describe());
 

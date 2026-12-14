@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use dubizzle_domain::listing::{Listing, ListingId, ListingPage};
+use dubizzle_domain::listing::{Aed, Listing, ListingId, ListingPage, Rates};
 use dubizzle_domain::search::Section;
 use scraper::Html;
 use serde::Deserialize;
@@ -11,16 +11,18 @@ use web::client::{Request, Response};
 
 use crate::pages::algolia;
 use crate::pages::payload::{
-    Asking, City, Localized, Neighborhoods, Text, city_line, english, json,
+    Asking, City, Localized, Money, Neighborhoods, RentalPeriod, Text, city_line, english, json,
 };
 use crate::{SITE, USER_AGENT};
+
+const RENTAL_DETAILS: &str = "rental_details";
 
 // a car's or a classified's page is Dubizzle's listing API; a property's is its own hit in Algolia
 pub fn request(section: Section, listing: &Listing) -> Request {
     let uuid = listing.id().as_str();
 
     let path = match section {
-        Section::Motors => "motors",
+        Section::Motors | Section::RentalCars => "motors",
         Section::Classifieds => "classified",
         Section::PropertyForRent | Section::PropertyForSale => {
             return algolia::request(
@@ -51,14 +53,20 @@ pub fn read(
 
     match section {
         Section::Motors | Section::Classifieds => {
-            let detail: Detail = serde_json::from_value(value["listing"].clone())
-                .map_err(|error| Mismatch::new(asked, format!("the listing's page: {error}")))?;
+            let detail = Detail::read(&value, asked)?;
+            let price = detail.asking.dirhams();
 
-            Ok(Some(detail.page(listing.url())))
+            Ok(Some(detail.page(price, Rates::default(), listing.url())))
+        }
+        Section::RentalCars => {
+            let detail = Detail::read(&value, asked)?;
+            let rates = detail.rates(asked)?;
+
+            Ok(Some(detail.page(rates.month(), rates, listing.url())))
         }
         Section::PropertyForRent | Section::PropertyForSale => {
-            let results: Results = serde_json::from_value(value)
-                .map_err(|error| Mismatch::new(asked, format!("the listing's page: {error}")))?;
+            let results: Results = serde_path_to_error::deserialize(value)
+                .map_err(|error| Mismatch::new(asked, format!("the listing's page, at {error}")))?;
 
             let Some(hit) = results.hits.into_iter().next() else {
                 return Ok(None);
@@ -95,13 +103,42 @@ struct Detail {
 }
 
 impl Detail {
-    fn page(&self, url: &str) -> ListingPage {
-        let listing = Listing::new(
-            ListingId::new(&self.uuid),
-            self.name.english(),
-            self.asking.dirhams(),
-            url,
-        );
+    fn read(value: &Value, asked: &str) -> Result<Detail, Mismatch> {
+        serde_path_to_error::deserialize(value["listing"].clone()).map_err(|error| {
+            Mismatch::new(asked, format!("the listing's page, at listing.{error}"))
+        })
+    }
+
+    // a rental car's page leaves its price empty and lists its rates among its details
+    fn rates(&self, asked: &str) -> Result<Rates, Mismatch> {
+        let listed = self
+            .details
+            .iter()
+            .flatten()
+            .flat_map(|(group, entries)| {
+                entries.iter().enumerate().map(move |(index, entry)| (group, index, entry))
+            })
+            .find(|(_, _, entry)| entry.slug.as_deref() == Some(RENTAL_DETAILS));
+
+        let Some((group, index, entry)) = listed else {
+            return Ok(Rates::default());
+        };
+
+        let listed: ListedRates =
+            serde_path_to_error::deserialize(entry.value.clone()).map_err(|error| {
+                Mismatch::new(
+                    asked,
+                    format!(
+                        "the listing's page, at listing.details.{group}[{index}].value.{error}"
+                    ),
+                )
+            })?;
+
+        Ok(listed.rates())
+    }
+
+    fn page(&self, price: Option<Aed>, rates: Rates, url: &str) -> ListingPage {
+        let listing = Listing::new(ListingId::new(&self.uuid), self.name.english(), price, url);
 
         let listing = match &self.location {
             Some(place) => listing.with_location(place.name.english().trim_end_matches(", UAE")),
@@ -115,7 +152,8 @@ impl Detail {
 
         let description =
             self.description.as_ref().map(Text::english).map(plain).unwrap_or_default();
-        let details = self.details.as_ref().map(flatten).unwrap_or_default();
+        let details =
+            self.details.as_ref().map(|groups| flatten(groups, rates)).unwrap_or_default();
 
         ListingPage::new(listing, &description, details, photo_urls(&self.photos))
     }
@@ -228,10 +266,46 @@ struct Place {
     name: Text,
 }
 
+// a detail as the page lists it: most are text, a few numbers, and a rental car's rates a list of their own
 #[derive(Deserialize)]
 struct Entry {
     label: String,
-    value: String,
+    #[serde(default)]
+    slug: Option<String>,
+    value: Value,
+}
+
+// a rental car's rates, each for a day, week or month, which its seller may hide
+#[derive(Deserialize)]
+struct ListedRates {
+    details: Vec<ListedRate>,
+}
+
+#[derive(Deserialize)]
+struct ListedRate {
+    rental_type: RentalPeriod,
+    #[serde(default)]
+    rental_price: Option<Money>,
+    #[serde(default)]
+    hide: bool,
+}
+
+impl ListedRates {
+    fn rates(&self) -> Rates {
+        let shown = |period: RentalPeriod| {
+            self.details
+                .iter()
+                .find(|rate| rate.rental_type == period && !rate.hide)
+                .and_then(|rate| rate.rental_price.as_ref())
+                .and_then(Money::dirhams)
+        };
+
+        Rates::new(
+            shown(RentalPeriod::Daily),
+            shown(RentalPeriod::Weekly),
+            shown(RentalPeriod::Monthly),
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -265,12 +339,18 @@ fn photo_urls(photos: &[PhotoLink]) -> Vec<String> {
     photos.iter().filter_map(PhotoLink::url).map(str::to_owned).collect()
 }
 
-fn flatten(groups: &BTreeMap<String, Vec<Entry>>) -> BTreeMap<String, String> {
+// a rental car's rates read as one detail, "700 AED a week · 2,000 AED a month"
+fn flatten(groups: &BTreeMap<String, Vec<Entry>>, rates: Rates) -> BTreeMap<String, String> {
     let mut details = BTreeMap::new();
 
-    for entries in groups.values() {
-        for entry in entries {
-            details.insert(entry.label.clone(), entry.value.clone());
+    for entry in groups.values().flatten() {
+        let value = match entry.slug.as_deref() {
+            Some(RENTAL_DETAILS) => Some(rates.describe()),
+            Some(_) | None => english(&entry.value),
+        };
+
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            details.insert(entry.label.clone(), value);
         }
     }
 
@@ -355,7 +435,7 @@ mod tests {
             "description": "A reliable sedan.",
             "details": {
                 "primary": [{"label": "Trim", "value": "XLI", "slug": "motors_trim"}],
-                "secondary": [{"label": "Year", "value": "2012", "slug": "year"}]
+                "secondary": [{"label": "Year", "value": 2012, "slug": "year"}]
             },
             "photos": [
                 "https://dbz-images.dubizzle.com/images/1.jpg?impolicy=dpc",
@@ -444,6 +524,105 @@ mod tests {
         let page = read(Section::PropertyForRent, &flat(), &response, "property");
 
         assert_eq!(page, Ok(None));
+    }
+
+    #[test]
+    fn a_rental_cars_page_gives_its_rent_for_a_month_from_the_rates_its_seller_shows() {
+        let rental = Listing::new(
+            ListingId::new("303"),
+            "Toyota Corolla 2025 for rent",
+            Some(Aed::new(2000)),
+            "https://uae.dubizzle.com/motors/rental-cars/toyota/corolla/2026/12/10/x---303/",
+        );
+        let page_with_month_hidden = |hidden: bool| {
+            detail_response(json!({
+                "uuid": "303",
+                "name": "Toyota Corolla 2025 for rent",
+                "price": {"currency": "", "formatted": "", "raw": ""},
+                "details": {
+                    "rental_details": [
+                        {
+                            "label": "Rental Details",
+                            "value": {"details": [
+                                {"rental_price": 100.0, "rental_type": "daily", "unit": "day", "hide": true},
+                                {"rental_price": 700.0, "rental_type": "weekly", "unit": "week", "hide": false},
+                                {"rental_price": 2000.0, "rental_type": "monthly", "unit": "month", "hide": hidden}
+                            ]},
+                            "slug": "rental_details"
+                        },
+                        {"label": "Minimum Rental Days", "value": "5", "slug": "minimum_rental_days"}
+                    ]
+                }
+            }))
+        };
+
+        let monthly = read(
+            Section::RentalCars,
+            &rental,
+            &page_with_month_hidden(false),
+            "listing",
+        );
+        let weekly = read(
+            Section::RentalCars,
+            &rental,
+            &page_with_month_hidden(true),
+            "listing",
+        );
+
+        let monthly = monthly.unwrap().unwrap();
+        assert_eq!(monthly.listing().price(), Some(Aed::new(2000)));
+        assert_eq!(
+            monthly.details(),
+            &BTreeMap::from([
+                ("Minimum Rental Days".to_owned(), "5".to_owned()),
+                (
+                    "Rental Details".to_owned(),
+                    "700 AED a week · 2,000 AED a month".to_owned()
+                ),
+            ])
+        );
+
+        let weekly = weekly.unwrap().unwrap();
+        assert_eq!(weekly.listing().price(), Some(Aed::new(2800)));
+        assert_eq!(
+            weekly.details(),
+            &BTreeMap::from([
+                ("Minimum Rental Days".to_owned(), "5".to_owned()),
+                ("Rental Details".to_owned(), "700 AED a week".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn rates_that_no_longer_read_name_the_field_at_fault() {
+        let rental = Listing::new(
+            ListingId::new("303"),
+            "Toyota Corolla 2025 for rent",
+            None,
+            "https://uae.dubizzle.com/motors/rental-cars/toyota/corolla/2026/12/10/x---303/",
+        );
+        let response = detail_response(json!({
+            "uuid": "303",
+            "name": "Toyota Corolla 2025 for rent",
+            "details": {
+                "rental_details": [{
+                    "label": "Rental Details",
+                    "value": {"details": [{"rental_price": 700.0, "unit": "week"}]},
+                    "slug": "rental_details"
+                }]
+            }
+        }));
+
+        let read = read(Section::RentalCars, &rental, &response, "listing").err();
+
+        assert_eq!(
+            read.map(|mismatch| mismatch.to_string()),
+            Some(
+                "listing no longer parses: the listing's page, at \
+                 listing.details.rental_details[0].value.details[0]: missing field `rental_type`"
+                    .to_owned()
+            )
+        );
     }
 
     #[test]

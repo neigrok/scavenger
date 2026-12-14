@@ -1,5 +1,5 @@
 use dubizzle_actions::site::Found;
-use dubizzle_domain::listing::{Listing, ListingId};
+use dubizzle_domain::listing::{Listing, ListingId, Rates};
 use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::Deserialize;
 use serde_json::json;
@@ -10,7 +10,8 @@ use web::client::{Request, Response};
 use crate::SITE;
 use crate::pages::algolia;
 use crate::pages::payload::{
-    Asking, City, Localized, Neighborhoods, Places, Text, city_line, json, place_line,
+    Asking, City, Localized, Money, Neighborhoods, Places, RentalPeriod, Text, city_line, json,
+    place_line,
 };
 
 pub fn request(search: &Search, page: u32) -> Request {
@@ -26,7 +27,10 @@ pub fn request(search: &Search, page: u32) -> Request {
 
 fn filters(search: &Search) -> String {
     let section = match search.section() {
-        Section::Motors => "category_v2.slug_paths:\"motors\"",
+        Section::Motors => {
+            "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\""
+        }
+        Section::RentalCars => "category_v2.slug_paths:\"motors/rental-cars\"",
         Section::Classifieds => "category_v2.slug_paths:\"classified\"",
         Section::PropertyForRent => "categories_v2.slug_paths:\"property-for-rent/residential\"",
         Section::PropertyForSale => "categories_v2.slug_paths:\"property-for-sale/residential\"",
@@ -45,7 +49,7 @@ fn filters(search: &Search) -> String {
 
 fn city_attribute(section: Section) -> &'static str {
     match section {
-        Section::Motors | Section::Classifieds => "site.id",
+        Section::Motors | Section::RentalCars | Section::Classifieds => "site.id",
         Section::PropertyForRent | Section::PropertyForSale => "city.id",
     }
 }
@@ -62,11 +66,16 @@ fn city(emirate: Emirate) -> u8 {
     }
 }
 
-pub fn read(response: &Response, url: &str, page: u32) -> Result<Found, Mismatch> {
+pub fn read(
+    section: Section,
+    response: &Response,
+    url: &str,
+    page: u32,
+) -> Result<Found, Mismatch> {
     let value = json(response, url)?;
 
-    let results: Results = serde_json::from_value(value)
-        .map_err(|error| Mismatch::new(url, format!("its page of results: {error}")))?;
+    let results: Results = serde_path_to_error::deserialize(value)
+        .map_err(|error| Mismatch::new(url, format!("its page of results, at {error}")))?;
 
     let sent = results
         .page
@@ -80,7 +89,7 @@ pub fn read(response: &Response, url: &str, page: u32) -> Result<Found, Mismatch
         ));
     }
 
-    let listings = results.hits.iter().map(Hit::listing).collect::<Vec<_>>();
+    let listings = results.hits.iter().map(|hit| hit.listing(section)).collect::<Vec<_>>();
     let last = results.pages == 0 || sent >= results.pages;
 
     Ok(Found::new(listings, last))
@@ -102,6 +111,14 @@ struct Hit {
     name: Text,
     #[serde(flatten)]
     asking: Asking,
+    #[serde(default)]
+    daily_rental_price: Option<Money>,
+    #[serde(default)]
+    weekly_rental_price: Option<Money>,
+    #[serde(default)]
+    monthly_rental_price: Option<Money>,
+    #[serde(default)]
+    rental_type: Option<Vec<RentalType>>,
     absolute_url: Localized,
     #[serde(default)]
     location_list: Option<Places>,
@@ -115,12 +132,26 @@ struct Hit {
     added: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct RentalType {
+    value: RentalPeriod,
+}
+
 impl Hit {
-    fn listing(&self) -> Listing {
+    // a rental car's `price` is its rent for a day, shown or not; its section prices it by the month
+    fn listing(&self, section: Section) -> Listing {
+        let price = match section {
+            Section::RentalCars => self.rates().month(),
+            Section::Motors
+            | Section::PropertyForRent
+            | Section::PropertyForSale
+            | Section::Classifieds => self.asking.dirhams(),
+        };
+
         let listing = Listing::new(
             ListingId::new(&self.uuid),
             self.name.english(),
-            self.asking.dirhams(),
+            price,
             &at_uae(&self.absolute_url.en),
         );
 
@@ -133,6 +164,21 @@ impl Hit {
             Some(posted_at) => listing.with_posted_at(posted_at),
             None => listing,
         }
+    }
+
+    // the rates its seller shows: `rental_type` names them, and the others stay in the hit, hidden
+    fn rates(&self) -> Rates {
+        let shown = |period: RentalPeriod, rent: &Option<Money>| {
+            let named = self.rental_type.iter().flatten().any(|shown| shown.value == period);
+
+            rent.as_ref().filter(|_| named).and_then(Money::dirhams)
+        };
+
+        Rates::new(
+            shown(RentalPeriod::Daily, &self.daily_rental_price),
+            shown(RentalPeriod::Weekly, &self.weekly_rental_price),
+            shown(RentalPeriod::Monthly, &self.monthly_rental_price),
+        )
     }
 
     fn posted_at(&self) -> Option<OffsetDateTime> {
@@ -190,7 +236,7 @@ mod tests {
             body,
             json!({
                 "query": "toyota corolla",
-                "filters": "category_v2.slug_paths:\"motors\" AND site.id:2",
+                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2",
                 "page": 1,
                 "hitsPerPage": 25,
             })
@@ -221,7 +267,7 @@ mod tests {
             "page": 7
         }));
 
-        let found = read(&state, "classified", 8).unwrap();
+        let found = read(Section::Classifieds, &state, "classified", 8).unwrap();
         let listings = found.listings();
 
         assert!(found.is_last());
@@ -238,10 +284,63 @@ mod tests {
     }
 
     #[test]
+    fn a_rental_search_looks_only_at_rental_cars_and_prices_each_by_the_month_it_shows() {
+        let search = Search::new(
+            Section::RentalCars,
+            "toyota corolla",
+            Some(Aed::new(2500)),
+            Some(Emirate::Dubai),
+        );
+        let page = response(json!({
+            "hits": [
+                {
+                    "uuid": "303",
+                    "name": {"en": "Toyota Corolla 2025, weekly or monthly"},
+                    "price": 100.0,
+                    "daily_rental_price": 100.0,
+                    "weekly_rental_price": 700.0,
+                    "monthly_rental_price": 2000.0,
+                    "rental_type": [{"value": "weekly", "en": "Weekly"}, {"value": "monthly", "en": "Monthly"}],
+                    "absolute_url": {"en": "https://dubai.dubizzle.com/motors/rental-cars/toyota/corolla/303"}
+                },
+                {
+                    "uuid": "404",
+                    "name": {"en": "Toyota Corolla 2024, by the day"},
+                    "price": 100.0,
+                    "daily_rental_price": 100.0,
+                    "weekly_rental_price": null,
+                    "monthly_rental_price": 1800.0,
+                    "rental_type": [{"value": "daily", "en": "Daily"}],
+                    "absolute_url": {"en": "https://dubai.dubizzle.com/motors/rental-cars/toyota/corolla/404"}
+                }
+            ],
+            "nbPages": 1,
+            "page": 0
+        }));
+
+        let request = request(&search, 1);
+        let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
+        let found = read(Section::RentalCars, &page, "motors", 1).unwrap();
+
+        assert_eq!(
+            body,
+            json!({
+                "query": "toyota corolla",
+                "filters": "category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2",
+                "page": 0,
+                "hitsPerPage": 25,
+            })
+        );
+
+        let prices: Vec<_> = found.listings().iter().map(Listing::price).collect();
+        assert_eq!(prices, [Some(Aed::new(2000)), Some(Aed::new(3000))]);
+    }
+
+    #[test]
     fn a_page_dubizzle_numbers_otherwise_than_asked_is_a_mismatch() {
         let state = response(json!({"hits": [], "nbPages": 8, "page": 2}));
 
-        let read = read(&state, "motors", 2);
+        let read = read(Section::Motors, &state, "motors", 2);
 
         assert_eq!(
             read,

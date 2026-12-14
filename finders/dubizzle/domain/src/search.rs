@@ -3,8 +3,10 @@ use crate::listing::{Aed, Listing};
 // where on Dubizzle a search looks: each section lists its own kind of thing, under its own filters
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
-    // cars, motorcycles, boats and every other vehicle
+    // cars, motorcycles, boats and every other vehicle, for sale
     Motors,
+    // cars to rent by the day, week or month: a price is the rent for a month
+    RentalCars,
     // homes and commercial space to rent: a price is the rent for a year
     PropertyForRent,
     PropertyForSale,
@@ -13,9 +15,10 @@ pub enum Section {
 }
 
 impl Section {
-    pub fn all() -> [Section; 4] {
+    pub fn all() -> [Section; 5] {
         [
             Section::Motors,
+            Section::RentalCars,
             Section::PropertyForRent,
             Section::PropertyForSale,
             Section::Classifieds,
@@ -29,6 +32,7 @@ impl Section {
     pub fn slug(self) -> &'static str {
         match self {
             Section::Motors => "motors",
+            Section::RentalCars => "rental-cars",
             Section::PropertyForRent => "property-for-rent",
             Section::PropertyForSale => "property-for-sale",
             Section::Classifieds => "classifieds",
@@ -38,9 +42,27 @@ impl Section {
     pub fn name(self) -> &'static str {
         match self {
             Section::Motors => "Motors",
+            Section::RentalCars => "Rental Cars",
             Section::PropertyForRent => "Property for Rent",
             Section::PropertyForSale => "Property for Sale",
             Section::Classifieds => "Classifieds",
+        }
+    }
+
+    // the time a rent is for, as the section's prices state it; a price to buy is for good
+    pub fn rent_period(self) -> Option<&'static str> {
+        match self {
+            Section::RentalCars => Some("a month"),
+            Section::PropertyForRent => Some("a year"),
+            Section::Motors | Section::PropertyForSale | Section::Classifieds => None,
+        }
+    }
+
+    // 40,000 AED for a thing to buy, 2,000 AED a month for a rent
+    pub fn written_price(self, price: Aed) -> String {
+        match self.rent_period() {
+            Some(period) => format!("{price} {period}"),
+            None => price.to_string(),
         }
     }
 }
@@ -161,7 +183,9 @@ impl Search {
         let mut described = format!("\"{}\" in {}", self.words, self.section.name());
 
         if let Some(max_price) = self.max_price {
-            described.push_str(&format!(", up to {max_price}"));
+            let written = self.section.written_price(max_price);
+
+            described.push_str(&format!(", up to {written}"));
         }
 
         match self.emirate {
@@ -206,6 +230,12 @@ mod tests {
             Some(Emirate::Dubai),
         );
         let anywhere = Search::new(Section::Classifieds, "corner sofa", None, None);
+        let rented = Search::new(
+            Section::RentalCars,
+            "toyota corolla",
+            Some(Aed::new(2500)),
+            Some(Emirate::Dubai),
+        );
 
         assert_eq!(
             in_dubai.describe(),
@@ -214,6 +244,10 @@ mod tests {
         assert_eq!(
             anywhere.describe(),
             "\"corner sofa\" in Classifieds, anywhere in the UAE"
+        );
+        assert_eq!(
+            rented.describe(),
+            "\"toyota corolla\" in Rental Cars, up to 2,500 AED a month, in Dubai"
         );
     }
 
