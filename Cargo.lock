@@ -2427,12 +2427,10 @@ dependencies = [
  "async-trait",
  "image",
  "qrcode",
- "serde",
- "serde_json",
+ "telegram-bot",
  "thiserror",
  "tokio",
  "tracing",
- "ureq",
 ]
 
 [[package]]
@@ -3501,6 +3499,7 @@ dependencies = [
  "serde",
  "telegram-account",
  "telegram-actions",
+ "telegram-bot",
  "telegram-domain",
  "telegram-reader",
  "telegram-store",
@@ -3545,6 +3544,18 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "telegram-bot"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "ureq",
 ]
 
 [[package]]

@@ -9,7 +9,7 @@ use finder::reservations::Reservations;
 use llm::claude::{Claude, Config as LlmConfig};
 use llm::remembering::Remembering;
 use operator::Operator;
-use operator::telegram_bot::{Config as BotConfig, TelegramBot};
+use operator::telegram::TelegramOperator;
 use telegram_account::account::{Api, TelegramAccount};
 use telegram_actions::account::sign_in::SignIn;
 use telegram_actions::ads::read_posts::ReadPosts;
@@ -22,6 +22,8 @@ use telegram_actions::posts::take_change::TakeChange;
 use telegram_actions::posts::walk_back::{WalkBack, Walked};
 use telegram_actions::repositories::{ChatRepository, PostRepository};
 use telegram_actions::telegram::{Joined, Telegram};
+use telegram_bot::bot::Bot;
+use telegram_bot::ids::ChatId;
 use telegram_domain::chat::{Chat, History};
 use telegram_domain::delivery::Delivery;
 use telegram_domain::post::Change;
@@ -55,12 +57,12 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
     let database = Database::open(&settings.database()).await?;
 
-    let bot = Arc::new(TelegramBot::new(BotConfig {
-        token: settings.bot_token()?,
-        chat: settings.operator_chat()?,
-    }));
+    let operator = Arc::new(TelegramOperator::new(
+        Bot::new(&settings.bot_token()?),
+        ChatId::new(settings.operator_chat()?),
+    ));
     let (said_by_operator, said) = mpsc::channel(16);
-    let listening = Arc::clone(&bot);
+    let listening = Arc::clone(&operator);
     tokio::spawn(async move { listening.listen(said_by_operator).await });
 
     let account = TelegramAccount::open(api, &settings.session()).await?;
@@ -101,7 +103,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
     let mut watch = Watch {
         account,
-        bot: Arc::clone(&bot),
+        operator: Arc::clone(&operator),
         broker: Arc::clone(&broker),
         chat_names: chats,
         changed,
@@ -127,7 +129,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
 struct Watch {
     account: TelegramAccount,
-    bot: Arc<TelegramBot>,
+    operator: Arc<TelegramOperator>,
     broker: Arc<dyn Broker>,
     // the chats to watch, as configured, and where their live changes go
     chat_names: Vec<String>,
@@ -173,7 +175,7 @@ impl Watch {
             }
         }
 
-        self.bot.tell("The finder stopped.").await?;
+        self.operator.tell("The finder stopped.").await?;
 
         Ok(())
     }
@@ -271,7 +273,7 @@ impl Watch {
 
     // signs the account in if it isn't, follows what it is sent as it's written, and joins the chats it watches
     async fn sign_in(&mut self) -> Result<(), Error> {
-        SignIn::new(&self.account, &*self.bot).run().await?;
+        SignIn::new(&self.account, &*self.operator).run().await?;
 
         if let Err(error) = self.account.follow(self.changed.clone()).await {
             warn!(%error, "the account's updates can't be followed: the chats are caught up every few minutes instead");
@@ -293,7 +295,7 @@ impl Watch {
             }
         }
 
-        self.bot.tell(&lines.join("\n")).await?;
+        self.operator.tell(&lines.join("\n")).await?;
 
         Ok(())
     }
@@ -315,7 +317,7 @@ impl Watch {
             Ok(signed_out) => signed_out,
             Err(error) => {
                 if let Err(error) =
-                    self.bot.tell(&format!("The account can't sign out: {error}")).await
+                    self.operator.tell(&format!("The account can't sign out: {error}")).await
                 {
                     warn!(%error, "the operator can't be told the account didn't sign out");
                 }
@@ -335,7 +337,7 @@ impl Watch {
             usernames.join(" and ")
         );
 
-        if let Err(error) = self.bot.tell(&told).await {
+        if let Err(error) = self.operator.tell(&told).await {
             warn!(%error, "the operator can't be told the account signed out");
         }
 
@@ -343,7 +345,7 @@ impl Watch {
             warn!(%error, "the account signed out, and the next doesn't watch the chats yet");
 
             if let Err(error) =
-                self.bot.tell(&format!("The chats aren't watched yet: {error}")).await
+                self.operator.tell(&format!("The chats aren't watched yet: {error}")).await
             {
                 warn!(%error, "the operator can't be told the chats aren't watched");
             }
@@ -414,7 +416,7 @@ impl Watch {
                 .to_owned(),
         };
 
-        if let Err(error) = self.bot.tell(&answer).await {
+        if let Err(error) = self.operator.tell(&answer).await {
             warn!(%error, "the operator can't be answered");
         }
     }

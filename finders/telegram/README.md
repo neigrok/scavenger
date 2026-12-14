@@ -161,7 +161,7 @@ finder starts, stops or fails, asks for the sign-in, and answers:
 - `/search <words>`: the newest posts that say all the words, with their links.
 - `/sign_out`: the account signs out, and the bot asks how to sign in again (§3).
 
-The bot is `libs/operator`, meant for every finder.
+The bot is `libs/operator`, meant for every finder, on `libs/telegram-bot`, the Bot API every bot shares.
 
 ## 10. Running it
 
@@ -206,4 +206,4 @@ app/      the binary: config, the daemon, search, bot-chats
 ```
 
 `domain` ← `actions` ← `account` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side) and
-`libs/operator` (the bot) are shared. `scripts/check-architecture.sh` keeps the arrows pointing this way.
+`libs/operator` (the bot, on `libs/telegram-bot`) are shared. `scripts/check-architecture.sh` keeps the arrows pointing this way.

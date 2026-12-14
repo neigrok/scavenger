@@ -1,8 +1,9 @@
-pub mod telegram_bot;
+pub mod telegram;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 use async_trait::async_trait;
+use telegram_bot::bot::BotError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -37,10 +38,8 @@ impl Question {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OperatorError {
-    #[error("the bot can't reach Telegram: {reason}")]
-    Unreachable { reason: String },
-    #[error("Telegram refused the bot's {call}: {description}")]
-    Refused { call: String, description: String },
+    #[error(transparent)]
+    Bot(#[from] BotError),
     #[error("the code can't be drawn: {reason}")]
     Undrawable { reason: String },
     #[error("the bot stopped listening before the operator answered")]

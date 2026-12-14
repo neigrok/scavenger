@@ -12,12 +12,10 @@ testing = []
 async-trait.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 qrcode = { workspace = true, features = ["image"] }
-serde.workspace = true
-serde_json.workspace = true
+telegram-bot.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-ureq = { workspace = true, features = ["rustls", "json", "multipart"] }
 
 [lints]
 workspace = true

@@ -5,6 +5,7 @@ use telegram_actions::account::sign_in::SignInError;
 use telegram_actions::chats::watch_chats::WatchChatsError;
 use telegram_actions::repositories::StoreError;
 use telegram_actions::telegram::TelegramError;
+use telegram_bot::bot::BotError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -33,6 +34,8 @@ pub enum Error {
     Broker(#[from] BrokerError),
     #[error("the bot can't reach the operator: {0}")]
     Operator(#[from] OperatorError),
+    #[error(transparent)]
+    Bot(#[from] BotError),
     #[error("the finder can't listen for the signals that stop it: {0}")]
     Signals(#[from] std::io::Error),
 }

@@ -5,7 +5,9 @@ mod watch;
 
 use clap::Parser;
 use operator::Operator;
-use operator::telegram_bot::{Config as BotConfig, TelegramBot};
+use operator::telegram::TelegramOperator;
+use telegram_bot::bot::Bot;
+use telegram_bot::ids::ChatId;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -32,13 +34,10 @@ async fn main() -> Result<(), Error> {
         Command::Watch => watch::run(&settings).await,
         Command::Search { words, limit } => search::run(&settings, words, *limit).await,
         Command::BotChats => {
-            let bot = TelegramBot::new(BotConfig {
-                token: settings.bot_token()?,
-                chat: 0,
-            });
+            let bot = Bot::new(&settings.bot_token()?);
 
-            for chat in bot.chats().await? {
-                println!("{}  {}", chat.id(), chat.name());
+            for chat in bot.recent_chats().await? {
+                println!("{}  {}", chat.id().value(), chat.name());
             }
 
             Ok(())
@@ -49,8 +48,9 @@ async fn main() -> Result<(), Error> {
     if let Err(error) = &outcome
         && let (Ok(token), Ok(chat)) = (settings.bot_token(), settings.operator_chat())
     {
-        let bot = TelegramBot::new(BotConfig { token, chat });
-        let told = bot.tell(&format!("The finder's {} stopped: {error}", command.name())).await;
+        let operator = TelegramOperator::new(Bot::new(&token), ChatId::new(chat));
+        let told =
+            operator.tell(&format!("The finder's {} stopped: {error}", command.name())).await;
 
         if let Err(not_told) = told {
             tracing::warn!(error = %not_told, "the operator can't be told the finder stopped");

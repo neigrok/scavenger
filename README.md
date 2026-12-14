@@ -28,6 +28,8 @@ libs/                 what every bot shares
   finder-domain/        pure: the answer every finder gives an order
   seeker/               the broker's seeker side: its client, its log, orders, schedules and their runs,
                         findings and their files, the finders
+  telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
+                        presses
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
   llm/                  Claude, behind a port, asked each prompt once while its answer reads
   web/                  a site read like a person reads it: a plain client, a real Chromium for its
