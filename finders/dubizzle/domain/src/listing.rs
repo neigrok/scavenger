@@ -58,10 +58,11 @@ pub struct Listing {
 }
 
 impl Listing {
+    // a title is one line: the breaks and runs of spaces a seller types read as one space
     pub fn new(id: ListingId, title: &str, price: Option<Aed>, url: &str) -> Self {
         Self {
             id,
-            title: title.to_owned(),
+            title: title.split_whitespace().collect::<Vec<_>>().join(" "),
             price,
             url: url.to_owned(),
             location: None,
@@ -167,6 +168,21 @@ mod tests {
         let written = [7, 40000, 1250000].map(|dirhams| Aed::new(dirhams).to_string());
 
         assert_eq!(written, ["7 AED", "40,000 AED", "1,250,000 AED"]);
+    }
+
+    #[test]
+    fn a_title_typed_over_lines_reads_as_one() {
+        let stroller = Listing::new(
+            ListingId::new("101"),
+            "Title:\nBabyzen YOYO2  6+\r\n Excellent condition ",
+            Some(Aed::new(900)),
+            "https://uae.dubizzle.com/classified/101/",
+        );
+
+        assert_eq!(
+            stroller.title(),
+            "Title: Babyzen YOYO2 6+ Excellent condition"
+        );
     }
 
     #[test]
