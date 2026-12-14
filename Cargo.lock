@@ -3159,6 +3159,66 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "shopper"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "operator",
+ "serde",
+ "shopper-actions",
+ "shopper-chat",
+ "shopper-domain",
+ "shopper-store",
+ "telegram-bot",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "shopper-actions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "shopper-domain",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "shopper-chat"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "shopper-actions",
+ "shopper-domain",
+ "telegram-bot",
+ "tracing",
+]
+
+[[package]]
+name = "shopper-domain"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "shopper-store"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "shopper-actions",
+ "shopper-domain",
+ "sqlx",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -13,10 +13,11 @@ cp infra/clients.example.toml infra/clients.toml
 cp finders/telegram/telegram.example.toml finders/telegram/telegram.toml
 cp finders/carswitch/carswitch.example.toml finders/carswitch/carswitch.toml
 cp finders/dubizzle/dubizzle.example.toml finders/dubizzle/dubizzle.toml
+cp seekers/shopper/shopper.example.toml seekers/shopper/shopper.toml
 openssl rand -hex 32
 ```
 
-Then one command starts everything: Postgres, the broker, the UI and every finder.
+Then one command starts everything: Postgres, the broker, the UI, every finder and the shopper.
 
 ```
 docker compose -f infra/compose.yaml up -d --build
@@ -47,6 +48,10 @@ account's sign-in through its bot ([finders/telegram/README.md](../finders/teleg
 
 The Dubizzle finder reads Dubizzle's Algolia index and its listing API directly, so no browser is needed
 ([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5).
+
+The shopper talks to its people through a bot of its own, apart from the finders' maintenance bot, which
+hears of its troubles. It runs from `seekers/shopper/shopper.toml`, mounted read-only, and keeps its SQLite
+file in its own volume ([seekers/shopper/README.md](../seekers/shopper/README.md) §9).
 
 ## Upgrade
 
@@ -83,7 +88,8 @@ docker compose -f infra/compose.yaml restart broker ui
 The database lives in the volume `scavenger_postgres`, and the findings' files in `scavenger_data`,
 mounted at the broker's `/data`. Each finder keeps its own volume at its `/data`: `scavenger_telegram` holds
 the mirror and the account's session, which is the account itself and as secret as `telegram.toml`;
-`scavenger_carswitch` and `scavenger_dubizzle` hold the answers. `down` and `up` keep them all; only
+`scavenger_carswitch` and `scavenger_dubizzle` hold the answers. `scavenger_shopper` holds what the shopper
+keeps: its people's messages. `down` and `up` keep them all; only
 `docker compose -f infra/compose.yaml down --volumes` deletes them. There are no backups.
 
 To move a mirror made by `cargo run -p telegram` into its volume, once, stop that finder first (Telegram

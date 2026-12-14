@@ -35,7 +35,14 @@ rules='{
     "telegram-store": ["telegram-domain", "telegram-actions"],
     "telegram": ["telegram-domain", "telegram-actions", "telegram-account", "telegram-reader", "telegram-store"]
   },
-  "domains": ["broker-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain"],
+  "seekers/shopper": {
+    "shopper-domain": [],
+    "shopper-actions": ["shopper-domain"],
+    "shopper-store": ["shopper-domain", "shopper-actions"],
+    "shopper-chat": ["shopper-domain", "shopper-actions"],
+    "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat"]
+  },
+  "domains": ["broker-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain", "shopper-domain"],
   "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

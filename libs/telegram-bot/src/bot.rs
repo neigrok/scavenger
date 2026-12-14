@@ -7,7 +7,7 @@ use ureq::Agent;
 use ureq::unversioned::multipart::{Form, Part};
 
 use crate::calls::Call;
-use crate::ids::{ChatId, MessageId, PressId, UpdateId};
+use crate::ids::{ChatId, MessageId, PressId, UpdateId, UserId};
 use crate::messages::{Buttons, Photo, Text, Upload};
 use crate::updates::{Chat, Event, Update};
 
@@ -43,6 +43,13 @@ impl Bot {
             agent,
             token: token.to_owned(),
         }
+    }
+
+    // the bot's own account, named by its token before the colon; none for a token that isn't one
+    pub fn id(&self) -> Option<UserId> {
+        let (id, _) = self.token.split_once(':')?;
+
+        id.parse().ok().map(UserId::new)
     }
 
     // the updates after the last one taken, waiting up to `wait` for one to come; Telegram sends again every
@@ -186,10 +193,21 @@ impl Bot {
         }
     }
 
+    // a chat the bot is no longer in, or never saw, is as good as left
     pub async fn leave(&self, chat: ChatId) -> Result<(), BotError> {
-        self.call::<Value>(Call::leave_chat(chat)).await?;
+        let call = Call::leave_chat(chat);
 
-        Ok(())
+        match self.call::<Value>(call).await {
+            Ok(_) => Ok(()),
+            Err(BotError::Refused { description, .. })
+                if description.contains("is not a member")
+                    || description.contains("was kicked")
+                    || description.contains("chat not found") =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn call<T: DeserializeOwned + Send + 'static>(&self, call: Call) -> Result<T, BotError> {
@@ -322,6 +340,16 @@ mod tests {
 
     use super::*;
     use crate::messages::Button;
+
+    #[test]
+    fn a_bot_is_the_account_its_token_names_before_the_colon() {
+        let ids = [
+            Bot::new("123456:secret").id(),
+            Bot::new("no account named").id(),
+        ];
+
+        assert_eq!(ids, [Some(UserId::new(123456)), None]);
+    }
 
     #[test]
     fn a_refusal_says_why_or_how_long_to_wait() {

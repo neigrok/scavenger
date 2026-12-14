@@ -1,0 +1,18 @@
+# The shopper. Copy to shopper.toml (git ignores it) and fill it in: it holds its bot's token and the people it
+# serves, so it never leaves this machine.
+
+# The bot people talk to the shopper through, from @BotFather: its own, not the finders' maintenance bot.
+bot_token = "<bot id>:<35 characters>"
+
+# The maintenance bot, the finders' operator_chat bot, which hears of the shopper's troubles. Both or neither.
+# operator_token = "<bot id>:<35 characters>"
+# operator_chat = 123456789
+
+# Its SQLite file. SHOPPER_DATABASE stands over it in a container.
+# database = "data/shopper.db"
+
+# The people it serves, each in a private chat with the bot, by their Telegram user id. Anyone else who writes
+# is told their id, to be added here. Each [[person]] takes the lines below it, so they come last.
+[[person]]
+name = "John Doe"
+telegram = 123456789

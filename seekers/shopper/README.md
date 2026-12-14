@@ -19,8 +19,8 @@ It reaches the broker only through its API ([order-broker.md](../../docs/order-b
 ## 1. Scope
 
 **Serves:** a few people, listed in `shopper.toml` by name and Telegram id, each in a private chat with the
-bot. Anyone else who writes gets one line naming their id, so the owner can add them, and nothing more. A
-group the bot is added to is left.
+bot. Anyone else who writes gets one line naming their id, so whoever runs it can add them, and nothing
+more. A group the bot is added to is left.
 
 **Wants:** whatever some finder covers. The agent reads the finders' titles and descriptions before
 promising anything, and says so when no finder covers a want instead of starting a request for it.
@@ -199,11 +199,12 @@ once by its id.
 
 | Key | Holds |
 |---|---|
-| `bot_token` | the bot's token, from @BotFather |
+| `bot_token` | its own bot's token, from @BotFather: not the finders' maintenance bot |
 | `anthropic_key` | the model key |
 | `agent_model` · `judge_model` | `claude-sonnet-5-5` both |
 | `cron` · `active_for` | the cadence of every request: `0 6 * * *` and `P2D` |
-| `[[person]]` | `name`, `telegram` (their user id), `owner` (hears the shopper's troubles) |
+| `[[person]]` | `name`, `telegram` (their user id) |
+| `operator_token` · `operator_chat` | the maintenance bot and its chat, which hear of the shopper's troubles, as of the finders' |
 
 Its broker client `shopper`, role seeker, is in `infra/clients.toml` like every other.
 

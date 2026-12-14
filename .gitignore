@@ -4,5 +4,6 @@
 /finders/telegram/telegram.toml
 /finders/carswitch/carswitch.toml
 /finders/dubizzle/dubizzle.toml
+/seekers/shopper/shopper.toml
 /new_config.toml
 *.session

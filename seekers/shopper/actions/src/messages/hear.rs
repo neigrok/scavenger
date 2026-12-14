@@ -1,0 +1,121 @@
+use shopper_domain::message::Message;
+use shopper_domain::people::People;
+
+use crate::chat::{Chat, ChatError, Heard};
+use crate::repositories::{MessageRepository, StoreError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum HearError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Chat(#[from] ChatError),
+}
+
+// takes what the bot heard: a person's words wait for their answer, anyone else is told their id, a group is left
+pub struct Hear<'a> {
+    people: &'a People,
+    messages: &'a dyn MessageRepository,
+    chat: &'a dyn Chat,
+}
+
+impl<'a> Hear<'a> {
+    pub fn new(
+        people: &'a People,
+        messages: &'a dyn MessageRepository,
+        chat: &'a dyn Chat,
+    ) -> Self {
+        Self {
+            people,
+            messages,
+            chat,
+        }
+    }
+
+    pub async fn run(&self, heard: &Heard) -> Result<(), HearError> {
+        let (from, number, words) = match heard {
+            Heard::Message {
+                from,
+                number,
+                words,
+            } => (*from, *number, words),
+            Heard::Group(group) => {
+                self.chat.leave(*group).await?;
+                return Ok(());
+            }
+        };
+
+        let Some(person) = self.people.find(from) else {
+            let told = format!(
+                "I work only for the people on my list. Your Telegram id is {from}: send it to whoever runs me, \
+                 to be added."
+            );
+            self.chat.say(from, &told).await?;
+            return Ok(());
+        };
+
+        let Some(words) = words else {
+            self.chat.say(from, "I read only words: say it in a message.").await?;
+            return Ok(());
+        };
+
+        let message = Message::new(person.telegram(), number, words);
+        self.messages.add(&message).await?;
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shopper_domain::message::MessageNumber;
+    use shopper_domain::people::{Person, TelegramId};
+
+    use super::*;
+    use crate::chat::GroupId;
+    use crate::testing::{FakeChat, FakeMessages};
+
+    #[tokio::test]
+    async fn a_persons_words_wait_for_their_answer_and_anyone_else_is_told_their_id_or_left() {
+        let people = People::new(vec![Person::new("John Doe", TelegramId::new(100))]).unwrap();
+        let messages = FakeMessages::new();
+        let chat = FakeChat::new();
+        let hear = Hear::new(&people, &messages, &chat);
+
+        let heard = [
+            Heard::Message {
+                from: TelegramId::new(100),
+                number: MessageNumber::new(1),
+                words: Some("A grey sofa".to_owned()),
+            },
+            Heard::Message {
+                from: TelegramId::new(100),
+                number: MessageNumber::new(2),
+                words: None,
+            },
+            Heard::Message {
+                from: TelegramId::new(300),
+                number: MessageNumber::new(1),
+                words: Some("Hello".to_owned()),
+            },
+            Heard::Group(GroupId::new(-500)),
+        ];
+        for heard in &heard {
+            hear.run(heard).await.unwrap();
+        }
+
+        let waiting = messages.waiting(TelegramId::new(100)).await.unwrap();
+        let waiting = waiting.iter().map(Message::text).collect::<Vec<_>>();
+
+        assert_eq!(waiting, ["A grey sofa"]);
+        assert_eq!(
+            chat.done(),
+            [
+                "to 100: I read only words: say it in a message.",
+                "to 300: I work only for the people on my list. Your Telegram id is 300: send it to whoever runs \
+                 me, to be added.",
+                "left -500",
+            ]
+        );
+    }
+}

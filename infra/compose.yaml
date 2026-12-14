@@ -129,6 +129,22 @@ services:
         target: /etc/dubizzle/clients.toml
         read_only: true
 
+  # a seeker for a few people over Telegram (seekers/shopper/README.md)
+  shopper:
+    build:
+      context: ..
+      dockerfile: seekers/shopper/Dockerfile
+    image: scavenger/shopper
+    restart: unless-stopped
+    volumes:
+      - shopper:/data
+      - type: bind
+        source: ../seekers/shopper/shopper.toml
+        target: /etc/shopper/shopper.toml
+        read_only: true
+    # a stop waits for the listen under way, up to 10 s, and the batch it brings
+    stop_grace_period: 30s
+
   postgres:
     image: postgres:19-trixie
     restart: unless-stopped
@@ -156,3 +172,4 @@ volumes:
   telegram:
   carswitch:
   dubizzle:
+  shopper:
