@@ -31,7 +31,8 @@ libs/                 what every bot shares
   telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
                         presses
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
-  llm/                  Claude, behind a port, asked each prompt once while its answer reads
+  llm/                  Claude, behind a port: one structured answer, asked each prompt once while its answer
+                        reads, or a conversation whose turns call tools
   web/                  a site read like a person reads it: a plain client, a real Chromium for its
                         challenges, one session and a polite pace
 seekers/              one folder per seeker, named after the part it plays for people

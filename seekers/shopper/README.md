@@ -223,7 +223,9 @@ seekers/shopper/
 It shares, with the other bots:
 - `libs/seeker`: the broker's seeker side, the UI's too: orders, schedules and their runs, the log,
   findings and their files, and the finders;
-- `libs/llm`: a conversation with tools, beside the one structured answer it gives now;
+- `libs/llm`: the judge's one structured answer, and the agent's conversation: cached tools, instructions and
+  reference, how things stand as a system message, and a turn whose calls a toolbox answers until the model
+  replies without one, at most a cap of them, keeping what it did however it ends;
 - `libs/telegram-bot`: the Bot API, which `libs/operator` stands on too: updates, read and confirmed by their
   id, as messages, presses and the bot added to a group; texts and photos with inline buttons, albums,
   changed buttons, answered presses, and leaving a chat.

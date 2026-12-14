@@ -1,4 +1,5 @@
 pub mod claude;
+pub mod conversation;
 pub mod remembering;
 
 use async_trait::async_trait;

@@ -1,10 +1,20 @@
-use async_trait::async_trait;
-use serde_json::{Value, json};
+use std::time::Duration;
 
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use serde_json::{Value, json};
+use tracing::warn;
+
+use crate::conversation::{
+    Block, Calls, Conversation, Message, Reply, Talker, Tool, ToolAnswer, ToolCall, ToolOutcome,
+};
 use crate::{Llm, LlmError, Prompt};
 
 const MESSAGES: &str = "https://api.anthropic.com/v1/messages";
 const VERSION: &str = "2023-06-01";
+const FALLBACKS: &str = "server-side-fallback-2026-07-01";
+const TRIES: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -44,57 +54,59 @@ impl Claude {
         format!("{} at {} effort", self.config.model, self.config.effort)
     }
 
-    pub fn body(&self, prompt: &Prompt, model: &str) -> Value {
-        json!({
-            "model": model,
-            "max_tokens": self.config.tokens,
-            "output_config": {
-                "effort": self.config.effort,
-                "format": {
-                    "type": "json_schema",
-                    "schema": prompt.answer_schema(),
-                },
-            },
-            "system": [
-                { "type": "text", "text": prompt.instructions() },
-                {
-                    "type": "text",
-                    "text": prompt.reference(),
-                    "cache_control": { "type": "ephemeral" },
-                },
-            ],
-            "messages": [{ "role": "user", "content": prompt.input() }],
-        })
-    }
-
-    fn ask(&self, model: &str, prompt: &Prompt) -> Result<String, LlmError> {
+    // an overload, a rate limit or a lost connection is asked again; the API's refusal of a request is not
+    fn post(&self, model: &str, betas: &[&str], body: &impl Serialize) -> Result<String, LlmError> {
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
-        let mut response = agent
-            .post(MESSAGES)
-            .header("x-api-key", &self.config.key)
-            .header("anthropic-version", VERSION)
-            .send_json(self.body(prompt, model))
-            .map_err(|error| LlmError::Unavailable {
-                reason: error.to_string(),
-            })?;
 
-        let status = response.status();
-        let text = response.body_mut().read_to_string().map_err(|error| LlmError::Unavailable {
-            reason: error.to_string(),
-        })?;
+        for tried in 1..=TRIES {
+            let mut request = agent
+                .post(MESSAGES)
+                .header("x-api-key", &self.config.key)
+                .header("anthropic-version", VERSION);
+            if !betas.is_empty() {
+                request = request.header("anthropic-beta", betas.join(","));
+            }
 
-        // the API words its own refusal of a request: a bad key, a bad schema, an overload
-        if status.as_u16() >= 400 {
-            return Err(LlmError::Unavailable {
-                reason: format!("{model} answered {status}: {text}"),
-            });
+            let (reason, retry_after) = match request.send_json(body) {
+                Err(error) => (format!("{model} gave no answer: {error}"), None),
+                Ok(mut response) => {
+                    let status = response.status().as_u16();
+                    let retry_after = response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.parse::<u64>().ok());
+                    let text = response.body_mut().read_to_string().map_err(|error| {
+                        LlmError::Unavailable {
+                            reason: format!("{model}'s answer could not be read: {error}"),
+                        }
+                    })?;
+
+                    if status < 400 {
+                        return Ok(text);
+                    }
+
+                    let reason = format!("{model} answered {status}: {text}");
+                    if !(status == 408 || status == 429 || status >= 500) {
+                        return Err(LlmError::Unavailable { reason });
+                    }
+
+                    (reason, retry_after)
+                }
+            };
+
+            if tried == TRIES {
+                return Err(LlmError::Unavailable {
+                    reason: format!("{reason} (asked {TRIES} times)"),
+                });
+            }
+
+            let wait = Duration::from_secs(retry_after.unwrap_or(2_u64.pow(tried)).min(60));
+            warn!(%reason, ?wait, "the model is asked again");
+            std::thread::sleep(wait);
         }
 
-        let answered: Value = serde_json::from_str(&text).map_err(|error| LlmError::Unusable {
-            reason: format!("the answer is not JSON: {error}"),
-        })?;
-
-        answer(&answered)
+        unreachable!("the last try returns")
     }
 }
 
@@ -106,10 +118,14 @@ impl Llm for Claude {
 
         tokio::task::spawn_blocking(move || {
             let claude = Claude::new(config);
-            let model = claude.config.model.clone();
+            let ask = |model: &str| {
+                let answered =
+                    claude.post(model, &[], &PromptOut::new(&prompt, &claude.config, model))?;
+                read_answer(&answered)
+            };
 
-            match claude.ask(&model, &prompt) {
-                Err(LlmError::Declined { .. }) => claude.ask(&claude.config.fallback, &prompt),
+            match ask(&claude.config.model) {
+                Err(LlmError::Declined { .. }) => ask(&claude.config.fallback),
                 other => other,
             }
         })
@@ -120,31 +136,43 @@ impl Llm for Claude {
     }
 }
 
-pub fn answer(answered: &Value) -> Result<String, LlmError> {
-    match answered["stop_reason"].as_str() {
-        Some("refusal") => {
-            return Err(LlmError::Declined {
-                explanation: answered.to_string(),
-            });
-        }
-        Some("max_tokens") => {
-            return Err(LlmError::Unusable {
-                reason: "the answer was cut short".to_owned(),
-            });
-        }
-        _ => {}
+// a refused reply is asked again by the API of a model it picks, and the turn's later calls stay on that model
+#[async_trait]
+impl Talker for Claude {
+    async fn reply(
+        &self,
+        conversation: &Conversation,
+        tools: &[Tool],
+        calls: Calls,
+    ) -> Result<Reply, LlmError> {
+        let config = self.config.clone();
+        let conversation = conversation.clone();
+        let tools = tools.to_vec();
+
+        tokio::task::spawn_blocking(move || {
+            let claude = Claude::new(config);
+            let model = &claude.config.model;
+            let body = ConversationOut::new(&conversation, &tools, calls, &claude.config, model);
+            let answered = claude.post(model, &[FALLBACKS], &body)?;
+
+            read_reply(&answered)
+        })
+        .await
+        .map_err(|error| LlmError::Unavailable {
+            reason: error.to_string(),
+        })?
     }
+}
 
-    let Some(blocks) = answered["content"].as_array() else {
-        return Err(LlmError::Unusable {
-            reason: format!("no content in {answered}"),
-        });
-    };
-
-    let text = blocks
+pub fn read_answer(answered: &str) -> Result<String, LlmError> {
+    let reply = read_reply(answered)?;
+    let text = reply
+        .blocks()
         .iter()
-        .filter(|block| block["type"].as_str() == Some("text"))
-        .filter_map(|block| block["text"].as_str())
+        .filter_map(|block| match block {
+            Block::Text(text) => Some(text.as_str()),
+            Block::Call(_) | Block::Opaque(_) => None,
+        })
         .collect::<String>();
 
     if text.is_empty() {
@@ -156,53 +184,508 @@ pub fn answer(answered: &Value) -> Result<String, LlmError> {
     Ok(text)
 }
 
+// a refused or cut reply runs none of its calls: a call cut short may be missing the end of its input
+pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
+    let replied: ReplyIn = serde_json::from_str(answered).map_err(|error| LlmError::Unusable {
+        reason: format!("the reply does not read: {error}"),
+    })?;
+
+    match replied.stop_reason.as_deref() {
+        Some("end_turn" | "tool_use" | "stop_sequence") => {}
+        Some("refusal") => {
+            return Err(LlmError::Declined {
+                explanation: replied.stop_details.map_or_else(
+                    || "no details given".to_owned(),
+                    |details| details.get().to_owned(),
+                ),
+            });
+        }
+        Some(cut @ ("max_tokens" | "model_context_window_exceeded")) => {
+            return Err(LlmError::Unusable {
+                reason: format!("the reply was cut short at {cut}"),
+            });
+        }
+        Some("pause_turn") => {
+            return Err(LlmError::Unusable {
+                reason: "the reply paused, though it was given no tool of the API's own".to_owned(),
+            });
+        }
+        Some(other) => {
+            return Err(LlmError::Unusable {
+                reason: format!("the reply stopped at {other}, which is not read here"),
+            });
+        }
+        None => {
+            return Err(LlmError::Unusable {
+                reason: "the reply has no stop reason".to_owned(),
+            });
+        }
+    }
+
+    let blocks = replied
+        .content
+        .into_iter()
+        .map(|block| {
+            let kind: KindIn = serde_json::from_str(block.get())?;
+
+            match kind.kind.as_str() {
+                "text" => {
+                    let text: TextIn = serde_json::from_str(block.get())?;
+                    Ok(Block::Text(text.text))
+                }
+                "tool_use" => {
+                    let call: ToolUseIn = serde_json::from_str(block.get())?;
+                    Ok(Block::Call(ToolCall::new(&call.id, &call.name, call.input)))
+                }
+                _ => Ok(Block::Opaque(block)),
+            }
+        })
+        .collect::<Result<Vec<_>, serde_json::Error>>()
+        .map_err(|error| LlmError::Unusable {
+            reason: format!("a block of the reply does not read: {error}"),
+        })?;
+
+    Ok(Reply::new(blocks))
+}
+
+#[derive(Deserialize)]
+struct ReplyIn {
+    stop_reason: Option<String>,
+    stop_details: Option<Box<RawValue>>,
+    content: Vec<Box<RawValue>>,
+}
+
+#[derive(Deserialize)]
+struct KindIn {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct TextIn {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ToolUseIn {
+    id: String,
+    name: String,
+    input: Box<RawValue>,
+}
+
+#[derive(Serialize)]
+struct PromptOut<'a> {
+    model: &'a str,
+    max_tokens: u32,
+    output_config: Value,
+    system: Value,
+    messages: Vec<MessageOut<'a>>,
+}
+
+impl<'a> PromptOut<'a> {
+    fn new(prompt: &'a Prompt, config: &Config, model: &'a str) -> Self {
+        Self {
+            model,
+            max_tokens: config.tokens,
+            output_config: json!({
+                "effort": config.effort,
+                "format": { "type": "json_schema", "schema": prompt.answer_schema() },
+            }),
+            system: json!([
+                { "type": "text", "text": prompt.instructions() },
+                {
+                    "type": "text",
+                    "text": prompt.reference(),
+                    "cache_control": { "type": "ephemeral" },
+                },
+            ]),
+            messages: vec![MessageOut {
+                role: "user",
+                content: vec![BlockOut::Text {
+                    text: prompt.input(),
+                }],
+            }],
+        }
+    }
+}
+
+// tools go before the instructions, so the instructions' mark caches both; the request's own marks the talk so far
+#[derive(Serialize)]
+struct ConversationOut<'a> {
+    model: &'a str,
+    max_tokens: u32,
+    output_config: Value,
+    fallbacks: &'static str,
+    cache_control: Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<Value>,
+    system: Value,
+    messages: Vec<MessageOut<'a>>,
+}
+
+impl<'a> ConversationOut<'a> {
+    fn new(
+        conversation: &'a Conversation,
+        tools: &[Tool],
+        calls: Calls,
+        config: &Config,
+        model: &'a str,
+    ) -> Self {
+        let tool_choice = match (tools.is_empty(), calls) {
+            (true, Calls::Left | Calls::Spent) => None,
+            (false, Calls::Left) => Some(json!({ "type": "auto" })),
+            (false, Calls::Spent) => Some(json!({ "type": "none" })),
+        };
+
+        Self {
+            model,
+            max_tokens: config.tokens,
+            output_config: json!({ "effort": config.effort }),
+            fallbacks: "default",
+            cache_control: json!({ "type": "ephemeral" }),
+            tools: tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "name": tool.name(),
+                        "description": tool.description(),
+                        "input_schema": tool.input_schema(),
+                    })
+                })
+                .collect(),
+            tool_choice,
+            system: json!([
+                {
+                    "type": "text",
+                    "text": conversation.instructions(),
+                    "cache_control": { "type": "ephemeral" },
+                },
+                {
+                    "type": "text",
+                    "text": conversation.reference(),
+                    "cache_control": { "type": "ephemeral" },
+                },
+            ]),
+            messages: conversation.messages().iter().map(MessageOut::from).collect(),
+        }
+    }
+}
+
+// typed, not built as a Value, which sorts an object's keys: what the model wrote goes back byte for byte
+#[derive(Serialize)]
+struct MessageOut<'a> {
+    role: &'static str,
+    content: Vec<BlockOut<'a>>,
+}
+
+impl<'a> From<&'a Message> for MessageOut<'a> {
+    fn from(message: &'a Message) -> Self {
+        match message {
+            Message::User(text) => Self {
+                role: "user",
+                content: vec![BlockOut::Text { text }],
+            },
+            Message::System(text) => Self {
+                role: "system",
+                content: vec![BlockOut::Text { text }],
+            },
+            Message::Model(reply) => Self {
+                role: "assistant",
+                content: reply.blocks().iter().map(BlockOut::from).collect(),
+            },
+            Message::Answers(answers) => Self {
+                role: "user",
+                content: answers.iter().map(BlockOut::from).collect(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum BlockOut<'a> {
+    Text {
+        text: &'a str,
+    },
+    ToolUse {
+        id: &'a str,
+        name: &'a str,
+        input: &'a RawValue,
+    },
+    ToolResult {
+        tool_use_id: &'a str,
+        content: &'a str,
+        is_error: bool,
+    },
+    #[serde(untagged)]
+    Opaque(&'a RawValue),
+}
+
+impl<'a> From<&'a Block> for BlockOut<'a> {
+    fn from(block: &'a Block) -> Self {
+        match block {
+            Block::Text(text) => Self::Text { text },
+            Block::Call(call) => Self::ToolUse {
+                id: call.id(),
+                name: call.name(),
+                input: call.input(),
+            },
+            Block::Opaque(raw) => Self::Opaque(raw),
+        }
+    }
+}
+
+impl<'a> From<&'a ToolAnswer> for BlockOut<'a> {
+    fn from(answer: &'a ToolAnswer) -> Self {
+        match answer.outcome() {
+            ToolOutcome::Done(text) => Self::ToolResult {
+                tool_use_id: answer.call_id(),
+                content: text,
+                is_error: false,
+            },
+            ToolOutcome::Failed(reason) => Self::ToolResult {
+                tool_use_id: answer.call_id(),
+                content: reason,
+                is_error: true,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use serde_json::json;
 
     use super::*;
+    use crate::conversation::{Ending, Talk, Toolbox};
 
-    fn prompt() -> Prompt {
-        Prompt::new(
-            "read the order".to_owned(),
-            "the catalogue".to_owned(),
-            "{\"want\":\"a Camry\"}".to_owned(),
-            json!({ "type": "object" }),
-        )
+    fn config() -> Config {
+        Config::new("key", "claude-opus-5-5", "claude-sonnet-5-5", "high", 8000)
     }
 
-    fn claude() -> Claude {
-        Claude::new(Config::new(
-            "key",
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
-            "high",
-            8000,
-        ))
+    fn raw(json: &str) -> Box<RawValue> {
+        RawValue::from_string(json.to_owned()).unwrap()
     }
 
     #[test]
     fn the_reference_is_the_part_a_provider_can_cache() {
-        let body = claude().body(&prompt(), "claude-opus-5-5");
-        let system = body["system"].as_array().unwrap();
+        let prompt = Prompt::new(
+            "read the order".to_owned(),
+            "the catalogue".to_owned(),
+            "{\"want\":\"a Camry\"}".to_owned(),
+            json!({ "type": "object" }),
+        );
 
-        assert_eq!(system[0]["text"], "read the order");
-        assert_eq!(system[1]["cache_control"]["type"], "ephemeral");
-        assert_eq!(system[1]["text"], "the catalogue");
-        assert_eq!(body["messages"][0]["content"], "{\"want\":\"a Camry\"}");
+        let body = PromptOut::new(&prompt, &config(), "claude-opus-5-5");
+
         assert_eq!(
-            body["output_config"]["format"]["schema"],
-            json!({ "type": "object" })
+            serde_json::to_value(&body).unwrap(),
+            json!({
+                "model": "claude-opus-5-5",
+                "max_tokens": 8000,
+                "output_config": {
+                    "effort": "high",
+                    "format": { "type": "json_schema", "schema": { "type": "object" } },
+                },
+                "system": [
+                    { "type": "text", "text": "read the order" },
+                    {
+                        "type": "text",
+                        "text": "the catalogue",
+                        "cache_control": { "type": "ephemeral" },
+                    },
+                ],
+                "messages": [{
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "{\"want\":\"a Camry\"}" }],
+                }],
+            })
         );
     }
 
     #[test]
-    fn a_refusal_is_declined_and_a_cut_answer_is_unusable() {
-        let refused = json!({ "stop_reason": "refusal", "content": [] });
-        let cut = json!({ "stop_reason": "max_tokens", "content": [] });
+    fn a_conversation_goes_with_its_instructions_and_reference_marked_for_the_cache() {
+        let conversation = Conversation::new(
+            "You price furniture.".to_owned(),
+            "Prices are in AED.".to_owned(),
+            vec![
+                Message::User("What does the blue sofa cost?".to_owned()),
+                Message::System("The shopper spends at most 2,000 AED.".to_owned()),
+                Message::Model(Reply::new(vec![
+                    Block::Opaque(raw(r#"{"type":"thinking","thinking":"","signature":"s1"}"#)),
+                    Block::Text("Looking.".to_owned()),
+                    Block::Call(ToolCall::new("c1", "price", raw(r#"{"item":"Blue sofa"}"#))),
+                    Block::Call(ToolCall::new("c2", "price", raw(r#"{"item":"Red chair"}"#))),
+                ])),
+                Message::Answers(vec![
+                    ToolAnswer::new(
+                        &ToolCall::new("c1", "price", raw("{}")),
+                        ToolOutcome::Done("1,000 AED".to_owned()),
+                    ),
+                    ToolAnswer::new(
+                        &ToolCall::new("c2", "price", raw("{}")),
+                        ToolOutcome::Failed("no such item".to_owned()),
+                    ),
+                ]),
+            ],
+        );
+        let tools = [
+            Tool::new("find", "an item by its words", json!({ "type": "object" })),
+            Tool::new("price", "an item's price", json!({ "type": "object" })),
+        ];
+        let config = config();
 
-        assert!(matches!(answer(&refused), Err(LlmError::Declined { .. })));
-        assert!(matches!(answer(&cut), Err(LlmError::Unusable { .. })));
+        let left = ConversationOut::new(
+            &conversation,
+            &tools,
+            Calls::Left,
+            &config,
+            "claude-sonnet-5-5",
+        );
+        let spent = ConversationOut::new(
+            &conversation,
+            &tools,
+            Calls::Spent,
+            &config,
+            "claude-sonnet-5-5",
+        );
+        let toolless = ConversationOut::new(
+            &conversation,
+            &[],
+            Calls::Left,
+            &config,
+            "claude-sonnet-5-5",
+        );
+
+        let mut expected = json!({
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 8000,
+            "output_config": { "effort": "high" },
+            "fallbacks": "default",
+            "cache_control": { "type": "ephemeral" },
+            "tools": [
+                {
+                    "name": "find",
+                    "description": "an item by its words",
+                    "input_schema": { "type": "object" },
+                },
+                {
+                    "name": "price",
+                    "description": "an item's price",
+                    "input_schema": { "type": "object" },
+                },
+            ],
+            "tool_choice": { "type": "auto" },
+            "system": [
+                {
+                    "type": "text",
+                    "text": "You price furniture.",
+                    "cache_control": { "type": "ephemeral" },
+                },
+                {
+                    "type": "text",
+                    "text": "Prices are in AED.",
+                    "cache_control": { "type": "ephemeral" },
+                },
+            ],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "What does the blue sofa cost?" }],
+                },
+                {
+                    "role": "system",
+                    "content": [{ "type": "text", "text": "The shopper spends at most 2,000 AED." }],
+                },
+                {
+                    "role": "assistant",
+                    "content": [
+                        { "type": "thinking", "thinking": "", "signature": "s1" },
+                        { "type": "text", "text": "Looking." },
+                        {
+                            "type": "tool_use",
+                            "id": "c1",
+                            "name": "price",
+                            "input": { "item": "Blue sofa" },
+                        },
+                        {
+                            "type": "tool_use",
+                            "id": "c2",
+                            "name": "price",
+                            "input": { "item": "Red chair" },
+                        },
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "c1",
+                            "content": "1,000 AED",
+                            "is_error": false,
+                        },
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "c2",
+                            "content": "no such item",
+                            "is_error": true,
+                        },
+                    ],
+                },
+            ],
+        });
+        assert_eq!(serde_json::to_value(&left).unwrap(), expected);
+
+        expected["tool_choice"] = json!({ "type": "none" });
+        assert_eq!(serde_json::to_value(&spent).unwrap(), expected);
+
+        let fields = expected.as_object_mut().unwrap();
+        fields.remove("tools");
+        fields.remove("tool_choice");
+        assert_eq!(serde_json::to_value(&toolless).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_reply_goes_back_to_the_model_byte_for_byte_as_it_came() {
+        let answered = r#"{"stop_reason":"tool_use","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"Looking."},{"type":"tool_use","id":"c1","name":"price","input":{"item":"Blue sofa","colour":"blue"}}]}"#;
+
+        let reply = read_reply(answered).unwrap();
+        let calls = reply.calls().iter().map(|call| call.name()).collect::<Vec<_>>();
+        let message = Message::Model(reply.clone());
+
+        assert_eq!(reply.text(), "Looking.");
+        assert_eq!(calls, ["price"]);
+        assert_eq!(
+            serde_json::to_string(&MessageOut::from(&message)).unwrap(),
+            r#"{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"Looking."},{"type":"tool_use","id":"c1","name":"price","input":{"item":"Blue sofa","colour":"blue"}}]}"#
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_declined_and_a_reply_that_stopped_short_unusable() {
+        let answered = [
+            r#"{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber"},"content":[]}"#,
+            r#"{"stop_reason":"max_tokens","content":[]}"#,
+            r#"{"stop_reason":"model_context_window_exceeded","content":[]}"#,
+            r#"{"stop_reason":"pause_turn","content":[]}"#,
+        ];
+
+        let errors = answered.map(|answered| read_reply(answered).unwrap_err().to_string());
+
+        assert_eq!(
+            errors,
+            [
+                r#"the model declined: {"type":"refusal","category":"cyber"}"#,
+                "the model's answer is unusable: the reply was cut short at max_tokens",
+                "the model's answer is unusable: the reply was cut short at model_context_window_exceeded",
+                "the model's answer is unusable: the reply paused, though it was given no tool of the API's own",
+            ]
+        );
     }
 
     #[test]
@@ -212,6 +695,89 @@ mod tests {
             "content": [{ "type": "text", "text": "{\"outcome\":\"search\"}" }],
         });
 
-        assert_eq!(answer(&answered).unwrap(), "{\"outcome\":\"search\"}");
+        assert_eq!(
+            read_answer(&answered.to_string()).unwrap(),
+            "{\"outcome\":\"search\"}"
+        );
+    }
+
+    struct Shop {
+        tools: Vec<Tool>,
+        asked: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl Toolbox for Shop {
+        fn tools(&self) -> &[Tool] {
+            &self.tools
+        }
+
+        async fn answer(&self, call: &ToolCall) -> ToolOutcome {
+            self.asked.lock().unwrap().push(call.name().to_owned());
+
+            match call.name() {
+                "find_item" => ToolOutcome::Done("item 7: Blue sofa, three seats".to_owned()),
+                "price" => ToolOutcome::Done("1,234 AED".to_owned()),
+                other => ToolOutcome::Failed(format!("no tool {other}")),
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "asks Claude itself: needs ANTHROPIC_API_KEY"]
+    async fn the_live_model_calls_tools_and_replies_with_their_answers() {
+        let key = std::env::var("ANTHROPIC_API_KEY").unwrap();
+        let claude = Claude::new(Config::new(
+            &key,
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
+            "low",
+            4000,
+        ));
+        let conversation = Conversation::new(
+            "You answer a shopper's questions about the shop's furniture. Look items up with the tools; \
+             never guess an id or a price."
+                .to_owned(),
+            "The shop sells furniture in Dubai. Prices are in AED.".to_owned(),
+            vec![
+                Message::User("How much is the blue sofa?".to_owned()),
+                Message::System("The shopper spends at most 2,000 AED.".to_owned()),
+            ],
+        );
+        let shop = Shop {
+            tools: vec![
+                Tool::new(
+                    "find_item",
+                    "Finds an item by the words a shopper uses for it, and gives its id. Call it before \
+                     asking anything else about an item.",
+                    json!({
+                        "type": "object",
+                        "properties": { "words": { "type": "string" } },
+                        "required": ["words"],
+                    }),
+                ),
+                Tool::new(
+                    "price",
+                    "Gives an item's price, by its id from find_item.",
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "item_id": { "type": "integer" },
+                            "currency": { "type": "string", "enum": ["AED"] },
+                        },
+                        "required": ["item_id", "currency"],
+                    }),
+                ),
+            ],
+            asked: Mutex::new(Vec::new()),
+        };
+
+        let turn = Talk::new(Box::new(claude), 5).turn(conversation, &shop).await;
+
+        let Ending::Replied(reply) = turn.ending() else {
+            panic!("{:?}", turn.ending());
+        };
+        assert_eq!(*shop.asked.lock().unwrap(), ["find_item", "price"]);
+        assert!(reply.text().contains("1,234"), "{}", reply.text());
     }
 }
