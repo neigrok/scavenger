@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use shopper_actions::messages::answer::{Answer, AnswerError};
-use shopper_actions::messages::hear::{Hear, HearError};
+use shopper_actions::messages::hear::{Hear, HearError, Reaction};
 use shopper_chat::telegram::{TelegramChat, TelegramInbox};
 use shopper_store::Database;
 use telegram_bot::bot::Bot;
@@ -72,7 +72,14 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
         for heard in &heard {
             match Hear::new(&people, &messages, &chat).run(heard).await {
-                Ok(()) => {}
+                Ok(Reaction::Kept) => {}
+                Ok(Reaction::AskedForWords) => {
+                    info!("a person wrote no words, and was asked for them")
+                }
+                Ok(Reaction::ToldTheirId) => {
+                    info!("someone off the list wrote, and was told their id")
+                }
+                Ok(Reaction::LeftGroup) => info!("the bot left a group it was in"),
                 Err(HearError::Chat(error)) => warn!(%error, "the bot passed over what it heard"),
                 Err(HearError::Store(error)) => return Err(error.into()),
             }

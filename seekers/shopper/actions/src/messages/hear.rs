@@ -12,6 +12,16 @@ pub enum HearError {
     Chat(#[from] ChatError),
 }
 
+// what the shopper did with what the bot heard
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    // a person's words wait for their answer
+    Kept,
+    AskedForWords,
+    ToldTheirId,
+    LeftGroup,
+}
+
 // takes what the bot heard: a person's words wait for their answer, anyone else is told their id, a group is left
 pub struct Hear<'a> {
     people: &'a People,
@@ -32,7 +42,7 @@ impl<'a> Hear<'a> {
         }
     }
 
-    pub async fn run(&self, heard: &Heard) -> Result<(), HearError> {
+    pub async fn run(&self, heard: &Heard) -> Result<Reaction, HearError> {
         let (from, number, words) = match heard {
             Heard::Message {
                 from,
@@ -41,7 +51,7 @@ impl<'a> Hear<'a> {
             } => (*from, *number, words),
             Heard::Group(group) => {
                 self.chat.leave(*group).await?;
-                return Ok(());
+                return Ok(Reaction::LeftGroup);
             }
         };
 
@@ -51,18 +61,18 @@ impl<'a> Hear<'a> {
                  to be added."
             );
             self.chat.say(from, &told).await?;
-            return Ok(());
+            return Ok(Reaction::ToldTheirId);
         };
 
         let Some(words) = words else {
             self.chat.say(from, "I read only words: say it in a message.").await?;
-            return Ok(());
+            return Ok(Reaction::AskedForWords);
         };
 
         let message = Message::new(person.telegram(), number, words);
         self.messages.add(&message).await?;
 
-        Ok(())
+        Ok(Reaction::Kept)
     }
 }
 
@@ -100,13 +110,23 @@ mod tests {
             },
             Heard::Group(GroupId::new(-500)),
         ];
+        let mut reactions = Vec::new();
         for heard in &heard {
-            hear.run(heard).await.unwrap();
+            reactions.push(hear.run(heard).await.unwrap());
         }
 
         let waiting = messages.waiting(TelegramId::new(100)).await.unwrap();
         let waiting = waiting.iter().map(Message::text).collect::<Vec<_>>();
 
+        assert_eq!(
+            reactions,
+            [
+                Reaction::Kept,
+                Reaction::AskedForWords,
+                Reaction::ToldTheirId,
+                Reaction::LeftGroup
+            ]
+        );
         assert_eq!(waiting, ["A grey sofa"]);
         assert_eq!(
             chat.done(),
