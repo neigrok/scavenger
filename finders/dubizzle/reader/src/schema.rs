@@ -3,11 +3,7 @@ use serde_json::{Value, json};
 
 pub fn answer_schema() -> Value {
     let sections = Section::all().map(Section::slug);
-    let emirates = Emirate::all()
-        .iter()
-        .map(|emirate| Value::from(emirate.slug()))
-        .chain([Value::Null])
-        .collect::<Vec<_>>();
+    let emirates = Emirate::all().iter().map(|emirate| emirate.slug()).collect::<Vec<_>>();
 
     json!({
         "type": "object",
@@ -26,7 +22,8 @@ pub fn answer_schema() -> Value {
                         "section": { "type": "string", "enum": sections },
                         "words": { "type": "string" },
                         "max_price_aed": { "type": ["integer", "null"] },
-                        "emirate": { "type": ["string", "null"], "enum": emirates },
+                        // an enum takes one type: the API refuses it beside null, so null is its own branch
+                        "emirate": { "anyOf": [{ "type": "string", "enum": emirates }, { "type": "null" }] },
                     },
                 },
             },

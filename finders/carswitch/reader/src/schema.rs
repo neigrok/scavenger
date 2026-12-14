@@ -37,7 +37,10 @@ pub fn answer_schema(catalogue: &Catalogue) -> Value {
                         "year": bounds_schema("integer"),
                         "km": bounds_schema("integer"),
                         "price_aed": bounds_schema("number"),
-                        "transmission": { "type": ["string", "null"], "enum": ["automatic", "manual", null] },
+                        // an enum takes one type: the API refuses it beside null, so null is its own branch
+                        "transmission": {
+                            "anyOf": [{ "type": "string", "enum": ["automatic", "manual"] }, { "type": "null" }],
+                        },
                     },
                 },
             },
