@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::answers::{Answers, AnswersError};
 use crate::broker::{
     Broker, BrokerError, Envelope, Feed, File, Finding, Order, OrderId, Registered, ReservationId,
-    Seq, Slot, SlotNumber, Verdict,
+    Seq, Slot, SlotNumber, SlotState, Verdict,
 };
 use crate::judge::{Judge, JudgeError};
 
@@ -121,7 +121,7 @@ impl Broker for FakeBroker {
         let taken = slots.iter().filter(|(held, _)| *held == order).count();
         let number = SlotNumber::new(u32::try_from(taken).unwrap_or(u32::MAX) + 1);
 
-        slots.push((order, Slot::new(number, reservation)));
+        slots.push((order, Slot::new(number, reservation, SlotState::Open)));
 
         Ok(number)
     }
@@ -147,11 +147,23 @@ impl Broker for FakeBroker {
         self.refused().await?;
         self.readies.lock().await.push((order, slot, envelope.clone()));
 
+        for (held, kept) in self.slots.lock().await.iter_mut() {
+            if *held == order && kept.number() == slot {
+                *kept = Slot::new(slot, kept.reservation(), SlotState::Ready);
+            }
+        }
+
         Ok(())
     }
 
     async fn release(&self, order: OrderId, slot: SlotNumber) -> Result<(), BrokerError> {
         self.releases.lock().await.push((order, slot));
+
+        for (held, kept) in self.slots.lock().await.iter_mut() {
+            if *held == order && kept.number() == slot {
+                *kept = Slot::new(slot, kept.reservation(), SlotState::Released);
+            }
+        }
 
         Ok(())
     }

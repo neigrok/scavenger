@@ -27,8 +27,13 @@ impl Reservations {
         match held.entry(order) {
             Entry::Occupied(reservations) => Ok(reservations.get().contains(&reservation)),
             Entry::Vacant(reservations) => {
+                // a slot still open is a delivery that stopped halfway: it's finished again, not held
                 let slots = broker.slots(order).await?;
-                let read = slots.iter().map(|slot| slot.reservation()).collect::<BTreeSet<_>>();
+                let read = slots
+                    .iter()
+                    .filter(|slot| slot.state().is_closed())
+                    .map(|slot| slot.reservation())
+                    .collect::<BTreeSet<_>>();
                 let holds = read.contains(&reservation);
 
                 reservations.insert(read);
@@ -52,20 +57,31 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::broker::{Slot, SlotNumber};
+    use crate::broker::{Slot, SlotNumber, SlotState};
     use crate::testing::FakeBroker;
 
     #[tokio::test]
-    async fn an_order_s_slots_are_read_once_and_then_kept() {
+    async fn an_order_s_closed_slots_are_read_once_and_then_kept() {
         let order = OrderId::new(Uuid::from_u128(1));
         let delivered = ReservationId::new(order, "Big sofa");
+        let halfway = ReservationId::new(order, "Old lamp");
         let fresh = ReservationId::new(order, "Small table");
         let broker = FakeBroker::new();
         let reservations = Reservations::new();
 
-        broker.slots.lock().await.push((order, Slot::new(SlotNumber::new(4), delivered)));
+        broker.slots.lock().await.extend([
+            (
+                order,
+                Slot::new(SlotNumber::new(4), delivered, SlotState::Ready),
+            ),
+            (
+                order,
+                Slot::new(SlotNumber::new(5), halfway, SlotState::Open),
+            ),
+        ]);
 
         assert!(reservations.holds(&broker, order, delivered).await.unwrap());
+        assert!(!reservations.holds(&broker, order, halfway).await.unwrap());
         assert!(!reservations.holds(&broker, order, fresh).await.unwrap());
 
         reservations.take(order, fresh).await;

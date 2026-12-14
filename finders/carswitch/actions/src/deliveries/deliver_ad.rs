@@ -153,7 +153,7 @@ impl<'a> DeliverAd<'a> {
 
 #[cfg(test)]
 mod tests {
-    use finder::broker::{Slot, SlotNumber};
+    use finder::broker::{Slot, SlotNumber, SlotState};
     use finder::testing::FakeBroker;
     use time::macros::datetime;
 
@@ -239,7 +239,10 @@ mod tests {
         let order = order_id(1);
 
         let reservation = ReservationId::new(order, DeliveryKey::new(&listed).value());
-        broker.slots.lock().await.push((order, Slot::new(SlotNumber::new(4), reservation)));
+        broker.slots.lock().await.push((
+            order,
+            Slot::new(SlotNumber::new(4), reservation, SlotState::Ready),
+        ));
 
         let delivered = DeliverAd::new(&site, &broker, &reservations)
             .run(&listed, &[(order, camry(60000))], now())

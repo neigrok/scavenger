@@ -3,7 +3,9 @@ use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use time::serde::rfc3339;
 
-use crate::broker::{Budget, Finding, Order, OrderId, ReservationId, Seq, Slot, SlotNumber};
+use crate::broker::{
+    Budget, Finding, Order, OrderId, ReservationId, Seq, Slot, SlotNumber, SlotState,
+};
 
 #[derive(Deserialize)]
 pub struct FinderIn {
@@ -88,11 +90,28 @@ pub struct PageIn<T> {
 pub struct SlotIn {
     pub n: SlotNumber,
     pub reservation: ReservationId,
+    pub state: SlotStateIn,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SlotStateIn {
+    Open,
+    Ready,
+    Released,
+    Expired,
 }
 
 impl From<SlotIn> for Slot {
     fn from(slot: SlotIn) -> Self {
-        Slot::new(slot.n, slot.reservation)
+        let state = match slot.state {
+            SlotStateIn::Open => SlotState::Open,
+            SlotStateIn::Ready => SlotState::Ready,
+            SlotStateIn::Released => SlotState::Released,
+            SlotStateIn::Expired => SlotState::Expired,
+        };
+
+        Slot::new(slot.n, slot.reservation, state)
     }
 }
 

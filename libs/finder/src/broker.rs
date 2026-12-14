@@ -204,17 +204,37 @@ impl Feed {
     }
 }
 
+// open while its finder fills it; closed once ready, released, or expired with its order
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotState {
+    Open,
+    Ready,
+    Released,
+    Expired,
+}
+
+impl SlotState {
+    pub fn is_closed(self) -> bool {
+        match self {
+            SlotState::Open => false,
+            SlotState::Ready | SlotState::Released | SlotState::Expired => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
     number: SlotNumber,
     reservation: ReservationId,
+    state: SlotState,
 }
 
 impl Slot {
-    pub fn new(number: SlotNumber, reservation: ReservationId) -> Self {
+    pub fn new(number: SlotNumber, reservation: ReservationId, state: SlotState) -> Self {
         Self {
             number,
             reservation,
+            state,
         }
     }
 
@@ -224,6 +244,10 @@ impl Slot {
 
     pub fn reservation(&self) -> ReservationId {
         self.reservation
+    }
+
+    pub fn state(&self) -> SlotState {
+        self.state
     }
 }
 

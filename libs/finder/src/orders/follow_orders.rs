@@ -127,7 +127,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::broker::{Registered, ReservationId, Seq, Slot, SlotNumber};
+    use crate::broker::{Registered, ReservationId, Seq, Slot, SlotNumber, SlotState};
     use crate::testing::{FakeAnswers, FakeBroker, FakeJudge, order};
 
     #[tokio::test]
@@ -141,7 +141,10 @@ mod tests {
         let reservation = ReservationId::new(sofa.id(), "big sofa");
 
         reservations.take(sofa.id(), reservation).await;
-        broker.slots.lock().await.push((sofa.id(), Slot::new(SlotNumber::new(1), reservation)));
+        broker.slots.lock().await.push((
+            sofa.id(),
+            Slot::new(SlotNumber::new(1), reservation, SlotState::Ready),
+        ));
 
         let action = FollowOrders::new(&broker, &judge, &answers, &reservations);
 
