@@ -45,8 +45,8 @@ Their environment says only where things are: `BROKER_URL` and `BROKER_CLIENTS`,
 won't start a finder whose settings file is missing. On its first start, the Telegram finder asks for the
 account's sign-in through its bot ([finders/telegram/README.md](../finders/telegram/README.md) §3).
 
-The Dubizzle finder reads dubizzle.com through a real Chromium, as the CarSwitch finder does
-([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5), so its image carries the browser too.
+The Dubizzle finder reads Dubizzle's Algolia index and its listing API directly, so no browser is needed
+([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5).
 
 ## Upgrade
 

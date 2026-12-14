@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use dubizzle_domain::listing::{Listing, ListingPage};
-use dubizzle_domain::search::Search;
+use dubizzle_domain::search::{Search, Section};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SiteError {
@@ -64,8 +64,13 @@ pub trait Site: Send + Sync {
     // a page of what the search lists, newest first: pages count from 1, and the last one says so
     async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;
 
-    // the listing's own page as it stands now, or none once Dubizzle took it down
-    async fn listing(&self, listing: &Listing) -> Result<Option<ListingPage>, SiteError>;
+    // the listing's own page as it stands now, in the section its search found it in, or none once Dubizzle
+    // took it down
+    async fn listing(
+        &self,
+        section: Section,
+        listing: &Listing,
+    ) -> Result<Option<ListingPage>, SiteError>;
 
     // a photo that a listing's page links to
     async fn photo(&self, url: &str) -> Result<Photo, SiteError>;

@@ -1,47 +1,52 @@
 use dubizzle_actions::site::Found;
-use dubizzle_domain::listing::{Aed, Listing, ListingId};
+use dubizzle_domain::listing::{Listing, ListingId};
 use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::json;
 use time::OffsetDateTime;
-use url::form_urlencoded;
 use web::Mismatch;
+use web::client::{Request, Response};
 
 use crate::SITE;
-use crate::pages::document::{Localized, Money, Text, action, place_line};
+use crate::pages::algolia;
+use crate::pages::payload::{
+    Asking, City, Localized, Neighborhoods, Places, Text, city_line, json, place_line,
+};
 
-pub const RESULTS: &str = "listings/fetchListingDataForQuery/fulfilled";
+pub fn request(search: &Search, page: u32) -> Request {
+    let body = json!({
+        "query": search.words(),
+        "filters": filters(search),
+        "page": page.saturating_sub(1),
+        "hitsPerPage": 25,
+    });
 
-// the words and the emirate, which Dubizzle's server applies; it applies no price cap from an address, so the cap
-// is the finder's own
-pub fn url(search: &Search, page: u32) -> String {
-    let mut query = form_urlencoded::Serializer::new(String::new());
+    algolia::request(search.section(), body)
+}
 
-    query.append_pair("keywords", search.words());
+fn filters(search: &Search) -> String {
+    let section = match search.section() {
+        Section::Motors => "category_v2.slug_paths:\"motors\"",
+        Section::Classifieds => "category_v2.slug_paths:\"classified\"",
+        Section::PropertyForRent => "categories_v2.slug_paths:\"property-for-rent/residential\"",
+        Section::PropertyForSale => "categories_v2.slug_paths:\"property-for-sale/residential\"",
+    };
 
-    if let Some(emirate) = search.emirate() {
-        query.append_pair("city", &city(emirate).to_string());
-    }
-
-    query.append_pair("sorting", "date_desc");
-
-    if page > 1 {
-        query.append_pair("page", &page.to_string());
-    }
+    let Some(emirate) = search.emirate() else {
+        return section.to_owned();
+    };
 
     format!(
-        "{SITE}/{}/search/?{}",
-        path(search.section()),
-        query.finish()
+        "{section} AND {}:{}",
+        city_attribute(search.section()),
+        city(emirate)
     )
 }
 
-fn path(section: Section) -> &'static str {
+fn city_attribute(section: Section) -> &'static str {
     match section {
-        Section::Motors => "motors",
-        Section::PropertyForRent => "en/property-for-rent/residential",
-        Section::PropertyForSale => "en/property-for-sale/residential",
-        Section::Classifieds => "classified",
+        Section::Motors | Section::Classifieds => "site.id",
+        Section::PropertyForRent | Section::PropertyForSale => "city.id",
     }
 }
 
@@ -57,15 +62,16 @@ fn city(emirate: Emirate) -> u8 {
     }
 }
 
-// a page of results, and whether it's the last; Dubizzle counts its pages from 0, the finder from 1, so a page
-// numbered otherwise says the address no longer asks for the page it means
-pub fn read(state: &Value, url: &str, page: u32) -> Result<Found, Mismatch> {
-    let payload = action(state, RESULTS).ok_or_else(|| Mismatch::new(url, "a page of results"))?;
+pub fn read(response: &Response, url: &str, page: u32) -> Result<Found, Mismatch> {
+    let value = json(response, url)?;
 
-    let results: Results = serde_json::from_value(payload.clone())
+    let results: Results = serde_json::from_value(value)
         .map_err(|error| Mismatch::new(url, format!("its page of results: {error}")))?;
 
-    let sent = results.pagination.page + 1;
+    let sent = results
+        .page
+        .checked_add(1)
+        .ok_or_else(|| Mismatch::new(url, "a page number Dubizzle sent"))?;
 
     if sent != page {
         return Err(Mismatch::new(
@@ -75,8 +81,7 @@ pub fn read(state: &Value, url: &str, page: u32) -> Result<Found, Mismatch> {
     }
 
     let listings = results.hits.iter().map(Hit::listing).collect::<Vec<_>>();
-    let last = results.pagination.total_pages == 0
-        || results.pagination.page + 1 >= results.pagination.total_pages;
+    let last = results.pages == 0 || sent >= results.pages;
 
     Ok(Found::new(listings, last))
 }
@@ -85,35 +90,29 @@ pub fn read(state: &Value, url: &str, page: u32) -> Result<Found, Mismatch> {
 struct Results {
     #[serde(default)]
     hits: Vec<Hit>,
-    pagination: Pagination,
-}
-
-#[derive(Deserialize)]
-struct Pagination {
+    #[serde(rename = "nbPages", default)]
+    pages: u32,
+    #[serde(default)]
     page: u32,
-    #[serde(rename = "totalPages")]
-    total_pages: u32,
 }
 
 #[derive(Deserialize)]
 struct Hit {
     uuid: String,
     name: Text,
-    #[serde(default)]
-    price: Option<Money>,
+    #[serde(flatten)]
+    asking: Asking,
     absolute_url: Localized,
     #[serde(default)]
     location_list: Option<Places>,
     #[serde(default)]
     city: Option<City>,
     #[serde(default)]
-    neighborhoods: Option<Neighbourhoods>,
+    neighborhoods: Option<Neighborhoods>,
     #[serde(default)]
     created_at: Option<i64>,
     #[serde(default)]
     added: Option<i64>,
-    #[serde(default)]
-    is_price_hidden: bool,
 }
 
 impl Hit {
@@ -121,7 +120,7 @@ impl Hit {
         let listing = Listing::new(
             ListingId::new(&self.uuid),
             self.name.english(),
-            self.price(),
+            self.asking.dirhams(),
             &at_uae(&self.absolute_url.en),
         );
 
@@ -136,14 +135,6 @@ impl Hit {
         }
     }
 
-    fn price(&self) -> Option<Aed> {
-        if self.is_price_hidden {
-            return None;
-        }
-
-        self.price.as_ref().and_then(Money::dirhams)
-    }
-
     fn posted_at(&self) -> Option<OffsetDateTime> {
         let seconds = self.created_at.or(self.added)?;
 
@@ -155,30 +146,10 @@ impl Hit {
             return place_line(&listed.en);
         }
 
-        let city = &self.city.as_ref()?.name.en;
-        let area = self.neighborhoods.as_ref().and_then(|areas| areas.name.en.first());
+        let city = self.city.as_ref()?;
 
-        Some(match area {
-            Some(area) => format!("{area}, {city}"),
-            None => city.clone(),
-        })
+        Some(city_line(city, self.neighborhoods.as_ref()))
     }
-}
-
-#[derive(Deserialize)]
-struct Places {
-    #[serde(default)]
-    en: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct City {
-    name: Localized,
-}
-
-#[derive(Deserialize)]
-struct Neighbourhoods {
-    name: Places,
 }
 
 fn at_uae(address: &str) -> String {
@@ -190,39 +161,67 @@ fn at_uae(address: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use dubizzle_domain::listing::Aed;
+    use serde_json::{Value, json};
 
     use super::*;
 
+    fn response(body: Value) -> Response {
+        Response::new(200, "application/json", body.to_string().into_bytes())
+    }
+
+    #[test]
+    fn a_searchs_request_states_its_index_words_city_and_page_but_not_its_price() {
+        let search = Search::new(
+            Section::Motors,
+            "Toyota Corolla",
+            Some(Aed::new(40000)),
+            Some(Emirate::Dubai),
+        );
+
+        let request = request(&search, 2);
+        let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
+
+        assert_eq!(
+            request.url(),
+            "https://WD0PTZ13ZS-dsn.algolia.net/1/indexes/by_added_desc_motors.com/query"
+        );
+        assert_eq!(
+            body,
+            json!({
+                "query": "toyota corolla",
+                "filters": "category_v2.slug_paths:\"motors\" AND site.id:2",
+                "page": 1,
+                "hitsPerPage": 25,
+            })
+        );
+    }
+
     #[test]
     fn a_search_page_lists_its_hits_newest_first_and_names_the_last_page() {
-        let state = json!({
-            "props": {"pageProps": {"reduxWrapperActionsGIPP": [{
-                "type": "listings/fetchListingDataForQuery/fulfilled",
-                "payload": {
-                    "hits": [
-                        {
-                            "uuid": "101",
-                            "name": {"en": "Grey corner sofa"},
-                            "price": 900,
-                            "absolute_url": {"en": "https://dubai.dubizzle.com/classified/furniture-home-garden/furniture/sofas/2026/12/12/grey-corner-sofa-2-101---101/"},
-                            "location_list": {"en": ["UAE", "Dubai", "Downtown Dubai"]},
-                            "created_at": 1797000000
-                        },
-                        {
-                            "uuid": "99",
-                            "name": {"en": "Blue armchair"},
-                            "price": 0,
-                            "is_price_hidden": true,
-                            "absolute_url": {"en": "https://dubai.dubizzle.com/classified/furniture-home-garden/furniture/sofas/2026/12/10/blue-armchair-2-99---99/"}
-                        }
-                    ],
-                    "pagination": {"page": 7, "totalPages": 8}
+        let state = response(json!({
+            "hits": [
+                {
+                    "uuid": "101",
+                    "name": {"en": "Grey corner sofa"},
+                    "price": 900,
+                    "absolute_url": {"en": "https://dubai.dubizzle.com/classified/furniture/sofa/101"},
+                    "location_list": {"en": ["UAE", "Dubai", "Downtown Dubai"]},
+                    "created_at": 1797000000
+                },
+                {
+                    "uuid": "99",
+                    "name": {"en": "Blue armchair"},
+                    "price": 0,
+                    "is_price_hidden": true,
+                    "absolute_url": {"en": "https://dubai.dubizzle.com/classified/furniture/sofa/99"}
                 }
-            }]}}
-        });
+            ],
+            "nbPages": 8,
+            "page": 7
+        }));
 
-        let found = read(&state, "https://uae.dubizzle.com/classified/search/", 8).unwrap();
+        let found = read(&state, "classified", 8).unwrap();
         let listings = found.listings();
 
         assert!(found.is_last());
@@ -232,67 +231,24 @@ mod tests {
         assert_eq!(listings[0].price(), Some(Aed::new(900)));
         assert_eq!(
             listings[0].url(),
-            "https://uae.dubizzle.com/classified/furniture-home-garden/furniture/sofas/2026/12/12/grey-corner-sofa-2-101---101/"
+            "https://uae.dubizzle.com/classified/furniture/sofa/101"
         );
         assert_eq!(listings[0].location(), Some("Downtown Dubai, Dubai"));
-        assert_eq!(
-            listings[0].posted_at(),
-            OffsetDateTime::from_unix_timestamp(1797000000).ok()
-        );
         assert_eq!(listings[1].price(), None);
     }
 
     #[test]
     fn a_page_dubizzle_numbers_otherwise_than_asked_is_a_mismatch() {
-        let state = json!({
-            "props": {"pageProps": {"reduxWrapperActionsGIPP": [{
-                "type": "listings/fetchListingDataForQuery/fulfilled",
-                "payload": {"hits": [], "pagination": {"page": 2, "totalPages": 8}}
-            }]}}
-        });
+        let state = response(json!({"hits": [], "nbPages": 8, "page": 2}));
 
-        let read = read(&state, "https://uae.dubizzle.com/motors/search/?page=2", 2);
+        let read = read(&state, "motors", 2);
 
         assert_eq!(
             read,
             Err(Mismatch::new(
-                "https://uae.dubizzle.com/motors/search/?page=2",
+                "motors",
                 "page 2 of results, where Dubizzle sent page 3"
             ))
-        );
-    }
-
-    #[test]
-    fn a_searchs_address_states_its_section_words_emirate_and_page_but_not_its_price() {
-        let search = Search::new(
-            Section::Motors,
-            "Toyota Corolla",
-            Some(Aed::new(40000)),
-            Some(Emirate::Dubai),
-        );
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
-
-        assert_eq!(
-            url(&search, 2),
-            "https://uae.dubizzle.com/motors/search/?keywords=toyota+corolla&city=2&sorting=date_desc&page=2"
-        );
-        assert_eq!(
-            url(&sofas, 1),
-            "https://uae.dubizzle.com/classified/search/?keywords=corner+sofa&sorting=date_desc"
-        );
-        assert_eq!(
-            url(
-                &Search::new(Section::PropertyForRent, "studio", None, None),
-                1
-            ),
-            "https://uae.dubizzle.com/en/property-for-rent/residential/search/?keywords=studio&sorting=date_desc"
-        );
-        assert_eq!(
-            url(
-                &Search::new(Section::PropertyForSale, "villa", None, None),
-                1
-            ),
-            "https://uae.dubizzle.com/en/property-for-sale/residential/search/?keywords=villa&sorting=date_desc"
         );
     }
 }

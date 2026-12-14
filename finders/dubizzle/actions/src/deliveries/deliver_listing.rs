@@ -57,7 +57,7 @@ impl<'a> DeliverListing<'a> {
             return Ok(Delivered::Held);
         }
 
-        let Some(page) = self.site.listing(listing).await? else {
+        let Some(page) = self.site.listing(search.section(), listing).await? else {
             return Ok(Delivered::Moot);
         };
 

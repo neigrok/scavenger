@@ -60,7 +60,11 @@ impl Site for FakeSite {
         Ok(pages.get(index).cloned().unwrap_or_else(|| Found::new(Vec::new(), true)))
     }
 
-    async fn listing(&self, listing: &Listing) -> Result<Option<ListingPage>, SiteError> {
+    async fn listing(
+        &self,
+        _section: Section,
+        listing: &Listing,
+    ) -> Result<Option<ListingPage>, SiteError> {
         Ok(self.pages_of_listings.lock().await.get(listing.id()).cloned())
     }
 

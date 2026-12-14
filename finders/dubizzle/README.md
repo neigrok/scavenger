@@ -94,36 +94,35 @@ delivered again. A delivery that fails is tried again every minute while its ord
 `site/` is dubizzle.com as the finder reads it, behind the `Site` port in `actions/src/site.rs`:
 
 ```rust
-async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;   // newest first, from page 1
-async fn listing(&self, listing: &Listing) -> Result<Option<ListingPage>, SiteError>;  // None once it's gone
+async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;  // newest first, from page 1
+async fn listing(&self, section: Section, listing: &Listing)                    // in its search's section,
+    -> Result<Option<ListingPage>, SiteError>;                                   // None once it's gone
 async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
 ```
 
-The finder decides what to search and when; the client only fetches and reads pages, and keeps its own pace.
-`SiteError::Unread` is a page that didn't come (network, refusal, challenge) and is asked for again later;
-`SiteError::Changed` is a page that came but no longer reads as expected. The types it fills in live in
+The finder decides what to search and when; the client only fetches and reads answers, and keeps its own pace.
+`SiteError::Unread` is an answer that didn't come (network, refusal, a non-200) and is asked for again later;
+`SiteError::Changed` is an answer that came but no longer reads as expected. The types it fills in live in
 `domain/src/search.rs` and `domain/src/listing.rs`.
 
-Every page comes through a real Chromium: Imperva's Incapsula answers a plain client with *Pardon Our
-Interruption*, so the browser runs the challenge's JavaScript, keeps the cookies it sets, and reads the page
-after the reload. The client then reads the state Dubizzle embeds in `__NEXT_DATA__` rather than its markup:
+No browser is needed. Dubizzle's pages are served behind Imperva, but the data behind them comes from two
+APIs that are not:
 
-- a search's `listings/fetchListingDataForQuery/fulfilled`, sorted newest first. Dubizzle counts its pages
-  from 0: a page numbered other than the one asked for is `Changed`, not read as another;
-- a listing's `listings/detailRequest/fulfilled`, or a property's `listings/detailPropertyRequest/fulfilled`.
+- a search is Algolia's public index for the section, `by_added_desc_motors.com`,
+  `by_added_desc_classified.com`, `property-for-rent-residential.com` or
+  `property-for-sale-residential.com`. The request carries the words, the section, the emirate (`site.id` for
+  motors and classifieds, `city.id` for property) and the page. It carries no price cap: Dubizzle's pages list
+  every price, so the cap is the finder's own, applied on delivery. Algolia counts pages from 0 and the finder
+  from 1; a page numbered other than the one asked for is `Changed`;
+- a listing's own page is Dubizzle's listing API, `/{section}/svc/buyer/api/v2/listings/{uuid}/`, for motors
+  and classifieds. A property's is the same Algolia hit, read by `uuid`, which carries its description, every
+  photo and its details. Either way the page keeps the address the search found the listing at, the one a
+  seeker opens. A listing is gone when that API answers 404 or 410, or when Algolia no longer has it; any
+  other non-200 is `Unread`.
 
-A listing is gone when Dubizzle answers its address with 404 or 410, shows its not-found page, or sends it to
-search results; a page that shows neither a listing nor one of those is `Changed`, so a change on Dubizzle's
-side is logged, not taken for every listing gone. Any other status is `Unread`. An Incapsula block
-(*Request unsuccessful*) isn't asked again, and like a challenge it slows every read after it.
-
-Photos go straight to `dbz-images.dubizzle.com` through the plain client, which the image host doesn't
-challenge. A search's address is `/{section}/search/?keywords=…&city=…&sorting=date_desc&page=N`: classifieds
-live under `/classified/`, property under `/en/property-for-rent/residential/` or
-`/en/property-for-sale/residential/`. Dubizzle's server applies the words and the city from an address but no
-price cap: with `price_max=40000` in it, the state still lists cars at 88,000. The cap is the finder's own. The index keeps every listing a page shows, since that's what tells a read where to
-stop, and answers only with those within the cap. The browser is found by itself unless `chrome` names it; the Dockerfile
-installs one as CarSwitch's does.
+The Algolia application id and public search key are the ones Dubizzle embeds in its own pages
+(`site/src/pages/algolia.rs`). If Dubizzle rotates them, that is the one place to change. Photos go straight to
+`dbz-images.dubizzle.com`, which the image host serves without a challenge.
 
 ---
 
@@ -148,7 +147,7 @@ It keeps its answers in its own SQLite file, `data/dubizzle.db` (in a container,
 domain/   pure: searches and their sections and emirates, listings and their pages, the reading, the query
           and its two days, the answer and its reason, the index of what the hot searches found
 actions/  one file per action, over the ports: the site, the order reader
-site/     the client: dubizzle.com's pages, read into the domain
+site/     the client: Dubizzle's search and listing APIs, read into the domain
 reader/   Claude: the order reader, its instructions and schema
 store/    sqlx SQLite: the answers
 app/      the binary: config, the daemon
@@ -176,4 +175,5 @@ deliveries/deliver_listing.rs  its page read; reserve, upload its record and pho
   narrows what's delivered, not what's read: three pages of a capped search hold fewer listings that fit.
 - Dubizzle lists Al Ain apart from Abu Dhabi: a search in Abu Dhabi doesn't read it.
 - Property is read under its residential pages; commercial space isn't read.
-- Every page needs a Chromium where the finder runs; without one, no page is read.
+- The Algolia key and the listing API are Dubizzle's, not documented: a change there is `Changed` or `Unread`,
+  not silently another listing.

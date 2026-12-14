@@ -45,12 +45,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
             .to_owned(),
     }));
 
-    let site = DubizzleSite::new(SiteConfig {
-        chrome: settings.chrome(),
-        headless: settings.headless(),
-        profile: Some(settings.database().with_file_name("dubizzle-browser")),
-        ..SiteConfig::default()
-    });
+    let site = DubizzleSite::new(SiteConfig::default());
 
     let claude = Claude::new(LlmConfig::new(
         &llm_key,

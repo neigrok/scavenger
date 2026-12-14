@@ -1035,7 +1035,6 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
- "url",
  "web",
 ]
 

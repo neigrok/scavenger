@@ -87,6 +87,98 @@ pub trait Files: Send + Sync {
     async fn fetch(&self, url: &str) -> Result<Image, ClientError>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    method: Method,
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+}
+
+impl Request {
+    pub fn get(url: &str) -> Self {
+        Self {
+            method: Method::Get,
+            url: url.to_owned(),
+            headers: Vec::new(),
+            body: None,
+        }
+    }
+
+    pub fn post(url: &str, body: String) -> Self {
+        Self {
+            method: Method::Post,
+            url: url.to_owned(),
+            headers: Vec::new(),
+            body: Some(body),
+        }
+    }
+
+    pub fn with_header(self, name: &str, value: &str) -> Self {
+        let mut headers = self.headers;
+
+        headers.push((name.to_owned(), value.to_owned()));
+
+        Self { headers, ..self }
+    }
+
+    pub fn method(&self) -> Method {
+        self.method
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
+    }
+
+    pub fn body(&self) -> Option<&str> {
+        self.body.as_deref()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    status: u16,
+    media_type: String,
+    body: Vec<u8>,
+}
+
+impl Response {
+    pub fn new(status: u16, media_type: &str, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            media_type: media_type.to_owned(),
+            body,
+        }
+    }
+
+    pub fn status(&self) -> u16 {
+        self.status
+    }
+
+    pub fn media_type(&self) -> &str {
+        &self.media_type
+    }
+
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+}
+
+#[async_trait]
+pub trait Api: Send + Sync {
+    async fn send(&self, request: Request) -> Result<Response, ClientError>;
+}
+
 pub struct Client {
     agent: Agent,
 }
@@ -143,6 +235,64 @@ impl Files for Client {
             }
         })?
     }
+}
+
+#[async_trait]
+impl Api for Client {
+    async fn send(&self, request: Request) -> Result<Response, ClientError> {
+        let agent = self.agent.clone();
+        let asked = request.url().to_owned();
+
+        tokio::task::spawn_blocking(move || send_request(&agent, &request)).await.map_err(
+            |error| ClientError::Unreachable {
+                url: asked,
+                reason: error.to_string(),
+            },
+        )?
+    }
+}
+
+fn send_request(agent: &Agent, request: &Request) -> Result<Response, ClientError> {
+    let url = request.url().to_owned();
+
+    let mut response = match request.method() {
+        Method::Get => {
+            let mut builder = agent.get(&url);
+
+            for (name, value) in request.headers() {
+                builder = builder.header(name, value);
+            }
+
+            builder.call()
+        }
+        Method::Post => {
+            let mut builder = agent.post(&url);
+
+            for (name, value) in request.headers() {
+                builder = builder.header(name, value);
+            }
+
+            builder.send(request.body().unwrap_or_default())
+        }
+    }
+    .map_err(|error| ClientError::Unreachable {
+        url: url.clone(),
+        reason: error.to_string(),
+    })?;
+
+    let status = response.status().as_u16();
+    let media_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let body = response.body_mut().read_to_vec().map_err(|error| ClientError::Unreachable {
+        url: url.clone(),
+        reason: error.to_string(),
+    })?;
+
+    Ok(Response::new(status, &media_type, body))
 }
 
 fn fetch(agent: &Agent, ask: &Ask) -> Result<Reply, ClientError> {

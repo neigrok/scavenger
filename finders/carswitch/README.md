@@ -454,7 +454,8 @@ depend on nothing of ours. `scripts/check-architecture.sh` gets these rules.
 **A crate per adapter.** Each brings its own dependencies (an HTML parser, an HTTP client, a browser, SQLite),
 and as crates the architecture check can forbid one adapter reaching into another, which modules of one crate
 couldn't. Chromium arrives with `site`, since a page a browser fetched is `site`'s business and no one else's;
-the browser itself, the client and the limiter are `libs/web`'s, shared with the Dubizzle finder's `site`.
+the browser itself, the client and the limiter are `libs/web`'s, and the Dubizzle finder's `site` uses the
+same client and limiter over its APIs.
 
 **One task owns the index.** The walk, the latest check, hot refreshes and deliveries all change what the index
 knows; answers and those changes start matching. None of them touches the index: each sends what it found to the

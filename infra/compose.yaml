@@ -105,7 +105,7 @@ services:
         target: /etc/carswitch/clients.toml
         read_only: true
 
-  # its pages come through a real Chromium, as CarSwitch's do (finders/dubizzle/README.md §5)
+  # reads Dubizzle's Algolia index and listing API; no browser (finders/dubizzle/README.md §5)
   dubizzle:
     build:
       context: ..

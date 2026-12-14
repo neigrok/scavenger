@@ -15,8 +15,8 @@ impl Index {
     }
 
     // what a read of the search brought that fits it and that it hadn't found, or had found at another price.
-    // Every listing read is kept, fitting or not: Dubizzle's pages list every price, and what a page showed
-    // decides whether the pages after it are known
+    // Every listing read is kept, fitting or not: what a page showed decides whether the pages after it are
+    // known
     pub fn add(&mut self, search: &Search, listings: &[Listing]) -> Vec<Listing> {
         let found = self.found.entry(search.clone()).or_default();
         let mut news = Vec::new();
