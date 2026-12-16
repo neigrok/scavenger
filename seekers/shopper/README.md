@@ -58,7 +58,10 @@ to seekers (broker §1): both live here.
 
 The shopper stores every change to a request first, then **sends** it: a request whose latest change the
 broker hasn't taken is sent, in one loop, again until it is. Every call below is a repeat that changes nothing
-when made twice, so a send cut off halfway is made again, whole, and a crash loses nothing.
+when made twice, so a send cut off halfway is made again, whole, and a crash loses nothing. The loop is
+told after each turn of the agent, so what one turn changes goes out at once, usually as one change, and it
+looks again every minute for what the broker didn't take. A paused or ended request's latest order runs out on
+its own (broker §6), so findings may still come on it.
 
 | The request is | Sent as |
 |---|---|
@@ -68,7 +71,8 @@ when made twice, so a send cut off halfway is made again, whole, and a crash los
 
 The cadence is the shopper's, `cron` and `active_for` from `shopper.toml`: by default it runs once a day and
 each order is active for two days, so one is always active and a finder that searches only while an order is
-fresh, like Dubizzle, keeps searching.
+fresh, like Dubizzle, keeps searching. A cadence changed there reaches a request the next time it is sent,
+with new terms or another state; the agent tells people that searches repeat every day.
 
 | The agent | Revision | Run |
 |---|---|---|
@@ -78,6 +82,10 @@ fresh, like Dubizzle, keeps searching.
 | pauses it | | |
 | resumes it | | the next |
 | ends it | | |
+
+A request's id is made from the turn that starts it, named by its person and the first message it answers, and
+from how many that turn started before: a turn cut off and taken again finds what it had started, and starts
+nothing twice.
 
 A broker whose log the shopper doesn't know (`409 cursor_unknown`: a new database) has none of its
 schedules: every request is sent again, which makes them anew. The findings and files from before are gone.
@@ -152,11 +160,11 @@ It is given, in the part a provider caches, the same for every person and turn:
 - who it is and how it works;
 - order-content.md's conventions;
 
-then the person's requests, each with its terms, notes and state, the finders' answers on its current order
-with their reasons, and how many items fit, miss, are stale and were judged by the person; and the chat's last
-40 messages, with cards and presses as lines of their own. The registered finders, with their titles and
-descriptions, it reads with `list_finders`: the broker is their one source, so a finder that registers is
-offered from the next turn.
+then the chat's last 40 messages, with cards and presses as lines of their own; and the person's requests, each
+with its terms, notes and state, whether the broker has its latest change, and how many items fit, miss, are
+stale and were judged by the person. What the broker holds it reads with a tool when it needs it: the registered
+finders, with their titles and descriptions, with `list_finders`, so a finder that registers is offered from the
+next turn; and the finders' answers on a request's latest order with `request_status`.
 
 Its answer is kept before it is sent, and sent until the bot has it out: a turn that fails is answered with a
 line asking to write again, and the person's messages wait for whichever answer reads them.
@@ -169,15 +177,15 @@ How it works:
   for the judge; a lesson about what to look for goes into the terms, as a soft constraint when it is a
   preference, so finders use it too; a lesson about taste goes into the notes, for the judge.
 
-Its tools, each an action:
+Its tools, each an action but `list_finders`, which only reads the broker:
 
 | Tool | Does |
 |---|---|
 | `list_finders` | who searches what |
-| `start_request` | terms and notes become a request |
+| `start_request` | terms and notes become a request; what one turn started, the turn taken again finds |
 | `revise_request` | new terms, new notes or both |
 | `pause_request` · `resume_request` · `end_request` | as §3 |
-| `request_status` | its state, whether the broker has its latest change, the finders' answers and reasons on its current order, its counts |
+| `request_status` | its state, whether the broker has its latest change; its latest order's terms, and the finders' answers and reasons on it; its counts |
 | `list_items` | a request's items by judgment, stale ones marked, a page at a time, with their reasons |
 | `read_item` | an item's text, as the judge reads it |
 | `show_items` | cards for the items named, again or for the first time |

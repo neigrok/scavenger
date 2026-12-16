@@ -4,6 +4,7 @@ use clap::Parser;
 use clients::clients_file::{ClientsFile, Role};
 use reqwest::Url;
 use serde::Deserialize;
+use shopper_actions::requests::send_request::Cadence;
 use shopper_domain::people::{People, Person, TelegramId};
 use telegram_bot::bot::Bot;
 
@@ -35,6 +36,8 @@ struct ConfigFile {
     clients: Option<PathBuf>,
     client: Option<String>,
     llm_key: Option<String>,
+    cron: Option<String>,
+    active_for: Option<String>,
     #[serde(default)]
     person: Vec<PersonIn>,
 }
@@ -187,6 +190,14 @@ impl Settings {
         let token = listed.token(&self.client(), Role::Seeker)?;
 
         Ok(token.to_owned())
+    }
+
+    // each order outlives the next day's run, so one is always active
+    pub fn cadence(&self) -> Cadence {
+        let cron = self.file.cron.as_deref().unwrap_or("0 6 * * *");
+        let active_for = self.file.active_for.as_deref().unwrap_or("P2D");
+
+        Cadence::new(cron, active_for)
     }
 
     pub fn llm_key(&self) -> Result<String, Error> {

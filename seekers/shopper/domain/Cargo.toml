@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 thiserror.workspace = true
+uuid = { workspace = true, features = ["v5"] }
 
 [lints]
 workspace = true

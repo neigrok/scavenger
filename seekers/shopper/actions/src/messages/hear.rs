@@ -129,7 +129,7 @@ mod tests {
         );
         assert_eq!(kept, ["A grey sofa"]);
         assert_eq!(
-            chat.done(),
+            chat.done().await,
             [
                 "to 100: I read only words: say it in a message.",
                 "to 300: I work only for the people on my list. Your Telegram id is 300: send it to whoever runs \

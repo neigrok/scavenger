@@ -27,5 +27,11 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[dev-dependencies]
+operator = { workspace = true, features = ["testing"] }
+seeker = { workspace = true, features = ["testing"] }
+shopper-actions = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

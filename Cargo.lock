@@ -3189,6 +3189,7 @@ name = "shopper-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "seeker",
  "shopper-domain",
  "thiserror",
  "tokio",
@@ -3205,8 +3206,11 @@ dependencies = [
  "serde_json",
  "shopper-actions",
  "shopper-domain",
+ "thiserror",
+ "time",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3225,6 +3229,7 @@ name = "shopper-domain"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -3237,6 +3242,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

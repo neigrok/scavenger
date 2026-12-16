@@ -1,5 +1,6 @@
 pub mod answers;
 pub mod messages;
+pub mod requests;
 
 use std::path::Path;
 
@@ -10,6 +11,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::answers::AnswerStore;
 use crate::messages::MessageStore;
+use crate::requests::RequestStore;
 
 // the shopper's own SQLite file, kept for the chats of one bot
 pub struct Database {
@@ -74,6 +76,10 @@ impl Database {
 
     pub fn answers(&self) -> AnswerStore {
         AnswerStore::new(self.pool.clone())
+    }
+
+    pub fn requests(&self) -> RequestStore {
+        RequestStore::new(self.pool.clone())
     }
 }
 

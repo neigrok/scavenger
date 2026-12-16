@@ -82,6 +82,9 @@ mod tests {
         );
         assert_eq!(sent, ["Which colour?", "Grey it is"]);
         assert_eq!(again, []);
-        assert_eq!(chat.done(), ["to 100: Which colour?", "to 100: Grey it is"]);
+        assert_eq!(
+            chat.done().await,
+            ["to 100: Which colour?", "to 100: Grey it is"]
+        );
     }
 }

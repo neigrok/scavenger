@@ -5,12 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+testing = ["dep:tokio"]
+
 [dependencies]
 async-trait.workspace = true
+seeker.workspace = true
 shopper-domain.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
+seeker = { workspace = true, features = ["testing"] }
 tokio.workspace = true
 
 [lints]

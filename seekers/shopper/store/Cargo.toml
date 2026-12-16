@@ -10,6 +10,7 @@ async-trait.workspace = true
 shopper-actions.workspace = true
 shopper-domain.workspace = true
 sqlx = { workspace = true, features = ["sqlite"] }
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
