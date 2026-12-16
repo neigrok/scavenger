@@ -17,7 +17,7 @@ clearly cheaper than it was told. With no order to serve, the finder makes no re
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client
 `amazon`, with the role finder.
 
-**The client isn't written yet**: `site/` is a stub (§5), so compose leaves the finder out (§6).
+**The client is written**: `site/` reads Amazon's search and product answers over plain HTTP (§5).
 
 ---
 
@@ -89,8 +89,8 @@ an order twice at the same price; one whose price moved since goes again.
 
 ## 4. Delivering
 
-The product's own page is read first: one that can't be bought now, or is priced past the search, is let go. A
-delivery is a slot with:
+A product the search says is news has its own page read: one that can't be bought now, or is priced past the
+search, is let go. A delivery is a slot with:
 
 - `product.json`, role `record`: its `asin`, `title`, `price` (`amount` and `currency`), `url`, `description`, the
   `details` its page lists by name, and every photo's address;
@@ -141,26 +141,33 @@ The types it fills in are in `domain/src/product.rs` and `domain/src/price.rs`.
 run; `SiteError::Changed` is an answer that came but no longer reads as expected. Neither is ever an empty list or a
 `None`: those say that Amazon has nothing.
 
-`libs/web` has what the other finders' clients are made of: a plain client, a real Chromium for a site's challenges,
-and the limiter that keeps a polite pace, deliveries first.
+The client is plain HTTP, with no browser: it keeps Amazon's cookies in `data/amazon-cookies.json`, seeds the
+homepage when Amazon blocks a request, and solves Amazon's two local challenges itself: the Akamai proof-of-work
+and the “continue shopping” form. A 2captcha key, if one is configured, answers the image captcha
+Amazon sometimes shows instead.
 
-Until the client is written its methods are `todo!()`: the first order answered yes would stop the finder, which is
-why compose keeps it behind the profile `amazon`. Once it is:
+**`search`** asks `https://www.amazon.ae/s?k=<words>&rh=p_36:-<max fils>` and reads the first page in Amazon's
+order. It leaves out sponsored results and cards with no price, checks every price against the cap, and answers
+an empty list when Amazon has nothing. The cookie jar is the important part: once established, searches and
+product pages work normally; the challenges are a bootstrap cost.
 
-1. take `profiles: [amazon]` out of `infra/compose.yaml`, and its note there and in the runbook;
-2. if it needs a browser, install one in the Dockerfile, as CarSwitch's does;
-3. say here how it reads Amazon.
+**`product`** reads the page's JSON-LD and, where it is missing, its buybox, title, bullets, description,
+details and image data. It answers `None` for a 404/410, a page for another ASIN, or a page with no price that
+says the product is unavailable; a page with no price and no such marker is `Changed`.
+
+`libs/web` gives the client its plain `Road`/`Files`, `Session` and `Limiter`; CarSwitch's Chromium is not used.
 
 ---
 
 ## 6. Running it
 
 Its client `amazon` in `infra/clients.toml`, and its settings in `finders/amazon/amazon.toml`, copied from
-`amazon.example.toml`: the model key is the only one it needs.
+`amazon.example.toml`: the model key is the only one it needs. The cookie jar is kept in `data/amazon-cookies.json`;
+`solver_key` is optional and only for the captcha variants that need it.
 
 ```
 cargo run -p amazon
-docker compose -f infra/compose.yaml --profile amazon up -d --build amazon
+docker compose -f infra/compose.yaml up -d --build amazon
 ```
 
 It keeps its answers in its own SQLite file, `data/amazon.db` (in a container, the volume `scavenger_amazon`): an
@@ -175,7 +182,7 @@ schedule's next run of the same content costs no model call (see `Remembering` i
 domain/   pure: prices to the fils, products and their pages, searches, the reading and the answer made of it,
           what an order was told
 actions/  one file per action, over the ports: the site, the order reader
-site/     the client: amazon.ae, read into the domain (a stub for now)
+site/     the client: amazon.ae's search and product answers, read into the domain
 reader/   Claude: the order reader, its instructions and schema
 store/    sqlx SQLite: the answers
 app/      the binary: config, the daemon
@@ -199,6 +206,8 @@ deliveries/deliver_product.rs  its page read; reserve, upload its record and pho
 
 - How well a product fits is Amazon's ranking to say: the finder checks only its price.
 - What Amazon lists past a search's first page isn't seen.
+- A drop that appears only on a product's page, while its search snippet stays put, isn't seen until the snippet
+  moves: the search's price is the cheap signal that decides whether the page is read.
 - Between two runs, a price that fell and rose again isn't seen either.
 - A price is the product's alone: delivery fees, coupons and Prime prices are whatever its page says in words.
 - Orders are served one after another: while a new order's first page is delivered, the next one waits.

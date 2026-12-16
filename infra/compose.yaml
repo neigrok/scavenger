@@ -129,10 +129,8 @@ services:
         target: /etc/dubizzle/clients.toml
         read_only: true
 
-  # starts with the rest once its client reads amazon.ae (finders/amazon/README.md §5): until then, only with
-  # --profile amazon
+  # reads Amazon's search and product answers over plain HTTP, with a cookie jar and no browser
   amazon:
-    profiles: [amazon]
     build:
       context: ..
       dockerfile: finders/amazon/Dockerfile

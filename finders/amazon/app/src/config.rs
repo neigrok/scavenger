@@ -19,8 +19,9 @@ pub struct Cli {
     pub config: PathBuf,
 }
 
-// amazon.toml: the broker, the model and how often the searches are run. The environment says only
-// where things are, as a container's differ: AMAZON_DATABASE, BROKER_URL and BROKER_CLIENTS
+// amazon.toml: the broker, the model, the browserless client's cookies and solver, and how often the searches
+// are run. The environment says only where things are, as a container's differ: AMAZON_DATABASE,
+// AMAZON_COOKIES, AMAZON_SOLVER_KEY, BROKER_URL and BROKER_CLIENTS
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -28,6 +29,8 @@ struct ConfigFile {
     clients: Option<PathBuf>,
     client: Option<String>,
     database: Option<PathBuf>,
+    cookies: Option<PathBuf>,
+    solver_key: Option<String>,
     llm_key: Option<String>,
     order_model: Option<String>,
     fallback_model: Option<String>,
@@ -89,6 +92,20 @@ impl Settings {
         let from_env = std::env::var("AMAZON_DATABASE").ok().map(PathBuf::from);
 
         from_env.or(self.file.database.clone()).unwrap_or_else(|| PathBuf::from("data/amazon.db"))
+    }
+
+    // the jar Amazon's challenges fill: kept beside the answers, so a restart needn't buy them again
+    pub fn cookies(&self) -> PathBuf {
+        let from_env = std::env::var("AMAZON_COOKIES").ok().map(PathBuf::from);
+
+        from_env
+            .or(self.file.cookies.clone())
+            .unwrap_or_else(|| PathBuf::from("data/amazon-cookies.json"))
+    }
+
+    // 2captcha's key, for the image captcha Amazon sometimes shows instead of its click form
+    pub fn solver_key(&self) -> Option<String> {
+        std::env::var("AMAZON_SOLVER_KEY").ok().or_else(|| self.file.solver_key.clone())
     }
 
     pub fn llm_key(&self) -> Result<String, Error> {

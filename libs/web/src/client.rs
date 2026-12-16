@@ -80,6 +80,8 @@ pub struct Ask {
 #[async_trait]
 pub trait Road: Send + Sync {
     async fn get(&self, ask: Ask) -> Result<Reply, ClientError>;
+
+    async fn post(&self, ask: Ask, body: String, content_type: &str) -> Result<Reply, ClientError>;
 }
 
 #[async_trait]
@@ -219,6 +221,19 @@ impl Road for Client {
             }
         })?
     }
+
+    async fn post(&self, ask: Ask, body: String, content_type: &str) -> Result<Reply, ClientError> {
+        let agent = self.agent.clone();
+        let url = ask.url.clone();
+        let content_type = content_type.to_owned();
+
+        tokio::task::spawn_blocking(move || post(&agent, &ask, &body, &content_type))
+            .await
+            .map_err(|error| ClientError::Unreachable {
+                url,
+                reason: error.to_string(),
+            })?
+    }
 }
 
 #[async_trait]
@@ -310,6 +325,66 @@ fn fetch(agent: &Agent, ask: &Ask) -> Result<Reply, ClientError> {
     }
 
     let mut response = request.call().map_err(|error| ClientError::Unreachable {
+        url: ask.url.clone(),
+        reason: error.to_string(),
+    })?;
+
+    let code = response.status().as_u16();
+    let action = response
+        .headers()
+        .get("x-amzn-waf-action")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+
+    let set_cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .collect();
+
+    let outcome = match action.as_deref() {
+        Some("captcha") => Outcome::Blocked(Action::Captcha),
+        Some(_) => Outcome::Blocked(Action::Challenge),
+        None if code == 202 => Outcome::Blocked(Action::Challenge),
+        None if (300..400).contains(&code) || code == 404 => Outcome::Gone,
+        None if code == 200 => {
+            let html =
+                response.body_mut().read_to_string().map_err(|error| ClientError::Unreachable {
+                    url: ask.url.clone(),
+                    reason: error.to_string(),
+                })?;
+
+            Outcome::Page(Document::new(ask.url.clone(), code, html))
+        }
+        None => {
+            return Err(ClientError::Status {
+                url: ask.url.clone(),
+                code,
+            });
+        }
+    };
+
+    Ok(Reply {
+        outcome,
+        set_cookies,
+    })
+}
+
+fn post(agent: &Agent, ask: &Ask, body: &str, content_type: &str) -> Result<Reply, ClientError> {
+    let mut request = agent
+        .post(&ask.url)
+        .header("user-agent", &ask.user_agent)
+        .header("content-type", content_type)
+        .header("accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+        .header("accept-language", "en-US,en;q=0.9");
+
+    if let Some(cookie) = &ask.cookie {
+        request = request.header("cookie", cookie);
+    }
+
+    let mut response = request.send(body).map_err(|error| ClientError::Unreachable {
         url: ask.url.clone(),
         reason: error.to_string(),
     })?;

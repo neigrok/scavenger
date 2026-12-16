@@ -385,6 +385,20 @@ mod tests {
                 set_cookies: Vec::new(),
             })
         }
+
+        async fn post(
+            &self,
+            ask: Ask,
+            _body: String,
+            _content_type: &str,
+        ) -> Result<Reply, ClientError> {
+            self.asks.lock().unwrap().push(ask);
+
+            Ok(Reply {
+                outcome: Outcome::Gone,
+                set_cookies: Vec::new(),
+            })
+        }
     }
 
     struct FakeDoor {

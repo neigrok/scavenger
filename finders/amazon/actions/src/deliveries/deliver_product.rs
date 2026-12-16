@@ -30,8 +30,9 @@ pub enum Delivered {
     OrderEnded,
 }
 
-// hands an order a product that is news to it, as the product's page shows it now: its record, and its first
-// photos. The order is told the page's price, so that is the price that has to be news
+// hands an order a product the search says is news, as the product's page shows it now: its record, and its
+// first photos. The search's price is the cheap signal that decides whether the page is read at all; once read,
+// the page's price is what the order is told, and what has to be news
 pub struct DeliverProduct<'a> {
     broker: &'a dyn Broker,
     reservations: &'a Reservations,
@@ -302,6 +303,34 @@ mod tests {
         assert_eq!(delivered, [Delivered::NotOffered, Delivered::NotOffered]);
         assert!(broker.slots.lock().await.is_empty());
         assert!(told.is_news(&sold_out));
+    }
+
+    #[tokio::test]
+    async fn a_page_drop_the_search_does_not_show_is_not_seen() {
+        let broker = FakeBroker::new();
+        let reservations = Reservations::new();
+        let site = FakeSite::new();
+        let lamps = Search::new("floor lamp", None);
+        let now = datetime!(2026-12-16 12:00 UTC);
+        let mut told = Told::new();
+
+        told.tell(&lamp("B000000001", 100));
+        site.show(lamp("B000000001", 130).asin(), FakeSite::plain_page(90)).await;
+
+        let delivered = DeliverProduct::new(&broker, &reservations, &site)
+            .run(
+                order_id(1),
+                &lamps,
+                &lamp("B000000001", 130),
+                &mut told,
+                now,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(delivered, Delivered::Known);
+        assert_eq!(*site.opened.lock().await, 0);
+        assert!(broker.readies.lock().await.is_empty());
     }
 
     #[tokio::test]

@@ -8,7 +8,19 @@ publish.workspace = true
 [dependencies]
 amazon-actions.workspace = true
 amazon-domain.workspace = true
+web.workspace = true
 async-trait.workspace = true
+base64.workspace = true
+scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true

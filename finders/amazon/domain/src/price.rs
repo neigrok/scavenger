@@ -52,6 +52,11 @@ impl Aed {
         format!("{}.{:02}", self.fils / 100, self.fils % 100)
     }
 
+    // the same amount in fils, as Amazon's price filter states it
+    pub fn fils(self) -> u64 {
+        self.fils
+    }
+
     // clearly cheaper, by a twentieth at least: a shop moves its prices by a little all day, which is no news
     pub fn undercuts(self, other: Aed) -> bool {
         self.fils.saturating_mul(20) <= other.fils.saturating_mul(19)
@@ -101,6 +106,7 @@ mod tests {
             prices.map(Aed::amount),
             ["1299.00", "49.95", "49.90", "0.50", "1250000.00", "49.99"]
         );
+        assert_eq!(Aed::new(199, 50).fils(), 19950);
     }
 
     #[test]

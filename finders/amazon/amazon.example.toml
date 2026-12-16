@@ -15,5 +15,13 @@ llm_key = "<sk-ant-...>"
 # The answers kept; AMAZON_DATABASE stands over it in a container.
 # database = "data/amazon.db"
 
+# The jar Amazon's challenges fill. AMAZON_COOKIES stands over it in a container; it is kept in the same
+# volume, and must survive restarts to save the challenge cost.
+# cookies = "data/amazon-cookies.json"
+
+# The 2captcha key, for the image captcha Amazon sometimes shows. The click form and the Akamai
+# proof-of-work are solved without it. AMAZON_SOLVER_KEY stands over it in a container.
+# solver_key = "<32 hex characters>"
+
 # How often the open orders' searches are run again, for what is new or cheaper.
 # search_every_minutes = 60

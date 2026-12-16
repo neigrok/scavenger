@@ -8,7 +8,7 @@ use amazon_actions::site::Site;
 use amazon_domain::search::Query;
 use amazon_domain::told::Told;
 use amazon_reader::LlmOrderReader;
-use amazon_site::AmazonSite;
+use amazon_site::{AmazonSite, Config as SiteConfig};
 use amazon_store::Store;
 use finder::api::{Api, Config as BrokerConfig};
 use finder::broker::{Broker, OrderId};
@@ -43,7 +43,11 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
                 .to_owned(),
     }));
 
-    let site = AmazonSite::new();
+    let site = AmazonSite::new(SiteConfig {
+        cookies: settings.cookies(),
+        solver_key: settings.solver_key(),
+        ..SiteConfig::default()
+    });
 
     let claude = Claude::new(LlmConfig::new(
         &llm_key,

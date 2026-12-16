@@ -50,9 +50,8 @@ account's sign-in through its bot ([finders/telegram/README.md](../finders/teleg
 The Dubizzle finder reads Dubizzle's Algolia index and its listing API directly, so no browser is needed
 ([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5).
 
-The Amazon finder waits behind the profile `amazon` until its client reads amazon.ae
-([finders/amazon/README.md](../finders/amazon/README.md) §5): add `--profile amazon` to the start command to start
-it too.
+The Amazon finder reads Amazon's search and product answers over plain HTTP, with a cookie jar for its local
+challenges ([finders/amazon/README.md](../finders/amazon/README.md) §5).
 
 The shopper talks to its people through a bot of its own, apart from the finders' maintenance bot, which
 hears of its troubles. It runs from `seekers/shopper/shopper.toml`, mounted read-only, reaches the broker as
