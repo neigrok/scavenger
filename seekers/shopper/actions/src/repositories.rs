@@ -1,8 +1,12 @@
 use async_trait::async_trait;
+use seeker::log::Cursor;
 use shopper_domain::answer::Answer;
-use shopper_domain::message::Message;
+use shopper_domain::card::Card;
+use shopper_domain::judgment::{Judgment, Judgments};
+use shopper_domain::message::{Message, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::request::{Request, RequestId};
+use shopper_domain::sighting::ItemId;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the store can't {doing}: {reason}")]
@@ -44,8 +48,8 @@ pub trait AnswerRepository: Send + Sync {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PutError {
-    #[error("request {0} was put by someone else since it was read")]
-    Outdated(RequestId),
+    #[error("{0} was put by someone else since it was read")]
+    Outdated(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -55,7 +59,13 @@ pub trait RequestRepository: Send + Sync {
     // returns the request as it is kept: one kept before under its id stays as it was
     async fn add(&self, request: &Request) -> Result<Request, StoreError>;
 
+    // a person's own request, and nobody else's
     async fn find(&self, person: TelegramId, id: RequestId) -> Result<Option<Request>, StoreError>;
+
+    async fn by_id(&self, id: RequestId) -> Result<Option<Request>, StoreError>;
+
+    // everyone's requests that haven't ended, oldest first
+    async fn all_live(&self) -> Result<Vec<Request>, StoreError>;
 
     // a person's requests that haven't ended, oldest first
     async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError>;
@@ -65,4 +75,44 @@ pub trait RequestRepository: Send + Sync {
 
     // replaces the request it was read as, and no later one
     async fn put(&self, request: &Request) -> Result<(), PutError>;
+}
+
+#[async_trait]
+pub trait JudgmentRepository: Send + Sync {
+    async fn add(&self, judgment: &Judgment) -> Result<(), StoreError>;
+
+    async fn find(&self, request: RequestId, item: ItemId) -> Result<Option<Judgment>, StoreError>;
+
+    async fn on_requests(&self, requests: &[RequestId]) -> Result<Judgments, StoreError>;
+
+    // the one whose item was seen first, of those that wait for the judge
+    async fn next_to_judge(&self) -> Result<Option<Judgment>, StoreError>;
+
+    // the one whose item was seen first, of those a card is due for
+    async fn next_to_show(&self) -> Result<Option<Judgment>, StoreError>;
+
+    // replaces the judgment it was read as, and no later one
+    async fn put(&self, judgment: &Judgment) -> Result<(), PutError>;
+}
+
+#[async_trait]
+pub trait CardRepository: Send + Sync {
+    async fn add(&self, card: &Card) -> Result<(), StoreError>;
+
+    async fn find(
+        &self,
+        person: TelegramId,
+        number: MessageNumber,
+    ) -> Result<Option<Card>, StoreError>;
+
+    // a person's newest cards, at most `most`, oldest first
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Card>, StoreError>;
+}
+
+// how far the shopper has read the broker's log
+#[async_trait]
+pub trait CursorRepository: Send + Sync {
+    async fn find(&self) -> Result<Option<Cursor>, StoreError>;
+
+    async fn put(&self, cursor: &Cursor) -> Result<(), StoreError>;
 }

@@ -13,11 +13,14 @@ async-trait.workspace = true
 seeker.workspace = true
 shopper-domain.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio = { workspace = true, optional = true }
+tracing.workspace = true
 
 [dev-dependencies]
 seeker = { workspace = true, features = ["testing"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

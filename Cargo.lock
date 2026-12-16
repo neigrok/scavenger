@@ -3273,14 +3273,17 @@ dependencies = [
  "shopper-agent",
  "shopper-chat",
  "shopper-domain",
+ "shopper-judge",
  "shopper-store",
  "telegram-bot",
  "thiserror",
+ "time",
  "tokio",
  "tokio-util",
  "toml",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3291,7 +3294,10 @@ dependencies = [
  "seeker",
  "shopper-domain",
  "thiserror",
+ "time",
  "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -3328,6 +3334,22 @@ name = "shopper-domain"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "time",
+ "uuid",
+]
+
+[[package]]
+name = "shopper-judge"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "llm",
+ "serde",
+ "serde_json",
+ "shopper-actions",
+ "shopper-domain",
+ "time",
+ "tokio",
  "uuid",
 ]
 
@@ -3336,10 +3358,12 @@ name = "shopper-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "seeker",
  "shopper-actions",
  "shopper-domain",
  "sqlx",
  "tempfile",
+ "time",
  "tokio",
  "uuid",
 ]

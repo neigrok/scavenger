@@ -14,6 +14,10 @@ it judges.
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client
 `shopper`, with the role seeker.
 
+**Not built yet:** the market (§5, with the judge's and the agent's parts in it), the agent's tools from
+`list_items` down, and notices (§8). Until there is a market, the judge and the agent call no price good or bad:
+they say only how it stands to what the person would pay.
+
 ---
 
 ## 1. Scope
@@ -47,13 +51,15 @@ to seekers (broker §1): both live here.
   looked for now rather than at the next fire time. A request counts its runs; the order of its n-th run is
   the UUID v5 of the request's id and `run/n`.
 - **Item**: one thing on offer as one finder knows it, by that finder and its `ref`: an ad, a listing, or a
-  post, which may offer several things. The same thing from two finders, or posted in two chats, is two
+  post, which may offer several things. Its id is the UUID v5 of the two, or of its order and slot without a
+  `ref`. The same thing from two finders, or posted in two chats, is two
   items, until the judge finds that one repeats the other.
-- **Sighting**: one finding, as one item seen once.
-- **Judgment**: whether an item suits a request. It **fits**, **misses**, or **repeats** another item that
-  fits, with a reason in one line. The judge makes it at a revision; a person's own stands for good.
+- **Sighting**: one finding, as one item seen once, at the time the broker's log took it.
+- **Judgment**: whether an item suits a request, one for each item found for it, holding the item's newest
+  sighting. The judge's **verdict** on it **fits**, **misses**, or **repeats** another item that fits, with a
+  reason in one line, and is made at a revision; the person's own **mark**, ✅ or ❌, stands over it.
 - **Card**: one item shown for one request in its person's chat: its first photo, its title, why it fits, and
-  its buttons, Open, ✅ and ❌.
+  its buttons, Open, ✅ and ❌. It is named by its message's number in the chat.
 - **Agent**: the one who talks: Sonnet, with tools.
 - **Judge**: the one who reads an item against a request: Sonnet, one structured answer, text only.
 - **Notice**: something the shopper has to tell a person unasked, which starts an agent turn.
@@ -92,18 +98,20 @@ from how many that turn started before: a turn cut off and taken again finds wha
 nothing twice.
 
 A broker whose log the shopper doesn't know (`409 cursor_unknown`: a new database) has none of its
-schedules: every request is sent again, which makes them anew. The findings and files from before are gone, and
-the markets with them, so every segment is due again (§5).
+schedules: every request that hasn't ended is sent again, a searching one with its next run, so no order's id is
+used twice. The findings and files from before are gone, and the markets with them, so every segment is due again
+(§5).
 
 ## 4. Each item once
 
 Every order is new to every finder, so on each run a finder delivers again what it still finds. The shopper
-follows the log's `finding.posted` whose `seeker` is itself, and takes each as one sighting, once by its order
-and slot: the log is at least once. A finding outside its requests' series is passed over, unless it is on a
-market order (§5), and then it is never a sighting.
+follows the log's `finding.posted` whose `seeker` is itself, and takes each as one sighting. A log it meets for
+the first time, at its first start or after the broker lost its database, is read from its beginning: what was
+found before counts too. A finding outside its requests' series, or on a request that has ended, is passed over,
+unless it is on a market order (§5), and then it is never a sighting.
 
-A sighting's item is its finder's `ref`: one ad, listing or post, however often it is delivered. A finding
-without a `ref` is an item of its own. The sighting then decides whether its item is judged for its request;
+A judgment keeps only its item's newest sighting, and one no newer than that changes nothing, so the log may be
+read twice, as it is when a stop cuts a page off. A newer one decides whether its item is judged for its request;
 its **text** is the sha256 of its files with role `record`, `message` or `body`:
 
 | The item's judgment for the request | Then |
@@ -158,23 +166,27 @@ told its market or said no, so that "cheap" is read against something, but no lo
 ask; then they are judged with what has come. Waiting items let the others pass. A request from before segments has
 none, and its items don't wait.
 
-The judge reads the text the finder delivered: the files with role `record`, `message` or `body`. Photos are
-for people only. It is given, in the part a provider caches for the request:
+The judge reads the text the finder delivered, its first 20,000 characters: the files with role `record`,
+`message` or `body`. Photos are for people only. It is given, in the part a provider caches for the request:
 - the request's terms and notes;
 - the header and lines of its segment's market from each finder that told one, so a price is read against things
   like the item: a running car against running cars, not against the whole segment;
 - the person's own judgments on the request, the latest 20, by title and reason, as examples;
-- the items that fit the request, by id and title;
+- the items that fit the request, numbered, each by its title and what tells it from others like it;
 
-then the item's text, and for a change the text of its last sighting, while the broker still has it.
+then the item's text, and for a change the text it was last judged on, while the broker still has it.
 
-It answers with `fits`, `misses`, or `repeats` and the id it repeats; a reason in one line, as the person
-reads it on the card; and for a change, a line saying what changed that the person would care about, or
-nothing, when nothing did.
+It answers with `fits`, `misses`, or `repeats` and the number it repeats; a reason in one line, as the person
+reads it on the card; for a change, a line saying what changed that the person would care about, or nothing, when
+nothing did; and a line of what tells this very thing from others like it, as its mileage, colour and reference,
+since a dealer's cars often share a title. It writes to the person in English, or in the language their notes say
+they write in.
 
-The judge claims a judgment while it reads. A revision, a newer sighting or a press of ✅ or ❌ meanwhile
-makes its write fail; the judgment is then read again, or left to the person. A claim held when the shopper
-stopped is let go when it starts.
+Nothing is claimed while the judge reads: a revision, a newer sighting or a press of ✅ or ❌ meanwhile leaves its
+answer unkept, and the item is read again, or left to the person. An item is **passed over** when its finding is
+gone from the broker, its request has ended or the judge's answer can't be used: it waits for no one, and is
+judged at its next sighting. A judge or a broker that can't be reached is asked again every minute, and the
+maintenance bot hears of it once.
 
 ## 7. Cards
 
@@ -184,13 +196,15 @@ after, or that a person who pressed ✅ is told of, and only when the judge name
 comes first. A change the judge found nothing in is judged silently. A miss or a repeat is never sent
 unasked: the agent lists and shows them when the person asks.
 
-A card is the item's first photo with a caption, or a message when it has none, as every CarSwitch item.
-The caption is the change, the title and the reason, cut to Telegram's 1024 characters. Its buttons are Open,
-when the finder's `url` is `http` or `https`, and ✅ and ❌, which carry the card's own number. A card is sent
-before it is recorded, so a crash between the two can send it twice but never loses it.
+A card is the item's first photo with a caption, or a message when it has none, as every CarSwitch item, or when
+Telegram refuses its photo. The caption is the change, the title and the reason, cut to Telegram's 1024
+characters. Its buttons are Open, when the finder's `url` is `http` or `https`, and ✅ and ❌. A card is sent
+before it is kept, so a crash between the two can send it twice but never loses it. One that Telegram refuses for
+good, as when its person has blocked the bot, is let go.
 
-✅ and ❌ record the person's judgment at once, without the agent, and give way to the mark. A reply to a card
-is a message about its item: the agent reads it beside the card.
+✅ and ❌ mark the judgment at once, without the agent. Both stay under the card, the one pressed in brackets, and
+the last one pressed stands, so a slip can be undone. After ❌ the item is never judged or shown again. A reply to
+a card is a message about its item: the agent reads it with the card's title.
 
 ## 8. The agent
 
@@ -202,9 +216,11 @@ It is given, in the part a provider caches, the same for every person and turn:
 - order-content.md's conventions;
 
 then:
-- the chat's last 40 messages, with cards and presses as lines of their own;
+- the chat's last 40 messages, each that replies to a card naming it;
+- the newest 20 cards and any older one replied to, with what was pressed on each: told apart from what the
+  shopper itself says, as their titles are sellers' words;
 - the person's requests, each with its terms, segment, notes and state, whether the broker has its latest change,
-  and how many items fit, miss, are stale and were judged by the person;
+  and how many items fit, miss, repeat, wait to be read, are stale and were marked by the person;
 - the segments asked for in the last month, each with its content, when it was asked for and which finders told its
   market, so it names one it knows by the same content.
 
@@ -212,8 +228,9 @@ What the broker holds it reads with a tool when it needs it: the registered find
 descriptions, with `list_finders`, so a finder that registers is offered from the next turn; and the finders'
 answers on a request's latest order with `request_status`.
 
-Its answer is kept before it is sent, and sent until the bot has it out: a turn that fails is answered with a
-line asking to write again, and the person's messages wait for whichever answer reads them.
+Its answer is kept before it is sent, and sent until the bot has it out, or Telegram refuses it for good: a turn
+that fails is answered with a line asking to write again, and the person's messages wait for whichever answer reads
+them.
 
 How it works:
 - **It asks before it starts:** what, where, the most they would pay, what is a must and what is nice. It
@@ -250,11 +267,11 @@ agent tells the person and may revise. A finder that never answers is never hear
 ## 9. Keeps
 
 Its own SQLite file, `data/shopper.db`: requests with their terms, segments with their asks and where their
-markets are, items, sightings, judgments, cards, messages, and its cursor in the broker's log with the log's `log_id`. Findings and files are read from the
-broker, never copied.
+markets are, judgments with their items' newest sightings, cards, messages, answers, and its cursor in the broker's
+log with the log's `log_id`. Findings and files are read from the broker, never copied.
 
-Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and id, and a press
-once by its id. An answer is kept once for the newest message it read, which is how the shopper tells what
+Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and id; a press taken
+twice marks its card as before. An answer is kept once for the newest message it read, which is how the shopper tells what
 waits: whatever a person wrote after their last answer.
 
 ## 10. Running it
@@ -276,14 +293,14 @@ Its broker client `shopper`, role seeker, is in `infra/clients.toml` like every 
 
 ```
 seekers/shopper/
-  domain/    requests, segments, items, sightings, judgments, cards: pure
+  domain/    requests, segments, sightings of items, judgments, cards: pure
   actions/   one file per action: send a request, ask for a market, take a sighting, judge, show, hear, press, each
              tool
   store/     SQLite: one repository per table
   judge/     what Sonnet is told about an item, and how its answer is read
   agent/     what the agent is told, its tools' schemas, and how its calls are read
   chat/      the bot: messages, cards, buttons, replies
-  app/       config, wiring, the loops: the chat, the log, sending, judging, cards
+  app/       config, wiring, the loops: listening, answering, sending, following the log, judging, showing
 ```
 
 It shares, with the other bots:

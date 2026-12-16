@@ -107,7 +107,9 @@ mod tests {
     use operator::testing::FakeOperator;
     use shopper_actions::agent::AgentError;
     use shopper_actions::repositories::MessageRepository;
-    use shopper_actions::testing::{FakeAgent, FakeAnswers, FakeChat, FakeMessages, FakeRequests};
+    use shopper_actions::testing::{
+        FakeAgent, FakeAnswers, FakeCards, FakeChat, FakeJudgments, FakeMessages, FakeRequests,
+    };
     use shopper_domain::message::{Message, MessageNumber};
     use shopper_domain::people::TelegramId;
 
@@ -119,6 +121,8 @@ mod tests {
         let messages = FakeMessages::new();
         let answers = FakeAnswers::new();
         let requests = FakeRequests::new();
+        let judgments = FakeJudgments::new();
+        let cards = FakeCards::new();
         let chat = FakeChat::new();
         let lost = || AgentError::new("the model is away");
         let agent = FakeAgent::new(vec![
@@ -132,7 +136,7 @@ mod tests {
         let requests_changed = Notify::new();
         let stopping = CancellationToken::new();
         let answering = Answering::new(
-            TakeTurn::new(&messages, &answers, &requests, &agent),
+            TakeTurn::new(&messages, &answers, &requests, &judgments, &cards, &agent),
             SendAnswers::new(&answers, &chat),
             Some(&operator),
             &requests_changed,

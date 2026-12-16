@@ -18,6 +18,7 @@ shopper-actions.workspace = true
 shopper-agent.workspace = true
 shopper-chat.workspace = true
 shopper-domain.workspace = true
+shopper-judge.workspace = true
 shopper-store.workspace = true
 telegram-bot.workspace = true
 thiserror.workspace = true
@@ -31,7 +32,9 @@ tracing-subscriber.workspace = true
 operator = { workspace = true, features = ["testing"] }
 seeker = { workspace = true, features = ["testing"] }
 shopper-actions = { workspace = true, features = ["testing"] }
+time.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

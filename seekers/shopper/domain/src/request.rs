@@ -209,6 +209,23 @@ impl Request {
         }
     }
 
+    // the request once the broker has a new database, which knows none of its orders: a search is run again, under an
+    // order the old database never had, so what was found on the old ones is never taken for what is found now
+    pub fn lost_by_broker(self) -> Self {
+        match self.state {
+            RequestState::Searching => Self {
+                runs: self.runs + 1,
+                latest_change: LatestChange::Owed,
+                ..self
+            },
+            RequestState::Paused => Self {
+                latest_change: LatestChange::Owed,
+                ..self
+            },
+            RequestState::Ended => self,
+        }
+    }
+
     // the order its latest run publishes: asked for again, the run has already happened
     pub fn run_order(&self) -> Uuid {
         Uuid::new_v5(&self.id.0, format!("run/{}", self.runs).as_bytes())

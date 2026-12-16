@@ -1,6 +1,7 @@
 use shopper_domain::message::Message;
 use shopper_domain::people::{People, TelegramId};
 
+use crate::cards::press_card::{PressCard, PressCardError, Pressed};
 use crate::chat::{Chat, ChatError, Heard};
 use crate::repositories::{MessageRepository, StoreError};
 
@@ -10,6 +11,8 @@ pub enum HearError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Chat(#[from] ChatError),
+    #[error(transparent)]
+    Press(#[from] PressCardError),
 }
 
 // what the shopper did with what the bot heard
@@ -18,14 +21,17 @@ pub enum Reaction {
     // a person's words wait for their answer
     Kept(TelegramId),
     AskedForWords,
+    Pressed(Pressed),
     ToldTheirId,
     LeftGroup,
 }
 
-// takes what the bot heard: a person's words wait for their answer, anyone else is told their id, a group is left
+// takes what the bot heard: a person's words wait for their answer, a press is their judgment at once, anyone else is
+// told their id, a group is left
 pub struct Hear<'a> {
     people: &'a People,
     messages: &'a dyn MessageRepository,
+    press_card: PressCard<'a>,
     chat: &'a dyn Chat,
 }
 
@@ -33,22 +39,34 @@ impl<'a> Hear<'a> {
     pub fn new(
         people: &'a People,
         messages: &'a dyn MessageRepository,
+        press_card: PressCard<'a>,
         chat: &'a dyn Chat,
     ) -> Self {
         Self {
             people,
             messages,
+            press_card,
             chat,
         }
     }
 
     pub async fn run(&self, heard: &Heard) -> Result<Reaction, HearError> {
-        let (from, number, words) = match heard {
+        let (from, number, words, replying_to) = match heard {
             Heard::Message {
                 from,
                 number,
                 words,
-            } => (*from, *number, words),
+                replying_to,
+            } => (*from, *number, words, *replying_to),
+            Heard::Press {
+                id,
+                from,
+                card,
+                mark,
+            } => {
+                let pressed = self.press_card.run(id, *from, *card, *mark).await?;
+                return Ok(Reaction::Pressed(pressed));
+            }
             Heard::Group(group) => {
                 self.chat.leave(*group).await?;
                 return Ok(Reaction::LeftGroup);
@@ -69,7 +87,7 @@ impl<'a> Hear<'a> {
             return Ok(Reaction::AskedForWords);
         };
 
-        let message = Message::new(person.telegram(), number, words);
+        let message = Message::new(person.telegram(), number, words).with_replying_to(replying_to);
         self.messages.add(&message).await?;
 
         Ok(Reaction::Kept(person.telegram()))
@@ -83,30 +101,36 @@ mod tests {
 
     use super::*;
     use crate::chat::GroupId;
-    use crate::testing::{FakeChat, FakeMessages};
+    use crate::testing::{FakeCards, FakeChat, FakeJudgments, FakeMessages};
 
     #[tokio::test]
     async fn a_persons_words_are_kept_and_anyone_else_is_told_their_id_or_left() {
         let people = People::new(vec![Person::new("John Doe", TelegramId::new(100))]).unwrap();
         let messages = FakeMessages::new();
         let chat = FakeChat::new();
-        let hear = Hear::new(&people, &messages, &chat);
+        let cards = FakeCards::new();
+        let judgments = FakeJudgments::new();
+        let press_card = PressCard::new(&cards, &judgments, &chat);
+        let hear = Hear::new(&people, &messages, press_card, &chat);
 
         let heard = [
             Heard::Message {
                 from: TelegramId::new(100),
                 number: MessageNumber::new(1),
                 words: Some("A grey sofa".to_owned()),
+                replying_to: None,
             },
             Heard::Message {
                 from: TelegramId::new(100),
                 number: MessageNumber::new(2),
                 words: None,
+                replying_to: None,
             },
             Heard::Message {
                 from: TelegramId::new(300),
                 number: MessageNumber::new(1),
                 words: Some("Hello".to_owned()),
+                replying_to: None,
             },
             Heard::Group(GroupId::new(-500)),
         ];

@@ -7,9 +7,11 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+seeker.workspace = true
 shopper-actions.workspace = true
 shopper-domain.workspace = true
 sqlx = { workspace = true, features = ["sqlite"] }
+time.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

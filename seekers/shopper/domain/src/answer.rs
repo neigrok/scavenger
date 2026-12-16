@@ -6,6 +6,8 @@ use crate::people::TelegramId;
 pub enum Delivery {
     Unsent,
     Sent,
+    // the chat won't take it, however often it is tried
+    Refused,
 }
 
 // what the shopper answered a person, to everything they wrote up to the message it names
@@ -33,6 +35,10 @@ impl Answer {
 
     pub fn sent(self) -> Self {
         self.with_delivery(Delivery::Sent)
+    }
+
+    pub fn refused(self) -> Self {
+        self.with_delivery(Delivery::Refused)
     }
 
     pub fn person(&self) -> TelegramId {

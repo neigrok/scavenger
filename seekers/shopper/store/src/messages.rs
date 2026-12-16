@@ -19,6 +19,7 @@ struct MessageRow {
     person: i64,
     number: i64,
     text: String,
+    replying_to: Option<i64>,
 }
 
 impl From<MessageRow> for Message {
@@ -28,6 +29,7 @@ impl From<MessageRow> for Message {
             MessageNumber::new(row.number),
             &row.text,
         )
+        .with_replying_to(row.replying_to.map(MessageNumber::new))
     }
 }
 
@@ -35,12 +37,13 @@ impl From<MessageRow> for Message {
 impl MessageRepository for MessageStore {
     async fn add(&self, message: &Message) -> Result<(), StoreError> {
         sqlx::query(
-            "INSERT INTO messages (person, number, text) VALUES (?, ?, ?) \
+            "INSERT INTO messages (person, number, text, replying_to) VALUES (?, ?, ?, ?) \
              ON CONFLICT (person, number) DO NOTHING",
         )
         .bind(message.person().value())
         .bind(message.number().value())
         .bind(message.text())
+        .bind(message.replying_to().map(MessageNumber::value))
         .execute(&self.pool)
         .await
         .map_err(|error| StoreError::new("keep a message", &error.to_string()))?;
@@ -81,7 +84,9 @@ mod tests {
         messages.add(&Message::new(john, MessageNumber::new(1), "A grey sofa")).await.unwrap();
         messages.add(&Message::new(john, MessageNumber::new(1), "Sent again")).await.unwrap();
         messages.add(&Message::new(john, MessageNumber::new(3), "Under 500 AED")).await.unwrap();
-        messages.add(&Message::new(john, MessageNumber::new(2), "Or a bed")).await.unwrap();
+        let bed = Message::new(john, MessageNumber::new(2), "Or a bed")
+            .with_replying_to(Some(MessageNumber::new(1)));
+        messages.add(&bed).await.unwrap();
         messages.add(&Message::new(jane, MessageNumber::new(1), "A bike")).await.unwrap();
 
         // opened again, as after a restart
@@ -89,9 +94,11 @@ mod tests {
         let all = reopened.messages().recent(john, 10).await.unwrap();
         let newest = reopened.messages().recent(john, 2).await.unwrap();
 
+        let replying_to = all.iter().map(Message::replying_to).collect::<Vec<_>>();
         let all = all.iter().map(Message::text).collect::<Vec<_>>();
         let newest = newest.iter().map(Message::text).collect::<Vec<_>>();
         assert_eq!(all, ["A grey sofa", "Or a bed", "Under 500 AED"]);
         assert_eq!(newest, ["Or a bed", "Under 500 AED"]);
+        assert_eq!(replying_to, [None, Some(MessageNumber::new(1)), None]);
     }
 }

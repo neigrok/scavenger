@@ -1,4 +1,7 @@
 pub mod answers;
+pub mod cards;
+pub mod cursor;
+pub mod judgments;
 pub mod messages;
 pub mod requests;
 
@@ -10,6 +13,9 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::answers::AnswerStore;
+use crate::cards::CardStore;
+use crate::cursor::CursorStore;
+use crate::judgments::JudgmentStore;
 use crate::messages::MessageStore;
 use crate::requests::RequestStore;
 
@@ -80,6 +86,18 @@ impl Database {
 
     pub fn requests(&self) -> RequestStore {
         RequestStore::new(self.pool.clone())
+    }
+
+    pub fn judgments(&self) -> JudgmentStore {
+        JudgmentStore::new(self.pool.clone())
+    }
+
+    pub fn cards(&self) -> CardStore {
+        CardStore::new(self.pool.clone())
+    }
+
+    pub fn cursor(&self) -> CursorStore {
+        CursorStore::new(self.pool.clone())
     }
 }
 

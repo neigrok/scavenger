@@ -1,5 +1,6 @@
 use shopper_domain::answer::Answer;
 use shopper_domain::people::Person;
+use tracing::warn;
 
 use crate::chat::{Chat, ChatError};
 use crate::repositories::{AnswerRepository, StoreError};
@@ -12,7 +13,8 @@ pub enum SendAnswersError {
     Chat(#[from] ChatError),
 }
 
-// sends a person the answers kept for them, oldest first; one the bot can't send waits, with those after it
+// sends a person the answers kept for them, oldest first; one the bot can't send waits, with those after it, and one
+// the chat refuses for good is passed
 pub struct SendAnswers<'a> {
     answers: &'a dyn AnswerRepository,
     chat: &'a dyn Chat,
@@ -28,7 +30,17 @@ impl<'a> SendAnswers<'a> {
         let mut sent = Vec::new();
 
         for answer in unsent {
-            self.chat.say(person.telegram(), answer.text()).await?;
+            match self.chat.say(person.telegram(), answer.text()).await {
+                Ok(()) => {}
+                Err(error @ ChatError::Refused { .. }) => {
+                    warn!(person = person.name(), %error, "an answer is given up, and the next one is sent");
+                    self.answers.put(&answer.refused()).await?;
+                    continue;
+                }
+                Err(error @ (ChatError::Unavailable { .. } | ChatError::Flooded { .. })) => {
+                    return Err(error.into());
+                }
+            }
 
             let answer = answer.sent();
             self.answers.put(&answer).await?;
@@ -48,12 +60,24 @@ mod tests {
     use crate::testing::{FakeAnswers, FakeChat};
 
     #[tokio::test]
-    async fn an_answer_goes_out_once_and_one_the_bot_cant_send_waits_for_the_next_try() {
+    async fn an_answer_goes_out_once_waits_while_the_bot_cant_send_it_and_is_passed_once_refused() {
         let john = Person::new("John Doe", TelegramId::new(100));
         let answers = FakeAnswers::new();
-        let chat = FakeChat::refusing(1);
+        let chat = FakeChat::new();
+        chat.fail_next(ChatError::Unavailable {
+            doing: "say a line".to_owned(),
+            reason: "Telegram is away".to_owned(),
+        })
+        .await;
+        chat.fail_next(ChatError::Refused {
+            doing: "say a line".to_owned(),
+            reason: "too blank".to_owned(),
+        })
+        .await;
         let send = SendAnswers::new(&answers, &chat);
 
+        let blank = Answer::new(john.telegram(), MessageNumber::new(1), " ");
+        answers.add(&blank).await.unwrap();
         answers
             .add(&Answer::new(
                 john.telegram(),
@@ -71,14 +95,14 @@ mod tests {
             .await
             .unwrap();
 
-        let refused = send.run(&john).await.map_err(|error| error.to_string());
+        let away = send.run(&john).await.map_err(|error| error.to_string());
         let sent = send.run(&john).await.unwrap();
         let again = send.run(&john).await.unwrap();
 
         let sent = sent.iter().map(Answer::text).collect::<Vec<_>>();
         assert_eq!(
-            refused,
-            Err("the bot can't say a line: the chat refused".to_owned())
+            away,
+            Err("the bot can't say a line: Telegram is away".to_owned())
         );
         assert_eq!(sent, ["Which colour?", "Grey it is"]);
         assert_eq!(again, []);

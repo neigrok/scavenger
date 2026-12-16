@@ -133,6 +133,27 @@ impl RequestRepository for RequestStore {
         row.map(Request::try_from).transpose()
     }
 
+    async fn by_id(&self, id: RequestId) -> Result<Option<Request>, StoreError> {
+        let row = sqlx::query_as::<_, RequestRow>("SELECT * FROM requests WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| StoreError::new("find a request", &error.to_string()))?;
+
+        row.map(Request::try_from).transpose()
+    }
+
+    async fn all_live(&self) -> Result<Vec<Request>, StoreError> {
+        let rows = sqlx::query_as::<_, RequestRow>(
+            "SELECT * FROM requests WHERE state <> 'ended' ORDER BY number",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("read everyone's requests", &error.to_string()))?;
+
+        rows.into_iter().map(Request::try_from).collect()
+    }
+
     async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError> {
         let rows = sqlx::query_as::<_, RequestRow>(
             "SELECT * FROM requests WHERE person = ? AND state <> 'ended' ORDER BY number",
@@ -176,7 +197,7 @@ impl RequestRepository for RequestStore {
         .map_err(|error| StoreError::new("put a request", &error.to_string()))?;
 
         if put.rows_affected() == 0 {
-            return Err(PutError::Outdated(request.id()));
+            return Err(PutError::Outdated(format!("request {}", request.id())));
         }
 
         Ok(())
@@ -235,10 +256,15 @@ mod tests {
         let janes = requests.find(jane, sofa.id()).await.unwrap();
 
         assert_eq!([&added, &added_again], [&sofa, &sofa]);
-        assert_eq!(outdated, Err(PutError::Outdated(sofa.id())));
+        assert_eq!(
+            outdated,
+            Err(PutError::Outdated(format!("request {}", sofa.id())))
+        );
         assert_eq!(kept, revised.with_version(2));
         assert_eq!(live, [kept.taken().with_version(3), desk.clone()]);
-        assert_eq!(owed, [bike_ended.with_version(2), desk]);
+        assert_eq!(owed, [bike_ended.with_version(2), desk.clone()]);
         assert_eq!(janes, None);
+        assert_eq!(requests.by_id(desk.id()).await.unwrap(), Some(desk));
+        assert_eq!(requests.all_live().await.unwrap(), live);
     }
 }

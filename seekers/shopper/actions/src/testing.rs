@@ -1,17 +1,23 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use async_trait::async_trait;
+use seeker::log::Cursor;
 use shopper_domain::answer::{Answer, Delivery};
+use shopper_domain::card::{Card, CardFace};
+use shopper_domain::judgment::{Judgment, Judgments, Mark, Opinion, Reading, Showing};
 use shopper_domain::message::{Message, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::request::{LatestChange, Request, RequestId, RequestState};
+use shopper_domain::sighting::ItemId;
 use shopper_domain::transcript::Line;
 use tokio::sync::Mutex;
 
 use crate::agent::{Agent, AgentError, Briefing};
-use crate::chat::{Chat, ChatError, GroupId};
+use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
+use crate::judge::{Case, Judge, JudgeError};
 use crate::repositories::{
-    AnswerRepository, MessageRepository, PutError, RequestRepository, StoreError,
+    AnswerRepository, CardRepository, CursorRepository, JudgmentRepository, MessageRepository,
+    PutError, RequestRepository, StoreError,
 };
 
 // keeps a message once by its chat and number, as the store's key does
@@ -100,48 +106,75 @@ impl AnswerRepository for FakeAnswers {
     }
 }
 
-// what the bot was made to do, a line each; it refuses its first lines when asked to
+// what the bot was made to do, a line each; its cards are numbered from 501, and what it is told to fail at first
+// fails in turn
 #[derive(Default)]
 pub struct FakeChat {
     done: Mutex<Vec<String>>,
-    refusals: Mutex<usize>,
+    shown: Mutex<i64>,
+    failures: Mutex<VecDeque<ChatError>>,
 }
 
 impl FakeChat {
     pub fn new() -> Self {
-        Self::refusing(0)
+        Self::default()
     }
 
-    pub fn refusing(refusals: usize) -> Self {
-        Self {
-            done: Mutex::new(Vec::new()),
-            refusals: Mutex::new(refusals),
-        }
+    pub async fn fail_next(&self, failure: ChatError) {
+        self.failures.lock().await.push_back(failure);
     }
 
     pub async fn done(&self) -> Vec<String> {
         self.done.lock().await.clone()
+    }
+
+    async fn act(&self, act: String) -> Result<(), ChatError> {
+        if let Some(failure) = self.failures.lock().await.pop_front() {
+            return Err(failure);
+        }
+        self.done.lock().await.push(act);
+
+        Ok(())
     }
 }
 
 #[async_trait]
 impl Chat for FakeChat {
     async fn say(&self, to: TelegramId, text: &str) -> Result<(), ChatError> {
-        let mut refusals = self.refusals.lock().await;
-        if *refusals > 0 {
-            *refusals -= 1;
-            return Err(ChatError::new("say a line", "the chat refused"));
-        }
+        self.act(format!("to {to}: {text}")).await
+    }
 
-        self.done.lock().await.push(format!("to {to}: {text}"));
+    async fn show(
+        &self,
+        to: TelegramId,
+        face: &CardFace,
+        photo: Option<&Photo>,
+    ) -> Result<MessageNumber, ChatError> {
+        let photo = photo.map_or("no photo", Photo::name);
+        let change = face.change().map(|change| format!("{change} / ")).unwrap_or_default();
+        let title = face.title();
+        let reason = face.reason();
+        self.act(format!(
+            "card to {to}: {change}{title} / {reason} / {photo}"
+        ))
+        .await?;
 
-        Ok(())
+        let mut shown = self.shown.lock().await;
+        *shown += 1;
+
+        Ok(MessageNumber::new(500 + *shown))
+    }
+
+    async fn mark(&self, card: &Card, mark: Mark) -> Result<(), ChatError> {
+        self.act(format!("card {} is {mark:?}", card.number().value())).await
+    }
+
+    async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {
+        self.act(format!("{}: {notice}", press.as_str())).await
     }
 
     async fn leave(&self, group: GroupId) -> Result<(), ChatError> {
-        self.done.lock().await.push(format!("left {}", group.value()));
-
-        Ok(())
+        self.act(format!("left {}", group.value())).await
     }
 }
 
@@ -194,15 +227,23 @@ impl RequestRepository for FakeRequests {
         Ok(found.cloned())
     }
 
-    async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError> {
+    async fn by_id(&self, id: RequestId) -> Result<Option<Request>, StoreError> {
         let kept = self.kept.lock().await;
-        let live = kept
-            .iter()
-            .filter(|request| request.person() == person && request.state() != RequestState::Ended)
-            .cloned()
-            .collect();
 
-        Ok(live)
+        Ok(kept.iter().find(|request| request.id() == id).cloned())
+    }
+
+    async fn all_live(&self) -> Result<Vec<Request>, StoreError> {
+        let kept = self.kept.lock().await;
+        let live = kept.iter().filter(|request| request.state() != RequestState::Ended);
+
+        Ok(live.cloned().collect())
+    }
+
+    async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError> {
+        let live = self.all_live().await?;
+
+        Ok(live.into_iter().filter(|request| request.person() == person).collect())
     }
 
     async fn owed(&self) -> Result<Vec<Request>, StoreError> {
@@ -235,7 +276,7 @@ impl RequestRepository for FakeRequests {
             }
         }
 
-        Err(PutError::Outdated(request.id()))
+        Err(PutError::Outdated(format!("request {}", request.id())))
     }
 }
 
@@ -267,16 +308,217 @@ impl Agent for FakeAgent {
             .requests()
             .iter()
             .map(|request| format!("{name} has {}", request.terms().json()));
+        let cards = briefing.cards().iter().map(|card| {
+            let mark = briefing.judgments().mark(card);
+            format!("{name} was shown {}, marked {mark:?}", card.face().title())
+        });
         let lines = briefing.lines().iter().map(|line| match line {
             Line::Wrote(message) => format!("{name} wrote: {}", message.text()),
             Line::Answered(answer) => format!("shopper answered: {}", answer.text()),
         });
-        let given = requests.chain(lines).chain([since]).collect();
+        let given = requests.chain(cards).chain(lines).chain([since]).collect();
         self.given.lock().await.push(given);
 
         match self.said.lock().await.pop_front() {
             Some(said) => said,
             None => Err(AgentError::new("the script has no more turns")),
+        }
+    }
+}
+
+// keeps a judgment once by its request and item, and replaces it only with a change to the version it keeps
+#[derive(Default)]
+pub struct FakeJudgments {
+    kept: Mutex<Vec<Judgment>>,
+    before_next_put: Mutex<Option<Judgment>>,
+}
+
+impl FakeJudgments {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn all(&self) -> Vec<Judgment> {
+        self.kept.lock().await.clone()
+    }
+
+    // someone else puts this one just before the next put, which is then outdated
+    pub async fn put_before_next(&self, judgment: Judgment) {
+        *self.before_next_put.lock().await = Some(judgment);
+    }
+}
+
+#[async_trait]
+impl JudgmentRepository for FakeJudgments {
+    async fn add(&self, judgment: &Judgment) -> Result<(), StoreError> {
+        self.kept.lock().await.push(judgment.clone());
+
+        Ok(())
+    }
+
+    async fn find(&self, request: RequestId, item: ItemId) -> Result<Option<Judgment>, StoreError> {
+        let kept = self.kept.lock().await;
+        let found =
+            kept.iter().find(|judgment| judgment.request() == request && judgment.item() == item);
+
+        Ok(found.cloned())
+    }
+
+    async fn on_requests(&self, requests: &[RequestId]) -> Result<Judgments, StoreError> {
+        let kept = self.kept.lock().await;
+        let asked_for = kept.iter().filter(|judgment| requests.contains(&judgment.request()));
+
+        Ok(Judgments::new(asked_for.cloned().collect()))
+    }
+
+    async fn next_to_judge(&self) -> Result<Option<Judgment>, StoreError> {
+        let kept = self.kept.lock().await;
+        let waiting = kept.iter().filter(|judgment| judgment.reading() == Reading::Waiting);
+
+        Ok(waiting.min_by_key(|judgment| judgment.sighting().seen_at()).cloned())
+    }
+
+    async fn next_to_show(&self) -> Result<Option<Judgment>, StoreError> {
+        let kept = self.kept.lock().await;
+        let due = kept
+            .iter()
+            .filter(|judgment| matches!(judgment.showing(), Showing::Due | Showing::DueAgain));
+
+        Ok(due.min_by_key(|judgment| judgment.sighting().seen_at()).cloned())
+    }
+
+    async fn put(&self, judgment: &Judgment) -> Result<(), PutError> {
+        let mut kept = self.kept.lock().await;
+
+        for put in [
+            self.before_next_put.lock().await.take().as_ref(),
+            Some(judgment),
+        ] {
+            let Some(put) = put else {
+                continue;
+            };
+
+            let before = kept.iter_mut().find(|before| {
+                before.request() == put.request()
+                    && before.item() == put.item()
+                    && before.version() == put.version()
+            });
+            let Some(before) = before else {
+                return Err(PutError::Outdated(format!(
+                    "the judgment of {}",
+                    put.item()
+                )));
+            };
+            *before = put.clone().with_version(put.version() + 1);
+        }
+
+        Ok(())
+    }
+}
+
+// keeps a card by its chat and number, as the store's key does
+#[derive(Default)]
+pub struct FakeCards {
+    kept: Mutex<BTreeMap<(TelegramId, MessageNumber), Card>>,
+}
+
+impl FakeCards {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl CardRepository for FakeCards {
+    async fn add(&self, card: &Card) -> Result<(), StoreError> {
+        self.kept.lock().await.insert((card.person(), card.number()), card.clone());
+
+        Ok(())
+    }
+
+    async fn find(
+        &self,
+        person: TelegramId,
+        number: MessageNumber,
+    ) -> Result<Option<Card>, StoreError> {
+        Ok(self.kept.lock().await.get(&(person, number)).cloned())
+    }
+
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Card>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept.values().filter(|card| card.person() == person).collect::<Vec<_>>();
+        let skipped = mine.len().saturating_sub(most);
+
+        Ok(mine.into_iter().skip(skipped).cloned().collect())
+    }
+}
+
+#[derive(Default)]
+pub struct FakeCursor {
+    kept: Mutex<Option<Cursor>>,
+}
+
+impl FakeCursor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl CursorRepository for FakeCursor {
+    async fn find(&self) -> Result<Option<Cursor>, StoreError> {
+        Ok(self.kept.lock().await.clone())
+    }
+
+    async fn put(&self, cursor: &Cursor) -> Result<(), StoreError> {
+        *self.kept.lock().await = Some(cursor.clone());
+
+        Ok(())
+    }
+}
+
+// judges each item as scripted, keeping what it was given of each
+pub struct FakeJudge {
+    opinions: Mutex<VecDeque<Result<Opinion, JudgeError>>>,
+    given: Mutex<Vec<String>>,
+}
+
+impl FakeJudge {
+    pub fn new(opinions: Vec<Result<Opinion, JudgeError>>) -> Self {
+        Self {
+            opinions: Mutex::new(opinions.into()),
+            given: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub async fn given(&self) -> Vec<String> {
+        self.given.lock().await.clone()
+    }
+}
+
+#[async_trait]
+impl Judge for FakeJudge {
+    async fn judge(&self, case: &Case<'_>) -> Result<Opinion, JudgeError> {
+        let titles = |judgments: &[&Judgment]| {
+            judgments
+                .iter()
+                .map(|judgment| judgment.sighting().title().to_owned())
+                .collect::<Vec<_>>()
+        };
+        self.given.lock().await.push(format!(
+            "{} reads {:?}, before {:?}; fitting {:?}, pressed {:?}",
+            case.title(),
+            case.text(),
+            case.earlier(),
+            titles(case.fitting()),
+            titles(case.examples())
+        ));
+
+        match self.opinions.lock().await.pop_front() {
+            Some(opinion) => opinion,
+            None => Err(JudgeError::Unavailable {
+                reason: "the script has no more opinions".to_owned(),
+            }),
         }
     }
 }

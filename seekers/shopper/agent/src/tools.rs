@@ -6,7 +6,7 @@ use seeker::finders::FinderState;
 use seeker::port::{Broker, BrokerError, Window};
 use serde_json::json;
 use shopper_actions::agent::Briefing;
-use shopper_actions::repositories::{RequestRepository, StoreError};
+use shopper_actions::repositories::{JudgmentRepository, RequestRepository, StoreError};
 use shopper_actions::requests::change_request::{ChangeRequest, ChangeRequestError};
 use shopper_actions::requests::request_status::{RequestStatus, RequestStatusError};
 use shopper_actions::requests::start_request::{Start, StartRequest};
@@ -24,6 +24,7 @@ use crate::wire::{
 pub struct ShopperTools<'a> {
     bot: TelegramId,
     requests: &'a dyn RequestRepository,
+    judgments: &'a dyn JudgmentRepository,
     broker: &'a dyn Broker,
     tools: Vec<Tool>,
 }
@@ -32,6 +33,7 @@ impl<'a> ShopperTools<'a> {
     pub fn new(
         bot: TelegramId,
         requests: &'a dyn RequestRepository,
+        judgments: &'a dyn JudgmentRepository,
         broker: &'a dyn Broker,
     ) -> Self {
         let tools = vec![
@@ -59,7 +61,7 @@ impl<'a> ShopperTools<'a> {
             Tool::new(
                 "pause_request",
                 "Pauses a request: no new order goes out for it until it is resumed. The latest one runs out by \
-                 itself within days, so some findings may still come.",
+                 itself within days, so some things may still be found and sent to them.",
                 RequestIdIn::schema(),
             ),
             Tool::new(
@@ -69,15 +71,15 @@ impl<'a> ShopperTools<'a> {
             ),
             Tool::new(
                 "end_request",
-                "Ends a request for good: it can't be resumed or revised after. The latest order runs out by \
-                 itself within days.",
+                "Ends a request for good: it can't be resumed or revised after, and nothing more found for it is \
+                 sent to them.",
                 RequestIdIn::schema(),
             ),
             Tool::new(
                 "request_status",
-                "Tells how a request is doing: its terms and state, and its latest order, with the terms that \
-                 order was sent with, and each finder's answer, yes or no with a reason, and how many findings \
-                 it has posted. What you start or change in this turn goes out after it, so until then the \
+                "Tells how a request is doing: its terms and state, how the things found for it stand, and its \
+                 latest order, with the terms that order was sent with, and each finder's answer, yes or no with \
+                 a reason, and how many findings it has posted. What you start or change in this turn goes out after it, so until then the \
                  latest order, if there is one, is from before.",
                 RequestIdIn::schema(),
             ),
@@ -86,6 +88,7 @@ impl<'a> ShopperTools<'a> {
         Self {
             bot,
             requests,
+            judgments,
             broker,
             tools,
         }
@@ -99,6 +102,7 @@ impl<'a> ShopperTools<'a> {
             turn: TurnId::new(self.bot, person, briefing.first()),
             started: AtomicU32::new(0),
             requests: self.requests,
+            judgments: self.judgments,
             broker: self.broker,
             tools: &self.tools,
         }
@@ -111,6 +115,7 @@ pub struct TurnTools<'a> {
     turn: TurnId,
     started: AtomicU32,
     requests: &'a dyn RequestRepository,
+    judgments: &'a dyn JudgmentRepository,
     broker: &'a dyn Broker,
     tools: &'a [Tool],
 }
@@ -196,7 +201,7 @@ impl TurnTools<'_> {
             }
             "request_status" => {
                 let asked = serde_json::from_str::<RequestIdIn>(input)?;
-                let status = RequestStatus::new(self.requests, self.broker)
+                let status = RequestStatus::new(self.requests, self.judgments, self.broker)
                     .run(self.person, RequestId::new(asked.id))
                     .await?;
 
@@ -254,9 +259,11 @@ mod tests {
     use seeker::testing::FakeBroker;
     use serde_json::value::RawValue;
     use shopper_actions::requests::send_request::{Cadence, SendRequest};
-    use shopper_actions::testing::FakeRequests;
+    use shopper_actions::testing::{FakeJudgments, FakeRequests};
+    use shopper_domain::judgment::{Judgment, Judgments, Opinion, Ruling};
     use shopper_domain::message::MessageNumber;
     use shopper_domain::people::Person;
+    use shopper_domain::sighting::{FindingPlace, ItemId, Sighting, TextDigest};
     use time::macros::datetime;
 
     use super::*;
@@ -294,12 +301,14 @@ mod tests {
         );
         let broker = FakeBroker::new(connection, vec![(shop, Some(only_cars)), (market, None)]);
         let requests = FakeRequests::new();
-        let shopper = ShopperTools::new(TelegramId::new(1), &requests, &broker);
+        let judgments = FakeJudgments::new();
+        let shopper = ShopperTools::new(TelegramId::new(1), &requests, &judgments, &broker);
 
         let john = Person::new("John Doe", TelegramId::new(100));
+        let none = Judgments::default();
         let jane = Person::new("Jane Doe", TelegramId::new(200));
-        let johns_turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[]);
-        let janes_turn = Briefing::new(&jane, Vec::new(), MessageNumber::new(8), &[]);
+        let johns_turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[], &none, &[]);
+        let janes_turn = Briefing::new(&jane, Vec::new(), MessageNumber::new(8), &[], &none, &[]);
         let johns = shopper.for_turn(&johns_turn);
         let taken_again = shopper.for_turn(&johns_turn);
         let janes = shopper.for_turn(&janes_turn);
@@ -318,6 +327,24 @@ mod tests {
         send.run(john.telegram(), request.id()).await.unwrap();
         let once_sent = outcome(&johns, "request_status", &only_id).await;
 
+        // two sofas found: one fits, the other is still to be read
+        for n in 1..=2 {
+            let place = FindingPlace::new(Uuid::from_u128(1), n);
+            let title = format!("Sofa {n}");
+            let sighting = Sighting::new(
+                ItemId::unreferenced(place),
+                place,
+                registered_at,
+                &title,
+                None,
+                TextDigest::new("a sofa"),
+            );
+            let found = Judgment::new(request.id(), sighting);
+            let fits = Opinion::new(Ruling::Fits, "Grey, as you asked", None, "3 seats");
+            let found = if n == 1 { found.judged(fits, 1) } else { found };
+            judgments.add(&found).await.unwrap();
+        }
+
         let grey = format!(
             r#"{{"id":"{}","terms":{{"want":"grey sofa","constraints":[{{"key":"price","op":"lte","value":500}}]}}}}"#,
             request.id()
@@ -335,16 +362,18 @@ mod tests {
         let sofa_terms = r#"{"want":"sofa","location":"Dubai"}"#;
         let grey_terms =
             r#"{"want":"grey sofa","constraints":[{"key":"price","op":"lte","value":500}]}"#;
-        let sofa_out = |latest_change: &str| {
+        let sofa_out = |latest_change: &str, found: &str| {
             format!(
-                r#"{{"id":"{id}","state":"searching","revision":1,"terms":{sofa_terms},"notes":"No leather","latest_change":"{latest_change}"}}"#
+                r#"{{"id":"{id}","state":"searching","revision":1,"terms":{sofa_terms},"notes":"No leather","latest_change":"{latest_change}"{found}}}"#
             )
         };
-        let grey_out = |state: &str| {
+        let grey_out = |state: &str, found: &str| {
             format!(
-                r#"{{"id":"{id}","state":"{state}","revision":2,"terms":{grey_terms},"notes":"No leather","latest_change":"{owed}"}}"#
+                r#"{{"id":"{id}","state":"{state}","revision":2,"terms":{grey_terms},"notes":"No leather","latest_change":"{owed}"{found}}}"#
             )
         };
+        let nothing_found = r#","found":"nothing yet""#;
+        let two_found = r#","found":"2 things: 1 fit, 1 are still to be read; 1 of them were read before the latest change to this request, and are read again once a finder posts them again""#;
         assert_eq!(
             finders,
             r#"{"finders":[{"id":"big-shop","title":"Big shop","description":"Cars in Dubai"},{"id":"small-market","title":"Small market"}],"total":2}"#
@@ -355,11 +384,14 @@ mod tests {
         );
         assert_eq!(
             [&started, &started_again],
-            [&sofa_out(owed), &sofa_out(owed)]
+            [&sofa_out(owed, ""), &sofa_out(owed, "")]
         );
         assert_eq!(
             before_it_is_sent,
-            format!(r#"{{"request":{},"latest_order":null}}"#, sofa_out(owed))
+            format!(
+                r#"{{"request":{},"latest_order":null}}"#,
+                sofa_out(owed, nothing_found)
+            )
         );
         let sofa_order = format!(
             r#"{{"terms":{sofa_terms},"published_at":"2026-01-01T10:00:00Z","state":"active","finders":[{{"finder":"big-shop","answer":"no","reason":"Only cars here","findings":0}},{{"finder":"small-market","answer":"none yet","findings":0}}]}}"#
@@ -368,21 +400,21 @@ mod tests {
             once_sent,
             format!(
                 r#"{{"request":{},"latest_order":{sofa_order}}}"#,
-                sofa_out("the broker has it")
+                sofa_out("the broker has it", nothing_found)
             )
         );
-        assert_eq!(revised, grey_out("searching"));
+        assert_eq!(revised, grey_out("searching", ""));
         assert_eq!(
             after_the_change,
             format!(
                 r#"{{"request":{},"latest_order":{sofa_order}}}"#,
-                grey_out("searching")
+                grey_out("searching", two_found)
             )
         );
-        assert_eq!(paused, grey_out("paused"));
-        assert_eq!(resumed, grey_out("searching"));
+        assert_eq!(paused, grey_out("paused", ""));
+        assert_eq!(resumed, grey_out("searching", ""));
         assert_eq!(not_hers, format!("failed: this person has no request {id}"));
-        assert_eq!(ended, grey_out("ended"));
+        assert_eq!(ended, grey_out("ended", ""));
         assert_eq!(unknown, "failed: there is no tool called buy_it");
     }
 
@@ -394,9 +426,11 @@ mod tests {
         );
         let broker = FakeBroker::new(connection, Vec::new());
         let requests = FakeRequests::new();
-        let shopper = ShopperTools::new(TelegramId::new(1), &requests, &broker);
+        let judgments = FakeJudgments::new();
+        let shopper = ShopperTools::new(TelegramId::new(1), &requests, &judgments, &broker);
         let john = Person::new("John Doe", TelegramId::new(100));
-        let turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[]);
+        let none = Judgments::default();
+        let turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[], &none, &[]);
 
         let cut_off = shopper.for_turn(&turn);
         outcome(&cut_off, "start_request", r#"{"terms":{"want":"sofa"}}"#).await;

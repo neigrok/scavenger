@@ -20,6 +20,8 @@ pub struct Message {
     person: TelegramId,
     number: MessageNumber,
     text: String,
+    // the message of their chat it replies to
+    replying_to: Option<MessageNumber>,
 }
 
 impl Message {
@@ -28,6 +30,14 @@ impl Message {
             person,
             number,
             text: text.to_owned(),
+            replying_to: None,
+        }
+    }
+
+    pub fn with_replying_to(self, replying_to: Option<MessageNumber>) -> Self {
+        Self {
+            replying_to,
+            ..self
         }
     }
 
@@ -41,5 +51,9 @@ impl Message {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn replying_to(&self) -> Option<MessageNumber> {
+        self.replying_to
     }
 }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use shopper_actions::requests::request_status::Status;
+use shopper_domain::judgment::Tally;
 use shopper_domain::request::{LatestChange, Request, RequestState, Terms};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -75,7 +76,8 @@ fn notes_schema() -> Value {
         "type": "string",
         "description": "The person's taste, in plain words, which finders never see: what they like and \
                         dislike, and why. Leave it empty until they say something of the kind, and never \
-                        repeat the terms in it."
+                        repeat the terms in it. When they write in another language than English, it starts by \
+                        saying so, as in \"They write in Spanish.\": the words on their cards go by it."
     })
 }
 
@@ -203,6 +205,43 @@ pub struct RequestOut<'a> {
     terms: &'a RawValue,
     notes: &'a str,
     latest_change: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    found: Option<String>,
+}
+
+impl RequestOut<'_> {
+    // how the things found for it stand, in words, and only the counts there are
+    pub fn with_found(self, tally: Tally) -> Self {
+        let counts = [
+            (tally.fit, "fit"),
+            (tally.liked, "they pressed ✅ on"),
+            (tally.disliked, "they pressed ❌ on"),
+            (tally.miss, "don't fit"),
+            (tally.repeat, "repeat one that fits"),
+            (tally.waiting, "are still to be read"),
+        ];
+        let total = counts.iter().map(|(count, _)| count).sum::<usize>();
+        let counts = counts
+            .iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, what)| format!("{count} {what}"))
+            .collect::<Vec<_>>();
+
+        let found = match (total, tally.stale) {
+            (0, _) => "nothing yet".to_owned(),
+            (_, 0) => format!("{total} things: {}", counts.join(", ")),
+            (_, stale) => format!(
+                "{total} things: {}; {stale} of them were read before the latest change to this request, and \
+                 are read again once a finder posts them again",
+                counts.join(", ")
+            ),
+        };
+
+        Self {
+            found: Some(found),
+            ..self
+        }
+    }
 }
 
 impl<'a> TryFrom<&'a Request> for RequestOut<'a> {
@@ -228,6 +267,7 @@ impl<'a> TryFrom<&'a Request> for RequestOut<'a> {
             terms: serde_json::from_str(request.terms().json())?,
             notes: request.notes(),
             latest_change,
+            found: None,
         })
     }
 }
@@ -248,7 +288,7 @@ impl<'a> TryFrom<&'a Status> for StatusOut<'a> {
     type Error = serde_json::Error;
 
     fn try_from(status: &'a Status) -> Result<Self, serde_json::Error> {
-        let request = RequestOut::try_from(status.request())?;
+        let request = RequestOut::try_from(status.request())?.with_found(status.tally());
         let latest_order = status.order().map(OrderOut::from);
 
         Ok(Self {

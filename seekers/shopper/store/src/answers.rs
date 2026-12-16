@@ -28,6 +28,7 @@ impl From<&Answer> for AnswerRow {
         let delivery = match answer.delivery() {
             Delivery::Unsent => "unsent",
             Delivery::Sent => "sent",
+            Delivery::Refused => "refused",
         };
 
         Self {
@@ -46,6 +47,7 @@ impl TryFrom<AnswerRow> for Answer {
         let delivery = match row.delivery.as_str() {
             "unsent" => Delivery::Unsent,
             "sent" => Delivery::Sent,
+            "refused" => Delivery::Refused,
             other => {
                 return Err(StoreError::new(
                     "read an answer",
@@ -151,6 +153,9 @@ mod tests {
         let twice = answers.add(&Answer::new(john, MessageNumber::new(2), "Again")).await;
 
         answers.put(&colour.sent()).await.unwrap();
+        let blank = Answer::new(john, MessageNumber::new(3), " ");
+        answers.add(&blank).await.unwrap();
+        answers.put(&blank.refused()).await.unwrap();
         let unsent = answers.unsent(john).await.unwrap();
         let recent = answers.recent(john, 10).await.unwrap();
 
@@ -166,6 +171,9 @@ mod tests {
                 .to_owned())
         );
         assert_eq!(unsent, ["Grey it is"]);
-        assert_eq!(recent, ["Which colour? Sent", "Grey it is Unsent"]);
+        assert_eq!(
+            recent,
+            ["Which colour? Sent", "  Refused", "Grey it is Unsent"]
+        );
     }
 }

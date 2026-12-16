@@ -1,5 +1,5 @@
 use crate::answer::Answer;
-use crate::message::Message;
+use crate::message::{Message, MessageNumber};
 
 // a line of a person's chat with the shopper, as the agent reads it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,11 @@ impl Transcript {
             }
             None => self.messages.iter().collect(),
         }
+    }
+
+    // the messages its people replied to
+    pub fn replied_to(&self) -> Vec<MessageNumber> {
+        self.messages.iter().filter_map(Message::replying_to).collect()
     }
 
     // its newest lines in the order of the talk
