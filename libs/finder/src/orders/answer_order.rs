@@ -4,6 +4,10 @@ use crate::answers::{Answers, AnswersError};
 use crate::broker::{Broker, BrokerError, Order, OrderId, Verdict};
 use crate::judge::{Judge, JudgeError};
 
+// the broker takes a reason of this many bytes at most, and an answer is kept before it is sent: one too long
+// would be refused for as long as its order is active
+const REASON_BYTES: usize = 2000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum AnswerOrderError {
     #[error(transparent)]
@@ -41,7 +45,7 @@ impl<'a, Q: Send + Sync> AnswerOrder<'a, Q> {
             return Ok(kept);
         }
 
-        let answer = self.judge.judge(order).await?;
+        let answer = self.judge.judge(order).await?.with_reason_within(REASON_BYTES);
 
         self.answers.keep(order.id(), &answer).await?;
         self.send(order.id(), &answer).await?;
@@ -109,5 +113,21 @@ mod tests {
             *broker.answers.lock().await,
             [(sofa.id(), Verdict::No, "Sold out.".to_owned())]
         );
+    }
+
+    #[tokio::test]
+    async fn a_reason_longer_than_the_broker_takes_is_kept_and_sent_cut() {
+        let broker = FakeBroker::new();
+        let judge = FakeJudge::new();
+        let answers = FakeAnswers::new();
+        // the 2000th byte falls inside a letter
+        let long = order(1, &format!("my {}", "диван".repeat(400)));
+
+        let answered = AnswerOrder::new(&broker, &judge, &answers).run(&long).await.unwrap();
+
+        let sent = broker.answers.lock().await[0].2.clone();
+        assert_eq!(sent.len(), 1999);
+        assert_eq!(answered.reason(), sent);
+        assert_eq!(answers.kept.lock().await[&long.id()].reason(), sent);
     }
 }

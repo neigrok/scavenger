@@ -129,6 +129,32 @@ services:
         target: /etc/dubizzle/clients.toml
         read_only: true
 
+  # starts with the rest once its client reads amazon.ae (finders/amazon/README.md §5): until then, only with
+  # --profile amazon
+  amazon:
+    profiles: [amazon]
+    build:
+      context: ..
+      dockerfile: finders/amazon/Dockerfile
+    image: scavenger/amazon
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/amazon/clients.toml
+    volumes:
+      - amazon:/data
+      - type: bind
+        source: ../finders/amazon/amazon.toml
+        target: /etc/amazon/amazon.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/amazon/clients.toml
+        read_only: true
+
   # a seeker for a few people over Telegram (seekers/shopper/README.md)
   shopper:
     build:
@@ -182,4 +208,5 @@ volumes:
   telegram:
   carswitch:
   dubizzle:
+  amazon:
   shopper:

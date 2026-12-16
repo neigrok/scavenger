@@ -7,6 +7,12 @@ members = [
     "broker/files",
     "broker/api",
     "broker/app",
+    "finders/amazon/domain",
+    "finders/amazon/actions",
+    "finders/amazon/site",
+    "finders/amazon/reader",
+    "finders/amazon/store",
+    "finders/amazon/app",
     "finders/carswitch/domain",
     "finders/carswitch/actions",
     "finders/carswitch/reader",
@@ -50,6 +56,11 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+amazon-actions = { path = "finders/amazon/actions" }
+amazon-domain = { path = "finders/amazon/domain" }
+amazon-reader = { path = "finders/amazon/reader" }
+amazon-site = { path = "finders/amazon/site" }
+amazon-store = { path = "finders/amazon/store" }
 broker-domain = { path = "broker/domain" }
 broker-actions = { path = "broker/actions" }
 broker-api = { path = "broker/api" }

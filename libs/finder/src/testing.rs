@@ -29,6 +29,8 @@ pub struct FakeBroker {
     pub releases: Mutex<Vec<(OrderId, SlotNumber)>>,
     pub findings: Mutex<Vec<Finding>>,
     pub refusal: Mutex<Option<BrokerError>>,
+    // the next slot made ready is, but the finder doesn't hear of it
+    pub loses_ready: Mutex<bool>,
 }
 
 impl FakeBroker {
@@ -133,6 +135,16 @@ impl Broker for FakeBroker {
         file: &File,
     ) -> Result<(), BrokerError> {
         self.refused().await?;
+
+        let slots = self.slots.lock().await;
+        let closed = slots.iter().any(|(held, kept)| {
+            *held == order && kept.number() == slot && kept.state().is_closed()
+        });
+
+        if closed {
+            return Err(BrokerError::SlotClosed { order, slot });
+        }
+
         self.uploads.lock().await.push((order, slot, file.clone()));
 
         Ok(())
@@ -151,6 +163,12 @@ impl Broker for FakeBroker {
             if *held == order && kept.number() == slot {
                 *kept = Slot::new(slot, kept.reservation(), SlotState::Ready);
             }
+        }
+
+        if std::mem::take(&mut *self.loses_ready.lock().await) {
+            return Err(BrokerError::Unreachable {
+                reason: "the answer was lost".to_owned(),
+            });
         }
 
         Ok(())

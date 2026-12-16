@@ -3,10 +3,10 @@ pub mod answers;
 pub mod chats;
 mod json;
 pub mod posts;
-pub mod remembered_answers;
 
 use std::path::Path;
 
+use llm::remembered_answers::RememberedAnswers;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use telegram_actions::repositories::StoreError;
@@ -15,7 +15,6 @@ use crate::ads::AdStore;
 use crate::answers::AnswerStore;
 use crate::chats::ChatStore;
 use crate::posts::PostStore;
-use crate::remembered_answers::RememberedAnswers;
 
 // the finder's own SQLite file: the mirror of its chats, their readings, and its answers
 pub struct Database {

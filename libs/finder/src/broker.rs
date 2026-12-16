@@ -104,10 +104,19 @@ impl Budget {
     }
 }
 
+// what an order wants to be answered with: a finding for each thing that fits, or the market of such things
+// (docs/market-orders.md)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Items,
+    Market,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
     id: OrderId,
     content: String,
+    wanted: Wanted,
     budget: Option<Budget>,
     published_at: OffsetDateTime,
     active_until: OffsetDateTime,
@@ -124,10 +133,15 @@ impl Order {
         Self {
             id,
             content: content.to_owned(),
+            wanted: Wanted::Items,
             budget,
             published_at,
             active_until,
         }
+    }
+
+    pub fn with_wanted(self, wanted: Wanted) -> Self {
+        Self { wanted, ..self }
     }
 
     pub fn id(&self) -> OrderId {
@@ -136,6 +150,10 @@ impl Order {
 
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    pub fn wanted(&self) -> Wanted {
+        self.wanted
     }
 
     pub fn budget(&self) -> Option<&Budget> {

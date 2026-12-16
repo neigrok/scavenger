@@ -1,10 +1,11 @@
 use serde::Deserialize;
+use serde_json::Value;
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use time::serde::rfc3339;
 
 use crate::broker::{
-    Budget, Finding, Order, OrderId, ReservationId, Seq, Slot, SlotNumber, SlotState,
+    Budget, Finding, Order, OrderId, ReservationId, Seq, Slot, SlotNumber, SlotState, Wanted,
 };
 
 #[derive(Deserialize)]
@@ -28,9 +29,12 @@ pub struct OrderIn {
     pub content: Box<RawValue>,
 }
 
-#[derive(Deserialize)]
+// what every finder reads of an order's content (docs/order-content.md). The broker checks none of it, so each
+// field may hold anything, and one that doesn't read leaves the other as it is
+#[derive(Default, Deserialize)]
 struct ContentIn {
-    budget: Option<BudgetIn>,
+    answer: Option<Value>,
+    budget: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -41,10 +45,16 @@ struct BudgetIn {
 
 impl From<OrderIn> for Order {
     fn from(order: OrderIn) -> Self {
-        let budget = serde_json::from_str::<ContentIn>(order.content.get())
-            .ok()
-            .and_then(|content| content.budget)
+        let content = serde_json::from_str::<ContentIn>(order.content.get()).unwrap_or_default();
+
+        let budget = content
+            .budget
+            .and_then(|budget| serde_json::from_value::<BudgetIn>(budget).ok())
             .map(|budget| Budget::new(&budget.amount, &budget.currency));
+        let wanted = match content.answer.as_ref().and_then(Value::as_str) {
+            Some("market") => Wanted::Market,
+            Some(_) | None => Wanted::Items,
+        };
 
         Order::new(
             order.id,
@@ -53,6 +63,7 @@ impl From<OrderIn> for Order {
             order.published_at,
             order.active_until,
         )
+        .with_wanted(wanted)
     }
 }
 
@@ -143,4 +154,37 @@ impl From<FindingIn> for Finding {
 pub struct ErrorIn {
     pub error: String,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_order_says_if_it_wants_the_market_and_wants_items_whatever_else_it_says() {
+        let wanted = [
+            json!({ "want": "a sofa", "answer": "market" }),
+            json!({ "want": "a sofa", "answer": "market", "budget": "500 AED" }),
+            json!({ "want": "a sofa", "answer": 5 }),
+            json!({ "want": "a sofa" }),
+        ]
+        .map(|content| {
+            let order = json!({
+                "id": "00000000-0000-0000-0000-000000000001",
+                "published_at": "2026-12-16T10:00:00Z",
+                "active_until": "2026-12-17T10:00:00Z",
+                "content": content,
+            });
+            let read = serde_json::from_str::<OrderIn>(&order.to_string()).unwrap();
+
+            Order::from(read).wanted()
+        });
+
+        assert_eq!(
+            wanted,
+            [Wanted::Market, Wanted::Market, Wanted::Items, Wanted::Items]
+        );
+    }
 }

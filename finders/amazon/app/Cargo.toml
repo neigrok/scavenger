@@ -1,0 +1,27 @@
+[package]
+name = "amazon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+amazon-actions.workspace = true
+amazon-domain.workspace = true
+amazon-reader.workspace = true
+amazon-site.workspace = true
+amazon-store.workspace = true
+clients.workspace = true
+finder.workspace = true
+llm.workspace = true
+clap.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

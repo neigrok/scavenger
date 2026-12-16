@@ -1,9 +1,11 @@
 use async_trait::async_trait;
-use llm::PromptDigest;
-use llm::remembering::{Memory, MemoryError};
 use sqlx::SqlitePool;
 
-// one model's answers this finder read, by the sha256 of the prompt that asked for each
+use crate::PromptDigest;
+use crate::remembering::{Memory, MemoryError};
+
+// one model's answers that read, by the sha256 of the prompt that asked for each, in the table
+// `remembered_answers` of its app's own SQLite file, which that app's migrations make
 pub struct RememberedAnswers {
     pool: SqlitePool,
     model: String,
@@ -59,17 +61,26 @@ impl Memory for RememberedAnswers {
 
 #[cfg(test)]
 mod tests {
-    use llm::Prompt;
     use serde_json::json;
+    use sqlx::sqlite::SqlitePoolOptions;
 
     use super::*;
+    use crate::Prompt;
 
     #[tokio::test]
     async fn an_answer_is_recalled_by_its_model_and_prompt_and_the_latest_one_stands() {
-        let folder = tempfile::tempdir().unwrap();
-        let store = crate::Store::open(&folder.path().join("dubizzle.db")).await.unwrap();
-        let opus = store.remembered_answers("claude-opus-5-5 at high effort");
-        let sonnet = store.remembered_answers("claude-sonnet-5-5 at high effort");
+        let pool =
+            SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE remembered_answers (model TEXT NOT NULL, prompt TEXT NOT NULL, \
+             answer TEXT NOT NULL, PRIMARY KEY (model, prompt))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let opus = RememberedAnswers::new(pool.clone(), "claude-opus-5-5 at high effort");
+        let sonnet = RememberedAnswers::new(pool, "claude-sonnet-5-5 at high effort");
 
         let sofa = Prompt::new(
             "read the order".to_owned(),

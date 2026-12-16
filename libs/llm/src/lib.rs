@@ -1,5 +1,7 @@
 pub mod claude;
 pub mod conversation;
+#[cfg(feature = "sqlite")]
+pub mod remembered_answers;
 pub mod remembering;
 
 use async_trait::async_trait;

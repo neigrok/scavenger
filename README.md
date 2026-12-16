@@ -19,6 +19,7 @@ broker/               the order broker, in Rust
   app/                  the binary: config, wiring, the clock tick, the scheduler
 contract/             plays the broker's contract against a running broker, over HTTP, once
 finders/              one folder per finder, named after the source it searches
+  amazon/               what amazon.ae sells, new or cheaper, for as long as an order is active
   carswitch/            used cars on carswitch.com
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   telegram/             flea-market chats on Telegram, mirrored and read

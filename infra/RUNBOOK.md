@@ -13,6 +13,7 @@ cp infra/clients.example.toml infra/clients.toml
 cp finders/telegram/telegram.example.toml finders/telegram/telegram.toml
 cp finders/carswitch/carswitch.example.toml finders/carswitch/carswitch.toml
 cp finders/dubizzle/dubizzle.example.toml finders/dubizzle/dubizzle.toml
+cp finders/amazon/amazon.example.toml finders/amazon/amazon.toml
 cp seekers/shopper/shopper.example.toml seekers/shopper/shopper.toml
 openssl rand -hex 32
 ```
@@ -37,8 +38,8 @@ every connection without a password.
 
 The finders start after the broker is healthy, and each joins the same way:
 
-- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`), mounted read-only;
-  it reads its own token from there;
+- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`, `amazon`), mounted
+  read-only; it reads its own token from there;
 - **how it runs**: its own `finders/<finder>/<finder>.toml`, mounted read-only, the only place its keys are;
 - **what it keeps**: its own volume (see Data).
 
@@ -48,6 +49,10 @@ account's sign-in through its bot ([finders/telegram/README.md](../finders/teleg
 
 The Dubizzle finder reads Dubizzle's Algolia index and its listing API directly, so no browser is needed
 ([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5).
+
+The Amazon finder waits behind the profile `amazon` until its client reads amazon.ae
+([finders/amazon/README.md](../finders/amazon/README.md) §5): add `--profile amazon` to the start command to start
+it too.
 
 The shopper talks to its people through a bot of its own, apart from the finders' maintenance bot, which
 hears of its troubles. It runs from `seekers/shopper/shopper.toml`, mounted read-only, reaches the broker as
@@ -77,8 +82,8 @@ The broker refuses to start on an id listed twice, a token shared by two clients
 and says which client is wrong. It never logs a token.
 
 Every other app reads its own entry from the same file at start: the UI `ui-seeker`, a seeker; the finders
-`telegram`, `carswitch` and `dubizzle`. Each refuses to start if its entry is missing or has the other role, and says
-which. After changing an entry, restart the broker and that app:
+`telegram`, `carswitch`, `dubizzle` and `amazon`. Each refuses to start if its entry is missing or has the other
+role, and says which. After changing an entry, restart the broker and that app:
 
 ```
 docker compose -f infra/compose.yaml restart broker ui
@@ -89,8 +94,8 @@ docker compose -f infra/compose.yaml restart broker ui
 The database lives in the volume `scavenger_postgres`, and the findings' files in `scavenger_data`,
 mounted at the broker's `/data`. Each finder keeps its own volume at its `/data`: `scavenger_telegram` holds
 the mirror and the account's session, which is the account itself and as secret as `telegram.toml`;
-`scavenger_carswitch` and `scavenger_dubizzle` hold the answers. `scavenger_shopper` holds what the shopper
-keeps: its people's messages. `down` and `up` keep them all; only
+`scavenger_carswitch`, `scavenger_dubizzle` and `scavenger_amazon` hold the answers. `scavenger_shopper` holds
+what the shopper keeps: its people's messages. `down` and `up` keep them all; only
 `docker compose -f infra/compose.yaml down --volumes` deletes them. There are no backups.
 
 To move a mirror made by `cargo run -p telegram` into its volume, once, stop that finder first (Telegram

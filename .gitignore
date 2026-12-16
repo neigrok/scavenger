@@ -2,6 +2,7 @@
 /infra/clients.toml
 /data
 /finders/telegram/telegram.toml
+/finders/amazon/amazon.toml
 /finders/carswitch/carswitch.toml
 /finders/dubizzle/dubizzle.toml
 /seekers/shopper/shopper.toml

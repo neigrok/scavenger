@@ -14,6 +14,24 @@ impl<Q> Answer<Q> {
         }
     }
 
+    // the same answer, its reason cut to this many bytes at most
+    pub fn with_reason_within(self, bytes: usize) -> Self {
+        let cut = |mut reason: String| {
+            reason.truncate(reason.floor_char_boundary(bytes));
+            reason
+        };
+
+        match self {
+            Answer::Yes { query, reason } => Answer::Yes {
+                query,
+                reason: cut(reason),
+            },
+            Answer::No { reason } => Answer::No {
+                reason: cut(reason),
+            },
+        }
+    }
+
     pub fn query(&self) -> Option<&Q> {
         match self {
             Answer::Yes { query, .. } => Some(query),

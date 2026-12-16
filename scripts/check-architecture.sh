@@ -11,6 +11,14 @@ rules='{
     "broker-api": ["broker-domain", "broker-actions"],
     "broker": ["broker-domain", "broker-actions", "broker-store", "broker-files", "broker-api"]
   },
+  "finders/amazon": {
+    "amazon-domain": [],
+    "amazon-actions": ["amazon-domain"],
+    "amazon-site": ["amazon-domain", "amazon-actions"],
+    "amazon-reader": ["amazon-domain", "amazon-actions"],
+    "amazon-store": ["amazon-domain", "amazon-actions"],
+    "amazon": ["amazon-domain", "amazon-actions", "amazon-site", "amazon-reader", "amazon-store"]
+  },
   "finders/carswitch": {
     "carswitch-domain": [],
     "carswitch-actions": ["carswitch-domain"],
@@ -43,7 +51,7 @@ rules='{
     "shopper-agent": ["shopper-domain", "shopper-actions"],
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent"]
   },
-  "domains": ["broker-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain", "shopper-domain"],
+  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain", "shopper-domain"],
   "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

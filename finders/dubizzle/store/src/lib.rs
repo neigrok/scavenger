@@ -1,5 +1,4 @@
 mod query;
-pub mod remembered_answers;
 
 use std::path::{Path, PathBuf};
 
@@ -8,13 +7,13 @@ use dubizzle_domain::query::Query;
 use finder::answers::{Answers, AnswersError};
 use finder::broker::OrderId;
 use finder_domain::answer::Answer;
+use llm::remembered_answers::RememberedAnswers;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::query::StoredQuery;
-use crate::remembered_answers::RememberedAnswers;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

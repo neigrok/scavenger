@@ -1,0 +1,14 @@
+[package]
+name = "amazon-site"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+amazon-actions.workspace = true
+amazon-domain.workspace = true
+async-trait.workspace = true
+
+[lints]
+workspace = true
