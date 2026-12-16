@@ -40,6 +40,8 @@ pub trait Broker: Send + Sync {
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError>;
 
+    async fn slot(&self, order: OrderId, n: u64) -> Result<AsOf<Slot>, BrokerError>;
+
     async fn schedules(
         &self,
         filter: &ScheduleFilter,
@@ -198,5 +200,15 @@ pub enum BrokerError {
 impl BrokerError {
     pub fn is_refused_as(&self, refused_code: &str) -> bool {
         matches!(self, BrokerError::Refused { code, .. } if code == refused_code)
+    }
+
+    // every call fails with it, not this one alone: it is tried again once the broker is back
+    pub fn is_outage(&self) -> bool {
+        match self {
+            BrokerError::Unreachable { .. } | BrokerError::TokenRefused { .. } => true,
+            BrokerError::Refused { .. }
+            | BrokerError::CursorUnknown { .. }
+            | BrokerError::Unreadable { .. } => false,
+        }
     }
 }

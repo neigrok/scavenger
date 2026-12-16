@@ -23,8 +23,12 @@ pub enum BotError {
     Unsendable { call: String, reason: String },
     #[error("Telegram's answer to the bot's {call} no longer reads: {reason}")]
     Unreadable { call: String, reason: String },
+    // asked again, it would be refused again: a chat that blocked the bot, a photo that isn't one
     #[error("Telegram refused the bot's {call}: {description}")]
     Refused { call: String, description: String },
+    // not the call's fault: Telegram is in trouble, or no longer knows the bot's token
+    #[error("Telegram can't take the bot's {call} now: {description}")]
+    Unserved { call: String, description: String },
     #[error("Telegram asks the bot to wait {} s before its next {call}", retry_after.as_secs())]
     Flooded { call: String, retry_after: Duration },
 }
@@ -278,6 +282,7 @@ impl Bot {
 struct AnswerIn<T> {
     ok: bool,
     result: Option<T>,
+    error_code: Option<u16>,
     description: Option<String>,
     parameters: Option<ParametersIn>,
 }
@@ -303,22 +308,25 @@ enum ShownIn {
 
 impl<T> AnswerIn<T> {
     fn result(self, call: &str) -> Result<T, BotError> {
-        let retry_after = self.parameters.and_then(|parameters| parameters.retry_after);
-
-        match (self.ok, self.result, retry_after) {
-            (true, Some(result), _) => Ok(result),
-            (true, None, _) => Err(BotError::Unreadable {
+        if self.ok {
+            return self.result.ok_or_else(|| BotError::Unreadable {
                 call: call.to_owned(),
                 reason: "an answer without a result".to_owned(),
-            }),
-            (false, _, Some(seconds)) => Err(BotError::Flooded {
-                call: call.to_owned(),
+            });
+        }
+
+        let call = call.to_owned();
+        if let Some(seconds) = self.parameters.and_then(|parameters| parameters.retry_after) {
+            return Err(BotError::Flooded {
+                call,
                 retry_after: Duration::from_secs(seconds),
-            }),
-            (false, _, None) => Err(BotError::Refused {
-                call: call.to_owned(),
-                description: self.description.unwrap_or_else(|| "no reason given".to_owned()),
-            }),
+            });
+        }
+
+        let description = self.description.unwrap_or_else(|| "no reason given".to_owned());
+        match self.error_code {
+            Some(400 | 403) => Err(BotError::Refused { call, description }),
+            Some(_) | None => Err(BotError::Unserved { call, description }),
         }
     }
 }
@@ -352,10 +360,11 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_says_why_or_how_long_to_wait() {
+    fn a_refusal_for_good_is_told_from_a_wait_and_from_an_outage() {
         let answers = [
             json!({"ok": true, "result": true}),
             json!({"ok": false, "error_code": 400, "description": "Bad Request: chat not found"}),
+            json!({"ok": false, "error_code": 401, "description": "Unauthorized"}),
             json!({
                 "ok": false,
                 "error_code": 429,
@@ -376,6 +385,7 @@ mod tests {
                     "Telegram refused the bot's sendMessage: Bad Request: chat not found"
                         .to_owned()
                 ),
+                Err("Telegram can't take the bot's sendMessage now: Unauthorized".to_owned()),
                 Err("Telegram asks the bot to wait 5 s before its next sendMessage".to_owned()),
             ]
         );

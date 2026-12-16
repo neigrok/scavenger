@@ -116,14 +116,24 @@ pub struct StoredFile {
     name: FileName,
     media_type: String,
     size: u64,
+    sha256: String,
+    role: Option<String>,
 }
 
 impl StoredFile {
-    pub fn new(name: FileName, media_type: String, size: u64) -> Self {
+    pub fn new(
+        name: FileName,
+        media_type: String,
+        size: u64,
+        sha256: String,
+        role: Option<String>,
+    ) -> Self {
         Self {
             name,
             media_type,
             size,
+            sha256,
+            role,
         }
     }
 
@@ -137,6 +147,15 @@ impl StoredFile {
 
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    // what the finder says the file is: its record, a message, a photo
+    pub fn role(&self) -> Option<&str> {
+        self.role.as_deref()
     }
 
     pub fn is_image(&self) -> bool {
@@ -241,6 +260,10 @@ impl FindingPosted {
             envelope,
             files,
         }
+    }
+
+    pub fn series(&self) -> Option<ScheduleId> {
+        self.series
     }
 
     pub fn finding(&self, posted_seq: Seq) -> Finding {

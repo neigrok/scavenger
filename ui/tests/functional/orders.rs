@@ -189,6 +189,8 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             FileName::new(name.to_string()).unwrap(),
             media_type.to_string(),
             2048,
+            format!("sha256 of {name}"),
+            None,
         )
     };
     let found = SlotEnd::Ready {

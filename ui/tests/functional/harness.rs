@@ -428,6 +428,10 @@ impl Broker for FakeBroker {
         Ok(())
     }
 
+    async fn slot(&self, _: OrderId, _: u64) -> Result<AsOf<Slot>, BrokerError> {
+        unreachable!("the pages list an order's slots")
+    }
+
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {
         self.asked.lock().unwrap().push(format!(
             "slots of {} offset={} limit={}",
@@ -547,6 +551,8 @@ impl FindingOf {
                     FileName::new(name.to_string()).unwrap(),
                     media_type.to_string(),
                     size,
+                    format!("sha256 of {name}"),
+                    None,
                 )
             })
             .collect();

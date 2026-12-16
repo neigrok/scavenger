@@ -17,7 +17,7 @@ use crate::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
 use crate::slots::Slot;
 use crate::wire::{
     EventPageIn, FinderIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, RunOut,
-    ScheduleAsOfIn, ScheduleIn, ScheduleTermsOut, SlotIn,
+    ScheduleAsOfIn, ScheduleIn, ScheduleTermsOut, SlotAsOfIn, SlotIn,
 };
 
 pub struct Token(String);
@@ -231,6 +231,13 @@ impl Broker for HttpBroker {
             .timeout(Duration::from_secs(10));
 
         self.read::<ListedIn<SlotIn>, _>(&path, request).await
+    }
+
+    async fn slot(&self, order: OrderId, n: u64) -> Result<AsOf<Slot>, BrokerError> {
+        let path = format!("/orders/{}/slots/{n}", order.uuid());
+        let request = self.request(Method::GET, &path).timeout(Duration::from_secs(10));
+
+        self.read::<SlotAsOfIn, _>(&path, request).await
     }
 
     async fn schedules(

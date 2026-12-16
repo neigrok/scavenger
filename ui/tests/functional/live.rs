@@ -27,6 +27,8 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
             FileName::new("photo.jpg".to_string()).unwrap(),
             "image/jpeg".to_string(),
             2048,
+            "sha256 of photo.jpg".to_string(),
+            None,
         )],
     );
     let blue_kettle = FindingPosted::new(

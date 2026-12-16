@@ -206,6 +206,10 @@ mod tests {
             unreachable!("the follower reads only the log")
         }
 
+        async fn slot(&self, _: OrderId, _: u64) -> Result<AsOf<Slot>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
         async fn schedules(
             &self,
             _: &ScheduleFilter,

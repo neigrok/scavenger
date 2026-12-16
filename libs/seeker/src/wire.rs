@@ -166,6 +166,12 @@ pub struct SlotIn {
 }
 
 #[derive(Deserialize)]
+pub struct SlotAsOfIn {
+    slot: SlotIn,
+    events_seq: u64,
+}
+
+#[derive(Deserialize)]
 pub struct EnvelopeIn {
     #[serde(with = "time::serde::rfc3339")]
     observed_at: OffsetDateTime,
@@ -180,6 +186,8 @@ pub struct StoredFileIn {
     name: String,
     media_type: String,
     size: u64,
+    sha256: String,
+    role: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -405,6 +413,16 @@ impl TryFrom<ScheduleAsOfIn> for AsOf<Schedule> {
         let schedule = Schedule::try_from(read.schedule)?;
 
         Ok(AsOf::new(schedule, Seq::new(read.events_seq)))
+    }
+}
+
+impl TryFrom<SlotAsOfIn> for AsOf<Slot> {
+    type Error = WireError;
+
+    fn try_from(read: SlotAsOfIn) -> Result<Self, WireError> {
+        let slot = Slot::try_from(read.slot)?;
+
+        Ok(AsOf::new(slot, Seq::new(read.events_seq)))
     }
 }
 
@@ -670,6 +688,8 @@ impl TryFrom<StoredFileIn> for StoredFile {
             FileName::new(file.name)?,
             file.media_type,
             file.size,
+            file.sha256,
+            file.role,
         ))
     }
 }
