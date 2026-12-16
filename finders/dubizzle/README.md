@@ -85,7 +85,7 @@ slot with:
 - `listing.json`, role `record`: its id, title, price (`price_aed`, and `rent_period`, "a month" or "a year",
   for a rent), url, location, when it was posted, its description, the details the page lists by name, and
   every photo's address;
-- up to four photos, `photo-1.jpg` and on, role `photo`.
+- the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
 
 Its envelope's title is the listing's title and price, with its period for a rent, its url the listing's page, its reference the
 listing's id. The item reserved is the listing at its price (`dubizzle:<id>:<price>`): a price drop is

@@ -262,7 +262,8 @@ An older finding would heat nothing, so none is read.
 
 **Gone.** An ad is gone when the walk doesn't list it, or when a keyword read answers nothing for it and its
 own page agrees: `404`, a redirect, or a record whose `status` is anything but `published`. A gone ad leaves
-the index.
+the index. A search no car matches has no list of ads at all, only a heading that says so. A hot ad whose page
+doesn't parse is logged and passed over, so it keeps no other from being read.
 
 ---
 

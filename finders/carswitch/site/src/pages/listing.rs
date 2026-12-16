@@ -34,6 +34,17 @@ pub fn read(
     ))
 }
 
+// a search no car matches says so in a heading, and leaves its list of ads out. The same words are in a script of
+// every page, so only the heading counts
+pub fn matches_nothing(html: &str, url: &str) -> Result<bool, Mismatch> {
+    let page = Html::parse_document(html);
+    let headings = selector("h2", url)?;
+
+    Ok(page
+        .select(&headings)
+        .any(|heading| heading.text().collect::<String>().trim() == "No cars match your search"))
+}
+
 fn last_page(page: &Html, url: &str) -> Result<Option<u16>, Mismatch> {
     let selector = selector("a[href]", url)?;
 

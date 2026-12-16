@@ -157,6 +157,10 @@ impl Site {
         let url = format!("{SITE}/uae/used-cars/search?keyword={listing}");
         let document = self.listed(&url, Priority::HotAd).await?;
 
+        if pages::listing::matches_nothing(document.html(), &url)? {
+            return Ok(None);
+        }
+
         let listed = pages::listing::read(document.html(), &url, None, &self.names)?;
 
         Ok(listed.ads().iter().find(|ad| ad.listing() == listing).cloned())
@@ -513,13 +517,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_keyword_page_answers_with_the_ad_it_names_and_nothing_else() {
-        let page = Document::new(
-            format!("{SITE}/uae/used-cars/search?keyword=912717"),
-            200,
-            LISTED.to_owned(),
-        );
-        let road = Arc::new(FakeRoad::new(vec![Outcome::Page(page)]));
+    async fn a_keyword_page_answers_with_the_ad_it_names_or_says_that_none_matches() {
+        let words = r#"<script>{"heading":"No cars match your search"}</script>"#;
+        let heading = "<h2>No cars match your search</h2>";
+        let pages = [
+            format!("{LISTED}{words}"),
+            format!("{heading}{words}"),
+            words.to_owned(),
+        ];
+        let road = Arc::new(FakeRoad::new(
+            pages.map(|html| Outcome::Page(Document::new(SITE.to_owned(), 200, html))).to_vec(),
+        ));
         let site = Site::with_roads(
             config(),
             road,
@@ -530,6 +538,10 @@ mod tests {
         let found = site.find(ListingId::new(912717)).await.unwrap();
 
         assert_eq!(found.map(|ad| ad.price().amount()), Some(55000));
-        assert!(site.find(ListingId::new(900001)).await.is_err());
+        assert_eq!(site.find(ListingId::new(900001)).await.unwrap(), None);
+        assert!(matches!(
+            site.find(ListingId::new(900001)).await.unwrap_err(),
+            SiteError::Parsed(_)
+        ));
     }
 }

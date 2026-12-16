@@ -68,7 +68,14 @@ impl Site for FakeSite {
         Ok(self.pages_of_listings.lock().await.get(listing.id()).cloned())
     }
 
+    // every photo reads but one that is gone
     async fn photo(&self, url: &str) -> Result<Photo, SiteError> {
+        if url.ends_with("gone.jpg") {
+            return Err(SiteError::Unread {
+                reason: format!("{url} answered with 404"),
+            });
+        }
+
         Ok(Photo::new("image/jpeg", url.as_bytes().to_vec()))
     }
 }

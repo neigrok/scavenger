@@ -5,6 +5,7 @@ use finder::reservations::Reservations;
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use tracing::warn;
 
 use crate::site::{Site, SiteError};
 
@@ -99,14 +100,22 @@ impl<'a> DeliverListing<'a> {
             .with_reference(shown.id().as_str())
             .with_role("listing.json", "record");
 
-        for (index, url) in page.photos().iter().take(PHOTOS).enumerate() {
-            let photo = self.site.photo(url).await?;
+        for url in page.photos().iter().take(PHOTOS) {
+            let photo = match self.site.photo(url).await {
+                Ok(photo) => photo,
+                // a listing is worth telling without one of its photos
+                Err(error) => {
+                    warn!(%error, url, "the photo can't be read, so the listing goes without it");
+                    continue;
+                }
+            };
             let extension = match photo.media_type() {
                 "image/png" => "png",
                 "image/webp" => "webp",
                 _ => "jpg",
             };
-            let name = format!("photo-{}.{extension}", index + 1);
+            // the record is the first file
+            let name = format!("photo-{}.{extension}", files.len());
 
             files.push(File::new(&name, photo.media_type(), photo.bytes().to_vec()));
             envelope = envelope.with_role(&name, "photo");
@@ -152,7 +161,7 @@ mod tests {
     use crate::testing::{FakeSite, listing, order_id};
 
     #[tokio::test]
-    async fn a_listing_goes_once_with_its_record_and_first_four_photos() {
+    async fn a_listing_goes_once_with_its_record_and_those_of_its_first_four_photos_that_read() {
         let broker = FakeBroker::new();
         let reservations = Reservations::new();
         let site = FakeSite::new();
@@ -165,8 +174,9 @@ mod tests {
         let sofa = listing("101", 900);
         let now = datetime!(2026-12-13 12:00 UTC);
 
-        let photos =
-            (1..=5).map(|photo| format!("https://images.dubizzle.com/{photo}.jpg")).collect();
+        let photos = ["1.jpg", "gone.jpg", "3.jpg", "4.jpg", "5.jpg"]
+            .map(|photo| format!("https://images.example.com/{photo}"))
+            .to_vec();
         let details = BTreeMap::from([("Condition".to_owned(), "Used".to_owned())]);
         site.pages_of_listings.lock().await.insert(
             sofa.id().clone(),
@@ -188,7 +198,13 @@ mod tests {
             .lock()
             .await
             .iter()
-            .map(|(_, _, file)| file.name().to_owned())
+            .skip(1)
+            .map(|(_, _, file)| {
+                (
+                    file.name().to_owned(),
+                    String::from_utf8_lossy(file.bytes()).into_owned(),
+                )
+            })
             .collect::<Vec<_>>();
         let envelope = Envelope::new(now, "Grey corner sofa, 900 AED")
             .with_url("https://uae.dubizzle.com/classified/101")
@@ -196,20 +212,18 @@ mod tests {
             .with_role("listing.json", "record")
             .with_role("photo-1.jpg", "photo")
             .with_role("photo-2.jpg", "photo")
-            .with_role("photo-3.jpg", "photo")
-            .with_role("photo-4.jpg", "photo");
+            .with_role("photo-3.jpg", "photo");
 
         assert_eq!(first, Delivered::Sent(SlotNumber::new(1)));
         assert_eq!(second, Delivered::Held);
         assert_eq!(
             uploaded,
             [
-                "listing.json",
-                "photo-1.jpg",
-                "photo-2.jpg",
-                "photo-3.jpg",
-                "photo-4.jpg"
+                ("photo-1.jpg", "https://images.example.com/1.jpg"),
+                ("photo-2.jpg", "https://images.example.com/3.jpg"),
+                ("photo-3.jpg", "https://images.example.com/4.jpg"),
             ]
+            .map(|(name, bytes)| (name.to_owned(), bytes.to_owned()))
         );
         assert_eq!(
             *broker.readies.lock().await,

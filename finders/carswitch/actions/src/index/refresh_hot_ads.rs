@@ -4,6 +4,7 @@ use carswitch_domain::index::Index;
 use carswitch_domain::query::CarQuery;
 use finder::broker::OrderId;
 use time::OffsetDateTime;
+use tracing::warn;
 
 use crate::site::{Site, SiteError};
 
@@ -27,6 +28,8 @@ impl HotRead {
     }
 }
 
+// reads again each hot ad that is due. One whose page doesn't parse keeps no other from being read; a site that
+// doesn't answer is left alone until the next refresh. Either way, an ad that wasn't read is still due then
 pub struct RefreshHotAds<'a> {
     site: &'a dyn Site,
     index: &'a Index,
@@ -38,11 +41,7 @@ impl<'a> RefreshHotAds<'a> {
         Self { site, index, rules }
     }
 
-    pub async fn run(
-        &self,
-        orders: &[(OrderId, CarQuery)],
-        now: OffsetDateTime,
-    ) -> Result<Vec<HotRead>, SiteError> {
+    pub async fn run(&self, orders: &[(OrderId, CarQuery)], now: OffsetDateTime) -> Vec<HotRead> {
         let tolerance = self.rules.near_miss_tolerance();
         let mut reads = Vec::new();
 
@@ -59,48 +58,103 @@ impl<'a> RefreshHotAds<'a> {
                 continue;
             }
 
-            reads.push(HotRead::new(
-                ad.listing(),
-                self.site.find(ad.listing()).await?,
-            ));
+            let read = async {
+                if let Some(found) = self.site.find(ad.listing()).await? {
+                    return Ok(Some(found));
+                }
+
+                // an ad the search no longer finds is gone only once its own page agrees
+                let page = self.site.ad_page(ad).await?;
+
+                Ok(page.map(|page| page.ad().clone()))
+            }
+            .await;
+
+            match read {
+                Ok(found) => reads.push(HotRead::new(ad.listing(), found)),
+                Err(error @ SiteError::Changed { .. }) => {
+                    warn!(%error, ad = %ad.listing(), "a hot ad can't be read");
+                }
+                Err(error @ SiteError::Unread { .. }) => {
+                    warn!(%error, ad = %ad.listing(), "carswitch.com doesn't answer, so the hot ads wait");
+                    break;
+                }
+            }
         }
 
-        Ok(reads)
+        reads
     }
 }
 
 #[cfg(test)]
 mod tests {
     use carswitch_domain::index::{Index, Refresh};
+    use time::Duration;
     use time::macros::datetime;
 
     use super::*;
-    use crate::testing::{FakeSite, ad, camry, order_id};
-
-    fn now() -> OffsetDateTime {
-        datetime!(2026-12-13 09:00 +04:00)
-    }
+    use crate::testing::{FakeSite, ad, camry, order_id, page};
 
     #[tokio::test]
     async fn an_ad_read_a_moment_ago_is_not_due_but_a_near_miss_is() {
         let site = FakeSite::new();
         let listed = ad(1, 55000);
+        let now = datetime!(2026-12-13 09:00 +04:00);
 
         site.found.lock().unwrap().insert(listed.listing(), Some(listed.clone()));
 
         let mut index = Index::new();
-        index.apply(Refresh::Walked(&[listed]), now());
+        index.apply(Refresh::Walked(std::slice::from_ref(&listed)), now);
 
         let rules = HeatRules::default();
         let action = RefreshHotAds::new(&site, &index, &rules);
         let orders = [(order_id(1), camry(50000))];
 
-        let quiet = action.run(&orders, now()).await.unwrap();
-        assert!(quiet.is_empty());
+        let quiet = action.run(&orders, now).await;
+        let hot = action.run(&orders, now + Duration::hours(2)).await;
 
-        let hot = action.run(&orders, now() + time::Duration::hours(2)).await.unwrap();
+        assert_eq!(quiet, []);
+        assert_eq!(hot, [HotRead::new(listed.listing(), Some(listed))]);
+    }
 
-        assert_eq!(hot.len(), 1);
-        assert!(hot[0].ad().is_some());
+    #[tokio::test]
+    async fn an_ad_is_gone_once_its_page_agrees_and_one_unreadable_keeps_no_other_from_being_read()
+    {
+        let site = FakeSite::new();
+        let now = datetime!(2026-12-13 09:00 +04:00);
+
+        let unreadable = ad(1, 55000);
+        let sold = ad(2, 55000);
+        let unlisted = ad(3, 55000);
+        let cheaper = ad(4, 55000);
+
+        let mut index = Index::new();
+        index.apply(
+            Refresh::Walked(&[
+                unreadable.clone(),
+                sold.clone(),
+                unlisted.clone(),
+                cheaper.clone(),
+            ]),
+            now,
+        );
+
+        site.unreadable.lock().unwrap().insert(unreadable.listing());
+        site.pages.lock().unwrap().insert(unlisted.listing(), page(unlisted.clone()));
+        site.found.lock().unwrap().insert(cheaper.listing(), Some(ad(4, 52000)));
+
+        let rules = HeatRules::default();
+        let reads = RefreshHotAds::new(&site, &index, &rules)
+            .run(&[(order_id(1), camry(50000))], now + Duration::hours(2))
+            .await;
+
+        assert_eq!(
+            reads,
+            [
+                HotRead::new(sold.listing(), None),
+                HotRead::new(unlisted.listing(), Some(unlisted)),
+                HotRead::new(cheaper.listing(), Some(ad(4, 52000))),
+            ]
+        );
     }
 }

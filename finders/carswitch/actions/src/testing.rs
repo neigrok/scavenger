@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -110,6 +110,8 @@ pub struct FakeSite {
     pub latest: Mutex<Vec<Listing>>,
     pub bodies: Mutex<BTreeMap<BodySlug, Vec<Listing>>>,
     pub found: Mutex<BTreeMap<ListingId, Option<Ad>>>,
+    // ads whose search page doesn't parse
+    pub unreadable: Mutex<BTreeSet<ListingId>>,
     pub pages: Mutex<BTreeMap<ListingId, AdPage>>,
 }
 
@@ -156,6 +158,12 @@ impl Site for FakeSite {
     }
 
     async fn find(&self, listing: ListingId) -> Result<Option<Ad>, SiteError> {
+        if self.unreadable.lock().unwrap().contains(&listing) {
+            return Err(SiteError::Changed {
+                reason: "a list of ads".to_owned(),
+            });
+        }
+
         Ok(self.found.lock().unwrap().get(&listing).cloned().flatten())
     }
 

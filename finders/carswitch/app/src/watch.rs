@@ -144,11 +144,7 @@ impl<'a> Watch<'a> {
                         warn!(%error, "the latest check failed");
                     }
                 }
-                _ = hot.tick() => {
-                    if let Err(error) = self.refresh_hot().await {
-                        warn!(%error, "the hot ads could not be read");
-                    }
-                }
+                _ = hot.tick() => self.refresh_hot().await,
                 _ = walk.tick() => {
                     if let Err(error) = self.walk().await {
                         warn!(%error, "the walk failed");
@@ -201,11 +197,10 @@ impl<'a> Watch<'a> {
         Ok(())
     }
 
-    async fn refresh_hot(&mut self) -> Result<(), Error> {
+    async fn refresh_hot(&mut self) {
         let now = OffsetDateTime::now_utc();
         let orders = self.active();
-        let reads =
-            RefreshHotAds::new(self.site, &self.index, &self.rules).run(&orders, now).await?;
+        let reads = RefreshHotAds::new(self.site, &self.index, &self.rules).run(&orders, now).await;
 
         for read in reads {
             let changed = self.index.apply(
@@ -218,8 +213,6 @@ impl<'a> Watch<'a> {
 
             self.matched(&changed);
         }
-
-        Ok(())
     }
 
     async fn walk(&mut self) -> Result<(), Error> {
