@@ -136,14 +136,24 @@ services:
       dockerfile: seekers/shopper/Dockerfile
     image: scavenger/shopper
     restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/shopper/clients.toml
     volumes:
       - shopper:/data
       - type: bind
         source: ../seekers/shopper/shopper.toml
         target: /etc/shopper/shopper.toml
         read_only: true
-    # a stop waits for the listen under way, up to 10 s, and the batch it brings
-    stop_grace_period: 30s
+      - type: bind
+        source: ./clients.toml
+        target: /etc/shopper/clients.toml
+        read_only: true
+    # a stop waits for the listen under way, up to 10 s, and for the turns under way, each up to 2 minutes
+    stop_grace_period: 3m
 
   postgres:
     image: postgres:19-trixie

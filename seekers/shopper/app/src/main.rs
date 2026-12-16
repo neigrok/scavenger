@@ -1,6 +1,8 @@
+mod answer;
 mod config;
 mod error;
 mod listen;
+mod serve;
 
 use clap::Parser;
 use operator::Operator;
@@ -18,7 +20,9 @@ use crate::error::Error;
 async fn main() -> Result<(), Error> {
     let cli = Cli::parse();
     let settings = Settings::read(&cli.config)?;
-    let operator = settings.operator()?;
+    let operator = settings.operator()?.map(|operator| {
+        TelegramOperator::new(Bot::new(operator.token()), ChatId::new(operator.chat()))
+    });
 
     let log_filter =
         EnvFilter::builder().with_default_directive(LevelFilter::INFO.into()).from_env_lossy();
@@ -29,15 +33,17 @@ async fn main() -> Result<(), Error> {
         .finish()
         .init();
 
-    let outcome = listen::run(&settings).await;
-
     // the operator hears of the shopper's troubles from the maintenance bot, as of the finders'
+    let outcome = serve::run(
+        &settings,
+        operator.as_ref().map(|operator| operator as &dyn Operator),
+    )
+    .await;
+
     if let Err(error) = &outcome
         && let Some(operator) = &operator
     {
-        let told = TelegramOperator::new(Bot::new(operator.token()), ChatId::new(operator.chat()))
-            .tell(&format!("The shopper stopped: {error}"))
-            .await;
+        let told = operator.tell(&format!("The shopper stopped: {error}")).await;
 
         if let Err(not_told) = told {
             tracing::warn!(error = %not_told, "the operator can't be told the shopper stopped");

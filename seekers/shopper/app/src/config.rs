@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use clients::clients_file::{ClientsFile, Role};
+use reqwest::Url;
 use serde::Deserialize;
 use shopper_domain::people::{People, Person, TelegramId};
 use telegram_bot::bot::Bot;
@@ -20,7 +22,8 @@ pub struct Cli {
     pub config: PathBuf,
 }
 
-// shopper.toml: its bot, the maintenance bot and its people; SHOPPER_DATABASE stands over its database
+// shopper.toml: its bot, the maintenance bot, the broker, the model and its people. The environment says only
+// where things are, as a container's differ: SHOPPER_DATABASE, BROKER_URL and BROKER_CLIENTS
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -28,6 +31,10 @@ struct ConfigFile {
     operator_token: Option<String>,
     operator_chat: Option<i64>,
     database: Option<PathBuf>,
+    broker: Option<String>,
+    clients: Option<PathBuf>,
+    client: Option<String>,
+    llm_key: Option<String>,
     #[serde(default)]
     person: Vec<PersonIn>,
 }
@@ -151,5 +158,41 @@ impl Settings {
         let from_env = std::env::var("SHOPPER_DATABASE").ok().map(PathBuf::from);
 
         from_env.or(self.file.database.clone()).unwrap_or_else(|| PathBuf::from("data/shopper.db"))
+    }
+
+    pub fn broker(&self) -> Result<Url, Error> {
+        let from_env = std::env::var("BROKER_URL").ok();
+        let broker = from_env
+            .or(self.file.broker.clone())
+            .unwrap_or_else(|| "http://127.0.0.1:7700".to_owned());
+
+        Url::parse(&broker).map_err(|error| Error::BrokerUrl {
+            broker,
+            reason: error.to_string(),
+        })
+    }
+
+    pub fn client(&self) -> String {
+        self.file.client.clone().unwrap_or_else(|| "shopper".to_owned())
+    }
+
+    // the shopper's token as the broker's seeker, from the broker's own clients file
+    pub fn broker_token(&self) -> Result<String, Error> {
+        let from_env = std::env::var("BROKER_CLIENTS").ok().map(PathBuf::from);
+        let clients = from_env
+            .or(self.file.clients.clone())
+            .unwrap_or_else(|| PathBuf::from("infra/clients.toml"));
+
+        let listed = ClientsFile::read(&clients)?;
+        let token = listed.token(&self.client(), Role::Seeker)?;
+
+        Ok(token.to_owned())
+    }
+
+    pub fn llm_key(&self) -> Result<String, Error> {
+        self.file.llm_key.clone().ok_or_else(|| Error::Missing {
+            key: "llm_key",
+            path: self.path.clone(),
+        })
     }
 }

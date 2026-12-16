@@ -1,3 +1,4 @@
+pub mod answers;
 pub mod messages;
 
 use std::path::Path;
@@ -7,6 +8,7 @@ use shopper_domain::people::TelegramId;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
+use crate::answers::AnswerStore;
 use crate::messages::MessageStore;
 
 // the shopper's own SQLite file, kept for the chats of one bot
@@ -69,10 +71,19 @@ impl Database {
     pub fn messages(&self) -> MessageStore {
         MessageStore::new(self.pool.clone())
     }
+
+    pub fn answers(&self) -> AnswerStore {
+        AnswerStore::new(self.pool.clone())
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use shopper_actions::repositories::{AnswerRepository, MessageRepository};
+    use shopper_domain::answer::Answer;
+    use shopper_domain::message::MessageNumber;
+    use shopper_domain::transcript::Transcript;
+
     use super::*;
 
     #[tokio::test]
@@ -93,5 +104,53 @@ mod tests {
                 path.display()
             ))
         );
+    }
+
+    #[tokio::test]
+    async fn a_store_from_before_answers_were_kept_holds_each_persons_answer_to_their_last_answered_message()
+     {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("shopper.db");
+        let john = TelegramId::new(100);
+        let jane = TelegramId::new(200);
+
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        sqlx::migrate!("./migrations").run_to(1, &pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO messages (person, number, text, state) VALUES \
+             (100, 1, 'A sofa', 'answered'), (100, 2, 'Grey', 'answered'), \
+             (100, 3, 'Under 500 AED', 'waiting'), (200, 1, 'A bike', 'waiting')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let database = Database::open(&path, TelegramId::new(111)).await.unwrap();
+        let johns_answers = database.answers().recent(john, 40).await.unwrap();
+        let johns = Transcript::new(
+            database.messages().recent(john, 40).await.unwrap(),
+            johns_answers.clone(),
+        );
+        let janes = Transcript::new(
+            database.messages().recent(jane, 40).await.unwrap(),
+            database.answers().recent(jane, 40).await.unwrap(),
+        );
+
+        let john_waits = johns.waiting().iter().map(|message| message.text()).collect::<Vec<_>>();
+        let jane_waits = janes.waiting().iter().map(|message| message.text()).collect::<Vec<_>>();
+        assert_eq!(
+            johns_answers,
+            [Answer::new(
+                john,
+                MessageNumber::new(2),
+                "Hi! I'm the shopper, and I'm only starting: soon you'll tell me what you want, and I'll \
+                 look for it."
+            )
+            .sent()]
+        );
+        assert_eq!(john_waits, ["Under 500 AED"]);
+        assert_eq!(jane_waits, ["A bike"]);
     }
 }

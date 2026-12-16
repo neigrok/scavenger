@@ -40,7 +40,8 @@ rules='{
     "shopper-actions": ["shopper-domain"],
     "shopper-store": ["shopper-domain", "shopper-actions"],
     "shopper-chat": ["shopper-domain", "shopper-actions"],
-    "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat"]
+    "shopper-agent": ["shopper-domain", "shopper-actions"],
+    "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent"]
   },
   "domains": ["broker-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain", "shopper-domain"],
   "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]

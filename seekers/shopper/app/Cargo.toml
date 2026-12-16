@@ -7,9 +7,15 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
+clients.workspace = true
+futures-util.workspace = true
+llm.workspace = true
 operator.workspace = true
+reqwest.workspace = true
+seeker.workspace = true
 serde.workspace = true
 shopper-actions.workspace = true
+shopper-agent.workspace = true
 shopper-chat.workspace = true
 shopper-domain.workspace = true
 shopper-store.workspace = true

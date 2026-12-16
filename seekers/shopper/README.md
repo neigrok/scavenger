@@ -148,14 +148,18 @@ is a message about its item: the agent reads it beside the card.
 One turn at a time for each person. A turn starts with a person's message, or with a notice. Messages that
 arrive during a turn are read in the next.
 
-It is given, in the part a provider caches:
+It is given, in the part a provider caches, the same for every person and turn:
 - who it is and how it works;
 - order-content.md's conventions;
-- the registered finders, with their titles and descriptions;
 
 then the person's requests, each with its terms, notes and state, the finders' answers on its current order
 with their reasons, and how many items fit, miss, are stale and were judged by the person; and the chat's last
-40 messages, with cards and presses as lines of their own.
+40 messages, with cards and presses as lines of their own. The registered finders, with their titles and
+descriptions, it reads with `list_finders`: the broker is their one source, so a finder that registers is
+offered from the next turn.
+
+Its answer is kept before it is sent, and sent until the bot has it out: a turn that fails is answered with a
+line asking to write again, and the person's messages wait for whichever answer reads them.
 
 How it works:
 - **It asks before it starts:** what, where, the most they would pay, what is a must and what is nice. It
@@ -191,7 +195,8 @@ messages, and its cursor in the broker's log with the log's `log_id`. Findings a
 broker, never copied.
 
 Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and id, and a press
-once by its id.
+once by its id. An answer is kept once for the newest message it read, which is how the shopper tells what
+waits: whatever a person wrote after their last answer.
 
 ## 9. Running it
 
@@ -200,8 +205,8 @@ once by its id.
 | Key | Holds |
 |---|---|
 | `bot_token` | its own bot's token, from @BotFather: not the finders' maintenance bot |
-| `anthropic_key` | the model key |
-| `agent_model` · `judge_model` | `claude-sonnet-5-5` both |
+| `llm_key` | the model key; the agent and the judge are `claude-sonnet-5-5` |
+| `broker` · `clients` · `client` | the broker, its clients file and the shopper's client in it: `http://127.0.0.1:7700`, `infra/clients.toml` and `shopper`; `BROKER_URL` and `BROKER_CLIENTS` stand over the first two |
 | `cron` · `active_for` | the cadence of every request: `0 6 * * *` and `P2D` |
 | `[[person]]` | `name`, `telegram` (their user id) |
 | `operator_token` · `operator_chat` | the maintenance bot and its chat, which hear of the shopper's troubles, as of the finders' |

@@ -1,5 +1,5 @@
 use shopper_domain::message::Message;
-use shopper_domain::people::People;
+use shopper_domain::people::{People, TelegramId};
 
 use crate::chat::{Chat, ChatError, Heard};
 use crate::repositories::{MessageRepository, StoreError};
@@ -16,7 +16,7 @@ pub enum HearError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reaction {
     // a person's words wait for their answer
-    Kept,
+    Kept(TelegramId),
     AskedForWords,
     ToldTheirId,
     LeftGroup,
@@ -72,21 +72,21 @@ impl<'a> Hear<'a> {
         let message = Message::new(person.telegram(), number, words);
         self.messages.add(&message).await?;
 
-        Ok(Reaction::Kept)
+        Ok(Reaction::Kept(person.telegram()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use shopper_domain::message::MessageNumber;
-    use shopper_domain::people::{Person, TelegramId};
+    use shopper_domain::people::Person;
 
     use super::*;
     use crate::chat::GroupId;
     use crate::testing::{FakeChat, FakeMessages};
 
     #[tokio::test]
-    async fn a_persons_words_wait_for_their_answer_and_anyone_else_is_told_their_id_or_left() {
+    async fn a_persons_words_are_kept_and_anyone_else_is_told_their_id_or_left() {
         let people = People::new(vec![Person::new("John Doe", TelegramId::new(100))]).unwrap();
         let messages = FakeMessages::new();
         let chat = FakeChat::new();
@@ -115,19 +115,19 @@ mod tests {
             reactions.push(hear.run(heard).await.unwrap());
         }
 
-        let waiting = messages.waiting(TelegramId::new(100)).await.unwrap();
-        let waiting = waiting.iter().map(Message::text).collect::<Vec<_>>();
+        let kept = messages.recent(TelegramId::new(100), 10).await.unwrap();
+        let kept = kept.iter().map(Message::text).collect::<Vec<_>>();
 
         assert_eq!(
             reactions,
             [
-                Reaction::Kept,
+                Reaction::Kept(TelegramId::new(100)),
                 Reaction::AskedForWords,
                 Reaction::ToldTheirId,
                 Reaction::LeftGroup
             ]
         );
-        assert_eq!(waiting, ["A grey sofa"]);
+        assert_eq!(kept, ["A grey sofa"]);
         assert_eq!(
             chat.done(),
             [

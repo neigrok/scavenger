@@ -56,7 +56,12 @@ impl Claude {
 
     // an overload, a rate limit or a lost connection is asked again; the API's refusal of a request is not
     fn post(&self, model: &str, betas: &[&str], body: &impl Serialize) -> Result<String, LlmError> {
-        let agent = ureq::Agent::config_builder().http_status_as_error(false).build().new_agent();
+        // a stalled connection is given up, so it can't hold its thread for good
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(600)))
+            .build()
+            .new_agent();
 
         for tried in 1..=TRIES {
             let mut request = agent

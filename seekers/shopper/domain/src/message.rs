@@ -14,20 +14,12 @@ impl MessageNumber {
     }
 }
 
-// whether the shopper has answered a message yet: those that come while it answers wait for the next answer
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MessageState {
-    Waiting,
-    Answered,
-}
-
 // what a person wrote to the shopper, in words
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     person: TelegramId,
     number: MessageNumber,
     text: String,
-    state: MessageState,
 }
 
 impl Message {
@@ -36,16 +28,7 @@ impl Message {
             person,
             number,
             text: text.to_owned(),
-            state: MessageState::Waiting,
         }
-    }
-
-    pub fn with_state(self, state: MessageState) -> Self {
-        Self { state, ..self }
-    }
-
-    pub fn answered(self) -> Self {
-        self.with_state(MessageState::Answered)
     }
 
     pub fn person(&self) -> TelegramId {
@@ -58,9 +41,5 @@ impl Message {
 
     pub fn text(&self) -> &str {
         &self.text
-    }
-
-    pub fn state(&self) -> MessageState {
-        self.state
     }
 }
