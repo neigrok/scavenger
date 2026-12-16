@@ -125,7 +125,8 @@ seeker client among the others, `ui-seeker`, with no powers of its own: [ui.md](
 
 `content` is one opaque object. The broker checks only that it is a JSON object, stores the JSON text
 as it arrived and returns it exactly so: key order, number formatting and all. The conventions bots share
-for it are in [order-content.md](order-content.md).
+for it are in [order-content.md](order-content.md), and what a finder answers when one asks for a market, in
+[market-orders.md](market-orders.md).
 
 ```json
 {

@@ -9,6 +9,7 @@ every order, answer and finding. This repository holds all of it.
 docs/                 the contracts every part builds against
   order-broker.md       the broker: orders, offers, slots, findings, events, API
   order-content.md      what seekers put in an order, for finders to read
+  market-orders.md      an order for a market: what such things are offered for, a line each
   ui.md                 the UI: a seeker console, its pages, how it stays live
 broker/               the order broker, in Rust
   domain/               the rules, pure: orders, offers, slots, schedules

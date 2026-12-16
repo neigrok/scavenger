@@ -13,6 +13,7 @@ what is wanted. A finder that can't make sense of an order answers no, with a re
 | `location` | string | where, in plain words |
 | `budget` | object | the most the seeker would pay for the item: `amount` (a decimal as a string, e.g. `"55000.00"`) and `currency` (ISO 4217, e.g. `"AED"`) |
 | `constraints` | list of constraint | |
+| `answer` | string | what to answer with: `"items"`, a finding for each thing that fits, or `"market"`, what such things are offered for, as [market-orders.md](market-orders.md) says; without it, items |
 | `extra` | object | anything else |
 
 All fields are optional; `want` is the one every finder reads first.

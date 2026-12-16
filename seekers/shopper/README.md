@@ -34,10 +34,14 @@ to seekers (broker §1): both live here.
 - **Request**: what one person wants, as it stands now: its terms, its notes and its state, **searching**,
   **paused** or **ended**. The shopper keeps it; the broker runs it as a schedule under the same id.
 - **Terms**: what finders look for, as an order's content
-  ([order-content.md](../../docs/order-content.md)): the schedule's template.
+  ([order-content.md](../../docs/order-content.md)), never with `answer`: the schedule's template.
 - **Notes**: what the person wants that only the judge reads: taste, dislikes, lessons from what they were
   shown. Terms say what to look for; notes say how to pick among what was found.
-- **Revision**: counts the changes to a request's terms and notes. A judgment made at an older revision is
+- **Segment**: what a market is asked for, as an order's content: what, where, which years, never a price. A
+  request names the segment its thing belongs to.
+- **Market**: what the things in a segment are offered for, as one finder tells it: a line per listing, cheapest
+  first ([market-orders.md](../../docs/market-orders.md)).
+- **Revision**: counts the changes to a request's terms, segment and notes. A judgment made at an older revision is
   **stale**.
 - **Run**: the shopper asking the broker to run a request's schedule at once (broker §6), so a change is
   looked for now rather than at the next fire time. A request counts its runs; the order of its n-th run is
@@ -78,7 +82,7 @@ with new terms or another state; the agent tells people that searches repeat eve
 |---|---|---|
 | starts a request | 1 | the first |
 | changes its terms | the next | the next |
-| changes only its notes | the next | none: stale judgments wait for their items' next sighting, the next daily run at the latest |
+| changes only its segment or its notes | the next | none: stale judgments wait for their items' next sighting, the next daily run at the latest |
 | pauses it | | |
 | resumes it | | the next |
 | ends it | | |
@@ -88,13 +92,15 @@ from how many that turn started before: a turn cut off and taken again finds wha
 nothing twice.
 
 A broker whose log the shopper doesn't know (`409 cursor_unknown`: a new database) has none of its
-schedules: every request is sent again, which makes them anew. The findings and files from before are gone.
+schedules: every request is sent again, which makes them anew. The findings and files from before are gone, and
+the markets with them, so every segment is due again (§5).
 
 ## 4. Each item once
 
 Every order is new to every finder, so on each run a finder delivers again what it still finds. The shopper
 follows the log's `finding.posted` whose `seeker` is itself, and takes each as one sighting, once by its order
-and slot: the log is at least once. A finding outside its requests' series is passed over.
+and slot: the log is at least once. A finding outside its requests' series is passed over, unless it is on a
+market order (§5), and then it is never a sighting.
 
 A sighting's item is its finder's `ref`: one ad, listing or post, however often it is delivered. A finding
 without a `ref` is an item of its own. The sighting then decides whether its item is judged for its request;
@@ -113,15 +119,50 @@ Not every finder delivers again all it ever had: Dubizzle keeps what it found pe
 that changes its searches leaves the older listings unseen. An item not seen again keeps its judgment, stale,
 and is listed as such.
 
-## 5. The judge
+## 5. The market
+
+"Cheap" means nothing without a market, and a price alone doesn't say why it is low. So the shopper asks the
+finders for the market of what a person wants, with a market order
+([market-orders.md](../../docs/market-orders.md)), and the agent and the judge read it as the finders wrote it:
+no averages, and no scale of conditions.
+
+**The segment** is the agent's to write, beside a request's terms when it starts or revises it, or by itself when
+it only wants to know what something costs. It is the market order's content without `answer`, which the shopper
+adds: the terms hold what one person would take, the segment all such things, so it is wider than the terms and
+names no price. Segments with the same content, compared as JSON by meaning, are one, whoever they were written
+for. A segment's id is random, made when it is first kept.
+
+**Asking.** A segment is **due** when it was never asked for, when it was last asked for a week ago, or a day ago if
+no finder told its market then. A due segment is asked for when a searching request names it or the agent reads
+its market. The ask is kept before it is sent, with its time, and sent by the loop that sends requests (§3):
+`POST /orders`, active for an hour from that time, under the UUID v5 of the segment's id and `ask/n`, so sent again
+it is the same order. An ask the broker couldn't take within its hour is made anew, as the next. Nothing waits for
+it inside a turn.
+
+**Keeping.** The loop that follows the log (§4) takes a finding on a market order that has a file with the role
+`market`: it is the segment's market from that finder, in place of an older one. Any other finding on a market
+order is passed over. The shopper keeps where the finding is, and reads its files from the broker.
+
+**Reading.** The agent moves through a market with two tools (§8). The judge has the lines of its request's
+segment in front of it (§6). A market over a week old is still read, with its age, until a newer one comes. A
+newer market makes no judgment stale.
+
+## 6. The judge
 
 One judgment at a time, in one loop, the oldest waiting first, so each item is judged knowing every item that
 fit before it. An item **fits** a request when its latest judgment for it fits, stale or not, or the person
 pressed ✅.
 
+While a segment that has no market from before is asked for, its requests' items wait until every finder asked has
+told its market or said no, so that "cheap" is read against something, but no longer than fifteen minutes after the
+ask; then they are judged with what has come. Waiting items let the others pass. A request from before segments has
+none, and its items don't wait.
+
 The judge reads the text the finder delivered: the files with role `record`, `message` or `body`. Photos are
 for people only. It is given, in the part a provider caches for the request:
 - the request's terms and notes;
+- the header and lines of its segment's market from each finder that told one, so a price is read against things
+  like the item: a running car against running cars, not against the whole segment;
 - the person's own judgments on the request, the latest 20, by title and reason, as examples;
 - the items that fit the request, by id and title;
 
@@ -135,7 +176,7 @@ The judge claims a judgment while it reads. A revision, a newer sighting or a pr
 makes its write fail; the judgment is then read again, or left to the person. A claim held when the shopper
 stopped is let go when it starts.
 
-## 6. Cards
+## 7. Cards
 
 An item that fits is shown as soon as it is judged: one card for each request it fits, in the order judged,
 at Telegram's pace of about one message a second in a chat. It is shown again only for a change it still fits
@@ -151,7 +192,7 @@ before it is recorded, so a crash between the two can send it twice but never lo
 ✅ and ❌ record the person's judgment at once, without the agent, and give way to the mark. A reply to a card
 is a message about its item: the agent reads it beside the card.
 
-## 7. The agent
+## 8. The agent
 
 One turn at a time for each person. A turn starts with a person's message, or with a notice. Messages that
 arrive during a turn are read in the next.
@@ -160,11 +201,16 @@ It is given, in the part a provider caches, the same for every person and turn:
 - who it is and how it works;
 - order-content.md's conventions;
 
-then the chat's last 40 messages, with cards and presses as lines of their own; and the person's requests, each
-with its terms, notes and state, whether the broker has its latest change, and how many items fit, miss, are
-stale and were judged by the person. What the broker holds it reads with a tool when it needs it: the registered
-finders, with their titles and descriptions, with `list_finders`, so a finder that registers is offered from the
-next turn; and the finders' answers on a request's latest order with `request_status`.
+then:
+- the chat's last 40 messages, with cards and presses as lines of their own;
+- the person's requests, each with its terms, segment, notes and state, whether the broker has its latest change,
+  and how many items fit, miss, are stale and were judged by the person;
+- the segments asked for in the last month, each with its content, when it was asked for and which finders told its
+  market, so it names one it knows by the same content.
+
+What the broker holds it reads with a tool when it needs it: the registered finders, with their titles and
+descriptions, with `list_finders`, so a finder that registers is offered from the next turn; and the finders'
+answers on a request's latest order with `request_status`.
 
 Its answer is kept before it is sent, and sent until the bot has it out: a turn that fails is answered with a
 line asking to write again, and the person's messages wait for whichever answer reads them.
@@ -173,6 +219,9 @@ How it works:
 - **It asks before it starts:** what, where, the most they would pay, what is a must and what is nice. It
   doesn't ask what it can safely assume, and starts once a finder could search the want.
 - **It revises freely,** and says in one line what it changed.
+- **It speaks of prices from the market,** never from memory: what such things are offered for from the lines it
+  read, and why the cheap ones are cheap from the listings it opened. When the market was only just asked for, it
+  says so, and that they can ask again in a while.
 - **What the person says lands where it is used:** a verdict on one item is that item's judgment, an example
   for the judge; a lesson about what to look for goes into the terms, as a soft constraint when it is a
   preference, so finders use it too; a lesson about taste goes into the notes, for the judge.
@@ -182,8 +231,8 @@ Its tools, each an action but `list_finders`, which only reads the broker:
 | Tool | Does |
 |---|---|
 | `list_finders` | who searches what |
-| `start_request` | terms and notes become a request; what one turn started, the turn taken again finds |
-| `revise_request` | new terms, new notes or both |
+| `start_request` | terms, the segment they belong to and notes become a request; what one turn started, the turn taken again finds |
+| `revise_request` | new terms, a new segment, new notes, or any of them |
 | `pause_request` · `resume_request` · `end_request` | as §3 |
 | `request_status` | its state, whether the broker has its latest change; its latest order's terms, and the finders' answers and reasons on it; its counts |
 | `list_items` | a request's items by judgment, stale ones marked, a page at a time, with their reasons |
@@ -191,22 +240,24 @@ Its tools, each an action but `list_finders`, which only reads the broker:
 | `show_items` | cards for the items named, again or for the first time |
 | `show_photos` | every photo of an item, as an album |
 | `rate_item` | the person's judgment of an item, with why |
+| `read_market` | a segment's market: from each finder that told one its header, and its lines within a price range, a page at a time; how old each is, and whether a newer one was asked for. Given the segment's content, it asks for one that is due (§5) |
+| `read_listing` | one listing, by the finding `read_market` named and its number there: its price, its address and all the finder has of its description |
 
 **Notices:** so far one, read from the log's `offer.answered`: every finder in the audience of a request's
 current order answered no. It comes once for each revision of the terms, with the finders' reasons, and the
 agent tells the person and may revise. A finder that never answers is never heard.
 
-## 8. Keeps
+## 9. Keeps
 
-Its own SQLite file, `data/shopper.db`: requests with their terms, items, sightings, judgments, cards,
-messages, and its cursor in the broker's log with the log's `log_id`. Findings and files are read from the
+Its own SQLite file, `data/shopper.db`: requests with their terms, segments with their asks and where their
+markets are, items, sightings, judgments, cards, messages, and its cursor in the broker's log with the log's `log_id`. Findings and files are read from the
 broker, never copied.
 
 Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and id, and a press
 once by its id. An answer is kept once for the newest message it read, which is how the shopper tells what
 waits: whatever a person wrote after their last answer.
 
-## 9. Running it
+## 10. Running it
 
 `shopper.toml`, next to its example, git-ignored:
 
@@ -221,12 +272,13 @@ waits: whatever a person wrote after their last answer.
 
 Its broker client `shopper`, role seeker, is in `infra/clients.toml` like every other.
 
-## 10. Layout
+## 11. Layout
 
 ```
 seekers/shopper/
-  domain/    requests, items, sightings, judgments, cards: pure
-  actions/   one file per action: send a request, take a sighting, judge, show, hear, press, each tool
+  domain/    requests, segments, items, sightings, judgments, cards: pure
+  actions/   one file per action: send a request, ask for a market, take a sighting, judge, show, hear, press, each
+             tool
   store/     SQLite: one repository per table
   judge/     what Sonnet is told about an item, and how its answer is read
   agent/     what the agent is told, its tools' schemas, and how its calls are read
@@ -244,8 +296,10 @@ It shares, with the other bots:
   id, as messages, presses and the bot added to a group; texts and photos with inline buttons, albums,
   changed buttons, answered presses, and leaving a chat.
 
-## 11. Left out
+## 12. Left out
 
+- Telling a person that a market they asked about has come: they ask again.
+- How prices move: only each finder's latest market is kept.
 - A request that ends on a date, or after finding nothing for long: the person ends it.
 - Groups, and a request shared by several people.
 - Photos for the judge.

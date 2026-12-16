@@ -52,7 +52,7 @@ The Dubizzle finder reads Dubizzle's Algolia index and its listing API directly,
 The shopper talks to its people through a bot of its own, apart from the finders' maintenance bot, which
 hears of its troubles. It runs from `seekers/shopper/shopper.toml`, mounted read-only, reaches the broker as
 the seeker `shopper` of `infra/clients.toml`, and keeps its SQLite file in its own volume
-([seekers/shopper/README.md](../seekers/shopper/README.md) §9).
+([seekers/shopper/README.md](../seekers/shopper/README.md) §10).
 
 ## Upgrade
 
