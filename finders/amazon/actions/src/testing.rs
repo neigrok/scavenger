@@ -79,8 +79,15 @@ impl FakeSite {
 
 #[async_trait]
 impl Site for FakeSite {
-    async fn search(&self, _search: &Search) -> Result<Vec<Product>, SiteError> {
+    // every search is answered but one for something blocked
+    async fn search(&self, search: &Search) -> Result<Vec<Product>, SiteError> {
         *self.searched.lock().await += 1;
+
+        if search.words().starts_with("blocked") {
+            return Err(SiteError::Unread {
+                reason: "a challenge".to_owned(),
+            });
+        }
 
         Ok(self.listed.lock().await.clone())
     }

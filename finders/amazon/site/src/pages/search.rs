@@ -21,13 +21,17 @@ pub fn url(search: &Search) -> String {
     format!("{SITE}/s?{}", query.finish())
 }
 
+// a page that lists no product has to say that nothing was found: otherwise it no longer reads as expected
 pub fn read(html: &str, search: &Search, url: &str) -> Result<Vec<Product>, Mismatch> {
+    if html.contains("No results for") {
+        return Ok(Vec::new());
+    }
+
     let page = Html::parse_document(html);
     let cards = selector("div[data-component-type=\"s-search-result\"]", url)?;
     let title = selector("h2 a span, h2 span", url)?;
-    let price = selector("span.a-offscreen", url)?;
-    let whole = selector("span.a-price-whole", url)?;
-    let fraction = selector("span.a-price-fraction", url)?;
+    // the price it is sold at: a price struck through, or one per unit, is Amazon's a-text-price
+    let price = selector(".a-price:not(.a-text-price)", url)?;
     let sponsored = selector("span.puis-sponsored-label-text", url)?;
 
     let mut products = Vec::new();
@@ -41,76 +45,76 @@ pub fn read(html: &str, search: &Search, url: &str) -> Result<Vec<Product>, Mism
         let Some(asin) = card.value().attr("data-asin").filter(|asin| asin.len() == 10) else {
             continue;
         };
-
-        if !seen.insert(asin.to_owned()) {
+        let Some(title) =
+            card.select(&title).next().map(shown_text).filter(|title| !title.is_empty())
+        else {
             continue;
-        }
-
-        let Some(title) = card.select(&title).next().map(title_of) else {
+        };
+        let Some(price) = card.select(&price).next() else {
+            continue;
+        };
+        let Some(price) = shown_price(price, url)? else {
             continue;
         };
 
-        if title.is_empty() {
-            continue;
+        if seen.insert(asin.to_owned()) {
+            products.push(Product::new(Asin::new(asin), &title, price));
         }
-
-        let Some(price) = price_of(&card, &price, &whole, &fraction) else {
-            continue;
-        };
-
-        let product = Product::new(Asin::new(asin), &title, price);
-
-        if !search.admits(&product) {
-            continue;
-        }
-
-        products.push(product);
     }
+
+    if products.is_empty() {
+        return Err(Mismatch::new(url, "the search's products"));
+    }
+
+    products.retain(|product| search.admits(product));
 
     Ok(products)
 }
 
-fn selector(css: &str, url: &str) -> Result<Selector, Mismatch> {
+pub(crate) fn selector(css: &str, url: &str) -> Result<Selector, Mismatch> {
     Selector::parse(css).map_err(|error| Mismatch::new(url, format!("{css}: {error}")))
 }
 
-fn title_of(element: ElementRef<'_>) -> String {
-    element.text().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+// the words an element shows: not the scripts and styles Amazon leaves inside it, nor the marks that only set
+// the direction of writing
+pub(crate) fn shown_text(element: ElementRef<'_>) -> String {
+    let shown = element
+        .descendants()
+        .filter(|node| {
+            let parent = node.parent().and_then(ElementRef::wrap);
+
+            !parent.is_some_and(|parent| matches!(parent.value().name(), "script" | "style"))
+        })
+        .filter_map(|node| node.value().as_text().map(|text| &**text))
+        .collect::<String>()
+        .replace(['\u{200e}', '\u{200f}'], "");
+
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn price_of(
-    card: &ElementRef<'_>,
-    price: &Selector,
-    whole: &Selector,
-    fraction: &Selector,
-) -> Option<Aed> {
-    for text in card.select(price).map(|element| element.text().collect::<String>()) {
-        if let Some(price) = dirhams(&text) {
-            return Some(price);
-        }
+// Amazon writes a price twice: once whole, for a screen reader, and once in pieces. Either can be empty
+pub(crate) fn shown_price(price: ElementRef<'_>, url: &str) -> Result<Option<Aed>, Mismatch> {
+    let whole = selector(".a-offscreen", url)?;
+    let dirhams = selector(".a-price-whole", url)?;
+    let fils = selector(".a-price-fraction", url)?;
+
+    if let Some(amount) = price.select(&whole).find_map(|whole| parsed_price(&shown_text(whole))) {
+        return Ok(Some(amount));
     }
 
-    let whole = card.select(whole).next()?.text().collect::<String>();
-    let fraction = card
-        .select(fraction)
-        .next()
-        .map(|element| element.text().collect::<String>())
-        .unwrap_or_else(|| "00".to_owned());
+    let dirhams = price.select(&dirhams).next().map(shown_text).unwrap_or_default();
+    let fils = price.select(&fils).next().map(shown_text).unwrap_or_else(|| "00".to_owned());
 
-    dirhams(&format!("{}.{fraction}", whole.trim_end_matches('.')))
+    Ok(parsed_price(&format!(
+        "{}.{fils}",
+        dirhams.trim_end_matches('.')
+    )))
 }
 
-pub(crate) fn dirhams(text: &str) -> Option<Aed> {
-    let text = text.trim();
-    let text = text.split(" - ").next()?.trim();
-    let text = text.split_once("AED").map(|(_, amount)| amount).unwrap_or(text);
-    let amount = text.replace(',', "").trim().to_owned();
+fn parsed_price(text: &str) -> Option<Aed> {
+    let amount = text.trim().trim_start_matches("AED").replace(',', "");
 
-    if amount.is_empty() {
-        return None;
-    }
-
-    Aed::parse(&amount, "AED").ok()
+    Aed::parse(amount.trim(), "AED").ok()
 }
 
 #[cfg(test)]
@@ -121,11 +125,11 @@ mod tests {
         format!("<html><body>{cards}</body></html>")
     }
 
-    fn card(asin: &str, title: &str, price: &str) -> String {
+    fn card(asin: &str, title: &str, prices: &str) -> String {
         format!(
             r#"<div data-component-type="s-search-result" data-asin="{asin}">
                 <h2><a><span>{title}</span></a></h2>
-                <span class="a-price"><span class="a-offscreen">{price}</span></span>
+                {prices}
             </div>"#
         )
     }
@@ -141,37 +145,67 @@ mod tests {
     }
 
     #[test]
-    fn a_page_lists_only_the_products_that_can_be_bought_at_a_price() {
-        let search = Search::new("floor lamp", Some(Aed::new(200, 0)));
+    fn a_page_lists_each_product_once_at_the_price_it_is_sold_at_without_the_sponsored() {
+        let search = Search::new("floor lamp", Some(Aed::new(2000, 0)));
+        let sold_at = |price: &str| {
+            format!(r#"<span class="a-price"><span class="a-offscreen">{price}</span></span>"#)
+        };
+        let was = r#"<span class="a-price a-text-price"><span class="a-offscreen">AED 10.00</span></span>"#;
+
         let html = page(
             &[
-                card("B000000001", "Big lamp", "AED 150.00"),
-                card("B000000002", "Dear lamp", "AED 250.00"),
-                card("B000000003", "No price lamp", ""),
-                card("B000000001", "Big lamp again", "AED 150.00"),
-                r#"<div data-component-type="s-search-result" data-asin="B000000004">
-                <span class="puis-sponsored-label-text">Sponsored</span>
-                <h2><a><span>Sponsored lamp</span></a></h2>
-                <span class="a-offscreen">AED 100.00</span>
-            </div>"#
-                    .to_owned(),
+                card("B000000001", "Big lamp", &sold_at("AED&nbsp;150.00")),
+                card(
+                    "B000000002",
+                    "Lamp on sale",
+                    &format!("{was}{}", sold_at("AED&nbsp;1,299.50")),
+                ),
+                card(
+                    "B000000003",
+                    "Lamp priced in pieces",
+                    r#"<span class="a-price"><span class="a-offscreen"> </span>
+                        <span class="a-price-whole">49<span class="a-price-decimal">.</span></span>
+                        <span class="a-price-fraction">95</span></span>"#,
+                ),
+                card("B000000004", "Dear lamp", &sold_at("AED&nbsp;2,500.00")),
+                card("B000000005", "Lamp with no price", ""),
+                card("B000000001", "Big lamp again", &sold_at("AED&nbsp;150.00")),
+                card(
+                    "B000000006",
+                    "Sponsored lamp",
+                    &format!(
+                        r#"<span class="puis-sponsored-label-text">Sponsored</span>{}"#,
+                        sold_at("AED&nbsp;100.00")
+                    ),
+                ),
             ]
             .concat(),
         );
-        let products = read(&html, &search, "search").unwrap();
 
-        let listed = products
-            .iter()
-            .map(|product| (product.asin().as_str(), product.price()))
-            .collect::<Vec<_>>();
-
-        assert_eq!(listed, [("B000000001", Aed::new(150, 0))]);
+        assert_eq!(
+            read(&html, &search, "search").unwrap(),
+            [
+                Product::new(Asin::new("B000000001"), "Big lamp", Aed::new(150, 0)),
+                Product::new(Asin::new("B000000002"), "Lamp on sale", Aed::new(1299, 50)),
+                Product::new(
+                    Asin::new("B000000003"),
+                    "Lamp priced in pieces",
+                    Aed::new(49, 95)
+                ),
+            ]
+        );
     }
 
     #[test]
-    fn a_price_with_commas_or_a_range_reads_as_its_first_amount() {
-        assert_eq!(dirhams("AED 1,299.50"), Some(Aed::new(1299, 50)));
-        assert_eq!(dirhams("AED 100.00 - AED 200.00"), Some(Aed::new(100, 0)));
-        assert_eq!(dirhams(""), None);
+    fn only_a_page_that_says_nothing_was_found_lists_nothing() {
+        let search = Search::new("floor lamp", None);
+        let nothing = page("<span>No results for your search query.</span>");
+        let new_layout = page(r#"<div class="new-card">Big lamp, AED 150.00</div>"#);
+
+        assert_eq!(read(&nothing, &search, "search").unwrap(), []);
+        assert_eq!(
+            read(&new_layout, &search, "search").unwrap_err(),
+            Mismatch::new("search", "the search's products")
+        );
     }
 }

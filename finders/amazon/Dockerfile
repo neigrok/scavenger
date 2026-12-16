@@ -21,6 +21,7 @@ RUN apt-get update \
 COPY --from=build /usr/local/bin/amazon /usr/local/bin/amazon
 USER amazon
 ENV AMAZON_CONFIG=/etc/amazon/amazon.toml \
-    AMAZON_DATABASE=/data/amazon.db
+    AMAZON_DATABASE=/data/amazon.db \
+    AMAZON_COOKIES=/data/amazon-cookies.json
 VOLUME /data
 ENTRYPOINT ["amazon"]

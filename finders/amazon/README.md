@@ -71,7 +71,7 @@ So a search is read differently from a classifieds site's:
   asked of Amazon itself, or dearer products would fill it.
 - **Until the order ends.** What an order waits for is often a price, so its searches are run every hour
   (`search_every_minutes`) for as long as its seeker keeps it active. Orders that ask for the same search share one
-  read.
+  read. A run that left a search unread is followed by another in ten minutes.
 - **News is each order's own.** A product is news to an order once, and again each time it costs at least a
   twentieth less than the order was last told. Prices that rise, or move by a little, are no news.
 - **The page's price is the one told.** The list's price only says whether the page is worth reading. The page's
@@ -144,16 +144,18 @@ run; `SiteError::Changed` is an answer that came but no longer reads as expected
 The client is plain HTTP, with no browser: it keeps Amazon's cookies in `data/amazon-cookies.json`, seeds the
 homepage when Amazon blocks a request, and solves Amazon's two local challenges itself: the Akamai proof-of-work
 and the “continue shopping” form. A 2captcha key, if one is configured, answers the image captcha
-Amazon sometimes shows instead.
+Amazon sometimes shows instead. With an empty jar the first search can take minutes, and can fail; with a kept one a
+page takes a second or two.
 
 **`search`** asks `https://www.amazon.ae/s?k=<words>&rh=p_36:-<max fils>` and reads the first page in Amazon's
-order. It leaves out sponsored results and cards with no price, checks every price against the cap, and answers
-an empty list when Amazon has nothing. The cookie jar is the important part: once established, searches and
-product pages work normally; the challenges are a bootstrap cost.
+order. It leaves out sponsored results and cards with no price, and checks every price against the cap. It answers
+an empty list only when the page says "No results for"; a page that lists nothing and doesn't say so is `Changed`.
 
-**`product`** reads the page's JSON-LD and, where it is missing, its buybox, title, bullets, description,
-details and image data. It answers `None` for a 404/410, a page for another ASIN, or a page with no price that
-says the product is unavailable; a page with no price and no such marker is `Changed`.
+**`product`** reads the page as it is shown. The price is the one marked as paid for the main offer
+(`priceToPay`): beside it the page states the list price, the price of a unit and other offers', each marked up
+alike. The photos are the gallery's own list, each at its largest. It answers `None` for a page that is gone, one
+for another ASIN, or one that says the product is unavailable or out of stock; a page with no title or no price,
+and no such words, is `Changed`.
 
 `libs/web` gives the client its plain `Road`/`Files`, `Session` and `Limiter`; CarSwitch's Chromium is not used.
 

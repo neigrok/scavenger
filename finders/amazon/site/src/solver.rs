@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use serde_json::Value;
 use url::form_urlencoded;
-use web::client::{Api, Request};
+use web::client::{Api, ClientError, Request};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SolverError {
@@ -17,6 +17,18 @@ pub enum SolverError {
     Declined { reason: String },
     #[error("the solver did not answer within {seconds} s")]
     TimedOut { seconds: u64 },
+}
+
+// 2captcha takes its key in the address asked, so an error never carries that address
+impl From<ClientError> for SolverError {
+    fn from(error: ClientError) -> Self {
+        match error {
+            ClientError::Unreachable { reason, .. } => SolverError::Unreachable { reason },
+            ClientError::Status { code, .. } => SolverError::Unreachable {
+                reason: format!("2captcha answered with {code}"),
+            },
+        }
+    }
 }
 
 #[async_trait]
@@ -71,9 +83,7 @@ impl Solver for TwoCaptcha {
         let request = Request::post(&format!("{CAPTCHA}/in.php"), body)
             .with_header("content-type", "application/x-www-form-urlencoded");
 
-        let response = self.api.send(request).await.map_err(|error| SolverError::Unreachable {
-            reason: error.to_string(),
-        })?;
+        let response = self.api.send(request).await?;
         let created: Value =
             serde_json::from_slice(response.body()).map_err(|error| SolverError::Unreachable {
                 reason: error.to_string(),
@@ -110,11 +120,7 @@ impl Solver for TwoCaptcha {
 
                 format!("{CAPTCHA}/res.php?{}", query.finish())
             };
-            let response = self.api.send(Request::get(&url)).await.map_err(|error| {
-                SolverError::Unreachable {
-                    reason: error.to_string(),
-                }
-            })?;
+            let response = self.api.send(Request::get(&url)).await?;
             let answered: Value = serde_json::from_slice(response.body()).map_err(|error| {
                 SolverError::Unreachable {
                     reason: error.to_string(),

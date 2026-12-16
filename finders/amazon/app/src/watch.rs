@@ -26,6 +26,9 @@ use tokio::time::MissedTickBehavior;
 use crate::config::Settings;
 use crate::error::Error;
 
+// a run that left a search unread, as Amazon's challenges can, is followed by another this soon
+const UNREAD_AGAIN: Duration = Duration::from_secs(10 * 60);
+
 pub async fn run(settings: &Settings) -> Result<(), Error> {
     // every setting is read before anything starts, so a missing one fails first
     let broker_token = settings.broker_token()?;
@@ -103,50 +106,54 @@ impl Watch<'_> {
         let mut terminate = signal(SignalKind::terminate())?;
 
         loop {
-            tokio::select! {
+            let unread = tokio::select! {
                 followed = inbox.recv() => {
                     let Some(followed) = followed else {
                         return Ok(());
                     };
 
-                    self.follow(followed).await;
+                    self.follow(followed).await
                 }
                 _ = search.tick() => self.search_all().await,
                 _ = retry.tick() => self.retry().await,
                 _ = interrupt.recv() => return Ok(()),
                 _ = terminate.recv() => return Ok(()),
+            };
+
+            if unread > 0 {
+                search.reset_after(search_every.min(UNREAD_AGAIN));
             }
         }
     }
 
-    async fn follow(&mut self, followed: Followed) {
+    async fn follow(&mut self, followed: Followed) -> usize {
         let opened = FollowOrders::new(self.broker, &self.judge, self.answers, &self.reservations)
             .run(&mut self.orders, followed)
             .await;
 
-        self.search(&opened).await;
+        self.search(&opened).await
     }
 
-    async fn retry(&mut self) {
+    async fn retry(&mut self) -> usize {
         let opened = FollowOrders::new(self.broker, &self.judge, self.answers, &self.reservations)
             .retry(&mut self.orders, OffsetDateTime::now_utc())
             .await;
 
-        self.search(&opened).await;
+        self.search(&opened).await
     }
 
-    async fn search_all(&mut self) {
+    async fn search_all(&mut self) -> usize {
         let orders = self.orders.all().map(|open| open.id()).collect::<Vec<_>>();
 
         self.told.retain(|order, _| orders.contains(order));
-        self.search(&orders).await;
+        self.search(&orders).await
     }
 
-    async fn search(&mut self, orders: &[OrderId]) {
+    async fn search(&mut self, orders: &[OrderId]) -> usize {
         let open = orders.iter().filter_map(|order| self.orders.get(*order)).collect::<Vec<_>>();
 
         RunSearches::new(self.broker, &self.reservations, self.site)
             .run(&open, &mut self.told)
-            .await;
+            .await
     }
 }

@@ -12,7 +12,8 @@ use crate::deliveries::deliver_product::{DeliverProduct, Delivered};
 use crate::site::Site;
 
 // runs the searches of the orders given, each once however many orders want it, and hands each order what is
-// news to it. A delivery that failed is still news the next time the search is run
+// news to it. A delivery that failed is still news the next time the search is run. Answers how many of the
+// searches couldn't be read
 pub struct RunSearches<'a> {
     site: &'a dyn Site,
     deliver: DeliverProduct<'a>,
@@ -26,7 +27,11 @@ impl<'a> RunSearches<'a> {
         }
     }
 
-    pub async fn run(&self, orders: &[&OpenOrder<Query>], told: &mut BTreeMap<OrderId, Told>) {
+    pub async fn run(
+        &self,
+        orders: &[&OpenOrder<Query>],
+        told: &mut BTreeMap<OrderId, Told>,
+    ) -> usize {
         let mut wanted = BTreeMap::<&Search, Vec<OrderId>>::new();
 
         for open in orders {
@@ -36,12 +41,14 @@ impl<'a> RunSearches<'a> {
         }
 
         let mut ended = BTreeSet::new();
+        let mut unread = 0;
 
         for (search, orders) in wanted {
             let listed = match self.site.search(search).await {
                 Ok(listed) => listed,
                 Err(error) => {
                     warn!(%error, search = search.describe(), "the search can't be read");
+                    unread += 1;
                     continue;
                 }
             };
@@ -77,6 +84,8 @@ impl<'a> RunSearches<'a> {
                 }
             }
         }
+
+        unread
     }
 }
 
@@ -162,6 +171,32 @@ mod tests {
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
 
+        assert_eq!(titles, ["Big lamp, 150 AED"]);
+    }
+
+    #[tokio::test]
+    async fn a_search_that_cant_be_read_is_counted_and_keeps_no_other_from_being_run() {
+        let broker = FakeBroker::new();
+        let reservations = Reservations::new();
+        let site = FakeSite::new();
+
+        let open = OpenOrder::new(
+            order(1, None),
+            Query::new(vec![
+                Search::new("blocked lamp", None),
+                Search::new("floor lamp", None),
+            ]),
+        );
+        site.list([lamp("B000000001", 150)]).await;
+
+        let unread = RunSearches::new(&broker, &reservations, &site)
+            .run(&[&open], &mut BTreeMap::new())
+            .await;
+
+        let readies = broker.readies.lock().await;
+        let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
+
+        assert_eq!(unread, 1);
         assert_eq!(titles, ["Big lamp, 150 AED"]);
     }
 
