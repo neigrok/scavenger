@@ -12,5 +12,8 @@ shopper-domain.workspace = true
 telegram-bot.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+shopper-actions = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

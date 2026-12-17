@@ -1,0 +1,367 @@
+use serde::{Deserialize, Serialize};
+use shopper_actions::repositories::StoreError;
+use shopper_domain::candidate::CandidateNumber;
+use shopper_domain::goal::{Check, Goal, NewWant, Terms, Want, WantNumber, Weight};
+use shopper_domain::picks::{Checked, Ending, PassedOver, Pick, Picks, Shortlist, Standing};
+use shopper_domain::search::{FinderId, OrderId, Search, SearchState, Source, SourceState};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+// the parts of an errand no query reads, as JSON in its row: what is renamed here needs a migration
+
+pub fn written<T: Serialize>(document: &T) -> Result<String, StoreError> {
+    serde_json::to_string(document)
+        .map_err(|error| StoreError::new("write a part of an errand", &error.to_string()))
+}
+
+pub fn read<'a, T: Deserialize<'a>>(json: &'a str) -> Result<T, StoreError> {
+    serde_json::from_str(json)
+        .map_err(|error| StoreError::new("read a part of an errand", &error.to_string()))
+}
+
+pub fn milliseconds(time: OffsetDateTime) -> i64 {
+    (time.unix_timestamp_nanos() / 1_000_000) as i64
+}
+
+pub fn time(milliseconds: i64) -> Result<OffsetDateTime, StoreError> {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(milliseconds) * 1_000_000)
+        .map_err(|error| StoreError::new("read a time", &error.to_string()))
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GoalDocument {
+    title: String,
+    wants: Vec<WantDocument>,
+    checks: Vec<CheckDocument>,
+    notes: String,
+    revision: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WantDocument {
+    number: u32,
+    name: String,
+    terms: String,
+    revision: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CheckDocument {
+    what: String,
+    weight: WeightDocument,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WeightDocument {
+    Safety,
+    Must,
+    Nice,
+}
+
+impl From<&Goal> for GoalDocument {
+    fn from(goal: &Goal) -> Self {
+        let wants = goal.wants().iter().map(|want| WantDocument {
+            number: want.number().value(),
+            name: want.name().to_owned(),
+            terms: want.terms().json().to_owned(),
+            revision: want.revision(),
+        });
+        let checks = goal.checks().iter().map(|check| CheckDocument {
+            what: check.what().to_owned(),
+            weight: match check.weight() {
+                Weight::Safety => WeightDocument::Safety,
+                Weight::Must => WeightDocument::Must,
+                Weight::Nice => WeightDocument::Nice,
+            },
+        });
+
+        Self {
+            title: goal.title().to_owned(),
+            wants: wants.collect(),
+            checks: checks.collect(),
+            notes: goal.notes().to_owned(),
+            revision: goal.revision(),
+        }
+    }
+}
+
+impl From<GoalDocument> for Goal {
+    fn from(document: GoalDocument) -> Self {
+        let wants = document.wants.iter().map(|want| {
+            let named = NewWant::new(&want.name, Terms::new(&want.terms));
+            Want::new(WantNumber::new(want.number), &named, want.revision)
+        });
+        let checks = document.checks.iter().map(|check| {
+            let weight = match check.weight {
+                WeightDocument::Safety => Weight::Safety,
+                WeightDocument::Must => Weight::Must,
+                WeightDocument::Nice => Weight::Nice,
+            };
+            Check::new(&check.what, weight)
+        });
+
+        Goal::restored(
+            &document.title,
+            wants.collect(),
+            checks.collect(),
+            &document.notes,
+            document.revision,
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SearchDocument {
+    order: Uuid,
+    want: u32,
+    revision: u32,
+    state: SearchStateDocument,
+    sources: Vec<SourceDocument>,
+    placed_at: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SearchStateDocument {
+    Due,
+    Open,
+    Closed,
+    Failed,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SourceDocument {
+    finder: String,
+    title: String,
+    state: SourceStateDocument,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceStateDocument {
+    Asked,
+    Looking,
+    Done,
+    NotForThis { reason: String },
+}
+
+impl From<&Search> for SearchDocument {
+    fn from(search: &Search) -> Self {
+        let sources = search.sources().iter().map(|source| SourceDocument {
+            finder: source.finder().as_str().to_owned(),
+            title: source.title().to_owned(),
+            state: match source.state() {
+                SourceState::Asked => SourceStateDocument::Asked,
+                SourceState::Looking => SourceStateDocument::Looking,
+                SourceState::Done => SourceStateDocument::Done,
+                SourceState::NotForThis { reason } => SourceStateDocument::NotForThis {
+                    reason: reason.clone(),
+                },
+            },
+        });
+
+        Self {
+            order: search.order().uuid(),
+            want: search.want().value(),
+            revision: search.revision(),
+            state: match search.state() {
+                SearchState::Due => SearchStateDocument::Due,
+                SearchState::Open => SearchStateDocument::Open,
+                SearchState::Closed => SearchStateDocument::Closed,
+                SearchState::Failed => SearchStateDocument::Failed,
+            },
+            sources: sources.collect(),
+            placed_at: milliseconds(search.placed_at()),
+        }
+    }
+}
+
+impl TryFrom<SearchDocument> for Search {
+    type Error = StoreError;
+
+    fn try_from(document: SearchDocument) -> Result<Self, StoreError> {
+        let state = match document.state {
+            SearchStateDocument::Due => SearchState::Due,
+            SearchStateDocument::Open => SearchState::Open,
+            SearchStateDocument::Closed => SearchState::Closed,
+            SearchStateDocument::Failed => SearchState::Failed,
+        };
+        let sources = document.sources.into_iter().map(|source| {
+            let state = match source.state {
+                SourceStateDocument::Asked => SourceState::Asked,
+                SourceStateDocument::Looking => SourceState::Looking,
+                SourceStateDocument::Done => SourceState::Done,
+                SourceStateDocument::NotForThis { reason } => SourceState::NotForThis { reason },
+            };
+            Source::new(FinderId::new(&source.finder), &source.title, state)
+        });
+
+        let placed = Search::new(
+            OrderId::new(document.order),
+            WantNumber::new(document.want),
+            document.revision,
+            time(document.placed_at)?,
+        );
+
+        Ok(placed.restored(state, sources.collect()))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PassedOverDocument {
+    why: String,
+    candidates: Vec<u32>,
+}
+
+impl From<&PassedOver> for PassedOverDocument {
+    fn from(passed_over: &PassedOver) -> Self {
+        let candidates = passed_over.candidates().iter().map(|number| number.value());
+
+        Self {
+            why: passed_over.why().to_owned(),
+            candidates: candidates.collect(),
+        }
+    }
+}
+
+impl From<PassedOverDocument> for PassedOver {
+    fn from(document: PassedOverDocument) -> Self {
+        let candidates = document.candidates.into_iter().map(CandidateNumber::new);
+
+        PassedOver::new(&document.why, candidates.collect())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ShortlistDocument {
+    kept: Vec<u32>,
+    passed_over: Vec<PassedOverDocument>,
+}
+
+impl From<&Shortlist> for ShortlistDocument {
+    fn from(shortlist: &Shortlist) -> Self {
+        Self {
+            kept: shortlist.kept().iter().map(|number| number.value()).collect(),
+            passed_over: shortlist.passed_over().iter().map(PassedOverDocument::from).collect(),
+        }
+    }
+}
+
+impl From<ShortlistDocument> for Shortlist {
+    fn from(document: ShortlistDocument) -> Self {
+        let kept = document.kept.into_iter().map(CandidateNumber::new);
+        let passed_over = document.passed_over.into_iter().map(PassedOver::from);
+
+        Shortlist::new(kept.collect(), passed_over.collect())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndingDocument {
+    Picked {
+        advice: String,
+        picks: Vec<PickDocument>,
+        passed_over: Vec<PassedOverDocument>,
+    },
+    NothingFound,
+    Failed,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PickDocument {
+    candidate: u32,
+    name: String,
+    price: Option<String>,
+    speaks_for: String,
+    speaks_against: Option<String>,
+    checks: Vec<CheckedDocument>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CheckedDocument {
+    what: String,
+    standing: StandingDocument,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StandingDocument {
+    Claimed,
+    Unknown,
+}
+
+impl From<&Ending> for EndingDocument {
+    fn from(ending: &Ending) -> Self {
+        match ending {
+            Ending::Picked(picks) => EndingDocument::Picked {
+                advice: picks.advice().to_owned(),
+                picks: picks.picks().iter().map(PickDocument::from).collect(),
+                passed_over: picks.passed_over().iter().map(PassedOverDocument::from).collect(),
+            },
+            Ending::NothingFound => EndingDocument::NothingFound,
+            Ending::Failed => EndingDocument::Failed,
+        }
+    }
+}
+
+impl From<EndingDocument> for Ending {
+    fn from(document: EndingDocument) -> Self {
+        match document {
+            EndingDocument::Picked {
+                advice,
+                picks,
+                passed_over,
+            } => Ending::Picked(Picks::new(
+                &advice,
+                picks.into_iter().map(Pick::from).collect(),
+                passed_over.into_iter().map(PassedOver::from).collect(),
+            )),
+            EndingDocument::NothingFound => Ending::NothingFound,
+            EndingDocument::Failed => Ending::Failed,
+        }
+    }
+}
+
+impl From<&Pick> for PickDocument {
+    fn from(pick: &Pick) -> Self {
+        let checks = pick.checks().iter().map(|checked| CheckedDocument {
+            what: checked.what().to_owned(),
+            standing: match checked.standing() {
+                Standing::Claimed => StandingDocument::Claimed,
+                Standing::Unknown => StandingDocument::Unknown,
+            },
+        });
+
+        Self {
+            candidate: pick.candidate().value(),
+            name: pick.name().to_owned(),
+            price: pick.price().map(str::to_owned),
+            speaks_for: pick.speaks_for().to_owned(),
+            speaks_against: pick.speaks_against().map(str::to_owned),
+            checks: checks.collect(),
+        }
+    }
+}
+
+impl From<PickDocument> for Pick {
+    fn from(document: PickDocument) -> Self {
+        let checks = document.checks.iter().map(|checked| {
+            let standing = match checked.standing {
+                StandingDocument::Claimed => Standing::Claimed,
+                StandingDocument::Unknown => Standing::Unknown,
+            };
+            Checked::new(&checked.what, standing)
+        });
+
+        Pick::new(
+            CandidateNumber::new(document.candidate),
+            &document.name,
+            &document.speaks_for,
+        )
+        .with_price(document.price.as_deref())
+        .with_speaks_against(document.speaks_against.as_deref())
+        .with_checks(checks.collect())
+    }
+}

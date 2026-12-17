@@ -1,13 +1,13 @@
 use shopper_domain::answer::Answer;
-use shopper_domain::card::Card;
+use shopper_domain::message::Message;
 use shopper_domain::people::Person;
-use shopper_domain::request::Request;
+use shopper_domain::showing::Showing;
 use shopper_domain::transcript::Transcript;
 
-use crate::agent::{Agent, AgentError, Briefing};
+use crate::agent::{Agent, AgentError, Briefing, Shown};
 use crate::repositories::{
-    AnswerRepository, CardRepository, JudgmentRepository, MessageRepository, RequestRepository,
-    StoreError,
+    AnswerRepository, ErrandRepository, LiveMessageRepository, MessageRepository,
+    ShowingRepository, StoreError,
 };
 
 // what a turn came to; either answer is kept, to be sent
@@ -24,27 +24,30 @@ pub enum Turn {
 pub struct TakeTurn<'a> {
     messages: &'a dyn MessageRepository,
     answers: &'a dyn AnswerRepository,
-    requests: &'a dyn RequestRepository,
-    judgments: &'a dyn JudgmentRepository,
-    cards: &'a dyn CardRepository,
+    errands: &'a dyn ErrandRepository,
+    showings: &'a dyn ShowingRepository,
+    live_messages: &'a dyn LiveMessageRepository,
     agent: &'a dyn Agent,
 }
 
 impl<'a> TakeTurn<'a> {
+    // how many of the newest messages that showed something a turn is given
+    const SHOWN: usize = 3;
+
     pub fn new(
         messages: &'a dyn MessageRepository,
         answers: &'a dyn AnswerRepository,
-        requests: &'a dyn RequestRepository,
-        judgments: &'a dyn JudgmentRepository,
-        cards: &'a dyn CardRepository,
+        errands: &'a dyn ErrandRepository,
+        showings: &'a dyn ShowingRepository,
+        live_messages: &'a dyn LiveMessageRepository,
         agent: &'a dyn Agent,
     ) -> Self {
         Self {
             messages,
             answers,
-            requests,
-            judgments,
-            cards,
+            errands,
+            showings,
+            live_messages,
             agent,
         }
     }
@@ -59,33 +62,9 @@ impl<'a> TakeTurn<'a> {
             return Ok(Turn::Idle);
         };
 
-        let requests = self.requests.live(person.telegram()).await?;
-
-        // the newest cards, and any older one a message replies to
-        let mut cards = self.cards.recent(person.telegram(), Card::SHOWN).await?;
-        for replied in transcript.replied_to() {
-            if cards.iter().all(|card| card.number() != replied)
-                && let Some(card) = self.cards.find(person.telegram(), replied).await?
-            {
-                cards.insert(0, card);
-            }
-        }
-
-        let judged = requests
-            .iter()
-            .map(Request::id)
-            .chain(cards.iter().map(Card::request))
-            .collect::<Vec<_>>();
-        let judgments = self.judgments.on_requests(&judged).await?;
-
-        let briefing = Briefing::new(
-            person,
-            transcript.lines(),
-            first.number(),
-            &requests,
-            &judgments,
-            &cards,
-        );
+        let open = self.errands.open(person.telegram()).await?;
+        let shown = self.shown(person, &waiting).await?;
+        let briefing = Briefing::new(person, transcript.lines(), first.number(), &open, &shown);
 
         match self.agent.take_turn(&briefing).await {
             Ok(said) => {
@@ -104,38 +83,67 @@ impl<'a> TakeTurn<'a> {
             }
         }
     }
+
+    // what the person was shown lately, and whatever older they reply to now, in the order it was sent
+    async fn shown(&self, person: &Person, waiting: &[&Message]) -> Result<Vec<Shown>, StoreError> {
+        let mut showings = self.showings.recent(person.telegram(), Self::SHOWN).await?;
+
+        for replied in waiting.iter().filter_map(|message| message.replying_to()) {
+            if showings.iter().any(|showing| showing.message() == replied) {
+                continue;
+            }
+            if let Some(showing) = self.showings.find(person.telegram(), replied).await? {
+                showings.push(showing);
+                continue;
+            }
+            if let Some(live) = self.live_messages.find(person.telegram(), replied).await? {
+                showings.push(Showing::new(
+                    live.person(),
+                    live.message(),
+                    live.errand(),
+                    Vec::new(),
+                ));
+            }
+        }
+        showings.sort_by_key(Showing::message);
+
+        let mut shown = Vec::new();
+        for showing in showings {
+            if let Some(errand) = self.errands.find(showing.errand()).await? {
+                let candidates = showing.candidates().to_vec();
+                shown.push(Shown::new(showing.message(), errand, candidates));
+            }
+        }
+
+        Ok(shown)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use shopper_domain::card::CardFace;
-    use shopper_domain::judgment::{Judgment, Mark, Opinion, Ruling};
-    use shopper_domain::message::{Message, MessageNumber};
+    use shopper_domain::batch::{Batch, Write};
+    use shopper_domain::candidate::CandidateNumber;
+    use shopper_domain::message::MessageNumber;
     use shopper_domain::people::TelegramId;
-    use shopper_domain::request::{Change, Request, Terms, TurnId};
-    use shopper_domain::sighting::{FindingPlace, ItemId, Sighting, TextDigest};
-    use time::macros::datetime;
-    use uuid::Uuid;
+    use shopper_domain::showing::LiveMessage;
 
     use super::*;
-    use crate::requests::change_request::ChangeRequest;
-    use crate::testing::{
-        FakeAgent, FakeAnswers, FakeCards, FakeJudgments, FakeMessages, FakeRequests,
-    };
+    use crate::errands::stop_errand::StopErrand;
+    use crate::repositories::Batches;
+    use crate::testing::{FakeAgent, FakeAnswers, FakeErrands, FakeMessages, errand};
 
     #[tokio::test]
-    async fn a_turn_answers_all_written_since_the_last_answer_and_keeps_the_answer_to_send() {
+    async fn a_turn_answers_all_written_since_the_last_answer_and_is_given_only_the_errands_open_now()
+     {
         let john = Person::new("John Doe", TelegramId::new(100));
         let messages = FakeMessages::new();
         let answers = FakeAnswers::new();
-        let requests = FakeRequests::new();
-        let judgments = FakeJudgments::new();
-        let cards = FakeCards::new();
+        let errands = FakeErrands::new();
         let agent = FakeAgent::new(vec![
             Ok("Which colour?".to_owned()),
             Err(AgentError::new("the model could not be reached")),
         ]);
-        let take_turn = TakeTurn::new(&messages, &answers, &requests, &judgments, &cards, &agent);
+        let take_turn = TakeTurn::new(&messages, &answers, &errands, &errands, &errands, &agent);
 
         let sofa = Message::new(john.telegram(), MessageNumber::new(1), "A sofa");
         let budget = Message::new(john.telegram(), MessageNumber::new(2), "Under 500 AED");
@@ -143,16 +151,15 @@ mod tests {
         messages.add(&budget).await.unwrap();
         let first = take_turn.run(&john).await.unwrap();
 
-        // the requests he has when the turn starts are given, and one he ended isn't
-        let turn = TurnId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(1));
-        let sofa_terms = Terms::new(r#"{"want":"sofa"}"#);
-        let sofa_request = Request::new(turn.request(1), john.telegram(), sofa_terms, "");
-        let bike_terms = Terms::new(r#"{"want":"bike"}"#);
-        let bike_request = Request::new(turn.request(2), john.telegram(), bike_terms, "");
-        requests.add(&sofa_request).await.unwrap();
-        requests.add(&bike_request).await.unwrap();
-        ChangeRequest::new(&requests)
-            .run(john.telegram(), bike_request.id(), &Change::End)
+        let sofa_errand = errand(100, 1, &["sofa"]);
+        let bike_errand = errand(100, 2, &["bike"]);
+        for errand in [&sofa_errand, &bike_errand] {
+            let mut batch = Batch::new();
+            batch.write(Write::NewErrand(errand.clone()));
+            errands.commit(&batch).await.unwrap();
+        }
+        StopErrand::new(&errands, &errands)
+            .run(john.telegram(), bike_errand.id(), bike_errand.started_at())
             .await
             .unwrap();
 
@@ -162,14 +169,18 @@ mod tests {
         let third = take_turn.run(&john).await.unwrap();
 
         let unsent = answers.unsent(john.telegram()).await.unwrap();
+        let said = unsent.iter().map(Answer::text).collect::<Vec<_>>();
+        assert_eq!(
+            said,
+            [
+                "Which colour?",
+                "Sorry, I can't answer just now. Please write again in a little while.",
+            ]
+        );
         assert_eq!(
             [first, second, third],
             [
-                Turn::Answered(Answer::new(
-                    john.telegram(),
-                    MessageNumber::new(2),
-                    "Which colour?"
-                )),
+                Turn::Answered(unsent[0].clone()),
                 Turn::Excused(
                     unsent[1].clone(),
                     AgentError::new("the model could not be reached")
@@ -186,7 +197,7 @@ mod tests {
                     "answering from message 1",
                 ],
                 vec![
-                    r#"John Doe has {"want":"sofa"}"#,
+                    "John Doe has sofa open",
                     "John Doe wrote: A sofa",
                     "John Doe wrote: Under 500 AED",
                     "shopper answered: Which colour?",
@@ -195,83 +206,54 @@ mod tests {
                 ],
             ]
         );
-        assert_eq!(
-            unsent,
-            [
-                Answer::new(john.telegram(), MessageNumber::new(2), "Which colour?"),
-                Answer::new(
-                    john.telegram(),
-                    MessageNumber::new(4),
-                    "Sorry, I can't answer just now. Please write again in a little while."
-                ),
-            ]
-        );
     }
 
     #[tokio::test]
-    async fn a_turn_is_given_the_newest_cards_and_the_older_one_a_message_replies_to_with_what_was_pressed()
-     {
+    async fn a_turn_is_given_what_was_shown_lately_and_the_older_message_replied_to() {
         let john = Person::new("John Doe", TelegramId::new(100));
         let messages = FakeMessages::new();
         let answers = FakeAnswers::new();
-        let requests = FakeRequests::new();
-        let judgments = FakeJudgments::new();
-        let cards = FakeCards::new();
+        let errands = FakeErrands::new();
         let agent = FakeAgent::new(vec![Ok("Noted".to_owned())]);
-        let turn = TurnId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(1));
-        let request = turn.request(1);
 
-        // more cards than a turn reads, the first of them disliked
-        for number in 1..=22_i64 {
-            let title = format!("Sofa {number}");
-            let place = FindingPlace::new(Uuid::from_u128(1), number as u64);
-            let item = ItemId::unreferenced(place);
-            let face = CardFace::new(&title, "Grey, as you asked", None, None);
-            let card = Card::new(
-                john.telegram(),
-                MessageNumber::new(number),
-                request,
-                item,
-                face,
-            );
-            cards.add(&card).await.unwrap();
+        // five messages with picks, and before them all the live message of the first errand
+        for number in 1..=5_u32 {
+            let errand = errand(100, number, &[&format!("sofa {number}")]);
+            let message = MessageNumber::new(10 + i64::from(number));
+            let shown = vec![CandidateNumber::new(1)];
+            let showing = Showing::new(john.telegram(), message, errand.id(), shown);
 
-            let seen_at = datetime!(2026-01-05 10:00 UTC) + time::Duration::minutes(number);
-            let sighting = Sighting::new(
-                item,
-                place,
-                seen_at,
-                &title,
-                None,
-                TextDigest::new("a sofa"),
-            );
-            let fits = Opinion::new(Ruling::Fits, "Grey, as you asked", None, "3 seats");
-            let judged = Judgment::new(request, sighting).judged(fits, 1);
-            let kept = if number == 1 {
-                judged.marked(Mark::Disliked)
-            } else {
-                judged
-            };
-            judgments.add(&kept).await.unwrap();
+            let mut batch = Batch::new();
+            batch.write(Write::NewErrand(errand.clone()));
+            batch.write(Write::Showing(showing));
+            errands.commit(&batch).await.unwrap();
+
+            if number == 1 {
+                let live = LiveMessage::new(errand.id(), john.telegram(), MessageNumber::new(9));
+                errands.put(&live).await.unwrap();
+            }
         }
-        let why = Message::new(john.telegram(), MessageNumber::new(30), "Too wide")
-            .with_replying_to(Some(MessageNumber::new(1)));
-        messages.add(&why).await.unwrap();
+        for (number, replying_to) in [(30, 9), (31, 12), (32, 14)] {
+            let why = Message::new(john.telegram(), MessageNumber::new(number), "Too wide")
+                .with_replying_to(Some(MessageNumber::new(replying_to)));
+            messages.add(&why).await.unwrap();
+        }
 
-        TakeTurn::new(&messages, &answers, &requests, &judgments, &cards, &agent)
+        TakeTurn::new(&messages, &answers, &errands, &errands, &errands, &agent)
             .run(&john)
             .await
             .unwrap();
         let given = agent.given().await.remove(0);
+        let shown = given.iter().filter(|line| line.contains("showed")).collect::<Vec<_>>();
 
-        assert_eq!(given.len(), 23);
         assert_eq!(
-            [&given[0], &given[1], &given[20], &given[21]],
+            shown,
             [
-                "John Doe was shown Sofa 1, marked Some(Disliked)",
-                "John Doe was shown Sofa 3, marked None",
-                "John Doe was shown Sofa 22, marked None",
-                "John Doe wrote: Too wide",
+                "9 showed 0 of sofa 1",
+                "12 showed 1 of sofa 2",
+                "13 showed 1 of sofa 3",
+                "14 showed 1 of sofa 4",
+                "15 showed 1 of sofa 5",
             ]
         );
     }

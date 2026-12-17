@@ -1,9 +1,13 @@
 pub mod answers;
-pub mod cards;
+pub mod batches;
+pub mod candidates;
 pub mod cursor;
-pub mod judgments;
+pub mod documents;
+pub mod errands;
+pub mod live_messages;
 pub mod messages;
-pub mod requests;
+pub mod showings;
+pub mod steps;
 
 use std::path::Path;
 
@@ -13,11 +17,13 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::answers::AnswerStore;
-use crate::cards::CardStore;
+use crate::batches::BatchStore;
 use crate::cursor::CursorStore;
-use crate::judgments::JudgmentStore;
+use crate::errands::ErrandStore;
+use crate::live_messages::LiveMessageStore;
 use crate::messages::MessageStore;
-use crate::requests::RequestStore;
+use crate::showings::ShowingStore;
+use crate::steps::StepStore;
 
 // the shopper's own SQLite file, kept for the chats of one bot
 pub struct Database {
@@ -84,16 +90,24 @@ impl Database {
         AnswerStore::new(self.pool.clone())
     }
 
-    pub fn requests(&self) -> RequestStore {
-        RequestStore::new(self.pool.clone())
+    pub fn errands(&self) -> ErrandStore {
+        ErrandStore::new(self.pool.clone())
     }
 
-    pub fn judgments(&self) -> JudgmentStore {
-        JudgmentStore::new(self.pool.clone())
+    pub fn steps(&self) -> StepStore {
+        StepStore::new(self.pool.clone())
     }
 
-    pub fn cards(&self) -> CardStore {
-        CardStore::new(self.pool.clone())
+    pub fn showings(&self) -> ShowingStore {
+        ShowingStore::new(self.pool.clone())
+    }
+
+    pub fn live_messages(&self) -> LiveMessageStore {
+        LiveMessageStore::new(self.pool.clone())
+    }
+
+    pub fn batches(&self) -> BatchStore {
+        BatchStore::new(self.pool.clone())
     }
 
     pub fn cursor(&self) -> CursorStore {
@@ -103,8 +117,10 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use shopper_actions::repositories::{AnswerRepository, MessageRepository};
-    use shopper_domain::answer::Answer;
+    use shopper_actions::repositories::{
+        AnswerRepository, ErrandRepository, MessageRepository, StepRepository,
+    };
+    use shopper_domain::answer::{Answer, Delivery};
     use shopper_domain::message::MessageNumber;
     use shopper_domain::transcript::Transcript;
 
@@ -172,9 +188,41 @@ mod tests {
                 "Hi! I'm the shopper, and I'm only starting: soon you'll tell me what you want, and I'll \
                  look for it."
             )
-            .sent()]
+            .with_delivery(Delivery::Sent(None))]
         );
         assert_eq!(john_waits, ["Under 500 AED"]);
         assert_eq!(jane_waits, ["A bike"]);
+    }
+
+    #[tokio::test]
+    async fn a_store_of_the_old_searches_opens_without_them_and_with_its_chats() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("shopper.db");
+        let john = TelegramId::new(100);
+
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        sqlx::migrate!("./migrations").run_to(4, &pool).await.unwrap();
+        for old in [
+            "INSERT INTO messages (person, number, text) VALUES (100, 1, 'A sofa')",
+            "INSERT INTO answers (person, answering, text, delivery) VALUES (100, 1, 'Which colour?', 'sent')",
+            "INSERT INTO requests (id, person, terms, notes, state, revision, runs, latest_change, version) \
+             VALUES ('old', 100, '{}', '', 'searching', 1, 1, 'taken', 1)",
+        ] {
+            sqlx::query(old).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let database = Database::open(&path, TelegramId::new(111)).await.unwrap();
+
+        let answers = database.answers().recent(john, 40).await.unwrap();
+        let messages = database.messages().recent(john, 40).await.unwrap();
+        assert_eq!(
+            answers.iter().map(Answer::text).collect::<Vec<_>>(),
+            ["Which colour?"]
+        );
+        assert_eq!(messages.len(), 1);
+        assert_eq!(database.errands().recent(john, 40).await.unwrap(), []);
+        assert_eq!(database.steps().open().await.unwrap(), []);
     }
 }

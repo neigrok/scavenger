@@ -1,9 +1,8 @@
 use async_trait::async_trait;
-use shopper_domain::card::Card;
-use shopper_domain::judgment::Judgments;
+use shopper_domain::candidate::CandidateNumber;
+use shopper_domain::errand::Errand;
 use shopper_domain::message::MessageNumber;
 use shopper_domain::people::Person;
-use shopper_domain::request::Request;
 use shopper_domain::transcript::Line;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -20,16 +19,45 @@ impl AgentError {
     }
 }
 
-// what the agent is given for a turn: the person, the newest lines of their chat, their requests with how the items
-// found for them stand, and the cards they were shown
+// a message that told of an errand: what it showed of it, or nothing for its live message
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    message: MessageNumber,
+    errand: Errand,
+    candidates: Vec<CandidateNumber>,
+}
+
+impl Shown {
+    pub fn new(message: MessageNumber, errand: Errand, candidates: Vec<CandidateNumber>) -> Self {
+        Self {
+            message,
+            errand,
+            candidates,
+        }
+    }
+
+    pub fn message(&self) -> MessageNumber {
+        self.message
+    }
+
+    pub fn errand(&self) -> &Errand {
+        &self.errand
+    }
+
+    pub fn candidates(&self) -> &[CandidateNumber] {
+        &self.candidates
+    }
+}
+
+// what the agent is given for a turn, which is what a person would have in mind: the newest lines of the chat, the
+// errands open now, and what was shown lately or is replied to
 pub struct Briefing<'a> {
     person: &'a Person,
     lines: Vec<Line<'a>>,
     // the first message the turn answers, by which the turn is told from every other
     first: MessageNumber,
-    requests: &'a [Request],
-    judgments: &'a Judgments,
-    cards: &'a [Card],
+    open: &'a [Errand],
+    shown: &'a [Shown],
 }
 
 impl<'a> Briefing<'a> {
@@ -37,17 +65,15 @@ impl<'a> Briefing<'a> {
         person: &'a Person,
         lines: Vec<Line<'a>>,
         first: MessageNumber,
-        requests: &'a [Request],
-        judgments: &'a Judgments,
-        cards: &'a [Card],
+        open: &'a [Errand],
+        shown: &'a [Shown],
     ) -> Self {
         Self {
             person,
             lines,
             first,
-            requests,
-            judgments,
-            cards,
+            open,
+            shown,
         }
     }
 
@@ -63,16 +89,12 @@ impl<'a> Briefing<'a> {
         self.first
     }
 
-    pub fn requests(&self) -> &'a [Request] {
-        self.requests
+    pub fn open(&self) -> &'a [Errand] {
+        self.open
     }
 
-    pub fn judgments(&self) -> &'a Judgments {
-        self.judgments
-    }
-
-    pub fn cards(&self) -> &'a [Card] {
-        self.cards
+    pub fn shown(&self) -> &'a [Shown] {
+        self.shown
     }
 }
 

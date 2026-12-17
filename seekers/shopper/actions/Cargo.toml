@@ -10,6 +10,7 @@ testing = ["dep:tokio"]
 
 [dependencies]
 async-trait.workspace = true
+futures-util.workspace = true
 seeker.workspace = true
 shopper-domain.workspace = true
 thiserror.workspace = true

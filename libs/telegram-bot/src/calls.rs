@@ -3,7 +3,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::ids::{ChatId, MessageId, PressId, UpdateId};
-use crate::messages::{Action, Buttons, Markup, Photo, Text, Upload};
+use crate::messages::{Action, Button, Buttons, Markup, Photo, Text, Upload};
+use crate::pages::{Block, Page, Span, Task};
 use crate::updates::READ;
 
 // Telegram shows up to ten photos as one album
@@ -93,6 +94,36 @@ impl Call {
         );
 
         names.iter().zip(photos).fold(call, |call, (name, photo)| call.with_upload(name, photo))
+    }
+
+    pub fn send_rich_message(chat: ChatId, page: &Page) -> Self {
+        Self::new("sendRichMessage", json!({"chat_id": chat.value()})).with_page(page)
+    }
+
+    // words as a model writes them, in the Markdown of GitHub
+    pub fn send_markdown(chat: ChatId, markdown: &str) -> Self {
+        let parameters = json!({
+            "chat_id": chat.value(),
+            "rich_message": {"markdown": markdown},
+        });
+
+        Self::new("sendRichMessage", parameters)
+    }
+
+    pub fn edit_message_text(chat: ChatId, message: MessageId, page: &Page) -> Self {
+        let parameters = json!({"chat_id": chat.value(), "message_id": message.value()});
+
+        Self::new("editMessageText", parameters).with_page(page)
+    }
+
+    pub fn set_message_reaction(chat: ChatId, message: MessageId, emoji: &str) -> Self {
+        let parameters = json!({
+            "chat_id": chat.value(),
+            "message_id": message.value(),
+            "reaction": [{"type": "emoji", "emoji": emoji}],
+        });
+
+        Self::new("setMessageReaction", parameters)
     }
 
     pub fn edit_message_reply_markup(chat: ChatId, message: MessageId, buttons: &Buttons) -> Self {
@@ -189,6 +220,50 @@ impl Call {
         Self { parameters, ..self }
     }
 
+    fn with_page(self, page: &Page) -> Self {
+        let mut call = self;
+        let blocks = page.blocks().iter().map(|block| call.written(block)).collect::<Vec<_>>();
+        call.parameters.insert("rich_message".to_owned(), json!({"blocks": blocks}));
+
+        call
+    }
+
+    // a photo goes beside the call, and its block names it
+    fn written(&mut self, block: &Block) -> Value {
+        match block {
+            Block::Heading(text) => json!({"type": "heading", "text": text, "size": 3}),
+            Block::Paragraph(spans) => {
+                let spans = spans.iter().map(Span::json).collect::<Vec<_>>();
+
+                json!({"type": "paragraph", "text": spans})
+            }
+            Block::Footer(text) => json!({"type": "footer", "text": text}),
+            Block::Checklist(tasks) => {
+                let items = tasks.iter().map(Task::json).collect::<Vec<_>>();
+
+                json!({"type": "list", "items": items})
+            }
+            Block::Photo(photo) => {
+                let name = format!("photo-{}", self.uploads.len() + 1);
+                let media = format!("attach://{name}");
+                self.uploads.push((name, photo.clone()));
+
+                json!({"type": "photo", "photo": {"type": "photo", "media": media}})
+            }
+            Block::Buttons(buttons) => {
+                let buttons = buttons.iter().map(Button::json).collect::<Vec<_>>();
+
+                json!({"type": "buttons", "buttons": buttons})
+            }
+            Block::Fold { summary, blocks } => {
+                let blocks = blocks.iter().map(|block| self.written(block)).collect::<Vec<_>>();
+
+                json!({"type": "details", "summary": summary, "blocks": blocks})
+            }
+            Block::Divider => json!({"type": "divider"}),
+        }
+    }
+
     fn with_upload(self, name: &str, file: &Upload) -> Self {
         let mut uploads = self.uploads;
         uploads.push((name.to_owned(), file.clone()));
@@ -212,19 +287,41 @@ impl Buttons {
         let rows = self
             .rows()
             .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|button| match button.action() {
-                        Action::Open { url } => json!({"text": button.text(), "url": url}),
-                        Action::Press { data } => {
-                            json!({"text": button.text(), "callback_data": data})
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
+            .map(|row| row.iter().map(Button::json).collect::<Vec<_>>())
             .collect::<Vec<_>>();
 
         json!({"inline_keyboard": rows})
+    }
+}
+
+impl Button {
+    fn json(&self) -> Value {
+        match self.action() {
+            Action::Open { url } => json!({"text": self.text(), "url": url}),
+            Action::Press { data } => json!({"text": self.text(), "callback_data": data}),
+        }
+    }
+}
+
+impl Span {
+    fn json(&self) -> Value {
+        match self {
+            Span::Plain(text) => json!(text),
+            Span::Bold(text) => json!({"type": "bold", "text": text}),
+            Span::Italic(text) => json!({"type": "italic", "text": text}),
+        }
+    }
+}
+
+// Telegram takes a box that is left out for none, and refuses one that is false
+impl Task {
+    fn json(&self) -> Value {
+        let blocks = json!([{"type": "paragraph", "text": self.text()}]);
+
+        match self.is_done() {
+            true => json!({"blocks": blocks, "has_checkbox": true, "is_checked": true}),
+            false => json!({"blocks": blocks, "has_checkbox": true}),
+        }
     }
 }
 
@@ -244,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn a_text_carries_buttons_to_open_and_to_press_or_asks_for_a_reply_or_neither() {
+    fn a_text_carries_buttons_to_open_and_to_press_or_asks_for_a_reply_or_is_words_alone() {
         let card_buttons = Buttons::new().with_row(vec![
             Button::open("Open", "https://example.com/listing/7"),
             Button::press("✅", "fits:7"),
@@ -259,6 +356,7 @@ mod tests {
             ),
             Call::send_message(chat, &Text::new("qr or phone?").forcing_reply()),
             Call::send_message(chat, &Text::new("The finder started.")),
+            Call::send_markdown(chat, "The **grey** one"),
         ];
 
         let written = calls.iter().map(whole).collect::<Vec<_>>();
@@ -300,6 +398,11 @@ mod tests {
                     }),
                     vec![]
                 ),
+                (
+                    "sendRichMessage",
+                    json!({"chat_id": 100, "rich_message": {"markdown": "The **grey** one"}}),
+                    vec![]
+                ),
             ]
         );
     }
@@ -332,6 +435,93 @@ mod tests {
                 (
                     "reply_markup".to_owned(),
                     r#"{"inline_keyboard":[[{"callback_data":"fits:7","text":"✅"}]]}"#.to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_names_each_of_its_photos_wherever_it_stands_and_edits_as_it_was_sent() {
+        let chat = ChatId::new(100);
+        let photo = Upload::new("photo.jpg", "image/jpeg", vec![1]);
+        let page = Page::new()
+            .with_block(Block::Heading("Grey sofa".to_owned()))
+            .with_block(Block::Checklist(vec![
+                Task::new("Big shop: 4 found", true),
+                Task::new("Small shop", false),
+            ]))
+            .with_block(Block::Photo(photo.clone()))
+            .with_block(Block::Paragraph(vec![
+                Span::Bold("900 AED".to_owned()),
+                Span::Plain(" in Dubai, ".to_owned()),
+                Span::Italic("as the seller says".to_owned()),
+            ]))
+            .with_block(Block::Buttons(vec![
+                Button::open("Open", "https://example.com/listing/7"),
+                Button::press("✅", "fits:7"),
+            ]))
+            .with_block(Block::Fold {
+                summary: "The others".to_owned(),
+                blocks: vec![Block::Photo(photo), Block::plain("Too dear")],
+            })
+            .with_block(Block::Divider)
+            .with_block(Block::Footer("2 places".to_owned()));
+        let stopped = Page::new().with_block(Block::plain("Stopped"));
+
+        let calls = [
+            Call::send_rich_message(chat, &page),
+            Call::edit_message_text(chat, MessageId::new(9), &stopped),
+            Call::set_message_reaction(chat, MessageId::new(8), "👀"),
+        ];
+
+        let written = calls.iter().map(whole).collect::<Vec<_>>();
+        let done = json!([{"type": "paragraph", "text": "Big shop: 4 found"}]);
+        let underway = json!([{"type": "paragraph", "text": "Small shop"}]);
+        assert_eq!(
+            written,
+            [
+                (
+                    "sendRichMessage",
+                    json!({"chat_id": 100, "rich_message": {"blocks": [
+                        {"type": "heading", "text": "Grey sofa", "size": 3},
+                        {"type": "list", "items": [
+                            {"blocks": done, "has_checkbox": true, "is_checked": true},
+                            {"blocks": underway, "has_checkbox": true},
+                        ]},
+                        {"type": "photo", "photo": {"type": "photo", "media": "attach://photo-1"}},
+                        {"type": "paragraph", "text": [
+                            {"type": "bold", "text": "900 AED"},
+                            " in Dubai, ",
+                            {"type": "italic", "text": "as the seller says"},
+                        ]},
+                        {"type": "buttons", "buttons": [
+                            {"text": "Open", "url": "https://example.com/listing/7"},
+                            {"text": "✅", "callback_data": "fits:7"},
+                        ]},
+                        {"type": "details", "summary": "The others", "blocks": [
+                            {"type": "photo", "photo": {"type": "photo", "media": "attach://photo-2"}},
+                            {"type": "paragraph", "text": ["Too dear"]},
+                        ]},
+                        {"type": "divider"},
+                        {"type": "footer", "text": "2 places"},
+                    ]}}),
+                    vec!["photo-1", "photo-2"]
+                ),
+                (
+                    "editMessageText",
+                    json!({"chat_id": 100, "message_id": 9, "rich_message": {"blocks": [
+                        {"type": "paragraph", "text": ["Stopped"]},
+                    ]}}),
+                    vec![]
+                ),
+                (
+                    "setMessageReaction",
+                    json!({
+                        "chat_id": 100,
+                        "message_id": 8,
+                        "reaction": [{"type": "emoji", "emoji": "👀"}],
+                    }),
+                    vec![]
                 ),
             ]
         );

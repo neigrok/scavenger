@@ -3,11 +3,12 @@ mod answer;
 mod config;
 mod error;
 mod follow;
-mod judge;
 mod listen;
-mod send;
+mod paint;
 mod serve;
-mod show;
+mod timing;
+mod wake;
+mod work;
 
 use clap::Parser;
 use operator::Operator;

@@ -9,6 +9,7 @@ use ureq::unversioned::multipart::{Form, Part};
 use crate::calls::Call;
 use crate::ids::{ChatId, MessageId, PressId, UpdateId, UserId};
 use crate::messages::{Buttons, Photo, Text, Upload};
+use crate::pages::Page;
 use crate::updates::{Chat, Event, Update};
 
 const API: &str = "https://api.telegram.org";
@@ -120,10 +121,55 @@ impl Bot {
         Ok(sent.message_id)
     }
 
+    // refused when Telegram can't read it as Markdown
+    pub async fn send_markdown(&self, chat: ChatId, markdown: &str) -> Result<MessageId, BotError> {
+        let sent: SentIn = self.call(Call::send_markdown(chat, markdown)).await?;
+
+        Ok(sent.message_id)
+    }
+
     pub async fn send_photo(&self, chat: ChatId, photo: &Photo) -> Result<MessageId, BotError> {
         let sent: SentIn = self.call(Call::send_photo(chat, photo)).await?;
 
         Ok(sent.message_id)
+    }
+
+    pub async fn send_page(&self, chat: ChatId, page: &Page) -> Result<MessageId, BotError> {
+        let sent: SentIn = self.call(Call::send_rich_message(chat, page)).await?;
+
+        Ok(sent.message_id)
+    }
+
+    // a page already as asked is left as it is
+    pub async fn edit_page(
+        &self,
+        chat: ChatId,
+        message: MessageId,
+        page: &Page,
+    ) -> Result<(), BotError> {
+        let call = Call::edit_message_text(chat, message, page);
+
+        match self.call::<Value>(call).await {
+            Ok(_) => Ok(()),
+            Err(BotError::Refused { description, .. })
+                if description.contains("message is not modified") =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    // one emoji under someone's message, in place of any the bot put there before
+    pub async fn react(
+        &self,
+        chat: ChatId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<(), BotError> {
+        self.call::<Value>(Call::set_message_reaction(chat, message, emoji)).await?;
+
+        Ok(())
     }
 
     // every photo, in albums of up to ten as even as they can be; a lone photo as itself
@@ -348,6 +394,7 @@ mod tests {
 
     use super::*;
     use crate::messages::Button;
+    use crate::pages::{Block, Span, Task};
 
     #[test]
     fn a_bot_is_the_account_its_token_names_before_the_colon() {
@@ -389,6 +436,54 @@ mod tests {
                 Err("Telegram asks the bot to wait 5 s before its next sendMessage".to_owned()),
             ]
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "sends to a real chat: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT name the bot and the chat"]
+    async fn the_live_bot_sends_a_page_with_photos_and_buttons_reacts_to_it_and_edits_it() {
+        let bot = Bot::new(&std::env::var("TELEGRAM_BOT_TOKEN").unwrap());
+        let chat = ChatId::new(std::env::var("TELEGRAM_CHAT").unwrap().parse().unwrap());
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(320, 240, image::Rgb([200, 60, 60]))
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let photo = Upload::new("photo.png", "image/png", png);
+
+        let page = Page::new()
+            .with_block(Block::Heading("A test page: it deletes itself".to_owned()))
+            .with_block(Block::Checklist(vec![
+                Task::new("Big shop: 4 found", true),
+                Task::new("Small shop", false),
+            ]))
+            .with_block(Block::Photo(photo.clone()))
+            .with_block(Block::Paragraph(vec![
+                Span::Bold("900 AED".to_owned()),
+                Span::Plain(" in Dubai, ".to_owned()),
+                Span::Italic("as the seller says".to_owned()),
+            ]))
+            .with_block(Block::Buttons(vec![
+                Button::open("Open", "https://example.com/listing/7"),
+                Button::press("✅", "fits:7"),
+            ]))
+            .with_block(Block::Fold {
+                summary: "The others".to_owned(),
+                blocks: vec![Block::Photo(photo), Block::plain("Too dear")],
+            })
+            .with_block(Block::Divider)
+            .with_block(Block::Footer("2 places".to_owned()));
+        let stopped = Page::new().with_block(Block::plain("A test page: stopped"));
+
+        let sent = bot.send_page(chat, &page).await.unwrap();
+        let reacted = bot.react(chat, sent, "👀").await;
+        let edited = bot.edit_page(chat, sent, &stopped).await;
+        let edited_again = bot.edit_page(chat, sent, &stopped).await;
+        bot.delete(chat, sent).await.unwrap();
+
+        let markdown = "A **test** of Markdown:\n\n- one_two\n- 3 * 4 < 13";
+        let markdown = bot.send_markdown(chat, markdown).await.unwrap();
+        bot.delete(chat, markdown).await.unwrap();
+
+        assert_eq!([reacted, edited, edited_again], [Ok(()), Ok(()), Ok(())]);
     }
 
     #[tokio::test]

@@ -1,0 +1,67 @@
+use crate::candidate::Candidate;
+use crate::errand::{Errand, ErrandId};
+use crate::showing::Showing;
+use crate::step::Step;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Write {
+    NewErrand(Errand),
+    // kept only over the version before it
+    ChangedErrand(Errand),
+    Candidate {
+        errand: ErrandId,
+        candidate: Candidate,
+    },
+    // a need worked out twice is one step: a step known by its id is left as it is
+    NeededStep(Step),
+    // kept only over the version before it
+    ChangedStep(Step),
+    // one its errand no longer needed when its turn came; gone, so it is a step again once it is needed again
+    UnneededStep(Step),
+    Showing(Showing),
+}
+
+// what is kept together or not at all
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    writes: Vec<Write>,
+}
+
+impl Batch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn write(&mut self, write: Write) {
+        self.writes.push(write);
+    }
+
+    pub fn writes(&self) -> &[Write] {
+        &self.writes
+    }
+}
+
+// an errand after something happened to it, with what there is to keep of that
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    errand: Errand,
+    batch: Batch,
+}
+
+impl Outcome {
+    pub fn new(errand: Errand, batch: Batch) -> Self {
+        Self { errand, batch }
+    }
+
+    pub fn errand(&self) -> &Errand {
+        &self.errand
+    }
+
+    pub fn batch(&self) -> &Batch {
+        &self.batch
+    }
+
+    pub fn into_parts(self) -> (Errand, Batch) {
+        (self.errand, self.batch)
+    }
+}

@@ -1,0 +1,183 @@
+use shopper_domain::candidate::Mark;
+use shopper_domain::errand::{Errand, ErrandId, Stage};
+use shopper_domain::fact::Fact;
+use shopper_domain::message::MessageNumber;
+use shopper_domain::people::TelegramId;
+use time::OffsetDateTime;
+
+use crate::chat::{Button, Chat, ChatError, PressId};
+use crate::errands::take_fact::TakeFact;
+use crate::repositories::{
+    Batches, ErrandRepository, LiveMessageRepository, ShowingRepository, StoreError,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum PressButtonError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Chat(#[from] ChatError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Stopped(ErrandId),
+    // its errand had ended before it was pressed
+    TooLate(ErrandId),
+    Marked(ErrandId, Mark),
+    // a button of a message the shopper no longer knows
+    Unknown,
+}
+
+// does what a button was pressed for, then tells whoever pressed it: what a message shows is known by its number
+pub struct PressButton<'a> {
+    live_messages: &'a dyn LiveMessageRepository,
+    showings: &'a dyn ShowingRepository,
+    take_fact: TakeFact<'a>,
+    chat: &'a dyn Chat,
+}
+
+impl<'a> PressButton<'a> {
+    pub fn new(
+        live_messages: &'a dyn LiveMessageRepository,
+        showings: &'a dyn ShowingRepository,
+        errands: &'a dyn ErrandRepository,
+        batches: &'a dyn Batches,
+        chat: &'a dyn Chat,
+    ) -> Self {
+        Self {
+            live_messages,
+            showings,
+            take_fact: TakeFact::new(errands, batches),
+            chat,
+        }
+    }
+
+    pub async fn run(
+        &self,
+        press: &PressId,
+        from: TelegramId,
+        message: MessageNumber,
+        button: Button,
+        now: OffsetDateTime,
+    ) -> Result<Pressed, PressButtonError> {
+        let pressed = match button {
+            Button::Stop => match self.live_messages.find(from, message).await? {
+                Some(live) => {
+                    let errand = self.take_fact.run(live.errand(), &Fact::Stopped, now).await?;
+
+                    match errand.as_ref().map(Errand::stage) {
+                        Some(Stage::Stopped) => Pressed::Stopped(live.errand()),
+                        Some(
+                            Stage::Searching { .. }
+                            | Stage::Sifting
+                            | Stage::Comparing(_)
+                            | Stage::Answering(_)
+                            | Stage::Answered(_),
+                        ) => Pressed::TooLate(live.errand()),
+                        None => Pressed::Unknown,
+                    }
+                }
+                None => Pressed::Unknown,
+            },
+            Button::Mark { candidate, mark } => {
+                let showing = self.showings.find(from, message).await?;
+
+                match showing.filter(|showing| showing.candidates().contains(&candidate)) {
+                    Some(showing) => {
+                        let marked = Fact::Marked { candidate, mark };
+                        self.take_fact.run(showing.errand(), &marked, now).await?;
+
+                        Pressed::Marked(showing.errand(), mark)
+                    }
+                    None => Pressed::Unknown,
+                }
+            }
+        };
+
+        let notice = match pressed {
+            Pressed::Stopped(_) => "Stopped",
+            Pressed::TooLate(_) => "It had finished already",
+            Pressed::Marked(_, Mark::Liked) => "Noted: you like it",
+            Pressed::Marked(_, Mark::Disliked) => "Noted: not this one",
+            Pressed::Unknown => "I no longer know what this message showed",
+        };
+        self.chat.answer_press(press, notice).await?;
+
+        Ok(pressed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shopper_domain::batch::Write;
+    use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId};
+    use shopper_domain::search::FinderId;
+    use shopper_domain::showing::{LiveMessage, Showing};
+
+    use super::*;
+    use crate::testing::{FakeChat, FakeErrands, errand};
+
+    #[tokio::test]
+    async fn a_press_does_what_its_message_is_about_and_nobody_presses_for_someone_else() {
+        let errands = FakeErrands::new();
+        let chat = FakeChat::new();
+        let sofa = errand(100, 1, &["sofa"]);
+        let now = sofa.started_at();
+        let john = sofa.person();
+        let jane = TelegramId::new(200);
+        let live = MessageNumber::new(501);
+        let picks = MessageNumber::new(502);
+        let first = CandidateNumber::new(1);
+
+        let id = sofa.id();
+        let (sofa, batch) = sofa.started().into_parts();
+        errands.commit(&batch).await.unwrap();
+        errands.put(&LiveMessage::new(id, john, live)).await.unwrap();
+        let shop = FinderId::new("big-shop");
+        let place = FindingPlace::new(sofa.searches()[0].order(), 1);
+        let item = ItemId::found(&shop, None, place);
+        let found = Fact::Found(Find::new(item, shop, place, "Grey sofa", None));
+        let mut batch = sofa.told(&found, now).batch().clone();
+        batch.write(Write::Showing(Showing::new(john, picks, id, vec![first])));
+        errands.commit(&batch).await.unwrap();
+
+        let press_button = PressButton::new(&errands, &errands, &errands, &errands, &chat);
+        let dislike = |candidate| Button::Mark {
+            candidate,
+            mark: Mark::Disliked,
+        };
+        for (press, from, message, button) in [
+            ("jane stops", jane, live, Button::Stop),
+            ("john dislikes", john, picks, dislike(first)),
+            (
+                "john dislikes another",
+                john,
+                picks,
+                dislike(CandidateNumber::new(2)),
+            ),
+            ("john stops", john, live, Button::Stop),
+            ("john stops again", john, live, Button::Stop),
+        ] {
+            let press = PressId::new(press);
+            press_button.run(&press, from, message, button, now).await.unwrap();
+        }
+
+        let open = ErrandRepository::recent(&errands, john, 10).await.unwrap();
+        let open = open.iter().map(|errand| (errand.stage(), errand.candidates()[0].mark()));
+        assert_eq!(
+            open.collect::<Vec<_>>(),
+            [(&Stage::Stopped, Some(Mark::Disliked))]
+        );
+        assert_eq!(
+            chat.done().await,
+            [
+                "jane stops: I no longer know what this message showed",
+                "john dislikes: Noted: not this one",
+                "john dislikes another: I no longer know what this message showed",
+                "john stops: Stopped",
+                "john stops again: Stopped",
+            ]
+        );
+    }
+}

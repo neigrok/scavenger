@@ -1,83 +1,298 @@
-use seeker::finders::Finder;
-use seeker::orders::{Offer, OrderRead};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
-use shopper_actions::requests::request_status::Status;
-use shopper_domain::judgment::Tally;
-use shopper_domain::request::{LatestChange, Request, RequestState, Terms};
-use time::OffsetDateTime;
+use shopper_domain::candidate::CandidateNumber;
+use shopper_domain::errand::ErrandId;
+use shopper_domain::goal::{Check, GoalChange, NewWant, Terms, WantChange, WantNumber, Weight};
 use uuid::Uuid;
 
 // each call's input beside the schema the model writes it by
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StartRequestIn {
-    pub terms: TermsIn,
+pub struct StartErrandIn {
+    title: String,
+    wants: Vec<WantIn>,
     #[serde(default)]
-    pub notes: String,
+    checks: Vec<CheckIn>,
+    #[serde(default)]
+    notes: String,
 }
 
-impl StartRequestIn {
-    pub fn schema() -> Value {
-        json!({
-            "type": "object",
-            "properties": { "terms": TermsIn::schema(), "notes": notes_schema() },
-            "required": ["terms"],
-            "additionalProperties": false
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviseRequestIn {
-    pub id: Uuid,
-    pub terms: Option<TermsIn>,
-    pub notes: Option<String>,
-}
-
-impl ReviseRequestIn {
+impl StartErrandIn {
     pub fn schema() -> Value {
         json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "The request's id, as it was given to you." },
-                "terms": TermsIn::schema(),
+                "title": title_schema(),
+                "wants": { "type": "array", "items": WantIn::schema(), "description": WANTS },
+                "checks": CheckIn::list_schema(),
                 "notes": notes_schema()
             },
-            "required": ["id"],
+            "required": ["title", "wants", "checks"],
             "additionalProperties": false
+        })
+    }
+
+    pub fn title(&self) -> &str {
+        self.title.trim()
+    }
+
+    pub fn wants(&self) -> Result<Vec<NewWant>, serde_json::Error> {
+        self.wants.iter().map(WantIn::want).collect()
+    }
+
+    pub fn checks(&self) -> Vec<Check> {
+        self.checks.iter().map(CheckIn::check).collect()
+    }
+
+    pub fn notes(&self) -> &str {
+        self.notes.trim()
+    }
+}
+
+const WANTS: &str = "The things any one of which would do, usually one. Each is searched for by its own name, so two \
+                     models to choose between are two wants.";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeErrandIn {
+    errand: Uuid,
+    title: Option<String>,
+    #[serde(default)]
+    add: Vec<WantIn>,
+    #[serde(default)]
+    change: Vec<WantChangeIn>,
+    #[serde(default)]
+    drop: Vec<u32>,
+    checks: Option<Vec<CheckIn>>,
+    notes: Option<String>,
+}
+
+impl ChangeErrandIn {
+    pub fn schema() -> Value {
+        let number =
+            json!({ "type": "integer", "description": "The want's number in its errand." });
+
+        json!({
+            "type": "object",
+            "properties": {
+                "errand": errand_schema(),
+                "title": title_schema(),
+                "add": {
+                    "type": "array",
+                    "items": WantIn::schema(),
+                    "description": "More things that would do just as well."
+                },
+                "change": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": { "number": number, "name": name_schema(), "terms": TermsIn::schema() },
+                        "required": ["number"],
+                        "additionalProperties": false
+                    },
+                    "description": "Wants to look for otherwise. Terms are replaced whole, so give all of them."
+                },
+                "drop": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "description": "The numbers of wants that no longer would do."
+                },
+                "checks": CheckIn::list_schema(),
+                "notes": notes_schema()
+            },
+            "required": ["errand"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn id(&self) -> ErrandId {
+        ErrandId::new(self.errand)
+    }
+
+    pub fn goal_change(&self) -> Result<GoalChange, serde_json::Error> {
+        let added = self.add.iter().map(WantIn::want).collect::<Result<Vec<_>, _>>()?;
+        let changed = self
+            .change
+            .iter()
+            .map(|change| {
+                let terms = change.terms.as_ref().map(TermsIn::terms).transpose()?;
+
+                Ok(WantChange {
+                    number: WantNumber::new(change.number),
+                    name: change.name.clone(),
+                    terms,
+                })
+            })
+            .collect::<Result<Vec<_>, serde_json::Error>>()?;
+        let checks = self.checks.as_ref().map(|checks| checks.iter().map(CheckIn::check));
+
+        Ok(GoalChange {
+            title: self.title.clone(),
+            added,
+            changed,
+            dropped: self.drop.iter().copied().map(WantNumber::new).collect(),
+            checks: checks.map(Iterator::collect),
+            notes: self.notes.clone(),
         })
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RequestIdIn {
-    pub id: Uuid,
+struct WantChangeIn {
+    number: u32,
+    name: Option<String>,
+    terms: Option<TermsIn>,
 }
 
-impl RequestIdIn {
-    pub fn schema() -> Value {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WantIn {
+    name: String,
+    terms: TermsIn,
+}
+
+impl WantIn {
+    fn schema() -> Value {
         json!({
             "type": "object",
-            "properties": {
-                "id": { "type": "string", "description": "The request's id, as it was given to you." }
-            },
-            "required": ["id"],
+            "properties": { "name": name_schema(), "terms": TermsIn::schema() },
+            "required": ["name", "terms"],
             "additionalProperties": false
         })
     }
+
+    fn want(&self) -> Result<NewWant, serde_json::Error> {
+        Ok(NewWant::new(self.name.trim(), self.terms.terms()?))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckIn {
+    what: String,
+    weight: WeightIn,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WeightIn {
+    Safety,
+    Must,
+    Nice,
+}
+
+impl CheckIn {
+    fn list_schema() -> Value {
+        json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "what": { "type": "string" },
+                    "weight": { "type": "string", "enum": ["safety", "must", "nice"] }
+                },
+                "required": ["what", "weight"],
+                "additionalProperties": false
+            },
+            "description": "What a careful buyer who knows the subject would verify of each thing found, 2 to 6 of \
+                            them, the weightiest first, a few words each, in the person's language. Each is so or \
+                            isn't: \"free of latex and BPA\", \"GCC specs, not an import\", \"accident-free\". They \
+                            see this list. `safety` is what could hurt someone, `must` is what makes it useless if \
+                            it fails, `nice` is the rest. Given anew, it replaces the whole list."
+        })
+    }
+
+    fn check(&self) -> Check {
+        let weight = match self.weight {
+            WeightIn::Safety => Weight::Safety,
+            WeightIn::Must => Weight::Must,
+            WeightIn::Nice => Weight::Nice,
+        };
+
+        Check::new(self.what.trim(), weight)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrandIn {
+    errand: Uuid,
+}
+
+impl ErrandIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": { "errand": errand_schema() },
+            "required": ["errand"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn id(&self) -> ErrandId {
+        ErrandId::new(self.errand)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CandidatesIn {
+    errand: Uuid,
+    numbers: Vec<u32>,
+}
+
+impl CandidatesIn {
+    pub fn schema(most: usize) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "errand": errand_schema(),
+                "numbers": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "description": format!("The numbers of the things in that errand, {most} at most.")
+                }
+            },
+            "required": ["errand", "numbers"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn id(&self) -> ErrandId {
+        ErrandId::new(self.errand)
+    }
+
+    pub fn numbers(&self) -> Vec<CandidateNumber> {
+        self.numbers.iter().copied().map(CandidateNumber::new).collect()
+    }
+}
+
+fn errand_schema() -> Value {
+    json!({ "type": "string", "description": "The errand's id, as it was given to you." })
+}
+
+fn title_schema() -> Value {
+    json!({
+        "type": "string",
+        "description": "What they are after, in two to six words of their own language, as the heading they will see: \
+                        \"Toyota FJ Cruiser under 100k\"."
+    })
+}
+
+fn name_schema() -> Value {
+    json!({
+        "type": "string",
+        "description": "What people call this thing, in a word or three, as they will see it: \"Yoyo 3\"."
+    })
 }
 
 fn notes_schema() -> Value {
     json!({
         "type": "string",
-        "description": "The person's taste, in plain words, which finders never see: what they like and \
-                        dislike, and why. Leave it empty until they say something of the kind, and never \
-                        repeat the terms in it. When they write in another language than English, it starts by \
-                        saying so, as in \"They write in Spanish.\": the words on their cards go by it."
+        "description": "What else matters to this person, in plain words, for whoever chooses among the things found: \
+                        who it is for, what they like and dislike, and why. Websites never see it. Don't repeat the \
+                        terms or the checks in it. Given anew, it replaces the whole of it."
     })
 }
 
@@ -170,171 +385,5 @@ impl TermsIn {
         let json = serde_json::to_string(self)?;
 
         Ok(Terms::new(&json))
-    }
-}
-
-#[derive(Serialize)]
-pub struct FindersOut<'a> {
-    pub finders: Vec<FinderOut<'a>>,
-    pub total: u64,
-}
-
-#[derive(Serialize)]
-pub struct FinderOut<'a> {
-    id: &'a str,
-    title: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<&'a str>,
-}
-
-impl<'a> From<&'a Finder> for FinderOut<'a> {
-    fn from(finder: &'a Finder) -> Self {
-        Self {
-            id: finder.id().as_str(),
-            title: finder.title(),
-            description: finder.description(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub struct RequestOut<'a> {
-    id: Uuid,
-    state: &'static str,
-    revision: u32,
-    terms: &'a RawValue,
-    notes: &'a str,
-    latest_change: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    found: Option<String>,
-}
-
-impl RequestOut<'_> {
-    // how the things found for it stand, in words, and only the counts there are
-    pub fn with_found(self, tally: Tally) -> Self {
-        let counts = [
-            (tally.fit, "fit"),
-            (tally.liked, "they pressed ✅ on"),
-            (tally.disliked, "they pressed ❌ on"),
-            (tally.miss, "don't fit"),
-            (tally.repeat, "repeat one that fits"),
-            (tally.waiting, "are still to be read"),
-        ];
-        let total = counts.iter().map(|(count, _)| count).sum::<usize>();
-        let counts = counts
-            .iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, what)| format!("{count} {what}"))
-            .collect::<Vec<_>>();
-
-        let found = match (total, tally.stale) {
-            (0, _) => "nothing yet".to_owned(),
-            (_, 0) => format!("{total} things: {}", counts.join(", ")),
-            (_, stale) => format!(
-                "{total} things: {}; {stale} of them were read before the latest change to this request, and \
-                 are read again once a finder posts them again",
-                counts.join(", ")
-            ),
-        };
-
-        Self {
-            found: Some(found),
-            ..self
-        }
-    }
-}
-
-impl<'a> TryFrom<&'a Request> for RequestOut<'a> {
-    type Error = serde_json::Error;
-
-    fn try_from(request: &'a Request) -> Result<Self, serde_json::Error> {
-        let state = match request.state() {
-            RequestState::Searching => "searching",
-            RequestState::Paused => "paused",
-            RequestState::Ended => "ended",
-        };
-        let latest_change = match request.latest_change() {
-            LatestChange::Owed => {
-                "kept, and goes to the broker by itself, usually once your turn ends"
-            }
-            LatestChange::Taken => "the broker has it",
-        };
-
-        Ok(Self {
-            id: request.id().uuid(),
-            state,
-            revision: request.revision(),
-            terms: serde_json::from_str(request.terms().json())?,
-            notes: request.notes(),
-            latest_change,
-            found: None,
-        })
-    }
-}
-
-#[derive(Serialize)]
-pub struct StartedBeforeOut<'a> {
-    pub started_before: RequestOut<'a>,
-    pub why: &'static str,
-}
-
-#[derive(Serialize)]
-pub struct StatusOut<'a> {
-    request: RequestOut<'a>,
-    latest_order: Option<OrderOut<'a>>,
-}
-
-impl<'a> TryFrom<&'a Status> for StatusOut<'a> {
-    type Error = serde_json::Error;
-
-    fn try_from(status: &'a Status) -> Result<Self, serde_json::Error> {
-        let request = RequestOut::try_from(status.request())?.with_found(status.tally());
-        let latest_order = status.order().map(OrderOut::from);
-
-        Ok(Self {
-            request,
-            latest_order,
-        })
-    }
-}
-
-#[derive(Serialize)]
-struct OrderOut<'a> {
-    // the terms it was published with, which a change since has left behind
-    terms: &'a RawValue,
-    #[serde(with = "time::serde::rfc3339")]
-    published_at: OffsetDateTime,
-    state: &'static str,
-    finders: Vec<OfferOut<'a>>,
-}
-
-impl<'a> From<&'a OrderRead> for OrderOut<'a> {
-    fn from(read: &'a OrderRead) -> Self {
-        Self {
-            terms: read.order().content().json(),
-            published_at: read.order().published_at(),
-            state: read.order().state().name(),
-            finders: read.offers().iter().map(OfferOut::from).collect(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct OfferOut<'a> {
-    finder: &'a str,
-    answer: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'a str>,
-    findings: u64,
-}
-
-impl<'a> From<&'a Offer> for OfferOut<'a> {
-    fn from(offer: &'a Offer) -> Self {
-        Self {
-            finder: offer.finder().as_str(),
-            answer: offer.answered().map_or("none yet", |answered| answered.answer().name()),
-            reason: offer.answered().and_then(|answered| answered.reason()),
-            findings: offer.findings(),
-        }
     }
 }

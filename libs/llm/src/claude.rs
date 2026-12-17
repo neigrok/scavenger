@@ -23,6 +23,7 @@ pub struct Config {
     fallback: String,
     effort: String,
     tokens: u32,
+    thinks: bool,
 }
 
 impl Config {
@@ -33,11 +34,28 @@ impl Config {
             fallback: fallback.to_owned(),
             effort: effort.to_owned(),
             tokens,
+            thinks: true,
+        }
+    }
+
+    // answers at once, for work a glance is enough for: not every model can, the fallback included
+    pub fn without_thinking(self) -> Self {
+        Self {
+            thinks: false,
+            ..self
         }
     }
 
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    // a model thinks as it sees fit unless it is told not to
+    fn thinking(&self) -> Option<Value> {
+        match self.thinks {
+            true => None,
+            false => Some(json!({ "type": "disabled" })),
+        }
     }
 }
 
@@ -282,6 +300,8 @@ struct ToolUseIn {
 struct PromptOut<'a> {
     model: &'a str,
     max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Value>,
     output_config: Value,
     system: Value,
     messages: Vec<MessageOut<'a>>,
@@ -292,6 +312,7 @@ impl<'a> PromptOut<'a> {
         Self {
             model,
             max_tokens: config.tokens,
+            thinking: config.thinking(),
             output_config: json!({
                 "effort": config.effort,
                 "format": { "type": "json_schema", "schema": prompt.answer_schema() },
@@ -319,6 +340,8 @@ impl<'a> PromptOut<'a> {
 struct ConversationOut<'a> {
     model: &'a str,
     max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Value>,
     output_config: Value,
     fallbacks: &'static str,
     cache_control: Value,
@@ -347,6 +370,7 @@ impl<'a> ConversationOut<'a> {
         Self {
             model,
             max_tokens: config.tokens,
+            thinking: config.thinking(),
             output_config: json!({ "effort": config.effort }),
             fallbacks: "default",
             cache_control: json!({ "type": "ephemeral" }),
@@ -510,6 +534,21 @@ mod tests {
                 }],
             })
         );
+    }
+
+    #[test]
+    fn a_model_is_told_of_thinking_only_when_it_is_not_to() {
+        let prompt = Prompt::new(String::new(), String::new(), String::new(), json!({}));
+        let config = config();
+        let at_once = config.clone().without_thinking();
+
+        let thinking = [config, at_once].map(|config| {
+            let body = PromptOut::new(&prompt, &config, "claude-haiku-5-5");
+
+            serde_json::to_value(&body).unwrap().get("thinking").cloned()
+        });
+
+        assert_eq!(thinking, [None, Some(json!({ "type": "disabled" }))]);
     }
 
     #[test]

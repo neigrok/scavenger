@@ -11,7 +11,7 @@ bot_token = "<bot id>:<35 characters>"
 # Its SQLite file. SHOPPER_DATABASE stands over it in a container.
 # database = "data/shopper.db"
 
-# The model key the agent talks with.
+# The key of the models that talk, sift and compare.
 llm_key = "sk-ant-..."
 
 # The broker, and the clients file whose `shopper` seeker the shopper is. BROKER_URL and BROKER_CLIENTS stand
@@ -19,12 +19,6 @@ llm_key = "sk-ant-..."
 # broker = "http://127.0.0.1:7700"
 # clients = "infra/clients.toml"
 # client = "shopper"
-
-# When the finders look again for each request, five cron fields in UTC, and how long each order is active, an ISO
-# 8601 duration. A request takes a new cadence the next time its terms or state change. The agent tells people that
-# searches repeat every day.
-# cron = "0 6 * * *"
-# active_for = "P2D"
 
 # The people it serves, each in a private chat with the bot, by their Telegram user id. Anyone else who writes
 # is told their id, to be added here. Each [[person]] takes the lines below it, so they come last.

@@ -21,14 +21,15 @@ struct AnswerRow {
     answering: i64,
     text: String,
     delivery: String,
+    sent_as: Option<i64>,
 }
 
 impl From<&Answer> for AnswerRow {
     fn from(answer: &Answer) -> Self {
-        let delivery = match answer.delivery() {
-            Delivery::Unsent => "unsent",
-            Delivery::Sent => "sent",
-            Delivery::Refused => "refused",
+        let (delivery, sent_as) = match answer.delivery() {
+            Delivery::Unsent => ("unsent", None),
+            Delivery::Sent(message) => ("sent", message),
+            Delivery::Refused => ("refused", None),
         };
 
         Self {
@@ -36,6 +37,7 @@ impl From<&Answer> for AnswerRow {
             answering: answer.answering().value(),
             text: answer.text().to_owned(),
             delivery: delivery.to_owned(),
+            sent_as: sent_as.map(MessageNumber::value),
         }
     }
 }
@@ -46,7 +48,7 @@ impl TryFrom<AnswerRow> for Answer {
     fn try_from(row: AnswerRow) -> Result<Self, StoreError> {
         let delivery = match row.delivery.as_str() {
             "unsent" => Delivery::Unsent,
-            "sent" => Delivery::Sent,
+            "sent" => Delivery::Sent(row.sent_as.map(MessageNumber::new)),
             "refused" => Delivery::Refused,
             other => {
                 return Err(StoreError::new(
@@ -116,13 +118,15 @@ impl AnswerRepository for AnswerStore {
         let row = AnswerRow::from(answer);
 
         sqlx::query(
-            "INSERT INTO answers (person, answering, text, delivery) VALUES (?, ?, ?, ?) \
-             ON CONFLICT (person, answering) DO UPDATE SET text = excluded.text, delivery = excluded.delivery",
+            "INSERT INTO answers (person, answering, text, delivery, sent_as) VALUES (?, ?, ?, ?, ?) \
+             ON CONFLICT (person, answering) DO UPDATE SET \
+             text = excluded.text, delivery = excluded.delivery, sent_as = excluded.sent_as",
         )
         .bind(row.person)
         .bind(row.answering)
         .bind(row.text)
         .bind(row.delivery)
+        .bind(row.sent_as)
         .execute(&self.pool)
         .await
         .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
@@ -152,7 +156,7 @@ mod tests {
         answers.add(&Answer::new(jane, MessageNumber::new(1), "Which bike?")).await.unwrap();
         let twice = answers.add(&Answer::new(john, MessageNumber::new(2), "Again")).await;
 
-        answers.put(&colour.sent()).await.unwrap();
+        answers.put(&colour.sent(MessageNumber::new(3))).await.unwrap();
         let blank = Answer::new(john, MessageNumber::new(3), " ");
         answers.add(&blank).await.unwrap();
         answers.put(&blank.refused()).await.unwrap();
@@ -173,7 +177,11 @@ mod tests {
         assert_eq!(unsent, ["Grey it is"]);
         assert_eq!(
             recent,
-            ["Which colour? Sent", "  Refused", "Grey it is Unsent"]
+            [
+                "Which colour? Sent(Some(MessageNumber(3)))",
+                "  Refused",
+                "Grey it is Unsent"
+            ]
         );
     }
 }

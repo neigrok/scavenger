@@ -1,0 +1,91 @@
+use async_trait::async_trait;
+use shopper_domain::candidate::Candidate;
+use shopper_domain::goal::{Goal, Want};
+use shopper_domain::picks::{Glance, Picks};
+
+// a candidate as a model reads it: the wants it was found for, and its text as its finder delivered it
+pub struct Thing<'a> {
+    candidate: &'a Candidate,
+    wants: Vec<&'a Want>,
+    text: String,
+}
+
+impl<'a> Thing<'a> {
+    pub fn new(candidate: &'a Candidate, wants: Vec<&'a Want>, text: String) -> Self {
+        Self {
+            candidate,
+            wants,
+            text,
+        }
+    }
+
+    pub fn candidate(&self) -> &'a Candidate {
+        self.candidate
+    }
+
+    pub fn wants(&self) -> &[&'a Want] {
+        &self.wants
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+// what there is to choose from, and for what
+pub struct Case<'a> {
+    goal: &'a Goal,
+    things: Vec<Thing<'a>>,
+    // what the person was shown before and pressed ❌ on
+    turned_down: Vec<&'a Candidate>,
+}
+
+impl<'a> Case<'a> {
+    pub fn new(goal: &'a Goal, things: Vec<Thing<'a>>, turned_down: Vec<&'a Candidate>) -> Self {
+        Self {
+            goal,
+            things,
+            turned_down,
+        }
+    }
+
+    pub fn goal(&self) -> &'a Goal {
+        self.goal
+    }
+
+    pub fn things(&self) -> &[Thing<'a>] {
+        &self.things
+    }
+
+    pub fn turned_down(&self) -> &[&'a Candidate] {
+        &self.turned_down
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the model can't {doing}: {reason}")]
+pub struct ModelError {
+    doing: String,
+    reason: String,
+}
+
+impl ModelError {
+    pub fn new(doing: &str, reason: &str) -> Self {
+        Self {
+            doing: doing.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+}
+
+// tells of each of many how well it suits, at a glance
+#[async_trait]
+pub trait Sifter: Send + Sync {
+    async fn sift(&self, case: &Case<'_>) -> Result<Vec<Glance>, ModelError>;
+}
+
+// reads a few closely, each against the others, and advises
+#[async_trait]
+pub trait Comparer: Send + Sync {
+    async fn compare(&self, case: &Case<'_>) -> Result<Picks, ModelError>;
+}

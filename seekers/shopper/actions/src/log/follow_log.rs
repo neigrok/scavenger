@@ -1,0 +1,164 @@
+use seeker::ids::Seq;
+use seeker::log::{Cursor, EventKind};
+use seeker::orders::Answer;
+use seeker::port::{Broker, BrokerError};
+use shopper_domain::candidate::{Find, FindingPlace, ItemId};
+use shopper_domain::fact::Fact;
+use shopper_domain::search::{FinderId, OrderId};
+use shopper_domain::step::StepId;
+use time::OffsetDateTime;
+use tracing::warn;
+
+use crate::errands::take_fact::TakeFact;
+use crate::repositories::{
+    Batches, CursorRepository, ErrandRepository, StepRepository, StoreError,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum FollowLogError {
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Followed {
+    // how many of the events were facts of the shopper's errands
+    Read { facts: usize },
+    // the broker has another log, so a new database: the orders of open errands are gone with the old one, and the
+    // errands end by themselves once they have waited long enough
+    AnotherLog,
+}
+
+// reads the next page of the broker's log, waiting there for one, and tells each errand what happened to its orders
+pub struct FollowLog<'a> {
+    broker: &'a dyn Broker,
+    cursor: &'a dyn CursorRepository,
+    steps: &'a dyn StepRepository,
+    take_fact: TakeFact<'a>,
+}
+
+impl<'a> FollowLog<'a> {
+    // how many events are read at once
+    const PAGE: usize = 500;
+
+    pub fn new(
+        broker: &'a dyn Broker,
+        cursor: &'a dyn CursorRepository,
+        steps: &'a dyn StepRepository,
+        errands: &'a dyn ErrandRepository,
+        batches: &'a dyn Batches,
+    ) -> Self {
+        Self {
+            broker,
+            cursor,
+            steps,
+            take_fact: TakeFact::new(errands, batches),
+        }
+    }
+
+    pub async fn run(&self, now: OffsetDateTime) -> Result<Followed, FollowLogError> {
+        // nothing that happened before the shopper first follows the log is about an errand of its own
+        let cursor = match self.cursor.find().await? {
+            Some(cursor) => cursor,
+            None => self.broker.log_end().await?,
+        };
+
+        let page = match self.broker.events(&cursor, Self::PAGE).await {
+            Ok(page) => page,
+            Err(BrokerError::CursorUnknown { log_id, .. }) => {
+                self.cursor.put(&Cursor::new(Seq::new(0), log_id)).await?;
+
+                return Ok(Followed::AnotherLog);
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let (events, cursor) = page.into_parts();
+        let mut facts = 0;
+        for event in &events {
+            let kind = match event.kind() {
+                Ok(kind) => kind,
+                Err(unreadable) => {
+                    warn!(
+                        seq = event.seq().value(),
+                        event = unreadable.name(),
+                        reason = unreadable.reason(),
+                        "the shopper passed over an event it can't read"
+                    );
+                    continue;
+                }
+            };
+            let Some((order, fact)) = Self::fact(event.seq(), kind) else {
+                continue;
+            };
+            // an order no step of the shopper asked for is someone else's
+            let Some(step) = self.steps.find(StepId::asking(order)).await? else {
+                continue;
+            };
+
+            self.take_fact.run(step.errand(), &fact, now).await?;
+            facts += 1;
+        }
+
+        // the cursor moves last: a page cut off halfway is read again, and what it told before changes nothing
+        self.cursor.put(&cursor).await?;
+
+        Ok(Followed::Read { facts })
+    }
+
+    // what an event says of an order, in the errands' words
+    fn fact(seq: Seq, kind: &EventKind) -> Option<(OrderId, Fact)> {
+        match kind {
+            EventKind::OfferAnswered {
+                order,
+                finder,
+                answer,
+                reason,
+            } => {
+                let order = OrderId::new(order.uuid());
+                let finder = FinderId::new(finder.as_str());
+                let fact = match answer {
+                    Answer::Yes => Fact::SourceLooking { order, finder },
+                    Answer::No => Fact::SourceRefused {
+                        order,
+                        finder,
+                        reason: reason.clone().unwrap_or_default(),
+                    },
+                };
+
+                Some((order, fact))
+            }
+            EventKind::OfferLooked { order, finder } => {
+                let order = OrderId::new(order.uuid());
+                let finder = FinderId::new(finder.as_str());
+
+                Some((order, Fact::SourceDone { order, finder }))
+            }
+            EventKind::FindingPosted(posted) => {
+                let finding = posted.finding(seq);
+                let envelope = finding.envelope();
+                let order = OrderId::new(finding.order_id().uuid());
+                let finder = FinderId::new(finding.holder().as_str());
+                let place = FindingPlace::new(order, finding.n());
+
+                let item = ItemId::found(&finder, envelope.reference(), place);
+                let find = Find::new(item, finder, place, envelope.title(), envelope.web_url());
+
+                Some((order, Fact::Found(find)))
+            }
+            EventKind::OrderEnded { order, .. } => {
+                let order = OrderId::new(order.uuid());
+
+                Some((order, Fact::OrderEnded(order)))
+            }
+            EventKind::FinderRegistered(_)
+            | EventKind::FinderUnregistered(_)
+            | EventKind::OrderPublished { .. }
+            | EventKind::SlotsReserved { .. }
+            | EventKind::SlotReleased { .. }
+            | EventKind::ScheduleChanged { .. } => None,
+        }
+    }
+}

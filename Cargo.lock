@@ -3659,6 +3659,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 name = "shopper"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "clap",
  "clients",
  "futures-util",
@@ -3671,7 +3672,7 @@ dependencies = [
  "shopper-agent",
  "shopper-chat",
  "shopper-domain",
- "shopper-judge",
+ "shopper-models",
  "shopper-store",
  "telegram-bot",
  "thiserror",
@@ -3681,7 +3682,6 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]
@@ -3689,6 +3689,7 @@ name = "shopper-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "seeker",
  "shopper-domain",
  "thiserror",
@@ -3737,16 +3738,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "shopper-judge"
+name = "shopper-models"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "llm",
  "serde",
  "serde_json",
  "shopper-actions",
  "shopper-domain",
- "time",
  "tokio",
  "uuid",
 ]
@@ -3757,6 +3758,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "seeker",
+ "serde",
+ "serde_json",
  "shopper-actions",
  "shopper-domain",
  "sqlx",

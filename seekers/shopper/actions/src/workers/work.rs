@@ -1,0 +1,260 @@
+use seeker::port::{Broker, BrokerError};
+use shopper_domain::errand::Errand;
+use shopper_domain::fact::Fact;
+use shopper_domain::step::{Trouble, Work};
+
+use crate::chat::{Chat, ChatError};
+use crate::models::{Comparer, ModelError, Sifter};
+use crate::workers::answer::Answer;
+use crate::workers::ask::Ask;
+use crate::workers::cancel::Cancel;
+use crate::workers::compare::Compare;
+use crate::workers::sift::Sift;
+
+// does one step, slow as it may be, and brings back a fact: it knows nothing of what its errand does with it
+pub struct Worker<'a> {
+    ask: Ask<'a>,
+    cancel: Cancel<'a>,
+    sift: Sift<'a>,
+    compare: Compare<'a>,
+    answer: Answer<'a>,
+}
+
+impl<'a> Worker<'a> {
+    pub fn new(
+        broker: &'a dyn Broker,
+        sifter: &'a dyn Sifter,
+        comparer: &'a dyn Comparer,
+        chat: &'a dyn Chat,
+    ) -> Self {
+        Self {
+            ask: Ask::new(broker),
+            cancel: Cancel::new(broker),
+            sift: Sift::new(broker, sifter),
+            compare: Compare::new(broker, comparer),
+            answer: Answer::new(broker, chat),
+        }
+    }
+
+    pub async fn run(&self, work: Work, errand: &Errand) -> Result<Fact, Trouble> {
+        match work {
+            Work::Ask(order) => self.ask.run(errand, order).await,
+            Work::Cancel(order) => self.cancel.run(order).await,
+            Work::Sift { revision } => self.sift.run(errand, revision).await,
+            Work::Compare { revision } => self.compare.run(errand, revision).await,
+            Work::Answer { revision } => self.answer.run(errand, revision).await,
+        }
+    }
+}
+
+// what can be done about each trouble, as far as a step goes: wait for it to pass, or not
+pub fn broker_trouble(error: BrokerError) -> Trouble {
+    let reason = error.to_string();
+
+    match error {
+        BrokerError::Unreachable { .. }
+        | BrokerError::TokenRefused { .. }
+        | BrokerError::Unreadable { .. } => Trouble::Passing { reason, wait: None },
+        BrokerError::Refused { status, .. } if status.is_server_error() => {
+            Trouble::Passing { reason, wait: None }
+        }
+        BrokerError::Refused { .. } | BrokerError::CursorUnknown { .. } => {
+            Trouble::Lasting { reason }
+        }
+    }
+}
+
+pub fn chat_trouble(error: ChatError) -> Trouble {
+    let reason = error.to_string();
+
+    match error {
+        ChatError::Unavailable { .. } => Trouble::Passing { reason, wait: None },
+        ChatError::Flooded { wait, .. } => Trouble::Passing {
+            reason,
+            wait: Some(time::Duration::seconds(wait.as_secs() as i64)),
+        },
+        ChatError::Refused { .. } => Trouble::Lasting { reason },
+    }
+}
+
+// a model that gave no use this time may give some the next
+pub fn model_trouble(error: ModelError) -> Trouble {
+    Trouble::Passing {
+        reason: error.to_string(),
+        wait: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use seeker::finders::{Finder, FinderState};
+    use seeker::ids::{ClientId, OrderId as BrokerOrderId};
+    use seeker::log::EventKind;
+    use seeker::port::Connection;
+    use seeker::testing::{FakeBroker, FakeFinding};
+    use shopper_domain::step::{Lane, StepState};
+    use time::macros::datetime;
+    use time::{Duration, OffsetDateTime};
+
+    use super::*;
+    use crate::errands::start_errand::StartErrand;
+    use crate::errands::wake_errands::WakeErrands;
+    use crate::log::follow_log::FollowLog;
+    use crate::repositories::{CursorRepository, ErrandRepository, StepRepository};
+    use crate::steps::claim_step::{Claim, ClaimStep};
+    use crate::steps::finish_step::FinishStep;
+    use crate::testing::{FakeChat, FakeCursor, FakeErrands, FakeModels, errand};
+
+    struct Shopper {
+        broker: FakeBroker,
+        errands: FakeErrands,
+        models: FakeModels,
+        chat: FakeChat,
+    }
+
+    impl Shopper {
+        fn new() -> Self {
+            let shopper = ClientId::new("shopper".to_owned());
+            let connection = Connection::new("http://broker.test/".parse().unwrap(), shopper);
+            let shops = ["big-shop", "car-shop"].map(|shop| {
+                let id = ClientId::new(shop.to_owned());
+                let title = shop.replace('-', " ");
+                let registered_at = datetime!(2026-01-01 9:00 UTC);
+
+                (
+                    Finder::new(id, title, None, registered_at, FinderState::Registered),
+                    None,
+                )
+            });
+
+            Self {
+                broker: FakeBroker::new(connection, shops.to_vec()),
+                errands: FakeErrands::new(),
+                models: FakeModels::new(),
+                chat: FakeChat::new(),
+            }
+        }
+
+        // does every step there is to do now, as its workers would one after another
+        async fn work(&self, now: OffsetDateTime) {
+            let claim_step = ClaimStep::new(&self.errands, &self.errands, &self.errands);
+            let finish_step = FinishStep::new(&self.errands, &self.errands);
+            let worker = Worker::new(&self.broker, &self.models, &self.models, &self.chat);
+
+            for lane in [Lane::Broker, Lane::Models, Lane::Chat, Lane::Broker] {
+                while let Claim::Claimed { step, errand } = claim_step.run(lane, now).await.unwrap()
+                {
+                    let brought = worker.run(step.work(), &errand).await;
+                    finish_step.run(step, brought, now).await.unwrap();
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn errands_worked_side_by_side_are_each_answered_with_their_own_finds_and_cancel_their_orders()
+     {
+        let shopper = Shopper::new();
+        let cursor = FakeCursor::new();
+        let errands = &shopper.errands;
+        let follow_log = FollowLog::new(&shopper.broker, &cursor, errands, errands, errands);
+        let sofa = errand(100, 1, &["grey sofa", "blue sofa"]);
+        let bike = errand(200, 1, &["bike"]);
+        let now = sofa.started_at();
+
+        // the shopper follows the log from where it was when it first started
+        cursor.put(&shopper.broker.log_end().await.unwrap()).await.unwrap();
+        for errand in [&sofa, &bike] {
+            StartErrand::new(errands, errands)
+                .run(errand.person(), errand.id(), errand.goal().clone(), now)
+                .await
+                .unwrap();
+        }
+        shopper.work(now).await;
+
+        let order = |errand: &Errand, want: usize| {
+            BrokerOrderId::new(errand.id().order(&errand.goal().wants()[want]).uuid())
+        };
+        let big_shop = ClientId::new("big-shop".to_owned());
+        for (order, title) in [
+            (order(&sofa, 0), "Grey sofa"),
+            (order(&sofa, 1), "Blue sofa"),
+            (order(&bike, 0), "Bike"),
+        ] {
+            let finding = FakeFinding::new("big-shop", order, 1, title)
+                .with_reference(title)
+                .with_file("1.jpg", "photo", "a photo")
+                .with_file(
+                    "record.json",
+                    "record",
+                    "From 2020, see https://shop.test/1",
+                );
+            shopper.broker.post(&finding).await;
+            let finder = big_shop.clone();
+            shopper.broker.happen(EventKind::OfferLooked { order, finder }).await;
+        }
+        follow_log.run(now).await.unwrap();
+
+        // the car shop never says it has looked, so it is waited for
+        let early = shopper.chat.done().await;
+        let later = now + Duration::seconds(40);
+        WakeErrands::new(errands, errands).run(later).await.unwrap();
+        shopper.work(later).await;
+
+        assert_eq!(early, Vec::<String>::new());
+        assert_eq!(
+            shopper.chat.done().await,
+            [
+                "to 100: grey sofa or blue sofa ends in Grey sofa (1.jpg), Blue sofa (1.jpg)",
+                "to 200: bike ends in Bike (1.jpg)",
+            ]
+        );
+        assert_eq!(
+            shopper.models.read().await,
+            [
+                "compared Grey sofa for grey sofa: From 2020, see ",
+                "compared Blue sofa for blue sofa: From 2020, see ",
+                "compared Bike for bike: From 2020, see ",
+            ]
+        );
+        assert_eq!(
+            shopper.broker.asked().await,
+            [
+                r#"publish {"want":"grey sofa"}"#,
+                r#"publish {"want":"blue sofa"}"#,
+                r#"publish {"want":"bike"}"#,
+                r#"cancel {"want":"grey sofa"}"#,
+                r#"cancel {"want":"blue sofa"}"#,
+                r#"cancel {"want":"bike"}"#,
+            ]
+        );
+        assert_eq!(StepRepository::open(errands).await.unwrap(), []);
+        assert_eq!(
+            ErrandRepository::open(errands, sofa.person()).await.unwrap(),
+            []
+        );
+    }
+
+    #[tokio::test]
+    async fn an_order_whose_answer_was_lost_is_published_again_as_the_same_one() {
+        let shopper = Shopper::new();
+        let errands = &shopper.errands;
+        let sofa = errand(100, 1, &["grey sofa"]);
+        let now = sofa.started_at();
+        shopper.broker.lose_answer_to("publish").await;
+
+        StartErrand::new(errands, errands)
+            .run(sofa.person(), sofa.id(), sofa.goal().clone(), now)
+            .await
+            .unwrap();
+        shopper.work(now).await;
+        shopper.work(now + Duration::seconds(1)).await;
+
+        let end = shopper.broker.log_end().await.unwrap();
+        let published = errands.steps().await;
+        let published = published.iter().map(|step| (step.state(), step.tries()));
+        assert_eq!(shopper.broker.asked().await.len(), 2);
+        assert_eq!(end.after().value(), 1);
+        assert_eq!(published.collect::<Vec<_>>(), [(StepState::Done, 2)]);
+    }
+}

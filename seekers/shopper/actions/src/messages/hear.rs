@@ -1,8 +1,9 @@
-use shopper_domain::message::Message;
+use shopper_domain::message::{Message, MessageNumber};
 use shopper_domain::people::{People, TelegramId};
+use time::OffsetDateTime;
 
-use crate::cards::press_card::{PressCard, PressCardError, Pressed};
 use crate::chat::{Chat, ChatError, Heard};
+use crate::errands::press_button::{PressButton, PressButtonError, Pressed};
 use crate::repositories::{MessageRepository, StoreError};
 
 #[derive(Debug, thiserror::Error)]
@@ -12,26 +13,29 @@ pub enum HearError {
     #[error(transparent)]
     Chat(#[from] ChatError),
     #[error(transparent)]
-    Press(#[from] PressCardError),
+    Press(#[from] PressButtonError),
 }
 
 // what the shopper did with what the bot heard
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reaction {
     // a person's words wait for their answer
-    Kept(TelegramId),
+    Kept {
+        person: TelegramId,
+        message: MessageNumber,
+    },
     AskedForWords,
     Pressed(Pressed),
     ToldTheirId,
     LeftGroup,
 }
 
-// takes what the bot heard: a person's words wait for their answer, a press is their judgment at once, anyone else is
-// told their id, a group is left
+// takes what the bot heard: a person's words wait for their answer, a press is done at once, anyone else is told their
+// id, a group is left
 pub struct Hear<'a> {
     people: &'a People,
     messages: &'a dyn MessageRepository,
-    press_card: PressCard<'a>,
+    press_button: PressButton<'a>,
     chat: &'a dyn Chat,
 }
 
@@ -39,18 +43,18 @@ impl<'a> Hear<'a> {
     pub fn new(
         people: &'a People,
         messages: &'a dyn MessageRepository,
-        press_card: PressCard<'a>,
+        press_button: PressButton<'a>,
         chat: &'a dyn Chat,
     ) -> Self {
         Self {
             people,
             messages,
-            press_card,
+            press_button,
             chat,
         }
     }
 
-    pub async fn run(&self, heard: &Heard) -> Result<Reaction, HearError> {
+    pub async fn run(&self, heard: &Heard, now: OffsetDateTime) -> Result<Reaction, HearError> {
         let (from, number, words, replying_to) = match heard {
             Heard::Message {
                 from,
@@ -61,10 +65,10 @@ impl<'a> Hear<'a> {
             Heard::Press {
                 id,
                 from,
-                card,
-                mark,
+                message,
+                button,
             } => {
-                let pressed = self.press_card.run(id, *from, *card, *mark).await?;
+                let pressed = self.press_button.run(id, *from, *message, *button, now).await?;
                 return Ok(Reaction::Pressed(pressed));
             }
             Heard::Group(group) => {
@@ -90,28 +94,30 @@ impl<'a> Hear<'a> {
         let message = Message::new(person.telegram(), number, words).with_replying_to(replying_to);
         self.messages.add(&message).await?;
 
-        Ok(Reaction::Kept(person.telegram()))
+        Ok(Reaction::Kept {
+            person: person.telegram(),
+            message: number,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use shopper_domain::message::MessageNumber;
     use shopper_domain::people::Person;
+    use time::macros::datetime;
 
     use super::*;
     use crate::chat::GroupId;
-    use crate::testing::{FakeCards, FakeChat, FakeJudgments, FakeMessages};
+    use crate::testing::{FakeChat, FakeErrands, FakeMessages};
 
     #[tokio::test]
     async fn a_persons_words_are_kept_and_anyone_else_is_told_their_id_or_left() {
         let people = People::new(vec![Person::new("John Doe", TelegramId::new(100))]).unwrap();
         let messages = FakeMessages::new();
         let chat = FakeChat::new();
-        let cards = FakeCards::new();
-        let judgments = FakeJudgments::new();
-        let press_card = PressCard::new(&cards, &judgments, &chat);
-        let hear = Hear::new(&people, &messages, press_card, &chat);
+        let errands = FakeErrands::new();
+        let press_button = PressButton::new(&errands, &errands, &errands, &errands, &chat);
+        let hear = Hear::new(&people, &messages, press_button, &chat);
 
         let heard = [
             Heard::Message {
@@ -134,9 +140,10 @@ mod tests {
             },
             Heard::Group(GroupId::new(-500)),
         ];
+        let now = datetime!(2026-01-01 10:00 UTC);
         let mut reactions = Vec::new();
         for heard in &heard {
-            reactions.push(hear.run(heard).await.unwrap());
+            reactions.push(hear.run(heard, now).await.unwrap());
         }
 
         let kept = messages.recent(TelegramId::new(100), 10).await.unwrap();
@@ -145,7 +152,10 @@ mod tests {
         assert_eq!(
             reactions,
             [
-                Reaction::Kept(TelegramId::new(100)),
+                Reaction::Kept {
+                    person: TelegramId::new(100),
+                    message: MessageNumber::new(1)
+                },
                 Reaction::AskedForWords,
                 Reaction::ToldTheirId,
                 Reaction::LeftGroup

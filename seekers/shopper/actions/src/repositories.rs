@@ -1,12 +1,13 @@
 use async_trait::async_trait;
 use seeker::log::Cursor;
 use shopper_domain::answer::Answer;
-use shopper_domain::card::Card;
-use shopper_domain::judgment::{Judgment, Judgments};
+use shopper_domain::batch::Batch;
+use shopper_domain::errand::{Errand, ErrandId};
 use shopper_domain::message::{Message, MessageNumber};
 use shopper_domain::people::TelegramId;
-use shopper_domain::request::{Request, RequestId};
-use shopper_domain::sighting::ItemId;
+use shopper_domain::showing::{LiveMessage, Showing};
+use shopper_domain::step::{Step, StepId};
+use time::OffsetDateTime;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the store can't {doing}: {reason}")]
@@ -46,70 +47,77 @@ pub trait AnswerRepository: Send + Sync {
     async fn put(&self, answer: &Answer) -> Result<(), StoreError>;
 }
 
+// each errand comes whole, with every candidate it was ever brought
+#[async_trait]
+pub trait ErrandRepository: Send + Sync {
+    async fn find(&self, id: ErrandId) -> Result<Option<Errand>, StoreError>;
+
+    // a person's errands that still have something to do for them, oldest first
+    async fn open(&self, person: TelegramId) -> Result<Vec<Errand>, StoreError>;
+
+    // a person's newest errands, at most `most`, oldest first
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Errand>, StoreError>;
+
+    // those that time alone may move on by now
+    async fn waking(&self, now: OffsetDateTime) -> Result<Vec<ErrandId>, StoreError>;
+
+    // when the next of them is
+    async fn next_waking(&self) -> Result<Option<OffsetDateTime>, StoreError>;
+}
+
+#[async_trait]
+pub trait StepRepository: Send + Sync {
+    async fn find(&self, id: StepId) -> Result<Option<Step>, StoreError>;
+
+    // every step that is due or underway
+    async fn open(&self) -> Result<Vec<Step>, StoreError>;
+}
+
+#[async_trait]
+pub trait ShowingRepository: Send + Sync {
+    async fn find(
+        &self,
+        person: TelegramId,
+        message: MessageNumber,
+    ) -> Result<Option<Showing>, StoreError>;
+
+    // a person's newest showings, at most `most`, oldest first
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Showing>, StoreError>;
+
+    async fn add(&self, showing: &Showing) -> Result<(), StoreError>;
+}
+
+#[async_trait]
+pub trait LiveMessageRepository: Send + Sync {
+    async fn find(
+        &self,
+        person: TelegramId,
+        message: MessageNumber,
+    ) -> Result<Option<LiveMessage>, StoreError>;
+
+    async fn by_errand(&self, errand: ErrandId) -> Result<Option<LiveMessage>, StoreError>;
+
+    // a person's live messages that are still to be drawn for the last time
+    async fn unsettled(&self, person: TelegramId) -> Result<Vec<LiveMessage>, StoreError>;
+
+    // an errand has one at a time: another takes its place
+    async fn put(&self, live: &LiveMessage) -> Result<(), StoreError>;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum PutError {
-    #[error("{0} was put by someone else since it was read")]
-    Outdated(String),
+pub enum CommitError {
+    #[error("errand {0} is there already, or was changed by someone else since it was read")]
+    OutdatedErrand(ErrandId),
+    #[error("step {} was changed by someone else since it was read", .0.uuid())]
+    OutdatedStep(StepId),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
+// keeps all of a batch or none of it
 #[async_trait]
-pub trait RequestRepository: Send + Sync {
-    // returns the request as it is kept: one kept before under its id stays as it was
-    async fn add(&self, request: &Request) -> Result<Request, StoreError>;
-
-    // a person's own request, and nobody else's
-    async fn find(&self, person: TelegramId, id: RequestId) -> Result<Option<Request>, StoreError>;
-
-    async fn by_id(&self, id: RequestId) -> Result<Option<Request>, StoreError>;
-
-    // everyone's requests that haven't ended, oldest first
-    async fn all_live(&self) -> Result<Vec<Request>, StoreError>;
-
-    // everyone's requests that are searching, neither paused nor ended, oldest first
-    async fn searching(&self) -> Result<Vec<Request>, StoreError>;
-
-    // a person's requests that haven't ended, oldest first
-    async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError>;
-
-    // everyone's requests whose latest change the broker is owed, oldest first
-    async fn owed(&self) -> Result<Vec<Request>, StoreError>;
-
-    // replaces the request it was read as, and no later one
-    async fn put(&self, request: &Request) -> Result<(), PutError>;
-}
-
-#[async_trait]
-pub trait JudgmentRepository: Send + Sync {
-    async fn add(&self, judgment: &Judgment) -> Result<(), StoreError>;
-
-    async fn find(&self, request: RequestId, item: ItemId) -> Result<Option<Judgment>, StoreError>;
-
-    async fn on_requests(&self, requests: &[RequestId]) -> Result<Judgments, StoreError>;
-
-    // the one whose item was seen first, of those on the requests that wait for the judge
-    async fn next_to_judge(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError>;
-
-    // the one whose item was seen first, of those on the requests that a card is due for
-    async fn next_to_show(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError>;
-
-    // replaces the judgment it was read as, and no later one
-    async fn put(&self, judgment: &Judgment) -> Result<(), PutError>;
-}
-
-#[async_trait]
-pub trait CardRepository: Send + Sync {
-    async fn add(&self, card: &Card) -> Result<(), StoreError>;
-
-    async fn find(
-        &self,
-        person: TelegramId,
-        number: MessageNumber,
-    ) -> Result<Option<Card>, StoreError>;
-
-    // a person's newest cards, at most `most`, oldest first
-    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Card>, StoreError>;
+pub trait Batches: Send + Sync {
+    async fn commit(&self, batch: &Batch) -> Result<(), CommitError>;
 }
 
 // how far the shopper has read the broker's log

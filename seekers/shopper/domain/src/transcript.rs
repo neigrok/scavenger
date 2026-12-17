@@ -34,7 +34,7 @@ impl Transcript {
         }
     }
 
-    // the messages its people replied to
+    // the messages its person replied to
     pub fn replied_to(&self) -> Vec<MessageNumber> {
         self.messages.iter().filter_map(Message::replying_to).collect()
     }

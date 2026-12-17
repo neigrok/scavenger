@@ -61,7 +61,7 @@ jar and a ladder of browser profiles for the challenges Akamai sends. No browser
 The shopper talks to its people through a bot of its own, apart from the finders' maintenance bot, which
 hears of its troubles. It runs from `seekers/shopper/shopper.toml`, mounted read-only, reaches the broker as
 the seeker `shopper` of `infra/clients.toml`, and keeps its SQLite file in its own volume
-([seekers/shopper/README.md](../seekers/shopper/README.md) §10).
+([seekers/shopper/README.md](../seekers/shopper/README.md) §8).
 
 ## Upgrade
 

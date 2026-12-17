@@ -5,7 +5,8 @@ use crate::people::TelegramId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Unsent,
-    Sent,
+    // as this message of their chat, for those sent since it is kept
+    Sent(Option<MessageNumber>),
     // the chat won't take it, however often it is tried
     Refused,
 }
@@ -33,8 +34,8 @@ impl Answer {
         Self { delivery, ..self }
     }
 
-    pub fn sent(self) -> Self {
-        self.with_delivery(Delivery::Sent)
+    pub fn sent(self, message: MessageNumber) -> Self {
+        self.with_delivery(Delivery::Sent(Some(message)))
     }
 
     pub fn refused(self) -> Self {

@@ -38,7 +38,7 @@ members = [
     "finders/telegram/account",
     "finders/telegram/app",
     "seekers/shopper/domain",
-    "seekers/shopper/judge",
+    "seekers/shopper/models",
     "seekers/shopper/actions",
     "seekers/shopper/agent",
     "seekers/shopper/store",
@@ -98,7 +98,7 @@ shopper-actions = { path = "seekers/shopper/actions" }
 shopper-agent = { path = "seekers/shopper/agent" }
 shopper-store = { path = "seekers/shopper/store" }
 shopper-chat = { path = "seekers/shopper/chat" }
-shopper-judge = { path = "seekers/shopper/judge" }
+shopper-models = { path = "seekers/shopper/models" }
 
 async-trait = "0.1.92"
 clients = { path = "libs/clients" }

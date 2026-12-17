@@ -38,7 +38,8 @@ libs/                 what every bot shares
   web/                  a site read like a person reads it: a plain client, a client that presents a browser's
                         TLS and headers, a real Chromium for its challenges, one session and a polite pace
 seekers/              one folder per seeker, named after the part it plays for people
-  shopper/              a personal shopper over Telegram: asks, has finders look, judges, shows each thing once
+  shopper/              a personal shopper over Telegram: has finders look, and sends back the few things worth
+                        choosing between
 ui/                   the web UI: a seeker console, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
   compose.yaml          everything: the broker, its Postgres, the UI and every finder

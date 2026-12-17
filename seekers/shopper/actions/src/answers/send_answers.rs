@@ -30,8 +30,8 @@ impl<'a> SendAnswers<'a> {
         let mut sent = Vec::new();
 
         for answer in unsent {
-            match self.chat.say(person.telegram(), answer.text()).await {
-                Ok(()) => {}
+            let message = match self.chat.say(person.telegram(), answer.text()).await {
+                Ok(message) => message,
                 Err(error @ ChatError::Refused { .. }) => {
                     warn!(person = person.name(), %error, "an answer is given up, and the next one is sent");
                     self.answers.put(&answer.refused()).await?;
@@ -40,9 +40,9 @@ impl<'a> SendAnswers<'a> {
                 Err(error @ (ChatError::Unavailable { .. } | ChatError::Flooded { .. })) => {
                     return Err(error.into());
                 }
-            }
+            };
 
-            let answer = answer.sent();
+            let answer = answer.sent(message);
             self.answers.put(&answer).await?;
             sent.push(answer);
         }

@@ -1,25 +1,26 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use operator::Operator;
 use tracing::warn;
 
 // tells the operator of a trouble once, and again only when it comes back after it passed
 pub struct Alarm<'a> {
     operator: Option<&'a dyn Operator>,
-    raised: bool,
+    raised: AtomicBool,
 }
 
 impl<'a> Alarm<'a> {
     pub fn new(operator: Option<&'a dyn Operator>) -> Self {
         Self {
             operator,
-            raised: false,
+            raised: AtomicBool::new(false),
         }
     }
 
-    pub async fn raise(&mut self, trouble: &str) {
-        if self.raised {
+    pub async fn raise(&self, trouble: &str) {
+        if self.raised.swap(true, Ordering::Relaxed) {
             return;
         }
-        self.raised = true;
 
         let Some(operator) = self.operator else {
             return;
@@ -29,7 +30,7 @@ impl<'a> Alarm<'a> {
         }
     }
 
-    pub fn clear(&mut self) {
-        self.raised = false;
+    pub fn clear(&self) {
+        self.raised.store(false, Ordering::Relaxed);
     }
 }

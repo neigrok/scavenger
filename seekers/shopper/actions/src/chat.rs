@@ -1,10 +1,14 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use shopper_domain::card::{Card, CardFace};
-use shopper_domain::judgment::Mark;
+use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
+use shopper_domain::errand::Errand;
 use shopper_domain::message::MessageNumber;
 use shopper_domain::people::TelegramId;
+use shopper_domain::picks::Ending;
+use shopper_domain::progress::Progress;
+use shopper_domain::showing::LiveMessage;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ChatError {
@@ -32,7 +36,7 @@ impl GroupId {
     }
 }
 
-// a press of a card's button, which the person's app waits to see answered
+// a press of a button, which the person's app waits to see answered
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PressId(String);
 
@@ -46,6 +50,18 @@ impl PressId {
     }
 }
 
+// what a button the shopper put in its messages is for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    // under an errand's live message
+    Stop,
+    // beside a candidate shown
+    Mark {
+        candidate: CandidateNumber,
+        mark: Mark,
+    },
+}
+
 // what the bot heard, in the shopper's words: the Bot API's stay in the chat crate
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
@@ -56,12 +72,12 @@ pub enum Heard {
         words: Option<String>,
         replying_to: Option<MessageNumber>,
     },
-    // someone pressed ✅ or ❌ on a card, which is a message in their chat
+    // someone pressed a button in a message of their chat
     Press {
         id: PressId,
         from: TelegramId,
-        card: MessageNumber,
-        mark: Mark,
+        message: MessageNumber,
+        button: Button,
     },
     // a group or a channel the bot was added to, or was written to in
     Group(GroupId),
@@ -96,21 +112,41 @@ impl Photo {
     }
 }
 
-// the bot, as the shopper talks through it
+// the bot, as the shopper talks through it; what it sends is known by its message after
 #[async_trait]
 pub trait Chat: Send + Sync {
-    async fn say(&self, to: TelegramId, text: &str) -> Result<(), ChatError>;
+    async fn say(&self, to: TelegramId, text: &str) -> Result<MessageNumber, ChatError>;
 
-    // shows an item with its buttons, and returns the message it is shown as
-    async fn show(
+    // shows on a person's message that it is read
+    async fn notice(&self, from: TelegramId, message: MessageNumber) -> Result<(), ChatError>;
+
+    async fn show_progress(
         &self,
         to: TelegramId,
-        face: &CardFace,
-        photo: Option<&Photo>,
+        progress: &Progress,
     ) -> Result<MessageNumber, ChatError>;
 
-    // has a card's buttons tell what its person pressed
-    async fn mark(&self, card: &Card, mark: Mark) -> Result<(), ChatError>;
+    async fn redraw_progress(
+        &self,
+        live: &LiveMessage,
+        progress: &Progress,
+    ) -> Result<(), ChatError>;
+
+    // what an errand came to, its picks with their photos
+    async fn show_ending(
+        &self,
+        errand: &Errand,
+        ending: &Ending,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageNumber, ChatError>;
+
+    // things on offer as they are, with no judgement on them
+    async fn show_candidates(
+        &self,
+        to: TelegramId,
+        candidates: &[&Candidate],
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageNumber, ChatError>;
 
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError>;
 
