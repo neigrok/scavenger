@@ -53,9 +53,16 @@ impl<'a> RunSearches<'a> {
                 }
             };
 
-            info!(search = search.describe(), products = listed.len(), "read");
+            let best = search.best(&listed);
 
-            for product in listed.iter().filter(|product| search.admits(product)) {
+            info!(
+                search = search.describe(),
+                listed = listed.len(),
+                taken = best.len(),
+                "read"
+            );
+
+            for product in best {
                 for order in &orders {
                     if ended.contains(order) {
                         continue;

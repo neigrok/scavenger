@@ -69,6 +69,8 @@ So a search is read differently from a classifieds site's:
 
 - **One page.** Further pages fit the words less and less, so only the first is read, with the search's most price
   asked of Amazon itself, or dearer products would fill it.
+- **Its best twenty.** Of that page, only the first twenty products within the search's price are taken. Amazon ranks
+  them by fit, and each one costs a page read here and a judgment at the seeker.
 - **Until the order ends.** What an order waits for is often a price, so its searches are run every hour
   (`search_every_minutes`) for as long as its seeker keeps it active. Orders that ask for the same search share one
   read. A run that left a search unread is followed by another in ten minutes.
@@ -207,7 +209,8 @@ deliveries/deliver_product.rs  its page read; reserve, upload its record and pho
 ## 8. Limits
 
 - How well a product fits is Amazon's ranking to say: the finder checks only its price.
-- What Amazon lists past a search's first page isn't seen.
+- What Amazon lists past a search's first page isn't seen, nor what it ranks after the twenty best within the
+  search's price, until it ranks higher.
 - A drop that appears only on a product's page, while its search snippet stays put, isn't seen until the snippet
   moves: the search's price is the cheap signal that decides whether the page is read.
 - Between two runs, a price that fell and rose again isn't seen either.

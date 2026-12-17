@@ -1,6 +1,9 @@
 use crate::price::Aed;
 use crate::product::Product;
 
+// Amazon ranks what it lists by how well it fits the words: past this many, products fit them less and less
+const TAKEN: usize = 20;
+
 // one search on Amazon, as its own search box and price filter run it
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Search {
@@ -39,6 +42,11 @@ impl Search {
         self.max_price.is_none_or(|max_price| product.price() <= max_price)
     }
 
+    // what is taken of the products Amazon lists, best fit first: the first few that cost no more than its most
+    pub fn best<'a>(&self, listed: &'a [Product]) -> Vec<&'a Product> {
+        listed.iter().filter(|product| self.admits(product)).take(TAKEN).collect()
+    }
+
     // "floor lamp", up to 200 AED
     pub fn describe(&self) -> String {
         match self.max_price {
@@ -61,5 +69,29 @@ impl Query {
 
     pub fn searches(&self) -> &[Search] {
         &self.searches
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::product::Asin;
+
+    #[test]
+    fn a_search_takes_the_twenty_best_fits_that_are_within_its_price() {
+        let search = Search::new("floor lamp", Some(Aed::new(200, 0)));
+
+        // the best fit of all is too dear, and the rest are cheaper the worse they fit
+        let listed = (0..30)
+            .map(|rank| {
+                let asin = Asin::new(&format!("B0000000{rank:02}"));
+
+                Product::new(asin, "Big lamp", Aed::new(201 - rank, 0))
+            })
+            .collect::<Vec<_>>();
+
+        let taken = search.best(&listed);
+
+        assert_eq!(taken, listed[1..=20].iter().collect::<Vec<_>>());
     }
 }
