@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 
 use crate::broker::{Broker, BrokerError, Envelope, File, OrderId, ReservationId, SlotNumber};
 
@@ -53,12 +54,12 @@ pub enum Delivered {
     Held,
 }
 
-// brings one order what is found for it, each thing once however often it is found. A thing is known by its name at its
-// place, with whatever makes it new again, such as its price
+// brings one order what is found for it, several things at once if need be, and each once however often it is found. A
+// thing is known by its name at its place, with whatever makes it new again, such as its price
 pub struct Courier<'a> {
     broker: &'a dyn Broker,
     order: OrderId,
-    held: BTreeSet<ReservationId>,
+    held: Mutex<BTreeSet<ReservationId>>,
 }
 
 impl<'a> Courier<'a> {
@@ -76,21 +77,22 @@ impl<'a> Courier<'a> {
         Ok(Self {
             broker,
             order,
-            held,
+            held: Mutex::new(held),
         })
     }
 
     pub fn holds(&self, item: &str) -> bool {
-        self.held.contains(&ReservationId::new(self.order, item))
+        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+
+        held.contains(&ReservationId::new(self.order, item))
     }
 
-    pub async fn deliver(&mut self, item: &str, parcel: &Parcel) -> Result<Delivered, BrokerError> {
-        let reservation = ReservationId::new(self.order, item);
-
-        if self.held.contains(&reservation) {
+    pub async fn deliver(&self, item: &str, parcel: &Parcel) -> Result<Delivered, BrokerError> {
+        if self.holds(item) {
             return Ok(Delivered::Held);
         }
 
+        let reservation = ReservationId::new(self.order, item);
         let posted = async {
             let slot = self.broker.reserve(self.order, reservation).await?;
 
@@ -111,7 +113,7 @@ impl<'a> Courier<'a> {
             Err(error) => return Err(error),
         };
 
-        self.held.insert(reservation);
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).insert(reservation);
 
         Ok(delivered)
     }
@@ -153,7 +155,7 @@ mod tests {
             )
             .with_photo("image/webp", b"front".to_vec())
             .with_photo("image/jpeg", b"back".to_vec());
-        let mut courier = Courier::assigned(&broker, order).await.unwrap();
+        let courier = Courier::assigned(&broker, order).await.unwrap();
 
         let held_before = courier.deliver("Big sofa", &parcel).await.unwrap();
         let left_halfway = courier.deliver("Old lamp", &parcel).await.unwrap();

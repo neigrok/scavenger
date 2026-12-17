@@ -3,6 +3,7 @@ use amazon_domain::search::Search;
 use amazon_domain::told::Told;
 use finder::broker::{BrokerError, Envelope, File, SlotNumber};
 use finder::courier::{self, Courier, Parcel};
+use futures_util::future::join_all;
 use serde_json::json;
 use time::OffsetDateTime;
 use tracing::warn;
@@ -20,9 +21,12 @@ pub enum DeliverProductError {
     Site(#[from] SiteError),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// the order has been told of a product that was sent or is held, at the price it carries here
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivered {
-    Sent(SlotNumber),
+    Sent(SlotNumber, Product),
+    // the order already holds it
+    Held(Product),
     // it is no news to the order
     Known,
     // its page doesn't offer it now, or only past the search's price
@@ -45,8 +49,8 @@ impl<'a> DeliverProduct<'a> {
         &self,
         search: &Search,
         listed: &Product,
-        told: &mut Told,
-        courier: &mut Courier<'_>,
+        told: &Told,
+        courier: &Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverProductError> {
         if !told.is_news(listed) {
@@ -55,9 +59,7 @@ impl<'a> DeliverProduct<'a> {
 
         // the broker remembers what a finder that restarted doesn't, and saves it the page
         if courier.holds(&listed.item()) {
-            told.tell(listed);
-
-            return Ok(Delivered::Known);
+            return Ok(Delivered::Held(listed.clone()));
         }
 
         let Some(page) = self.site.product(listed.asin()).await? else {
@@ -75,9 +77,7 @@ impl<'a> DeliverProduct<'a> {
         }
 
         if courier.holds(&shown.item()) {
-            told.tell(&shown);
-
-            return Ok(Delivered::Known);
+            return Ok(Delivered::Held(shown));
         }
 
         let record = json!({
@@ -100,8 +100,11 @@ impl<'a> DeliverProduct<'a> {
             .with_reference(shown.asin().as_str());
         let mut parcel = Parcel::new(envelope).with_file(record, "record");
 
-        for url in page.photos().iter().take(PHOTOS) {
-            match self.site.photo(url).await {
+        let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
+        let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
+
+        for (url, photo) in urls.iter().zip(photos) {
+            match photo {
                 Ok(photo) => {
                     parcel = parcel.with_photo(photo.media_type(), photo.bytes().to_vec());
                 }
@@ -112,12 +115,9 @@ impl<'a> DeliverProduct<'a> {
             }
         }
 
-        let delivered = courier.deliver(&shown.item(), &parcel).await?;
-        told.tell(&shown);
-
-        Ok(match delivered {
-            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
-            courier::Delivered::Held => Delivered::Known,
+        Ok(match courier.deliver(&shown.item(), &parcel).await? {
+            courier::Delivered::Sent(slot) => Delivered::Sent(slot, shown),
+            courier::Delivered::Held => Delivered::Held(shown),
         })
     }
 }
@@ -138,7 +138,7 @@ mod tests {
     #[tokio::test]
     async fn a_product_goes_as_its_page_shows_it_with_its_first_four_photos_that_read() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
         let lamps = Search::new("floor lamp", Some(Aed::new(200, 0)));
         let listed = lamp("B000000001", 150);
@@ -159,7 +159,7 @@ mod tests {
         .await;
 
         let delivered = DeliverProduct::new(&site)
-            .run(&lamps, &listed, &mut Told::new(), &mut courier, now)
+            .run(&lamps, &listed, &Told::new(), &courier, now)
             .await
             .unwrap();
 
@@ -177,7 +177,13 @@ mod tests {
             .with_role("photo-2.jpg", "photo")
             .with_role("photo-3.jpg", "photo");
 
-        assert_eq!(delivered, Delivered::Sent(SlotNumber::new(1)));
+        let shown = Product::new(
+            listed.asin().clone(),
+            "Big white floor lamp",
+            Aed::new(149, 95),
+        );
+
+        assert_eq!(delivered, Delivered::Sent(SlotNumber::new(1), shown));
         assert_eq!(
             photos,
             [
@@ -213,7 +219,7 @@ mod tests {
     #[tokio::test]
     async fn the_price_on_the_page_is_the_one_told_and_the_one_that_has_to_be_news() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
         let mut told = Told::new();
         let lamps = Search::new("floor lamp", None);
@@ -224,16 +230,20 @@ mod tests {
             let lamp = lamp("B000000001", listed);
             site.show(lamp.asin(), FakeSite::plain_page(shown)).await;
 
-            action
+            let delivered = action
                 .run(
                     &lamps,
                     &lamp,
-                    &mut told,
-                    &mut courier,
+                    &told,
+                    &courier,
                     datetime!(2026-12-16 12:00 UTC),
                 )
                 .await
                 .unwrap();
+
+            if let Delivered::Sent(_, shown) | Delivered::Held(shown) = delivered {
+                told.tell(&shown);
+            }
         }
 
         let readies = broker.readies.lock().await;
@@ -245,9 +255,9 @@ mod tests {
     #[tokio::test]
     async fn a_product_sold_out_or_priced_past_the_search_since_is_not_offered() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
-        let mut told = Told::new();
+        let told = Told::new();
         let lamps = Search::new("floor lamp", Some(Aed::new(200, 0)));
         let now = datetime!(2026-12-16 12:00 UTC);
 
@@ -258,8 +268,8 @@ mod tests {
         let action = DeliverProduct::new(&site);
 
         let delivered = [
-            action.run(&lamps, &sold_out, &mut told, &mut courier, now).await.unwrap(),
-            action.run(&lamps, &raised, &mut told, &mut courier, now).await.unwrap(),
+            action.run(&lamps, &sold_out, &told, &courier, now).await.unwrap(),
+            action.run(&lamps, &raised, &told, &courier, now).await.unwrap(),
         ];
 
         assert_eq!(delivered, [Delivered::NotOffered, Delivered::NotOffered]);
@@ -270,7 +280,7 @@ mod tests {
     #[tokio::test]
     async fn a_page_drop_the_search_does_not_show_is_not_seen() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
         let lamps = Search::new("floor lamp", None);
         let now = datetime!(2026-12-16 12:00 UTC);
@@ -280,13 +290,7 @@ mod tests {
         site.show(lamp("B000000001", 130).asin(), FakeSite::plain_page(90)).await;
 
         let delivered = DeliverProduct::new(&site)
-            .run(
-                &lamps,
-                &lamp("B000000001", 130),
-                &mut told,
-                &mut courier,
-                now,
-            )
+            .run(&lamps, &lamp("B000000001", 130), &told, &courier, now)
             .await
             .unwrap();
 
@@ -307,17 +311,18 @@ mod tests {
         let mut delivered = Vec::new();
 
         for _ in 0..2 {
-            let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+            let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
             let action = DeliverProduct::new(&site);
 
-            delivered.push(
-                action.run(&lamps, &lamp, &mut Told::new(), &mut courier, now).await.unwrap(),
-            );
+            delivered.push(action.run(&lamps, &lamp, &Told::new(), &courier, now).await.unwrap());
         }
 
         assert_eq!(
             delivered,
-            [Delivered::Sent(SlotNumber::new(1)), Delivered::Known]
+            [
+                Delivered::Sent(SlotNumber::new(1), lamp.clone()),
+                Delivered::Held(lamp)
+            ]
         );
         assert_eq!(*site.opened.lock().await, 1);
     }

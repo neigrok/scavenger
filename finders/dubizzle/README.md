@@ -103,7 +103,9 @@ async fn listing(&self, section: Section, listing: &Listing)                    
 async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
 ```
 
-The finder decides what to search and when; the client only fetches and reads answers, and keeps its own pace.
+The finder decides what to search and when; the client only fetches and reads answers, and keeps its own pace: four
+requests at once at most, a quarter of a second apart, for all the orders together
+([how](../../libs/finder/README.md#asking-a-site-politely)). Photos come from another host and are fetched eight at once.
 `SiteError::Unread` is an answer that didn't come (network, refusal, a non-200) and is asked for again later;
 `SiteError::Changed` is an answer that came but no longer reads as expected. The types it fills in live in
 `domain/src/search.rs` and `domain/src/listing.rs`.

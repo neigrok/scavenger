@@ -24,9 +24,14 @@ pub enum Priority {
     Search,
 }
 
+// photos come from the image host, which no page waits for and which needs no pause between them
+const PHOTOS_AT_ONCE: usize = 8;
+
+// the pace holds for the whole finder: every order it looks for shares the one site
 #[derive(Clone, Debug)]
 pub struct Config {
     pub timeout: Duration,
+    pub at_once: usize,
     pub interval: Duration,
 }
 
@@ -34,7 +39,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             timeout: Duration::from_secs(30),
-            interval: Duration::from_secs(1),
+            at_once: 4,
+            interval: Duration::from_millis(250),
         }
     }
 }
@@ -64,6 +70,7 @@ impl From<SiteError> for PortError {
 
 pub struct DubizzleSite {
     limiter: Limiter<Priority>,
+    photo_limiter: Limiter<()>,
     api: Arc<dyn Api>,
     files: Arc<dyn Files>,
 }
@@ -77,7 +84,8 @@ impl DubizzleSite {
 
     pub fn with_ports(config: Config, api: Arc<dyn Api>, files: Arc<dyn Files>) -> Self {
         Self {
-            limiter: Limiter::new(config.interval),
+            limiter: Limiter::new(config.at_once, config.interval),
+            photo_limiter: Limiter::new(PHOTOS_AT_ONCE, Duration::ZERO),
             api,
             files,
         }
@@ -120,6 +128,7 @@ impl DubizzleSite {
     }
 
     pub async fn photo(&self, url: &str) -> Result<Photo, SiteError> {
+        let _turn = self.photo_limiter.turn(()).await;
         let image = self.files.fetch(url).await?;
 
         Ok(Photo::new(image.media_type(), image.bytes().to_vec()))
@@ -154,9 +163,11 @@ impl Port for DubizzleSite {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use dubizzle_domain::listing::{Aed, ListingId};
     use dubizzle_domain::search::Emirate;
+    use futures_util::future::join_all;
     use serde_json::{Value, json};
     use tokio::sync::Mutex;
 
@@ -220,6 +231,26 @@ mod tests {
                 .await
                 .pop_front()
                 .unwrap_or_else(|| Response::new(500, "application/json", Vec::new())))
+        }
+    }
+
+    // takes its time, and says how many it was answering when each request came
+    #[derive(Default)]
+    struct BusyApi {
+        answering: AtomicUsize,
+        seen: Mutex<Vec<usize>>,
+    }
+
+    #[async_trait]
+    impl Api for BusyApi {
+        async fn send(&self, _request: Request) -> Result<Response, ClientError> {
+            let others = self.answering.fetch_add(1, Ordering::Relaxed);
+            self.seen.lock().await.push(others);
+
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.answering.fetch_sub(1, Ordering::Relaxed);
+
+            Ok(Response::new(404, "application/json", Vec::new()))
         }
     }
 
@@ -301,6 +332,32 @@ mod tests {
                     .to_owned(),
             }
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_orders_looked_for_at_once_ask_for_no_more_pages_at_once_than_one() {
+        let api = Arc::new(BusyApi::default());
+        let site = DubizzleSite::with_ports(
+            Config {
+                at_once: 2,
+                ..config()
+            },
+            api.clone(),
+            Arc::new(FakeFiles::new()),
+        );
+        let sofa = Listing::new(
+            ListingId::new("101"),
+            "Grey corner sofa",
+            Some(Aed::new(900)),
+            "https://uae.dubizzle.com/classified/101/",
+        );
+        let order = async || {
+            join_all((0..3).map(|_| site.listing(Section::Classifieds, &sofa))).await;
+        };
+
+        tokio::join!(order(), order());
+
+        assert_eq!(*api.seen.lock().await, [0, 1, 1, 1, 1, 1]);
     }
 
     #[tokio::test]

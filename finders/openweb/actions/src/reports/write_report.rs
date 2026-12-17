@@ -83,7 +83,7 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
         &self,
         order: &OpenOrder<Inquiry>,
         _: &mut (),
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
         if courier.holds(REPORT) {
             return Ok(Again::Never);
@@ -128,8 +128,8 @@ mod tests {
         let look = WriteReport::new(&researcher);
 
         for _ in 0..2 {
-            let mut courier = Courier::assigned(&broker, order.id()).await.unwrap();
-            let again = look.look(&order, &mut (), &mut courier).await.unwrap();
+            let courier = Courier::assigned(&broker, order.id()).await.unwrap();
+            let again = look.look(&order, &mut (), &courier).await.unwrap();
 
             assert!(matches!(again, Again::Never));
         }

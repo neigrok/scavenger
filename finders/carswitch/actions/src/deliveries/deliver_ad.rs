@@ -41,7 +41,7 @@ impl<'a> DeliverAd<'a> {
         &self,
         query: &CarQuery,
         listed: &Ad,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverError> {
         if courier.holds(DeliveryKey::new(listed).value()) {
@@ -107,7 +107,7 @@ mod tests {
         let site = FakeSite::new();
         let broker = FakeBroker::new();
         let index = SharedIndex::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let now = datetime!(2026-12-13 09:00 +04:00);
         let query = camry(60000);
         let action = DeliverAd::new(&site, &index);
@@ -115,13 +115,13 @@ mod tests {
         let listed = ad(1, 55000);
         site.pages.lock().unwrap().insert(listed.listing(), page(listed.clone()));
 
-        let first = action.run(&query, &listed, &mut courier, now).await.unwrap();
-        let again = action.run(&query, &listed, &mut courier, now).await.unwrap();
+        let first = action.run(&query, &listed, &courier, now).await.unwrap();
+        let again = action.run(&query, &listed, &courier, now).await.unwrap();
 
         let cheaper = ad(1, 54000);
         site.pages.lock().unwrap().insert(cheaper.listing(), page(cheaper.clone()));
 
-        let dropped = action.run(&query, &cheaper, &mut courier, now).await.unwrap();
+        let dropped = action.run(&query, &cheaper, &courier, now).await.unwrap();
 
         assert_eq!(
             [first, again, dropped],
@@ -184,7 +184,7 @@ mod tests {
         let site = FakeSite::new();
         let broker = FakeBroker::new();
         let index = SharedIndex::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let now = datetime!(2026-12-13 09:00 +04:00);
         let query = camry(60000);
 
@@ -195,8 +195,8 @@ mod tests {
 
         let action = DeliverAd::new(&site, &index);
         let delivered = [
-            action.run(&query, &gone, &mut courier, now).await.unwrap(),
-            action.run(&query, &raised, &mut courier, now).await.unwrap(),
+            action.run(&query, &gone, &courier, now).await.unwrap(),
+            action.run(&query, &raised, &courier, now).await.unwrap(),
         ];
 
         assert_eq!(delivered, [Delivered::Moot, Delivered::Moot]);

@@ -111,7 +111,7 @@ impl Site {
     ) -> Self {
         Self {
             session: Session::new(config.user_agent),
-            limiter: Limiter::new(config.interval),
+            limiter: Limiter::new(1, config.interval),
             road,
             door,
             solver,

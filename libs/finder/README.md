@@ -52,7 +52,7 @@ no flag and no goodbye. `stop::asked()` waits for the signal; nothing has to be 
 
 The **courier** (`courier.rs`) brings one order its things. A thing has a name, with whatever makes it new again: `noon:…`
 at its price, say. `holds(name)` says if the order has it, which saves reading its page. `deliver(name, parcel)` reserves
-a slot, uploads the parcel's files and makes it ready, once for each name:
+a slot, uploads the parcel's files and makes it ready, once for each name. A look may have several on their way at once:
 
 - what the order holds is read from the broker's slots when the order is taken, so a restart repeats nothing;
 - the reservation's id comes from the order and the name, so a delivery cut off halfway goes on in its own slot;
@@ -70,9 +70,24 @@ is news. A look listens **before** it reads the mirror, so a change that comes m
 
 ## Asking a site politely
 
-Looks share the site, so they take turns at it, request by request (`libs/web`'s `Limiter`). The client names what is
-more pressing. A search comes before pages: it is all a new order has to go by, and behind another order's pages it
-would wait until that order is through.
+A site has one pace for the whole finder, kept by its client (`libs/web`'s `Limiter`): no more than so many requests at
+once, each a little after the one before. Every look goes through the same one, so two orders looked for at once load
+the site no more than one does, and each gets its share.
+
+- **A look brings its things side by side**, a few at a time: each is a future of its own that reads the page, fetches
+  the photos and hands the parcel to the courier. How many of those a look has on the way only says how far ahead it
+  queues; how many reach the site is the limiter's to say.
+- **The most pressing goes first.** The client names what that is. A search comes before pages: it is all a new order has
+  to go by, and behind another order's pages it would wait until that order is through.
+- **A site that pushes back** is asked one thing at a time, with a pause that doubles up to a minute, until it answers
+  again. Each time is logged: `the site challenges, so it is asked one at a time`.
+- **A turn ends with the answer.** Nothing that waits for the broker, or for anything else, holds one.
+
+| Site | At once | Apart |
+|---|---|---|
+| dubizzle.com | 4 | 250 ms |
+| amazon.ae | 4 | 500 ms |
+| noon.com, carswitch.com | 1 | 1 s |
 
 ## A new finder
 

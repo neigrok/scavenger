@@ -2,6 +2,7 @@ use dubizzle_domain::listing::{Aed, Listing};
 use dubizzle_domain::search::Search;
 use finder::broker::{BrokerError, Envelope, File, SlotNumber};
 use finder::courier::{self, Courier, Parcel};
+use futures_util::future::join_all;
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -43,7 +44,7 @@ impl<'a> DeliverListing<'a> {
         &self,
         search: &Search,
         listing: &Listing,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverListingError> {
         if courier.holds(&listing.item()) {
@@ -91,8 +92,11 @@ impl<'a> DeliverListing<'a> {
             Envelope::new(now, &title).with_url(shown.url()).with_reference(shown.id().as_str());
         let mut parcel = Parcel::new(envelope).with_file(record, "record");
 
-        for url in page.photos().iter().take(PHOTOS) {
-            match self.site.photo(url).await {
+        let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
+        let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
+
+        for (url, photo) in urls.iter().zip(photos) {
+            match photo {
                 Ok(photo) => {
                     parcel = parcel.with_photo(photo.media_type(), photo.bytes().to_vec());
                 }
@@ -126,7 +130,7 @@ mod tests {
     #[tokio::test]
     async fn a_listing_goes_once_with_its_record_and_those_of_its_first_four_photos_that_read() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
         let sofas = Search::new(
             Section::Classifieds,
@@ -153,8 +157,8 @@ mod tests {
 
         let action = DeliverListing::new(&site);
 
-        let first = action.run(&sofas, &sofa, &mut courier, now).await.unwrap();
-        let second = action.run(&sofas, &sofa, &mut courier, now).await.unwrap();
+        let first = action.run(&sofas, &sofa, &courier, now).await.unwrap();
+        let second = action.run(&sofas, &sofa, &courier, now).await.unwrap();
 
         let uploaded = broker
             .uploads
@@ -197,7 +201,7 @@ mod tests {
     #[tokio::test]
     async fn a_rent_is_delivered_with_the_time_its_price_is_for() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
         let rentals = Search::new(
             Section::RentalCars,
@@ -223,7 +227,7 @@ mod tests {
             ),
         );
 
-        DeliverListing::new(&site).run(&rentals, &rental, &mut courier, now).await.unwrap();
+        DeliverListing::new(&site).run(&rentals, &rental, &courier, now).await.unwrap();
 
         let uploads = broker.uploads.lock().await;
         let record: Value = serde_json::from_slice(uploads[0].2.bytes()).unwrap();
@@ -256,7 +260,7 @@ mod tests {
     #[tokio::test]
     async fn a_listing_priced_past_the_search_since_is_not_delivered() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
         let sofas = Search::new(
             Section::Classifieds,
@@ -273,12 +277,7 @@ mod tests {
         );
 
         let delivered = DeliverListing::new(&site)
-            .run(
-                &sofas,
-                &found,
-                &mut courier,
-                datetime!(2026-12-13 12:00 UTC),
-            )
+            .run(&sofas, &found, &courier, datetime!(2026-12-13 12:00 UTC))
             .await
             .unwrap();
 

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
+use tracing::warn;
 
 pub const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
@@ -17,15 +18,17 @@ struct Ticket<P> {
 #[derive(Debug)]
 struct State<P> {
     waiting: BTreeSet<Ticket<P>>,
-    // when the turn that is on was taken
-    taken_at: Option<Instant>,
-    next_at: Instant,
+    // how many turns are on, and when the last one was taken
+    on: usize,
+    last_taken_at: Option<Instant>,
     seq: u64,
     pause: Duration,
 }
 
-// keeps the pace a site is asked at: one at a time, the most pressing first, each an interval after the one before
+// keeps the pace a site is asked at, for everybody in the process together: no more than so many at once, the most
+// pressing first, each an interval after the one before. A site that challenges is asked one at a time until it answers
 pub struct Limiter<P> {
+    at_once: usize,
     interval: Duration,
     changed: Notify,
     state: Mutex<State<P>>,
@@ -33,21 +36,22 @@ pub struct Limiter<P> {
 
 // a place in the queue, and then the turn itself: held until the site has answered. Dropped at any time, waiting or
 // taken, it lets the next one go
-#[must_use = "the site is the next one's as soon as the turn is dropped"]
+#[must_use = "the turn is the next one's as soon as it is dropped"]
 pub struct Turn<'a, P: Copy + Ord> {
     limiter: &'a Limiter<P>,
     ticket: Ticket<P>,
 }
 
 impl<P: Copy + Ord> Limiter<P> {
-    pub fn new(interval: Duration) -> Self {
+    pub fn new(at_once: usize, interval: Duration) -> Self {
         Self {
+            at_once,
             interval,
             changed: Notify::new(),
             state: Mutex::new(State {
                 waiting: BTreeSet::new(),
-                taken_at: None,
-                next_at: Instant::now(),
+                on: 0,
+                last_taken_at: None,
                 seq: 0,
                 pause: Duration::ZERO,
             }),
@@ -86,6 +90,11 @@ impl<P: Copy + Ord> Limiter<P> {
         } else {
             (state.pause * 2).min(LONGEST_PAUSE)
         };
+
+        warn!(
+            pause_seconds = state.pause.as_secs_f64(),
+            "the site challenges, so it is asked one at a time"
+        );
     }
 
     pub fn read(&self) {
@@ -119,17 +128,29 @@ impl<'a, P: Copy + Ord> Turn<'a, P> {
     // when the turn may start, if it is this one's: taken at once when that is now
     fn take(&self) -> Option<Instant> {
         let mut state = self.limiter.state();
+        let at_once = if state.pause.is_zero() {
+            self.limiter.at_once
+        } else {
+            1
+        };
 
-        if state.taken_at.is_some() || state.waiting.last() != Some(&self.ticket) {
+        if state.on >= at_once || state.waiting.last() != Some(&self.ticket) {
             return None;
         }
 
         let now = Instant::now();
-        let next_at = state.next_at;
+        let next_at = state.last_taken_at.map_or(now, |taken_at| {
+            taken_at + self.limiter.interval + state.pause
+        });
 
         if next_at <= now {
             state.waiting.remove(&self.ticket);
-            state.taken_at = Some(now);
+            state.on += 1;
+            state.last_taken_at = Some(now);
+
+            // there may be a turn beside this one
+            drop(state);
+            self.limiter.changed.notify_waiters();
         }
 
         Some(next_at)
@@ -141,8 +162,8 @@ impl<P: Copy + Ord> Drop for Turn<'_, P> {
         let mut state = self.limiter.state();
         let was_waiting = state.waiting.remove(&self.ticket);
 
-        if !was_waiting && let Some(taken_at) = state.taken_at.take() {
-            state.next_at = taken_at + self.limiter.interval + state.pause;
+        if !was_waiting {
+            state.on -= 1;
         }
 
         drop(state);
@@ -163,7 +184,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn turns_go_one_at_a_time_by_priority_and_an_interval_apart() {
-        let limiter = Limiter::new(Duration::from_secs(1));
+        let limiter = Limiter::new(1, Duration::from_secs(1));
         let started = Instant::now();
         let served = Mutex::new(Vec::new());
 
@@ -196,8 +217,49 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn several_turns_are_on_at_once_whoever_takes_them_but_one_while_the_site_challenges() {
+        let limiter = Limiter::new(2, Duration::from_secs(1));
+        let started = Instant::now();
+        let served = Mutex::new(Vec::new());
+
+        let ask = async |name: &'static str, takes: u64| {
+            let turn = limiter.turn(Need::Delivery).await;
+            served.lock().unwrap().push((name, started.elapsed().as_secs()));
+
+            tokio::time::sleep(Duration::from_secs(takes)).await;
+            limiter.read();
+            drop(turn);
+        };
+
+        // the sofa and the lamp are read side by side, and the chair waits for the first of them to be done
+        tokio::join!(ask("a sofa", 4), ask("a lamp", 5), ask("a chair", 2));
+
+        // at 6 s the site challenges: after the interval and the pause it is asked alone, until it answers
+        let challenged = limiter.turn(Need::Delivery).await;
+        limiter.challenged();
+        drop(challenged);
+        tokio::join!(
+            ask("another sofa", 7),
+            ask("another lamp", 7),
+            ask("another chair", 1)
+        );
+
+        assert_eq!(
+            *served.lock().unwrap(),
+            [
+                ("a sofa", 0),
+                ("a lamp", 1),
+                ("a chair", 4),
+                ("another sofa", 8),
+                ("another lamp", 15),
+                ("another chair", 16),
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_turn_given_up_waiting_or_taken_lets_the_next_go() {
-        let limiter = Limiter::new(Duration::from_secs(1));
+        let limiter = Limiter::new(1, Duration::from_secs(1));
         let first = limiter.turn(Need::Delivery).await;
 
         let given_up_waiting =
@@ -212,7 +274,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn challenges_double_the_pause_up_to_a_minute_and_a_page_read_clears_it() {
-        let limiter = Limiter::new(Duration::from_secs(1));
+        let limiter = Limiter::new(1, Duration::from_secs(1));
         let started = Instant::now();
 
         let challenged = limiter.turn(Need::Walk).await;

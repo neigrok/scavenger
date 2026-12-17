@@ -47,7 +47,7 @@ impl<'a> DeliverPost<'a> {
     pub async fn run(
         &self,
         delivery: &Delivery,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Delivered, DeliverPostError> {
         if courier.holds(delivery.key()) {
             return Ok(Delivered::Held);
@@ -114,7 +114,7 @@ mod tests {
     #[tokio::test]
     async fn a_post_goes_with_its_album_s_photos_once() {
         let broker = FakeBroker::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let telegram = FakeTelegram::new();
         let posts = FakePosts::new();
         let chats = FakeChats::new();
@@ -135,8 +135,8 @@ mod tests {
 
         let action = DeliverPost::new(&telegram, &posts, &chats);
 
-        let first = action.run(&delivery, &mut courier).await.unwrap();
-        let again = action.run(&delivery, &mut courier).await.unwrap();
+        let first = action.run(&delivery, &courier).await.unwrap();
+        let again = action.run(&delivery, &courier).await.unwrap();
 
         let uploaded = broker
             .uploads

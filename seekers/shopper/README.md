@@ -219,9 +219,10 @@ it, so a turn cut off and taken again starts nothing twice.
 | 3 to 5 s | the live message: what was understood, what will be checked, and a **Stop** button |
 | as it happens | its lines tick off, always as things stand now: source by source for one want, want by want for several |
 | 15 to 25 s | the answer to a question, as a new message |
-| 45 to 75 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
+| 35 to 70 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
 
-Most of that is the 40 s a slow source is waited for. Each step logs its errand and how long it took.
+About half of that is the places being read, and a slow or failing one is waited for 40 s at most; the rest is the choosing.
+Each step logs its errand and how long it took.
 
 **The live message** is an ordinary message that is edited, a drawing a second at most in a chat, the one drawn longest
 ago first. A line is ticked by what the errand knows and by nothing else, so it can't say "done" of something that

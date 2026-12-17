@@ -46,7 +46,7 @@ impl<'a> DeliverProduct<'a> {
         search: &Search,
         listed: &Product,
         told: &mut Told,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverProductError> {
         if !told.is_news(listed) {
@@ -172,9 +172,9 @@ mod tests {
         );
         site.show(listed.sku(), page).await;
 
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let delivered = DeliverProduct::new(&site)
-            .run(&chairs, &listed, &mut Told::new(), &mut courier, now)
+            .run(&chairs, &listed, &mut Told::new(), &courier, now)
             .await
             .unwrap();
 
@@ -235,7 +235,7 @@ mod tests {
         let broker = FakeBroker::new();
         let site = FakeSite::new();
         let mut told = Told::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let chairs = Search::new("office chair", None);
         let action = DeliverProduct::new(&site);
 
@@ -249,7 +249,7 @@ mod tests {
                     &chairs,
                     &chair,
                     &mut told,
-                    &mut courier,
+                    &courier,
                     datetime!(2026-12-16 12:00 UTC),
                 )
                 .await
@@ -274,12 +274,12 @@ mod tests {
         let raised = chair("Z3F3AF7371FDEB78AA650Z", 150);
         site.show(raised.sku(), FakeSite::plain_page(250)).await;
 
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let action = DeliverProduct::new(&site);
 
         let delivered = [
-            action.run(&chairs, &sold_out, &mut told, &mut courier, now).await.unwrap(),
-            action.run(&chairs, &raised, &mut told, &mut courier, now).await.unwrap(),
+            action.run(&chairs, &sold_out, &mut told, &courier, now).await.unwrap(),
+            action.run(&chairs, &raised, &mut told, &courier, now).await.unwrap(),
         ];
 
         assert_eq!(delivered, [Delivered::NotOffered, Delivered::NotOffered]);
@@ -302,13 +302,13 @@ mod tests {
         )
         .await;
 
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let delivered = DeliverProduct::new(&site)
             .run(
                 &chairs,
                 &chair("Z34A2D5A0CF36C8702691Z", 130),
                 &mut told,
-                &mut courier,
+                &courier,
                 now,
             )
             .await
@@ -331,12 +331,11 @@ mod tests {
         let mut delivered = Vec::new();
 
         for _ in 0..2 {
-            let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+            let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
             let action = DeliverProduct::new(&site);
 
-            delivered.push(
-                action.run(&chairs, &chair, &mut Told::new(), &mut courier, now).await.unwrap(),
-            );
+            delivered
+                .push(action.run(&chairs, &chair, &mut Told::new(), &courier, now).await.unwrap());
         }
 
         assert_eq!(

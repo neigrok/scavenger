@@ -112,7 +112,7 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
     async fn see_through(&self, order: OrderId) -> OrderId {
         let mut patience = Patience::new();
 
-        let (open, mut courier) = loop {
+        let (open, courier) = loop {
             match self.take(order).await {
                 Ok(Some((open, courier))) => break (self.orders.open(open), courier),
                 Ok(None) => return order,
@@ -130,7 +130,7 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
 
         loop {
             let looked = async {
-                let again = self.look.look(&open, &mut seen, &mut courier).await?;
+                let again = self.look.look(&open, &mut seen, &courier).await?;
 
                 if !has_looked {
                     self.broker.looked(order).await?;
@@ -252,7 +252,7 @@ mod tests {
             &self,
             order: &OpenOrder<String>,
             _seen: &mut (),
-            _courier: &mut Courier<'_>,
+            _courier: &Courier<'_>,
         ) -> Result<Again, LookError> {
             let at = self.started.elapsed().as_secs();
             self.looks.lock().await.push((order.query().clone(), at));

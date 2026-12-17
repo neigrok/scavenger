@@ -17,6 +17,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process", "io-util"] }
 tokio-tungstenite.workspace = true
+tracing.workspace = true
 ureq = { workspace = true, features = ["rustls", "gzip"] }
 wreq = { workspace = true, optional = true }
 wreq-util = { workspace = true, optional = true }

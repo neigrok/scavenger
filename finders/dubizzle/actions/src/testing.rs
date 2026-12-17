@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use dubizzle_domain::listing::{Aed, Listing, ListingId, ListingPage};
@@ -41,6 +42,7 @@ pub struct FakeSite {
     pub pages: Mutex<Vec<Found>>,
     pub searched: Mutex<Vec<u32>>,
     pub pages_of_listings: Mutex<BTreeMap<ListingId, ListingPage>>,
+    pub a_page_takes: Duration,
 }
 
 impl FakeSite {
@@ -65,6 +67,8 @@ impl Site for FakeSite {
         _section: Section,
         listing: &Listing,
     ) -> Result<Option<ListingPage>, SiteError> {
+        tokio::time::sleep(self.a_page_takes).await;
+
         Ok(self.pages_of_listings.lock().await.get(listing.id()).cloned())
     }
 

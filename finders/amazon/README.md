@@ -115,11 +115,13 @@ async fn product(&self, asin: &Asin) -> Result<Option<ProductPage>, SiteError>; 
 async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
 ```
 
-The finder decides what to ask for and when; the client only fetches and reads answers, and keeps its own pace.
+The finder decides what to ask for and when; the client only fetches and reads answers, and keeps its own pace: four
+requests at once at most, half a second apart, for all the orders together
+([how](../../libs/finder/README.md#asking-a-site-politely)). Photos come from another host and are fetched eight at once.
 The types it fills in are in `domain/src/product.rs` and `domain/src/price.rs`.
 
-- **Every call ends.** The finder waits for each one, and neither answers orders nor stops meanwhile, so the client
-  puts a time limit on every request (`libs/web`'s `Client` takes one). A call that runs out is `Unread`.
+- **Every call ends.** A call holds its place at the site until it does, so the client puts a time limit on every
+  request (`libs/web`'s `Client` takes one). A call that runs out is `Unread`.
 - **`search`** asks Amazon for `search.words()` under `search.max_price()`, and answers in Amazon's own order. It
   leaves out sponsored results, what Amazon offers when nothing matches, and products with no price. No results is an
   empty list. The most price can have fils: where Amazon takes whole dirhams, round it up, since the finder checks
@@ -216,4 +218,5 @@ deliveries/deliver_product.rs  its page read, and its record and photos handed o
   moves: the search's price is the cheap signal that decides whether the page is read.
 - Between two runs, a price that fell and rose again isn't seen either.
 - A price is the product's alone: delivery fees, coupons and Prime prices are whatever its page says in words.
-- Amazon is asked one thing at a time, so orders looked for at once share its pace, page by page.
+- Amazon is read at one pace for all the orders together, about two products a second: an order's twenty take some ten
+  seconds alone, and thirty when three are looked for at once.

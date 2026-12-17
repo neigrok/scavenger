@@ -61,25 +61,20 @@ An errand runs once. 🔔 under the picks, or the agent when asked (`watch_erran
 the broker, every day, for each want. It then speaks only when something new would make the five, and says what it
 would replace.
 
-## 4. Sooner
-
-Picks take 55 to 75 s, and 40 s of it is waiting for the slowest place. A finder reads its detail pages one after
-another, about two seconds each: read side by side, a few at a time, they would be there in a third of it.
-
-## 5. Simpler shapes, and why not
+## 4. Simpler shapes, and why not
 
 - **A task in memory for each errand**, running from "ask" to "answer" like a script. The least code. But a restart
   loses it, a change halfway has to be threaded through every wait, and nobody can see where it stands.
 - **A workflow engine.** It would do this well, and be another server to run for a bot that serves a few people.
 
-## 6. In this order
+## 5. In this order
 
 Each is of use by itself, and each waits for its own go-ahead.
 
 1. **Side by side in the finders**: `looked` at the broker, and the loop in `libs/finder`. *Built.*
 2. **Errands**: facts, needs and steps; the agent's tools; the live message; five picks; a stop that stops. *Built.*
 3. **Reports**: the order, the `openweb` finder, warnings and checks shown by sources. *Built.*
-4. **Sooner**: pages read a few at a time in the finders.
+4. **Sooner**: pages read side by side on Dubizzle and Amazon, at one pace for each site. *Built.*
 5. **Markets.**
 6. **Inquire**: a report on the very models left.
 7. **Watching**: 🔔.

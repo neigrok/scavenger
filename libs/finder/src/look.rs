@@ -46,6 +46,6 @@ pub trait Look<Q, S>: Send + Sync {
         &self,
         order: &OpenOrder<Q>,
         seen: &mut S,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError>;
 }

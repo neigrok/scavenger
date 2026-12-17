@@ -28,7 +28,7 @@ impl Look<CarQuery, ()> for LookThroughIndex<'_> {
         &self,
         order: &OpenOrder<CarQuery>,
         _seen: &mut (),
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
         let id = order.id();
         let deliver = DeliverAd::new(self.site, self.index);
@@ -82,7 +82,7 @@ mod tests {
         let site = FakeSite::new();
         let broker = FakeBroker::new();
         let shared = SharedIndex::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let now = datetime!(2026-12-13 09:00 +04:00);
 
         let open = OpenOrder::new(order(1, "60000"), camry(60000));
@@ -105,7 +105,7 @@ mod tests {
 
             had_news.push(news.has_changed().unwrap());
 
-            let again = look.look(&open, &mut (), &mut courier).await.unwrap();
+            let again = look.look(&open, &mut (), &courier).await.unwrap();
             assert!(matches!(again, Again::OnNews(news) if !news.has_changed().unwrap()));
         }
 

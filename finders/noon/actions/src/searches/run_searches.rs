@@ -31,7 +31,7 @@ impl Look<Query, Told> for RunSearches<'_> {
         &self,
         order: &OpenOrder<Query>,
         told: &mut Told,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
         let id = order.id();
         let deliver = DeliverProduct::new(self.site);
@@ -109,7 +109,7 @@ mod tests {
         let broker = FakeBroker::new();
         let site = FakeSite::new();
         let mut told = Told::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let chairs = Search::new("office chair", Some(Aed::new(200, 0)));
         let open = OpenOrder::new(order(1, None), Query::new(vec![chairs]));
@@ -124,7 +124,7 @@ mod tests {
             ])
             .await;
 
-            let again = look.look(&open, &mut told, &mut courier).await.unwrap();
+            let again = look.look(&open, &mut told, &courier).await.unwrap();
             assert!(matches!(again, Again::After(every) if every == hourly));
         }
 
@@ -148,23 +148,23 @@ mod tests {
         });
         let site = FakeSite::new();
         let mut told = Told::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let chairs = Search::new("office chair", None);
         let open = OpenOrder::new(order(1, None), Query::new(vec![chairs]));
         let look = RunSearches::new(&site, Duration::from_secs(3600));
 
         site.list([chair("Z34A2D5A0CF36C8702691Z", 150)]).await;
-        let refused = look.look(&open, &mut told, &mut courier).await;
+        let refused = look.look(&open, &mut told, &courier).await;
 
         // the chair is posted now, but the broker's answer is lost; the look after finds it posted
         *broker.refusal.lock().await = None;
         *broker.loses_ready.lock().await = true;
-        let unheard_of = look.look(&open, &mut told, &mut courier).await;
-        let found_posted = look.look(&open, &mut told, &mut courier).await;
+        let unheard_of = look.look(&open, &mut told, &courier).await;
+        let found_posted = look.look(&open, &mut told, &courier).await;
 
         site.list([chair("Z34A2D5A0CF36C8702691Z", 149)]).await;
-        look.look(&open, &mut told, &mut courier).await.unwrap();
+        look.look(&open, &mut told, &courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
@@ -180,7 +180,7 @@ mod tests {
     async fn a_search_that_cant_be_read_is_missed_and_keeps_no_other_from_being_run() {
         let broker = FakeBroker::new();
         let site = FakeSite::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let open = OpenOrder::new(
             order(1, None),
@@ -192,7 +192,7 @@ mod tests {
         site.list([chair("Z34A2D5A0CF36C8702691Z", 150)]).await;
 
         let looked = RunSearches::new(&site, Duration::from_secs(3600))
-            .look(&open, &mut Told::new(), &mut courier)
+            .look(&open, &mut Told::new(), &courier)
             .await;
 
         let readies = broker.readies.lock().await;
@@ -209,7 +209,7 @@ mod tests {
     async fn an_order_that_ended_meanwhile_costs_no_more_pages() {
         let broker = FakeBroker::refusing(BrokerError::NotActive { order: order_id(1) });
         let site = FakeSite::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let chairs = Search::new("office chair", None);
         let open = OpenOrder::new(order(1, None), Query::new(vec![chairs]));
@@ -220,7 +220,7 @@ mod tests {
         .await;
 
         let looked = RunSearches::new(&site, Duration::from_secs(3600))
-            .look(&open, &mut Told::new(), &mut courier)
+            .look(&open, &mut Told::new(), &courier)
             .await;
 
         assert!(looked.is_err());

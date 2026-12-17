@@ -53,7 +53,7 @@ impl Look<Query, ()> for LookThroughPosts<'_> {
         &self,
         order: &OpenOrder<Query>,
         _seen: &mut (),
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
         let id = order.id();
         let deliver = DeliverPost::new(self.telegram, self.posts, self.chats);
@@ -109,7 +109,7 @@ mod tests {
         let ads = FakeAds::new();
         let chats = FakeChats::new();
         let news = watch::Sender::new(());
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         chats.put(&watched_chat()).await.unwrap();
         posts.put_all(&[post(1, 20), post(1, 21)]).await.unwrap();
@@ -124,15 +124,14 @@ mod tests {
         let long_horizon = Duration::days(36_500);
         let look = LookThroughPosts::new(&telegram, &posts, &ads, &chats, long_horizon, &news);
 
-        let Again::OnNews(listening) = look.look(&open, &mut (), &mut courier).await.unwrap()
-        else {
+        let Again::OnNews(listening) = look.look(&open, &mut (), &courier).await.unwrap() else {
             unreachable!("the posts are looked through again on news alone");
         };
         let had_news_at_first = listening.has_changed().unwrap();
 
         ads.put_all(&[sofa_ad(&post(1, 21), 400)]).await.unwrap();
         news.send_replace(());
-        look.look(&open, &mut (), &mut courier).await.unwrap();
+        look.look(&open, &mut (), &courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();

@@ -36,10 +36,15 @@ pub enum Priority {
     Search,
 }
 
+// photos come from the image host, which no page waits for and which needs no pause between them
+const PHOTOS_AT_ONCE: usize = 8;
+
+// the pace holds for the whole finder: every order it looks for shares the one site
 #[derive(Clone, Debug)]
 pub struct Config {
     pub user_agent: String,
     pub timeout: Duration,
+    pub at_once: usize,
     pub interval: Duration,
     pub cookies: PathBuf,
     pub solver_key: Option<String>,
@@ -50,7 +55,8 @@ impl Default for Config {
         Self {
             user_agent: USER_AGENT.to_owned(),
             timeout: Duration::from_secs(30),
-            interval: Duration::from_secs(2),
+            at_once: 4,
+            interval: Duration::from_millis(500),
             cookies: PathBuf::from("data/amazon-cookies.json"),
             solver_key: None,
         }
@@ -90,6 +96,7 @@ impl From<Error> for PortError {
 pub struct AmazonSite {
     session: Session,
     limiter: Limiter<Priority>,
+    photo_limiter: Limiter<()>,
     road: Arc<dyn Road>,
     files: Arc<dyn Files>,
     solver: Arc<dyn Solver>,
@@ -120,7 +127,8 @@ impl AmazonSite {
 
         Self {
             session,
-            limiter: Limiter::new(config.interval),
+            limiter: Limiter::new(config.at_once, config.interval),
+            photo_limiter: Limiter::new(PHOTOS_AT_ONCE, Duration::ZERO),
             road,
             files,
             solver,
@@ -147,6 +155,7 @@ impl AmazonSite {
     }
 
     pub async fn photo(&self, url: &str) -> Result<Photo, Error> {
+        let _turn = self.photo_limiter.turn(()).await;
         let image = self.files.fetch(url).await?;
 
         Ok(Photo::new(image.media_type(), image.bytes().to_vec()))

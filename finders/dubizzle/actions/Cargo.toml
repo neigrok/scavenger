@@ -10,6 +10,7 @@ dubizzle-domain.workspace = true
 finder.workspace = true
 finder-domain.workspace = true
 async-trait.workspace = true
+futures-util.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
@@ -17,7 +18,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 finder = { workspace = true, features = ["testing"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 uuid.workspace = true
 
 [lints]

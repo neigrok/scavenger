@@ -145,7 +145,7 @@ impl NoonSite {
 
         Ok(Self {
             session,
-            limiter: Limiter::new(config.interval),
+            limiter: Limiter::new(1, config.interval),
             roads,
             chosen: Mutex::new(0),
             solver,

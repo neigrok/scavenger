@@ -6,11 +6,16 @@ use async_trait::async_trait;
 use finder::courier::Courier;
 use finder::look::{Again, Look, LookError};
 use finder::open_orders::OpenOrder;
+use futures_util::{StreamExt, stream};
 use time::OffsetDateTime;
 use tracing::{info, warn};
 
 use crate::deliveries::deliver_product::{DeliverProduct, DeliverProductError, Delivered};
 use crate::site::{Site, SiteError};
+
+// so many of an order's products are on their way at once. How many pages the site is asked for at once, for every order
+// together, is the site's to say
+const AT_ONCE: usize = 6;
 
 // looks for an order on Amazon: runs each of its searches, and brings it what is news to it, then again and again. No
 // open order, no search
@@ -31,7 +36,7 @@ impl Look<Query, Told> for RunSearches<'_> {
         &self,
         order: &OpenOrder<Query>,
         told: &mut Told,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
         let id = order.id();
         let deliver = DeliverProduct::new(self.site);
@@ -58,13 +63,25 @@ impl Look<Query, Told> for RunSearches<'_> {
                 "read"
             );
 
-            for product in best {
+            let told_before = told.clone();
+            let mut deliveries = stream::iter(best.into_iter().cloned())
+                .map(async |product| {
+                    let now = OffsetDateTime::now_utc();
+                    let delivered = deliver.run(search, &product, &told_before, courier, now).await;
+
+                    (product, delivered)
+                })
+                .buffer_unordered(AT_ONCE);
+
+            while let Some((product, delivered)) = deliveries.next().await {
                 let asin = product.asin().as_str();
-                let delivered =
-                    deliver.run(search, product, told, courier, OffsetDateTime::now_utc()).await;
 
                 match delivered {
-                    Ok(Delivered::Sent(slot)) => info!(order = %id, %slot, asin, "delivered"),
+                    Ok(Delivered::Sent(slot, shown)) => {
+                        info!(order = %id, %slot, asin, "delivered");
+                        told.tell(&shown);
+                    }
+                    Ok(Delivered::Held(shown)) => told.tell(&shown),
                     Ok(Delivered::Known) => {}
                     Ok(Delivered::NotOffered) => {
                         info!(order = %id, asin, "listed, but its page doesn't offer it within the search")
@@ -109,7 +126,7 @@ mod tests {
         let broker = FakeBroker::new();
         let site = FakeSite::new();
         let mut told = Told::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let lamps = Search::new("floor lamp", Some(Aed::new(200, 0)));
         let open = OpenOrder::new(order(1, None), Query::new(vec![lamps]));
@@ -120,7 +137,7 @@ mod tests {
         for (first, second) in [(150, 250), (148, 250), (120, 190)] {
             site.list([lamp("B000000001", first), lamp("B000000002", second)]).await;
 
-            let again = look.look(&open, &mut told, &mut courier).await.unwrap();
+            let again = look.look(&open, &mut told, &courier).await.unwrap();
             assert!(matches!(again, Again::After(every) if every == hourly));
         }
 
@@ -144,23 +161,23 @@ mod tests {
         });
         let site = FakeSite::new();
         let mut told = Told::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let lamps = Search::new("floor lamp", None);
         let open = OpenOrder::new(order(1, None), Query::new(vec![lamps]));
         let look = RunSearches::new(&site, Duration::from_secs(3600));
 
         site.list([lamp("B000000001", 150)]).await;
-        let refused = look.look(&open, &mut told, &mut courier).await;
+        let refused = look.look(&open, &mut told, &courier).await;
 
         // the lamp is posted now, but the broker's answer is lost; the look after finds it posted
         *broker.refusal.lock().await = None;
         *broker.loses_ready.lock().await = true;
-        let unheard_of = look.look(&open, &mut told, &mut courier).await;
-        let found_posted = look.look(&open, &mut told, &mut courier).await;
+        let unheard_of = look.look(&open, &mut told, &courier).await;
+        let found_posted = look.look(&open, &mut told, &courier).await;
 
         site.list([lamp("B000000001", 149)]).await;
-        look.look(&open, &mut told, &mut courier).await.unwrap();
+        look.look(&open, &mut told, &courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
@@ -176,7 +193,7 @@ mod tests {
     async fn a_search_that_cant_be_read_is_missed_and_keeps_no_other_from_being_run() {
         let broker = FakeBroker::new();
         let site = FakeSite::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let open = OpenOrder::new(
             order(1, None),
@@ -188,7 +205,7 @@ mod tests {
         site.list([lamp("B000000001", 150)]).await;
 
         let looked = RunSearches::new(&site, Duration::from_secs(3600))
-            .look(&open, &mut Told::new(), &mut courier)
+            .look(&open, &mut Told::new(), &courier)
             .await;
 
         let readies = broker.readies.lock().await;
@@ -205,14 +222,14 @@ mod tests {
     async fn an_order_that_ended_meanwhile_costs_no_more_pages() {
         let broker = FakeBroker::refusing(BrokerError::NotActive { order: order_id(1) });
         let site = FakeSite::new();
-        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let lamps = Search::new("floor lamp", None);
         let open = OpenOrder::new(order(1, None), Query::new(vec![lamps]));
         site.list([lamp("B000000001", 150), lamp("B000000002", 190)]).await;
 
         let looked = RunSearches::new(&site, Duration::from_secs(3600))
-            .look(&open, &mut Told::new(), &mut courier)
+            .look(&open, &mut Told::new(), &courier)
             .await;
 
         assert!(looked.is_err());
