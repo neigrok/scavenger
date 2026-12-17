@@ -256,6 +256,9 @@ impl<'a> ErrandText<'a> {
                 SourceState::Asked => format!("{title}: hasn't answered yet"),
                 SourceState::Looking => format!("{title}: looking, {found} found so far"),
                 SourceState::Done => format!("{title}: {found} found"),
+                SourceState::Failing { reason } => {
+                    format!("{title}: can't be read through, {found} found so far ({reason})")
+                }
                 SourceState::NotForThis { reason } => format!("{title}: not for this ({reason})"),
             }
         };

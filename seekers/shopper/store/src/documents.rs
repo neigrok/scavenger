@@ -248,6 +248,7 @@ enum SourceStateDocument {
     Asked,
     Looking,
     Done,
+    Failing { reason: String },
     NotForThis { reason: String },
 }
 
@@ -260,6 +261,9 @@ impl From<&Search> for SearchDocument {
                 SourceState::Asked => SourceStateDocument::Asked,
                 SourceState::Looking => SourceStateDocument::Looking,
                 SourceState::Done => SourceStateDocument::Done,
+                SourceState::Failing { reason } => SourceStateDocument::Failing {
+                    reason: reason.clone(),
+                },
                 SourceState::NotForThis { reason } => SourceStateDocument::NotForThis {
                     reason: reason.clone(),
                 },
@@ -304,6 +308,7 @@ impl TryFrom<SearchDocument> for Search {
                 SourceStateDocument::Asked => SourceState::Asked,
                 SourceStateDocument::Looking => SourceState::Looking,
                 SourceStateDocument::Done => SourceState::Done,
+                SourceStateDocument::Failing { reason } => SourceState::Failing { reason },
                 SourceStateDocument::NotForThis { reason } => SourceState::NotForThis { reason },
             };
             Source::new(FinderId::new(&source.finder), &source.title, state)

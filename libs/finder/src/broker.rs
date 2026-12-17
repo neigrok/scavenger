@@ -448,8 +448,9 @@ pub trait Broker: Send + Sync {
         reason: &str,
     ) -> Result<(), BrokerError>;
 
-    // says that the finder has looked through all its place has for the order now; saying it again changes nothing
-    async fn looked(&self, order: OrderId) -> Result<(), BrokerError>;
+    // says that the finder has looked through all its place has for the order now, or what it keeps missing of it.
+    // Either said again changes nothing, and once it was through it stays so
+    async fn looked(&self, order: OrderId, missed: Option<&str>) -> Result<(), BrokerError>;
 
     async fn slots(&self, order: OrderId) -> Result<Vec<Slot>, BrokerError>;
 

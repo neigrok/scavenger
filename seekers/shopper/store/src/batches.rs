@@ -157,6 +157,11 @@ mod tests {
                     finder: FinderId::new("car-shop"),
                     reason: "I only know cars".to_owned(),
                 },
+                Fact::SourceFailing {
+                    order: blue,
+                    finder: FinderId::new("shut-shop"),
+                    reason: "Turned away".to_owned(),
+                },
             ],
             (1..=11).map(|slot| found(grey, slot)).collect(),
             vec![

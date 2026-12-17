@@ -133,7 +133,7 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
                 let again = self.look.look(&open, &mut seen, &courier).await?;
 
                 if !has_looked {
-                    self.broker.looked(order).await?;
+                    self.broker.looked(order, None).await?;
                     has_looked = true;
 
                     let after = OffsetDateTime::now_utc() - open.order().published_at();
@@ -152,6 +152,15 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
                 Err(error) => {
                     let wait = patience.next_wait();
                     warn!(%error, %order, again_in = wait.as_secs(), "the look missed something");
+
+                    if !has_looked && patience.has_run_out() {
+                        let missed = error.to_string();
+
+                        if let Err(error) = self.broker.looked(order, Some(&missed)).await {
+                            warn!(%error, %order, "the broker isn't told that the look keeps missing something");
+                        }
+                    }
+
                     Again::After(wait)
                 }
             };
@@ -210,6 +219,11 @@ impl Patience {
         self.failed += 1;
 
         Duration::from_secs(seconds)
+    }
+
+    // what failed once is often over by the next try. What failed twice may go on so, and whoever waits should know
+    fn has_run_out(&self) -> bool {
+        self.failed > 1
     }
 }
 
@@ -317,13 +331,13 @@ mod tests {
                 ("a lamp".to_owned(), 3600),
             ]
         );
-        assert_eq!(*broker.looked.lock().await, [lamp]);
+        assert_eq!(*broker.looked.lock().await, [(lamp, None)]);
         assert_eq!(open_at_first, 2);
         assert_eq!(open_then, [lamp]);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_look_that_missed_something_is_taken_again_and_only_a_whole_one_is_told() {
+    async fn a_look_that_missed_something_is_taken_again_and_told_of_once_it_has_twice() {
         let sofa = OrderId::new(Uuid::from_u128(1));
         let broker = broker_with([(1, "a sofa")]).await;
         let judge = FakeJudge::new();
@@ -348,20 +362,23 @@ mod tests {
         let events = async {
             followed.send(Followed::Event(Event::Published(sofa))).await.unwrap();
             tokio::time::sleep(Duration::from_secs(100)).await;
-            let told_once_whole = broker.looked.lock().await.len();
+            let told_at_first = broker.looked.lock().await.clone();
 
             news.send_replace(());
             tokio::time::sleep(Duration::from_secs(1000)).await;
 
             drop(followed);
-            told_once_whole
+            told_at_first
         };
-        let ((), told_once_whole) = tokio::join!(desk.keep(inbox), events);
+        let ((), told_at_first) = tokio::join!(desk.keep(inbox), events);
 
         let looks = look.looks.lock().await.iter().map(|(_, at)| *at).collect::<Vec<_>>();
         assert_eq!(looks, [0, 5, 20, 100, 105]);
-        assert_eq!(told_once_whole, 1);
-        assert_eq!(*broker.looked.lock().await, [sofa]);
+        assert_eq!(
+            told_at_first,
+            [(sofa, Some("a challenge".to_owned())), (sofa, None)]
+        );
+        assert_eq!(*broker.looked.lock().await, told_at_first);
     }
 
     #[tokio::test(start_paused = true)]

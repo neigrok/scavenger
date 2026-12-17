@@ -16,7 +16,7 @@ trait Look<Q, S> {
         &self,
         order: &OpenOrder<Q>,
         seen: &mut S,
-        courier: &mut Courier<'_>,
+        courier: &Courier<'_>,
     ) -> Result<Again, LookError>;
 }
 
@@ -44,6 +44,10 @@ one whose look takes minutes keeps none from being answered.
 
 What fails is tried again after 5 seconds, 15, a minute, 5 minutes, and then every 10 minutes: an answer, or a look that
 returned a `LookError` because something couldn't be read or delivered. What such a look did find is delivered already.
+
+What fails once is often over by the next try. A look that fails twice in a row, with none whole before it, is told to
+the broker with its error (`looked`, with what it `missed`), so nobody waits for a place that keeps the finder out. It
+is tried again all the same, and the first whole one is told as ever.
 
 Everything a finder does is a future that can be dropped at any await, so ending an order or stopping the finder needs
 no flag and no goodbye. `stop::asked()` waits for the signal; nothing has to be finished then.

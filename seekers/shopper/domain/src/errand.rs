@@ -107,7 +107,7 @@ pub struct Errand {
 impl Errand {
     // the most a person has open at once
     pub const MOST_OPEN: usize = 5;
-    // how long every source is waited for, once there is something to choose from
+    // how long every source that gets through is waited for, once there is something to choose from
     const PATIENCE: Duration = Duration::seconds(40);
     // how long the last of them are, while there is nothing
     const LONGEST: Duration = Duration::minutes(3);
@@ -208,22 +208,32 @@ impl Errand {
             Fact::SourceDone { order, finder } => self.with_search(*order, |search| {
                 search.heard_from(finder, SourceState::Done)
             }),
+            Fact::SourceFailing {
+                order,
+                finder,
+                reason,
+            } => self.with_search(*order, |search| {
+                let reason = reason.clone();
+                search.heard_from(finder, SourceState::Failing { reason })
+            }),
             // it chooses among what it had when it began to, by the reports it had
             Fact::Found(_) | Fact::Reported { .. } if !self.is_searching() => self,
             Fact::Reported { order, report } => {
                 self.with_search(*order, |search| search.reported(report))
             }
             Fact::Found(find) => {
-                let known = self.candidates.iter().find(|known| known.find().item() == find.item());
+                let order = find.place().order();
+                let told = self.with_search(order, |search| search.brought_by(find.finder()));
+                let known = told.candidates.iter().find(|known| known.find().item() == find.item());
 
                 match known.map(Candidate::number) {
-                    Some(known) => self.with_candidate(known, |known| known.found_again(find)),
+                    Some(known) => told.with_candidate(known, |known| known.found_again(find)),
                     None => {
-                        let mut candidates = self.candidates;
+                        let mut candidates = told.candidates;
                         let number = CandidateNumber::new(candidates.len() as u32 + 1);
                         candidates.push(Candidate::new(number, find.clone()));
 
-                        Self { candidates, ..self }
+                        Self { candidates, ..told }
                     }
                 }
             }
@@ -447,7 +457,8 @@ impl Errand {
         searching.settled(now)
     }
 
-    // whether the search is over: every source is done, or they were waited for long enough
+    // whether the search is over: every source is done, or they were waited for long enough. One that keeps failing holds
+    // up nothing found elsewhere; while there is nothing, what it may yet bring is waited for too
     fn settled(self, now: OffsetDateTime) -> Self {
         if self.wakes_at().is_none() {
             return self;
@@ -458,10 +469,10 @@ impl Errand {
         let choices = self.choices().iter().map(|choice| choice.number()).collect::<Vec<_>>();
 
         let placed_at = searches.iter().map(|search| search.placed_at()).max().unwrap_or(now);
-        let is_done = searches.iter().all(|search| search.is_done());
+        let is_awaited = searches.iter().any(|search| search.is_awaited());
         let has_waited = now >= placed_at + Self::PATIENCE;
 
-        if !is_done && !has_waited {
+        if is_awaited && !has_waited {
             let wakes_at = placed_at + Self::PATIENCE;
             return self.at(Stage::Searching { wakes_at });
         }
@@ -472,19 +483,19 @@ impl Errand {
             true => self.reports().is_empty(),
             false => choices.is_empty(),
         };
-        let mut awaited = searches.iter().filter(|search| match search.sought() {
+        let needed = searches.iter().filter(|search| match search.sought() {
             Sought::Things(_) => true,
             Sought::Report { .. } => is_question,
         });
+        let needed = needed.collect::<Vec<_>>();
+        let is_done = needed.iter().all(|search| search.is_done());
 
-        if has_nothing && now < placed_at + Self::LONGEST && !awaited.all(|search| search.is_done())
-        {
+        if has_nothing && !is_done && now < placed_at + Self::LONGEST {
             let wakes_at = placed_at + Self::LONGEST;
             return self.at(Stage::Searching { wakes_at });
         }
         if has_nothing {
-            let has_failed = searches.iter().any(|search| search.state() == SearchState::Failed);
-            let ending = match has_failed {
+            let ending = match needed.iter().any(|search| search.has_failed()) {
                 true => Ending::Failed,
                 false => Ending::NothingFound,
             };
@@ -706,6 +717,14 @@ mod tests {
         Fact::SourceDone {
             order,
             finder: FinderId::new(finder),
+        }
+    }
+
+    fn failing(order: OrderId, finder: &str) -> Fact {
+        Fact::SourceFailing {
+            order,
+            finder: FinderId::new(finder),
+            reason: "Turned away".to_owned(),
         }
     }
 
@@ -965,6 +984,58 @@ mod tests {
                 "searching until 180 s",
                 "comparing 1: cancel 1r1, compare r1",
                 "answering NothingFound: cancel 1r1, answer r1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_source_that_keeps_failing_holds_up_nothing_found_elsewhere_and_is_waited_for_when_it_gets_through()
+     {
+        let (errand, _) = sofa_errand(1, &["grey sofa"]).started().into_parts();
+        let grey = order(&errand, 1);
+        let errand = told(
+            errand,
+            &[
+                (1, asked(grey, &["big-shop", "shut-shop"])),
+                (6, failing(grey, "shut-shop")),
+            ],
+        );
+
+        let elsewhere = told(
+            errand.clone(),
+            &[
+                (7, found(grey, "big-shop", "100")),
+                (9, done(grey, "big-shop")),
+            ],
+        );
+        let nothing = told(errand.clone(), &[(9, done(grey, "big-shop"))]);
+        let through = told(nothing.clone(), &[(21, found(grey, "shut-shop", "100"))]);
+        let whole = told(
+            through.clone(),
+            &[
+                (22, found(grey, "shut-shop", "200")),
+                (23, done(grey, "shut-shop")),
+            ],
+        );
+        let never = told(nothing.clone(), &[(180, Fact::TimePassed)]);
+        let nowhere = told(
+            errand.clone(),
+            &[(9, failing(grey, "big-shop")), (180, Fact::TimePassed)],
+        );
+
+        assert_eq!(
+            [
+                &errand, &elsewhere, &nothing, &through, &whole, &never, &nowhere
+            ]
+            .map(words),
+            [
+                "searching until 40 s",
+                "comparing 1: cancel 1r1, compare r1",
+                "searching until 180 s",
+                "searching until 40 s",
+                "comparing 2: cancel 1r1, compare r1",
+                "answering NothingFound: cancel 1r1, answer r1",
+                "answering Failed: cancel 1r1, answer r1",
             ]
         );
     }

@@ -10,6 +10,8 @@ pub enum Look {
     Over,
     // the choosing began before it was over
     CutShort,
+    // what is there couldn't be read, or not all of it
+    Failed,
 }
 
 // a place that has something to say of a want
@@ -124,13 +126,12 @@ impl Progress {
         let look = |search: &Search| match search.state() {
             SearchState::Failed => None,
             SearchState::Due => Some(Look::Underway),
+            SearchState::Open | SearchState::Closed if !search.is_done() => Some(Look::Underway),
+            SearchState::Open | SearchState::Closed if search.has_failed() => Some(Look::Failed),
             SearchState::Open | SearchState::Closed => {
-                let is_complete = search.sources().iter().all(Source::is_done);
-
-                match (search.is_done(), is_complete) {
-                    (false, _) => Some(Look::Underway),
-                    (true, true) => Some(Look::Over),
-                    (true, false) => Some(Look::CutShort),
+                match search.sources().iter().all(Source::is_done) {
+                    true => Some(Look::Over),
+                    false => Some(Look::CutShort),
                 }
             }
         };
@@ -146,6 +147,7 @@ impl Progress {
                 let look = match (source.state(), search.is_done()) {
                     (SourceState::NotForThis { .. }, _) => return None,
                     (SourceState::Done, _) => Look::Over,
+                    (SourceState::Failing { .. }, _) => Look::Failed,
                     (SourceState::Asked | SourceState::Looking, true) => Look::CutShort,
                     (SourceState::Asked | SourceState::Looking, false) => Look::Underway,
                 };
@@ -203,6 +205,21 @@ impl Progress {
 
     pub fn checks(&self) -> &[Check] {
         &self.checks
+    }
+
+    // the places nothing could be read of, each once
+    pub fn unread(&self) -> Vec<&str> {
+        let mut unread = Vec::new();
+
+        for source in self.wants.iter().flat_map(WantProgress::sources) {
+            let is_unread = source.look == Look::Failed && source.found == 0;
+
+            if is_unread && !unread.contains(&source.title()) {
+                unread.push(source.title());
+            }
+        }
+
+        unread
     }
 
     // the things there are to choose from, one found for two wants counted once

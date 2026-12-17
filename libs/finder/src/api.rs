@@ -217,10 +217,11 @@ impl Broker for Api {
         Ok(())
     }
 
-    async fn looked(&self, order: OrderId) -> Result<(), BrokerError> {
+    async fn looked(&self, order: OrderId, missed: Option<&str>) -> Result<(), BrokerError> {
         let path = format!("/orders/{order}/looked");
+        let body = json!({ "missed": missed });
 
-        self.call::<Value>(Method::POST, &path, Body::Empty)
+        self.call::<Value>(Method::POST, &path, Body::Json(body))
             .await
             .map_err(|error| error.about(order, None))?;
 

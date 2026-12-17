@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use axum::body::{Body, Bytes};
-use axum::extract::{FromRequest, FromRequestParts, Query, Request};
+use axum::extract::{FromRequest, FromRequestParts, OptionalFromRequest, Query, Request};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use broker_actions::files::{ByteSource, ByteSourceError};
@@ -63,6 +63,19 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
         }
 
         Ok(Self(bytes))
+    }
+}
+
+// a body that may be left out
+impl<S: Send + Sync> OptionalFromRequest<S> for JsonBody {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Option<Self>, ApiError> {
+        if !request.headers().contains_key(header::CONTENT_TYPE) {
+            return Ok(None);
+        }
+
+        <Self as FromRequest<S>>::from_request(request, state).await.map(Some)
     }
 }
 

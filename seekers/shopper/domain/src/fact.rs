@@ -29,6 +29,11 @@ pub enum Fact {
         order: OrderId,
         finder: FinderId,
     },
+    SourceFailing {
+        order: OrderId,
+        finder: FinderId,
+        reason: String,
+    },
     Found(Find),
     Reported {
         order: OrderId,

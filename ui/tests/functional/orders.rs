@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use seeker::findings::{Envelope, StoredFile};
 use seeker::ids::{ClientId, FileName, OrderId, Seq};
-use seeker::orders::{Answer, Answered, Offer, OrderEnd};
+use seeker::orders::{Answer, Answered, Looked, Offer, OrderEnd};
 use seeker::port::BrokerError;
 use seeker::slots::{Slot, SlotEnd};
 use time::macros::datetime;
@@ -170,7 +170,10 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             1,
             1,
         )
-        .with_looked_at(Some(datetime!(2026-01-01 10:03 UTC))),
+        .with_looked(Some(Looked::new(
+            Some("the second page".to_string()),
+            datetime!(2026-01-01 10:03 UTC),
+        ))),
         Offer::new(
             finder("finder-two"),
             offered_at,
@@ -276,7 +279,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "yes",
             "2026-01-01 10:00:00 UTC",
             "2026-01-01 10:01:00 UTC",
-            "2026-01-01 10:03:00 UTC",
+            "2026-01-01 10:03:00 UTC, missed the second page",
             "1",
             "1",
             "finder-two",

@@ -22,7 +22,7 @@ pub struct FakeBroker {
     pub feeds: Mutex<VecDeque<Result<Feed, BrokerError>>>,
     pub feeds_after: Mutex<Vec<Seq>>,
     pub answers: Mutex<Vec<(OrderId, Verdict, String)>>,
-    pub looked: Mutex<Vec<OrderId>>,
+    pub looked: Mutex<Vec<(OrderId, Option<String>)>>,
     pub slots: Mutex<Vec<(OrderId, Slot)>>,
     pub uploads: Mutex<Vec<(OrderId, SlotNumber, File)>>,
     pub readies: Mutex<Vec<(OrderId, SlotNumber, Envelope)>>,
@@ -96,8 +96,8 @@ impl Broker for FakeBroker {
         Ok(())
     }
 
-    async fn looked(&self, order: OrderId) -> Result<(), BrokerError> {
-        self.looked.lock().await.push(order);
+    async fn looked(&self, order: OrderId, missed: Option<&str>) -> Result<(), BrokerError> {
+        self.looked.lock().await.push((order, missed.map(str::to_owned)));
 
         Ok(())
     }

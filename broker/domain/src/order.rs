@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -178,6 +180,9 @@ impl Answer {
 pub struct Reason(String);
 
 impl Reason {
+    // in bytes
+    const LENGTH: RangeInclusive<usize> = 1..=2000;
+
     pub fn new(text: String) -> Self {
         Self(text)
     }
@@ -212,13 +217,34 @@ impl Answered {
     }
 }
 
+// a finder has looked through all its place has, or keeps missing some of it and says what
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looked {
+    missed: Option<Reason>,
+    at: OffsetDateTime,
+}
+
+impl Looked {
+    pub fn new(missed: Option<Reason>, at: OffsetDateTime) -> Self {
+        Self { missed, at }
+    }
+
+    pub fn missed(&self) -> Option<&Reason> {
+        self.missed.as_ref()
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     order_id: OrderId,
     finder: ClientId,
     offered_at: OffsetDateTime,
     answered: Option<Answered>,
-    looked_at: Option<OffsetDateTime>,
+    looked: Option<Looked>,
     findings: u32,
     slots_open: u32,
 }
@@ -235,14 +261,14 @@ impl Offer {
             finder,
             offered_at,
             answered,
-            looked_at: None,
+            looked: None,
             findings: 0,
             slots_open: 0,
         }
     }
 
-    pub fn with_looked_at(self, looked_at: Option<OffsetDateTime>) -> Self {
-        Self { looked_at, ..self }
+    pub fn with_looked(self, looked: Option<Looked>) -> Self {
+        Self { looked, ..self }
     }
 
     pub fn with_slot_counts(self, findings: u32, slots_open: u32) -> Self {
@@ -269,8 +295,8 @@ impl Offer {
         self.answered.as_ref()
     }
 
-    pub fn looked_at(&self) -> Option<OffsetDateTime> {
-        self.looked_at
+    pub fn looked(&self) -> Option<&Looked> {
+        self.looked.as_ref()
     }
 
     pub fn findings(&self) -> u32 {
@@ -522,7 +548,7 @@ impl Order {
         }
 
         let reason_length = reason.as_ref().map_or(1, |reason| reason.0.len());
-        if !(1..=2000).contains(&reason_length) {
+        if !Reason::LENGTH.contains(&reason_length) {
             return Err(AnswerError::ReasonLength(reason_length));
         }
 
@@ -538,9 +564,11 @@ impl Order {
         Ok(Outcome::new(self.with_offer(answered), batch))
     }
 
+    // a look that missed something may still come to be a whole one, and a whole one stays it
     pub fn mark_looked(
         self,
         finder: &ClientId,
+        missed: Option<Reason>,
         now: OffsetDateTime,
     ) -> Result<Outcome<Order>, LookedError> {
         let Some(offer) = self.offer(finder) else {
@@ -550,7 +578,12 @@ impl Order {
             });
         };
 
-        if offer.looked_at.is_some() {
+        let changes_nothing = match (&offer.looked, &missed) {
+            (None, _) => false,
+            (Some(said), None) => said.missed.is_none(),
+            (Some(_), Some(_)) => true,
+        };
+        if changes_nothing {
             return Ok(Outcome::new(self, Batch::new()));
         }
 
@@ -567,7 +600,12 @@ impl Order {
             });
         }
 
-        let looked = offer.clone().with_looked_at(Some(now));
+        let missed_length = missed.as_ref().map_or(1, |missed| missed.0.len());
+        if !Reason::LENGTH.contains(&missed_length) {
+            return Err(LookedError::MissedLength(missed_length));
+        }
+
+        let looked = offer.clone().with_looked(Some(Looked::new(missed, now)));
 
         let mut batch = Batch::new();
         batch.write(Write::ChangedOffer(looked.clone()));
@@ -851,6 +889,8 @@ pub enum LookedError {
     OrderNotActive { id: OrderId, state: OrderState },
     #[error("order {} has no yes from this finder, and only a yes looks", .id.value())]
     NeedsYes { id: OrderId, answer: Option<Answer> },
+    #[error("missed must be 1 to 2000 bytes long, not {0}")]
+    MissedLength(usize),
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -891,8 +931,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        Answer, AnswerError, Answered, CancelError, Content, LookedError, Offer, Order, OrderEnd,
-        OrderId, OrderState, OrderTerms, Publication, PublishError, Reason, Reservation,
+        Answer, AnswerError, Answered, CancelError, Content, Looked, LookedError, Offer, Order,
+        OrderEnd, OrderId, OrderState, OrderTerms, Publication, PublishError, Reason, Reservation,
         ReservationId, ReserveError, Reserved, SlotNumber, Summary,
     };
     use crate::batch::{Batch, Write};
@@ -1141,38 +1181,65 @@ mod tests {
     }
 
     #[test]
-    fn a_finder_that_said_yes_has_looked_once_and_only_while_the_order_is_active() {
+    fn a_finder_that_said_yes_tells_how_its_look_went_until_it_is_through_or_the_order_closes() {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let half_past = datetime!(2026-01-01 9:30 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
         let order_id = OrderId::new(Uuid::from_u128(1));
         let jane = client("jane-finder");
-        let looked = |order: &Order, finder: &str, now| {
-            order.clone().mark_looked(&client(finder), now).map(|outcome| outcome.into_parts())
+        let looked = |order: &Order, finder: &str, missed: Option<&str>, now| {
+            let missed = missed.map(|missed| Reason::new(missed.to_string()));
+            let outcome = order.clone().mark_looked(&client(finder), missed, now);
+
+            outcome.map(|outcome| outcome.into_parts())
         };
 
         let (yes, _) =
             camry_order().answer(&jane, Answer::Yes, None, quarter_past).unwrap().into_parts();
-        let (looked_through, batch) = looked(&yes, "jane-finder", half_past).unwrap();
+        let (missing, missed_batch) =
+            looked(&yes, "jane-finder", Some("Turned away"), quarter_past).unwrap();
+        let (looked_through, batch) = looked(&missing, "jane-finder", None, half_past).unwrap();
 
+        let missed_offer = missing.offer(&jane).unwrap().clone();
         let offer = looked_through.offer(&jane).unwrap().clone();
-        assert_eq!(offer.looked_at(), Some(half_past));
+        let turned_away = Looked::new(Some(Reason::new("Turned away".to_string())), quarter_past);
         assert_eq!(
-            (batch.writes().to_vec(), batch.events().to_vec()),
-            (
-                vec![Write::ChangedOffer(offer.clone())],
-                vec![Event::OfferLooked(offer)]
-            )
+            [missed_offer.looked(), offer.looked()],
+            [Some(&turned_away), Some(&Looked::new(None, half_past))]
         );
         assert_eq!(
-            looked(&looked_through, "jane-finder", eleven),
-            Ok((looked_through.clone(), Batch::new()))
+            [missed_batch, batch].map(|batch| (batch.writes().to_vec(), batch.events().to_vec())),
+            [missed_offer, offer].map(|offer| (
+                vec![Write::ChangedOffer(offer.clone())],
+                vec![Event::OfferLooked(offer)]
+            ))
         );
         assert_eq!(
             [
-                looked(&yes, "zoe-finder", half_past),
-                looked(&yes, "jane-finder", eleven),
-                looked(&yes, "joe-finder", half_past),
+                looked(
+                    &missing,
+                    "jane-finder",
+                    Some("Turned away again"),
+                    half_past
+                ),
+                looked(
+                    &looked_through,
+                    "jane-finder",
+                    Some("Turned away"),
+                    half_past
+                ),
+                looked(&looked_through, "jane-finder", None, eleven),
+            ],
+            [&missing, &looked_through, &looked_through]
+                .map(|unchanged| Ok((unchanged.clone(), Batch::new())))
+        );
+        assert_eq!(
+            [
+                looked(&yes, "zoe-finder", None, half_past),
+                looked(&yes, "jane-finder", None, eleven),
+                looked(&missing, "jane-finder", None, eleven),
+                looked(&yes, "joe-finder", None, half_past),
+                looked(&yes, "jane-finder", Some(""), half_past),
             ]
             .map(Result::err),
             [
@@ -1184,10 +1251,15 @@ mod tests {
                     id: order_id,
                     state: OrderState::Expired
                 }),
+                Some(LookedError::OrderNotActive {
+                    id: order_id,
+                    state: OrderState::Expired
+                }),
                 Some(LookedError::NeedsYes {
                     id: order_id,
                     answer: None
                 }),
+                Some(LookedError::MissedLength(0)),
             ]
         );
     }
@@ -1249,7 +1321,7 @@ mod tests {
     enum Step {
         Answer(&'static str, Answer, Option<&'static str>),
         Offer(&'static str),
-        Looked(&'static str),
+        Looked(&'static str, Option<&'static str>),
         Cancel(&'static str),
         Expire,
         Clock(OffsetDateTime),
@@ -1263,7 +1335,8 @@ mod tests {
             Step::Answer("joe-finder", Answer::No, None),
             Step::Answer("zoe-finder", Answer::Yes, None),
             Step::Offer("zoe-finder"),
-            Step::Looked("jane-finder"),
+            Step::Looked("jane-finder", None),
+            Step::Looked("jane-finder", Some("Turned away")),
             Step::Cancel("john-seeker"),
             Step::Cancel("mary-seeker"),
             Step::Expire,
@@ -1278,7 +1351,10 @@ mod tests {
                     order.answer(&client(finder), answer, reason, now).ok()
                 }
                 Step::Offer(finder) => Some(order.offer_to(&client(finder), now)),
-                Step::Looked(finder) => order.mark_looked(&client(finder), now).ok(),
+                Step::Looked(finder, missed) => {
+                    let missed = missed.map(|missed| Reason::new(missed.to_string()));
+                    order.mark_looked(&client(finder), missed, now).ok()
+                }
                 Step::Cancel(by) => order.cancel(&client(by), now).ok(),
                 Step::Expire => Some(order.expire(now)),
                 Step::Clock(later_or_earlier) => return (order, later_or_earlier),
@@ -1293,7 +1369,7 @@ mod tests {
                 assert_eq!(kept, offer.answered(), "{step:?} changed a given answer");
             }
 
-            for offer in after.offers().iter().filter(|offer| offer.looked_at().is_some()) {
+            for offer in after.offers().iter().filter(|offer| offer.looked().is_some()) {
                 let answer = offer.answered().map(Answered::answer);
                 assert_eq!(answer, Some(Answer::Yes), "{step:?} looked without a yes");
             }

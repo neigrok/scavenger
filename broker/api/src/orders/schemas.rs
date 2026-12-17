@@ -2,7 +2,7 @@ use broker_actions::store::AsOf;
 use broker_domain::client::ClientId;
 use broker_domain::event::Seq;
 use broker_domain::order::{
-    Answer, Answered, Offer, Order, OrderId, OrderState, OrderTerms, Reason, Summary,
+    Answer, Answered, Looked, Offer, Order, OrderId, OrderState, OrderTerms, Reason, Summary,
 };
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -126,6 +126,13 @@ impl AnswerIn {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LookedIn {
+    #[serde(default)]
+    pub missed: Option<TextIn>,
+}
+
 #[derive(Serialize)]
 pub struct OrderOut {
     id: String,
@@ -162,6 +169,7 @@ pub struct OfferOut {
     offered_at: String,
     answered_at: Option<String>,
     looked_at: Option<String>,
+    missed: Option<String>,
     findings: u32,
     slots_open: u32,
 }
@@ -169,6 +177,7 @@ pub struct OfferOut {
 impl OfferOut {
     pub fn new(offer: &Offer, order_state: OrderState) -> Self {
         let answered = offer.answered();
+        let looked = offer.looked();
 
         Self {
             order_id: offer.order_id().value().to_string(),
@@ -177,7 +186,8 @@ impl OfferOut {
             reason: answered.and_then(Answered::reason).map(|reason| reason.as_str().to_string()),
             offered_at: wire_time(offer.offered_at()),
             answered_at: answered.map(|answered| wire_time(answered.at())),
-            looked_at: offer.looked_at().map(wire_time),
+            looked_at: looked.map(|looked| wire_time(looked.at())),
+            missed: looked.and_then(Looked::missed).map(|missed| missed.as_str().to_string()),
             findings: offer.findings(),
             slots_open: offer.slots_open(order_state),
         }

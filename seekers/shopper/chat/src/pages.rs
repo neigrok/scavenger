@@ -52,11 +52,19 @@ pub fn pressed_button(data: &str) -> Option<Button> {
 pub fn progress_page(progress: &Progress) -> Page {
     let title = progress.title();
     let found = progress.found();
+    let unread = match progress.unread().as_slice() {
+        [] => String::new(),
+        titles => format!("; {} couldn't be read", titles.join(", ")),
+    };
 
     let over = match progress.phase() {
         Phase::Searching | Phase::Choosing => None,
-        Phase::Picked(0) => Some(format!("{title}: I looked at {found}, and none would do")),
-        Phase::Picked(picked) => Some(format!("{title}: I looked at {found} and picked {picked}")),
+        Phase::Picked(0) => Some(format!(
+            "{title}: I looked at {found}, and none would do{unread}"
+        )),
+        Phase::Picked(picked) => Some(format!(
+            "{title}: I looked at {found} and picked {picked}{unread}"
+        )),
         Phase::Told => Some(format!("{title}: I looked it up")),
         Phase::NothingFound => Some(format!("{title}: nothing found")),
         Phase::Failed => Some(format!("{title}: I couldn't finish")),
@@ -106,7 +114,8 @@ pub fn progress_page(progress: &Progress) -> Page {
 }
 
 fn source_tasks(want: &WantProgress) -> Vec<Task> {
-    if want.sources().is_empty() && want.look() == Some(Look::Underway) {
+    let is_underway = want.look() == Some(Look::Underway);
+    if want.sources().is_empty() && is_underway {
         return vec![Task::new("Asking around…", false)];
     }
 
@@ -119,7 +128,13 @@ fn source_tasks(want: &WantProgress) -> Vec<Task> {
             (Look::Underway, _) => Task::new(&format!("{title}: {found} so far…"), false),
             (Look::Over, 0) => Task::new(&format!("{title}: nothing"), true),
             (Look::CutShort, 0) => Task::new(&format!("{title}: nothing in time"), true),
-            (Look::Over | Look::CutShort, _) => Task::new(&format!("{title}: {found} found"), true),
+            (Look::Failed, 0) if is_underway => {
+                Task::new(&format!("{title}: can't be read, trying again…"), false)
+            }
+            (Look::Failed, 0) => Task::new(&format!("{title}: couldn't be read"), true),
+            (Look::Over | Look::CutShort | Look::Failed, _) => {
+                Task::new(&format!("{title}: {found} found"), true)
+            }
         }
     };
 
@@ -131,13 +146,15 @@ fn want_task(want: &WantProgress) -> Task {
     let found = want.found();
 
     match (want.look(), found) {
-        (None, _) => Task::new(&format!("{name}: I couldn't ask around"), true),
+        (None, _) | (Some(Look::Failed), 0) => {
+            Task::new(&format!("{name}: I couldn't ask around"), true)
+        }
         (Some(Look::Underway), 0) => Task::new(&format!("{name}: looking…"), false),
         (Some(Look::Underway), _) => Task::new(&format!("{name}: {found} so far…"), false),
         (Some(Look::Over | Look::CutShort), 0) => {
             Task::new(&format!("{name}: nothing found"), true)
         }
-        (Some(Look::Over | Look::CutShort), _) => {
+        (Some(Look::Over | Look::CutShort | Look::Failed), _) => {
             Task::new(&format!("{name}: {found} found"), true)
         }
     }
@@ -147,7 +164,9 @@ fn inquiry_task(inquiry: &InquiryProgress) -> Task {
     let about = inquiry.about();
 
     match (inquiry.look(), inquiry.said()) {
-        (None, _) => Task::new(&format!("{about}: I couldn't read up on it"), true),
+        (None, _) | (Some(Look::Failed), 0) => {
+            Task::new(&format!("{about}: I couldn't read up on it"), true)
+        }
         (Some(Look::Underway), _) => {
             Task::new(&format!("Reading what people say of {about}…"), false)
         }
@@ -156,7 +175,7 @@ fn inquiry_task(inquiry: &InquiryProgress) -> Task {
             &format!("What people say of {about}: nothing in time"),
             true,
         ),
-        (Some(Look::Over | Look::CutShort), _) => {
+        (Some(Look::Over | Look::CutShort | Look::Failed), _) => {
             Task::new(&format!("Read what people say of {about}"), true)
         }
     }
@@ -186,17 +205,24 @@ pub fn ending_page(
         }
         Ending::NothingFound => {
             let progress = Progress::new(errand);
+            let unread = progress.unread();
             let mut looked = Vec::new();
             for source in progress.wants().iter().flat_map(WantProgress::sources) {
                 // two wants were looked for in the same places
-                if !looked.contains(&source.title()) {
+                if !looked.contains(&source.title()) && !unread.contains(&source.title()) {
                     looked.push(source.title());
                 }
             }
 
-            let told = match looked.as_slice() {
-                [] => "Nobody I can ask sells this.".to_owned(),
-                titles => format!("I found nothing on {}.", titles.join(", ")),
+            let told = match (looked.join(", "), unread.join(", ")) {
+                (looked, unread) if looked.is_empty() && unread.is_empty() => {
+                    "Nobody I can ask sells this.".to_owned()
+                }
+                (looked, unread) if unread.is_empty() => format!("I found nothing on {looked}."),
+                (looked, unread) if looked.is_empty() => format!("I couldn't read {unread}."),
+                (looked, unread) => {
+                    format!("I found nothing on {looked}, and couldn't read {unread}.")
+                }
             };
             return page.with_block(Block::plain(&told)).with_block(Block::plain(
                 "Tell me what could be different, and I'll look again.",
@@ -411,6 +437,7 @@ mod tests {
     use shopper_domain::goal::{Check, Goal, GoalChange, NewInquiry, Weight};
     use shopper_domain::picks::{Checked, Warning};
     use shopper_domain::search::{FinderId, OrderId};
+    use shopper_domain::step::Work;
     use telegram_bot::messages::Action;
 
     use super::*;
@@ -495,7 +522,13 @@ mod tests {
             &[
                 Fact::Asked {
                     order,
-                    finders: finders(&["Big shop", "Small shop", "Car shop", "Old shop"]),
+                    finders: finders(&[
+                        "Big shop",
+                        "Small shop",
+                        "Car shop",
+                        "Old shop",
+                        "Shut shop",
+                    ]),
                 },
                 Fact::SourceRefused {
                     order,
@@ -508,13 +541,27 @@ mod tests {
                     order,
                     finder: FinderId::new("Small shop"),
                 },
+                failing(order, "Shut shop"),
             ],
         );
         let choosing = told(looking.clone(), &[Fact::OrderEnded(order)]);
+        let picked = told(
+            choosing.clone(),
+            &[
+                Fact::Compared {
+                    revision: choosing.goal().revision(),
+                    picks: Picks::new("", Vec::new(), Vec::new()),
+                },
+                Fact::Failed(Work::Answer {
+                    revision: choosing.goal().revision(),
+                }),
+            ],
+        );
         let stopped = told(looking.clone(), &[Fact::Stopped]);
 
-        let [asking, looking, choosing, stopped] = [asking, looking, choosing, stopped]
-            .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
+        let [asking, looking, choosing, picked, stopped] =
+            [asking, looking, choosing, picked, stopped]
+                .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
         assert_eq!(
             asking,
             [
@@ -526,16 +573,38 @@ mod tests {
             ]
         );
         assert_eq!(
-            looking[1..5],
+            looking[1..6],
             [
                 "[ ] Big shop: 1 so far…",
                 "[x] Small shop: 1 found",
                 "[ ] Old shop: looking…",
+                "[ ] Shut shop: can't be read, trying again…",
                 "[ ] Choosing the best few",
             ]
         );
-        assert_eq!(choosing[4], "[ ] Choosing among 2…");
+        assert_eq!(
+            choosing[1..6],
+            [
+                "[x] Big shop: 1 found",
+                "[x] Small shop: 1 found",
+                "[x] Old shop: nothing in time",
+                "[x] Shut shop: couldn't be read",
+                "[ ] Choosing among 2…",
+            ]
+        );
+        assert_eq!(
+            picked,
+            ["sofa: I looked at 2, and none would do; Shut shop couldn't be read"]
+        );
         assert_eq!(stopped, ["sofa: stopped"]);
+    }
+
+    fn failing(order: OrderId, finder: &str) -> Fact {
+        Fact::SourceFailing {
+            order,
+            finder: FinderId::new(finder),
+            reason: "Turned away".to_owned(),
+        }
     }
 
     fn questions() -> Vec<String> {
@@ -776,9 +845,10 @@ mod tests {
         let orders = [0, 1].map(|want: usize| errand.searches()[want].order());
         let facts = orders.map(|order| Fact::Asked {
             order,
-            finders: finders(&["Big shop"]),
+            finders: finders(&["Big shop", "Shut shop"]),
         });
         let errand = told(errand, &facts);
+        let errand = told(errand, &orders.map(|order| failing(order, "Shut shop")));
 
         let nothing = ending_page(&errand, &Ending::NothingFound, &HashMap::new());
 
@@ -786,7 +856,7 @@ mod tests {
             lines(nothing.blocks()),
             [
                 "# grey sofa or blue sofa",
-                "I found nothing on Big shop.",
+                "I found nothing on Big shop, and couldn't read Shut shop.",
                 "Tell me what could be different, and I'll look again.",
             ]
         );

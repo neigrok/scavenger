@@ -87,10 +87,16 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
                             ": " (reason)
                         }
                     }
-                    Ok(EventKind::OfferLooked { order, finder }) => {
+                    Ok(EventKind::OfferLooked { order, finder, missed }) => {
                         a href=(finder_link(finder)) { (finder.as_str()) }
-                        " has looked for "
+                        @match missed {
+                            Some(_) => " keeps missing some of ",
+                            None => " has looked for ",
+                        }
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
+                        @if let Some(missed) = missed {
+                            ": " (missed)
+                        }
                     }
                     Ok(EventKind::OrderEnded { order, state }) => {
                         a href=(order_link(*order)) { (short_id(order.uuid())) }

@@ -107,7 +107,10 @@ pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
                             }
                         }
                         td {
-                            @if let Some(looked_at) = offer.looked_at() { (readable_time(looked_at)) }
+                            @if let Some(looked) = offer.looked() {
+                                (readable_time(looked.at()))
+                                @if let Some(missed) = looked.missed() { ", missed " (missed) }
+                            }
                         }
                         td { (offer.findings()) }
                         td { (offer.slots_open()) }

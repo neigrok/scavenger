@@ -204,8 +204,12 @@ mod tests {
                 .with_reference("1")
                 .with_file("record.json", "record", "Three seats");
             broker.post(&grey_sofa).await;
-            let finder = big_shop.clone();
-            broker.happen(EventKind::OfferLooked { order, finder }).await;
+            let looked = EventKind::OfferLooked {
+                order,
+                finder: big_shop.clone(),
+                missed: None,
+            };
+            broker.happen(looked).await;
 
             let stop_errand = StopErrand::new(&kept, &batches);
             stop_errand.run(john.telegram(), bike.id(), bell.now()).await.unwrap();

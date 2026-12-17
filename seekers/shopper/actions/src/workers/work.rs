@@ -176,7 +176,6 @@ mod tests {
         let order = |errand: &Errand, want: usize| {
             BrokerOrderId::new(errand.id().order(&errand.goal().wants()[want]).uuid())
         };
-        let big_shop = ClientId::new("big-shop".to_owned());
         for (order, title) in [
             (order(&sofa, 0), "Grey sofa"),
             (order(&sofa, 1), "Blue sofa"),
@@ -191,18 +190,36 @@ mod tests {
                     "From 2020, see https://shop.test/1",
                 );
             shopper.broker.post(&finding).await;
-            let finder = big_shop.clone();
-            shopper.broker.happen(EventKind::OfferLooked { order, finder }).await;
+            let looked = EventKind::OfferLooked {
+                order,
+                finder: ClientId::new("big-shop".to_owned()),
+                missed: None,
+            };
+            shopper.broker.happen(looked).await;
+        }
+
+        // the car shop keeps being turned away when it looks for sofas, and says nothing of the bike, so there alone it
+        // is waited for
+        for order in [order(&sofa, 0), order(&sofa, 1)] {
+            let turned_away = EventKind::OfferLooked {
+                order,
+                finder: ClientId::new("car-shop".to_owned()),
+                missed: Some("Turned away".to_owned()),
+            };
+            shopper.broker.happen(turned_away).await;
         }
         follow_log.run(now).await.unwrap();
+        shopper.work(now).await;
 
-        // the car shop never says it has looked, so it is waited for
         let early = shopper.chat.done().await;
         let later = now + Duration::seconds(40);
         WakeErrands::new(errands, errands).run(later).await.unwrap();
         shopper.work(later).await;
 
-        assert_eq!(early, Vec::<String>::new());
+        assert_eq!(
+            early,
+            ["to 100: grey sofa or blue sofa ends in Grey sofa (1.jpg), Blue sofa (1.jpg)"]
+        );
         assert_eq!(
             shopper.chat.done().await,
             [

@@ -51,7 +51,8 @@ seekers (broker §1): both live here.
   **question**: there is nothing to choose, only to find out.
 - **Check**: one thing a careful buyer would verify here: "0–3 months". It weighs as *safety*, *must* or *nice*.
 - **Search**: one want looked for at one of its revisions, or one inquiry: one order at the broker, with its sources.
-- **Source**: a finder as one search sees it: asked, looking, done, or not for this, with its reason.
+- **Source**: a finder as one search sees it: asked, looking, done, failing while it tries again, or not for this, with
+  its reason.
 - **Item**: one thing on offer as one finder knows it, by that finder and its `ref`. The same thing from two finders
   is two items. Its id is the UUID v5 of the two, or of its order and slot without a `ref`.
 - **Candidate**: an item found for an errand, with the orders it was found on. It has a number within its errand, and
@@ -95,9 +96,10 @@ An errand has no script. After each fact it looks at what it knows and says what
 | **cancel** | an order is open that isn't needed: its want has changed, the choosing began, or the errand was stopped | nothing |
 
 **The search is over** when every source of every want and inquiry is done, or 40 s after the last order was placed if
-something was found, or 3 minutes after it if nothing was. From then on the errand chooses among what it has: a later
-find or report changes nothing. A report is there in about 18 s, while the shops are still being read, so it is never
-what an errand waits for.
+something was found, or 3 minutes after it if nothing was. A source that keeps failing isn't waited for once something
+was found elsewhere; as soon as it brings something itself, it is again. From then on the errand chooses among what it
+has: a later find or report changes nothing. A report is there in about 18 s, while the shops are still being read, so
+it is never what an errand waits for.
 
 So there is no separate code for the hard cases:
 
@@ -109,7 +111,9 @@ So there is no separate code for the hard cases:
 - **"Not leather"**, said after the answer, changes the notes alone. It chooses again from what it has, and asks nobody.
 - **Stop** makes every order unneeded, so all are cancelled at once, and the finders drop them. A stopped errand never
   goes on.
-- **A source that fails or is slow** is left behind at 40 s.
+- **A source that keeps failing** says so after its second try, and nothing found elsewhere waits for it. Its person is
+  told that it couldn't be read, never that it has nothing.
+- **A source that is slow**, or that never answers, is left behind at 40 s.
 - **A restart** finds each errand as it was kept, with the same needs.
 
 ### 3.2 One errand, several orders

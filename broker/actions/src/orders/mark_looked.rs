@@ -1,5 +1,5 @@
 use broker_domain::client::ClientId;
-use broker_domain::order::{LookedError, Order, OrderId};
+use broker_domain::order::{LookedError, Order, OrderId, Reason};
 
 use crate::store::{AsOf, Snapshot, Store, StoreError};
 use crate::write_turn::WriteTurn;
@@ -27,6 +27,7 @@ impl<'a> MarkLooked<'a> {
         &self,
         finder: &ClientId,
         order_id: OrderId,
+        missed: Option<Reason>,
     ) -> Result<AsOf<Order>, MarkLookedError> {
         let turn = WriteTurn::begin(self.store).await?;
 
@@ -35,7 +36,7 @@ impl<'a> MarkLooked<'a> {
             return Err(MarkLookedError::NotFound(order_id));
         };
 
-        let (order, batch) = order.mark_looked(finder, now)?.into_parts();
+        let (order, batch) = order.mark_looked(finder, missed, now)?.into_parts();
         let events_seq = turn.commit(batch).await?;
 
         Ok(AsOf::new(order, events_seq, now))

@@ -77,6 +77,8 @@ pub enum EventKind {
     OfferLooked {
         order: OrderId,
         finder: ClientId,
+        // what the look keeps missing, when it can't get through
+        missed: Option<String>,
     },
     OrderEnded {
         order: OrderId,

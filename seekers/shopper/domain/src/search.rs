@@ -38,6 +38,8 @@ pub enum SourceState {
     Looking,
     // it has looked through all its place has now
     Done,
+    // its place keeps turning it away, or some of it can't be read: it tries again, and may yet get through
+    Failing { reason: String },
     NotForThis { reason: String },
 }
 
@@ -62,7 +64,17 @@ impl Source {
     pub fn is_done(&self) -> bool {
         match self.state {
             SourceState::Done | SourceState::NotForThis { .. } => true,
-            SourceState::Asked | SourceState::Looking => false,
+            SourceState::Asked | SourceState::Looking | SourceState::Failing { .. } => false,
+        }
+    }
+
+    // it is expected to be done soon
+    pub fn is_awaited(&self) -> bool {
+        match self.state {
+            SourceState::Asked | SourceState::Looking => true,
+            SourceState::Done | SourceState::Failing { .. } | SourceState::NotForThis { .. } => {
+                false
+            }
         }
     }
 
@@ -177,6 +189,17 @@ impl Search {
         Self { sources, ..self }
     }
 
+    // a source that brings something gets through again
+    pub fn brought_by(self, finder: &FinderId) -> Self {
+        let source = self.sources.iter().find(|source| &source.finder == finder);
+
+        let Some(SourceState::Failing { .. }) = source.map(Source::state) else {
+            return self;
+        };
+
+        self.heard_from(finder, SourceState::Looking)
+    }
+
     // a report on what it was asked for; one that looks for things has no use for any
     pub fn reported(mut self, report: &Report) -> Self {
         match &mut self.sought {
@@ -217,6 +240,28 @@ impl Search {
             SearchState::Due => false,
             SearchState::Open => self.sources.iter().all(Source::is_done),
             SearchState::Closed | SearchState::Failed => true,
+        }
+    }
+
+    // some of its sources are expected to be done soon
+    pub fn is_awaited(&self) -> bool {
+        match self.state {
+            SearchState::Due => true,
+            SearchState::Open => self.sources.iter().any(Source::is_awaited),
+            SearchState::Closed | SearchState::Failed => false,
+        }
+    }
+
+    // nobody could look, so that nothing came of it doesn't say there is nothing
+    pub fn has_failed(&self) -> bool {
+        let is_failing = |source: &Source| matches!(source.state, SourceState::Failing { .. });
+        let got_through = self.sources.iter().any(|source| source.state == SourceState::Done);
+
+        match self.state {
+            SearchState::Failed => true,
+            SearchState::Due | SearchState::Open | SearchState::Closed => {
+                !got_through && self.sources.iter().any(is_failing)
+            }
         }
     }
 

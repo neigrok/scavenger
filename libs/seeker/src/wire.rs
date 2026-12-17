@@ -8,7 +8,8 @@ use crate::findings::{Envelope, Finding, FindingPosted, StoredFile};
 use crate::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, ScheduleId, Seq};
 use crate::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent, UnreadableEvent};
 use crate::orders::{
-    Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState, Summary,
+    Answer, Answered, Content, Looked, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState,
+    Summary,
 };
 use crate::port::{AsOf, Listed};
 use crate::schedules::{Schedule, SchedulePhase, ScheduleState, ScheduleTerms};
@@ -135,6 +136,7 @@ pub struct OfferIn {
     // an event written before finders said they had looked doesn't tell it
     #[serde(default, with = "time::serde::rfc3339::option")]
     looked_at: Option<OffsetDateTime>,
+    missed: Option<String>,
     findings: u64,
     slots_open: u64,
 }
@@ -457,7 +459,7 @@ impl TryFrom<OfferIn> for Offer {
             offer.findings,
             offer.slots_open,
         )
-        .with_looked_at(offer.looked_at))
+        .with_looked(offer.looked_at.map(|at| Looked::new(offer.missed, at))))
     }
 }
 
@@ -613,6 +615,7 @@ impl TryFrom<&LoggedEventIn> for EventKind {
                 Ok(EventKind::OfferLooked {
                     order: OrderId::new(offer.order_id),
                     finder: ClientId::new(offer.finder),
+                    missed: offer.missed,
                 })
             }
             EventType::OrderEnded => {
@@ -903,6 +906,21 @@ mod tests {
                 }),
             ),
             (
+                "offer.looked",
+                json!({
+                    "order_id": order,
+                    "finder": "finder-two",
+                    "answer": "yes",
+                    "reason": null,
+                    "offered_at": at,
+                    "answered_at": "2026-01-01T10:01:00Z",
+                    "looked_at": "2026-01-01T10:02:00Z",
+                    "missed": "Turned away",
+                    "findings": 0,
+                    "slots_open": 0,
+                }),
+            ),
+            (
                 "slots.reserved",
                 json!({"order_id": order, "finder": "finder-one", "reservation": "r-1", "numbers": [1, 2]}),
             ),
@@ -972,8 +990,16 @@ mod tests {
                     answer.name(),
                     order.uuid()
                 ),
-                Ok(EventKind::OfferLooked { order, finder }) => {
-                    format!("{} looked for {}", finder.as_str(), order.uuid())
+                Ok(EventKind::OfferLooked {
+                    order,
+                    finder,
+                    missed,
+                }) => {
+                    format!(
+                        "{} looked for {}, missing {missed:?}",
+                        finder.as_str(),
+                        order.uuid()
+                    )
                 }
                 Ok(EventKind::OrderEnded { order, state }) => {
                     format!("{} ended {}", order.uuid(), state.name())
@@ -1020,7 +1046,8 @@ mod tests {
                 "finder-one unregistered".to_string(),
                 format!("john-seeker published {order} to 2"),
                 format!("finder-two answered no to {order}: Some(\"Only sells cars\")"),
-                format!("finder-one looked for {order}"),
+                format!("finder-one looked for {order}, missing None"),
+                format!("finder-two looked for {order}, missing Some(\"Turned away\")"),
                 format!("finder-one reserved [1, 2] of {order}"),
                 format!("finder-one posted slot 1 of {order}: Red bicycle, 1500"),
                 format!("finder-one released slot 2 of {order}"),

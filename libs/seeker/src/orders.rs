@@ -223,7 +223,7 @@ pub struct Offer {
     finder: ClientId,
     offered_at: OffsetDateTime,
     answered: Option<Answered>,
-    looked_at: Option<OffsetDateTime>,
+    looked: Option<Looked>,
     findings: u64,
     slots_open: u64,
 }
@@ -233,6 +233,27 @@ pub struct Answered {
     answer: Answer,
     reason: Option<String>,
     at: OffsetDateTime,
+}
+
+// a finder has looked through all its place has for an order, or keeps missing some of it and says what
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looked {
+    missed: Option<String>,
+    at: OffsetDateTime,
+}
+
+impl Looked {
+    pub fn new(missed: Option<String>, at: OffsetDateTime) -> Self {
+        Self { missed, at }
+    }
+
+    pub fn missed(&self) -> Option<&str> {
+        self.missed.as_deref()
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,14 +274,14 @@ impl Offer {
             finder,
             offered_at,
             answered,
-            looked_at: None,
+            looked: None,
             findings,
             slots_open,
         }
     }
 
-    pub fn with_looked_at(self, looked_at: Option<OffsetDateTime>) -> Self {
-        Self { looked_at, ..self }
+    pub fn with_looked(self, looked: Option<Looked>) -> Self {
+        Self { looked, ..self }
     }
 
     pub fn finder(&self) -> &ClientId {
@@ -275,9 +296,8 @@ impl Offer {
         self.answered.as_ref()
     }
 
-    // when its finder had first looked through all its place has for the order
-    pub fn looked_at(&self) -> Option<OffsetDateTime> {
-        self.looked_at
+    pub fn looked(&self) -> Option<&Looked> {
+        self.looked.as_ref()
     }
 
     pub fn findings(&self) -> u64 {

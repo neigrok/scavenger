@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
-use broker_domain::order::{Answer, Answered, Offer, OrderId, Reason};
+use broker_domain::order::{Answer, Answered, Looked, Offer, OrderId, Reason};
 use sqlx::types::Uuid;
 use time::OffsetDateTime;
 
@@ -23,6 +23,7 @@ pub struct OfferRow {
     reason: Option<String>,
     answered_at: Option<OffsetDateTime>,
     looked_at: Option<OffsetDateTime>,
+    missed: Option<String>,
 }
 
 impl TryFrom<OfferRow> for Offer {
@@ -48,13 +49,24 @@ impl TryFrom<OfferRow> for Offer {
             }
         };
 
+        let looked = match (row.looked_at, row.missed) {
+            (Some(at), missed) => Some(Looked::new(missed.map(Reason::new), at)),
+            (None, None) => None,
+            (None, Some(missed)) => {
+                return Err(StoreError::Unreadable {
+                    kind: "look with its time",
+                    value: format!("{missed:?} at no time"),
+                });
+            }
+        };
+
         Ok(Offer::new(
             OrderId::new(row.order_id),
             ClientId::new(row.finder),
             row.offered_at,
             answered,
         )
-        .with_looked_at(row.looked_at))
+        .with_looked(looked))
     }
 }
 
@@ -81,8 +93,10 @@ impl PgOfferRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let answered = offer.answered();
+        let looked = offer.looked();
         sqlx::query(
-            "UPDATE offers SET answer = $3, reason = $4, answered_at = $5, looked_at = $6 \
+            "UPDATE offers \
+             SET answer = $3, reason = $4, answered_at = $5, looked_at = $6, missed = $7 \
              WHERE order_id = $1 AND finder = $2",
         )
         .bind(offer.order_id().value())
@@ -90,7 +104,8 @@ impl PgOfferRepository {
         .bind(answered.map(|answered| answered.answer().name()))
         .bind(answered.and_then(Answered::reason).map(Reason::as_str))
         .bind(answered.map(Answered::at))
-        .bind(offer.looked_at())
+        .bind(looked.map(Looked::at))
+        .bind(looked.and_then(Looked::missed).map(Reason::as_str))
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
@@ -106,7 +121,7 @@ impl PgOfferRepository {
             let mut transaction = self.transaction.lock().await?;
             let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
             sqlx::query_as(
-                "SELECT order_id, finder, offered_at, answer, reason, answered_at, looked_at \
+                "SELECT order_id, finder, offered_at, answer, reason, answered_at, looked_at, missed \
                  FROM offers WHERE order_id = ANY($1) ORDER BY position",
             )
             .bind(ids)

@@ -149,11 +149,23 @@ impl<'a> FollowLog<'a> {
 
                 Some((order, News::Fact(fact)))
             }
-            EventKind::OfferLooked { order, finder } => {
+            EventKind::OfferLooked {
+                order,
+                finder,
+                missed,
+            } => {
                 let order = OrderId::new(order.uuid());
                 let finder = FinderId::new(finder.as_str());
+                let fact = match missed {
+                    None => Fact::SourceDone { order, finder },
+                    Some(missed) => Fact::SourceFailing {
+                        order,
+                        finder,
+                        reason: missed.clone(),
+                    },
+                };
 
-                Some((order, News::Fact(Fact::SourceDone { order, finder })))
+                Some((order, News::Fact(fact)))
             }
             EventKind::FindingPosted(posted) => {
                 let finding = posted.finding(seq);
