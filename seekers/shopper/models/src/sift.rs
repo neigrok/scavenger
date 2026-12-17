@@ -10,7 +10,7 @@ use crate::case_text::CaseText;
 
 const INSTRUCTIONS: &str = include_str!("sift.md");
 
-// a fast model that goes through all that was found, a portion at a time and the portions side by side
+// a model that goes through all that was found, a portion at a time and the portions side by side
 pub struct LlmSifter {
     llm: Box<dyn Llm>,
 }

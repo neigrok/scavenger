@@ -40,11 +40,9 @@ use crate::timing::{Bell, RingingBatches, SystemClock};
 use crate::wake::wake;
 use crate::work::Working;
 
-// the model the shopper talks as and compares with, and the one asked when a model declines
+// the model the shopper talks as, sifts and compares with, and the one asked when it declines
 const MODEL: &str = "claude-sonnet-5-5";
 const FALLBACK: &str = "claude-sonnet-5";
-// the model that reads everything found, quickly
-const SIFTING_MODEL: &str = "claude-haiku-5-5";
 // past its most tool calls in a turn, the model answers with what it has
 const MOST_CALLS: usize = 10;
 // past this, a turn is given up and the person asked to write again; a stop waits for it
@@ -100,9 +98,8 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
         ShopperTools::new(account, &errands, &showings, &batches, &broker, &chat),
         MOST_TIME,
     );
-    // the fallback, too, can answer without thinking, which the talking model can't
-    let sifting = Config::new(&llm_key, SIFTING_MODEL, FALLBACK, "low", 8000).without_thinking();
-    let sifter = LlmSifter::new(Box::new(Claude::new(sifting)));
+    let sifting = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "low", 8000));
+    let sifter = LlmSifter::new(Box::new(sifting));
     let comparing = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "medium", 8000));
     let comparer = LlmComparer::new(Box::new(comparing));
 

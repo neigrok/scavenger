@@ -139,12 +139,15 @@ at most.
 
 ## 4. Choosing
 
-**The sift** is Haiku 5.5's, which reads without thinking, for speed. All that was found is dealt into portions of
-fifteen, read side by side, so a hundred things take as long as fifteen: about three seconds. Of each thing it reads the
-title and the first 2,500 characters, and gives a glance. The errand draws the shortlist from the glances: under 4 a
-thing wouldn't do, and of the rest the best ten go on.
+**The sift** is Sonnet 5.5's, at low effort. All that was found is dealt into portions of fifteen, read side by side, so
+a hundred things take as long as fifteen: three to five seconds. Of each thing it reads the title and the first 2,500
+characters, and gives a glance. The errand draws the shortlist from the glances: under 4 a thing wouldn't do, and of the
+rest the best ten go on.
 
-**The comparison** is Sonnet 5.5's. It reads the shortlist whole, each thing against the others, and answers with the
+What the sift drops nobody looks at again, so a model for it is measured first by the good things it loses. On a real
+search with eight good strollers in it, Haiku 5.5 without thinking lost half of them, and Sonnet 5.5 none.
+
+**The comparison** is Sonnet 5.5's too, at medium effort. It reads the shortlist whole, each thing against the others, and answers with the
 picks, the advice, and why not the others. Fewer than five come when fewer deserve it, and none when none does.
 
 **A check** is *claimed*, when a thing's seller says so, or *unknown*, when the text doesn't tell. Neither is proof,
@@ -229,7 +232,7 @@ answer.
 | Key | Holds |
 |---|---|
 | `bot_token` | its own bot's token, from @BotFather: not the finders' maintenance bot |
-| `llm_key` | the model key: `claude-sonnet-5-5` talks and compares, `claude-haiku-5-5` sifts |
+| `llm_key` | the model key: `claude-sonnet-5-5` talks, sifts and compares |
 | `broker` · `clients` · `client` | the broker, its clients file and the shopper's client in it: `http://127.0.0.1:7700`, `infra/clients.toml` and `shopper`; `BROKER_URL` and `BROKER_CLIENTS` stand over the first two |
 | `database` | its SQLite file; `SHOPPER_DATABASE` stands over it |
 | `[[person]]` | `name`, `telegram` (their user id) |
