@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex;
@@ -17,6 +18,7 @@ pub struct FakeRoad {
     set_cookie: Arc<Mutex<Option<String>>>,
     always_challenged: Arc<Mutex<bool>>,
     unanswered: Arc<Mutex<bool>>,
+    takes: Arc<Mutex<Duration>>,
     pub asked: Arc<Mutex<Vec<String>>>,
     pub cookie_headers: Arc<Mutex<Vec<Option<String>>>>,
     pub fetched: Arc<Mutex<Vec<String>>>,
@@ -30,6 +32,7 @@ impl FakeRoad {
             set_cookie: Arc::new(Mutex::new(None)),
             always_challenged: Arc::new(Mutex::new(false)),
             unanswered: Arc::new(Mutex::new(false)),
+            takes: Arc::new(Mutex::new(Duration::ZERO)),
             asked: Arc::new(Mutex::new(Vec::new())),
             cookie_headers: Arc::new(Mutex::new(Vec::new())),
             fetched: Arc::new(Mutex::new(Vec::new())),
@@ -59,6 +62,10 @@ impl FakeRoad {
         *self.always_challenged.lock().await = true;
     }
 
+    pub async fn takes(&self, time: Duration) {
+        *self.takes.lock().await = time;
+    }
+
     // every call is left without an answer, as by a site that won't say no
     pub async fn never_answers(&self) {
         *self.unanswered.lock().await = true;
@@ -81,6 +88,9 @@ impl Road for FakeRoad {
             .map(|(_, value)| value.clone());
 
         self.cookie_headers.lock().await.push(cookie);
+
+        let takes = *self.takes.lock().await;
+        tokio::time::sleep(takes).await;
 
         if *self.unanswered.lock().await {
             return Err(ClientError::Unreachable {

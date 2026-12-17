@@ -74,7 +74,7 @@ Each is of use by itself, and each waits for its own go-ahead.
 1. **Side by side in the finders**: `looked` at the broker, and the loop in `libs/finder`. *Built.*
 2. **Errands**: facts, needs and steps; the agent's tools; the live message; five picks; a stop that stops. *Built.*
 3. **Reports**: the order, the `openweb` finder, warnings and checks shown by sources. *Built.*
-4. **Sooner**: pages read side by side on Dubizzle and Amazon, at one pace for each site. *Built.*
+4. **Sooner**: pages read side by side on Dubizzle, Amazon and noon, at one pace for each site. *Built.*
 5. **Markets.**
 6. **Inquire**: a report on the very models left.
 7. **Watching**: 🔔.

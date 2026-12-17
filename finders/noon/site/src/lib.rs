@@ -4,6 +4,7 @@ pub mod road;
 pub mod solver;
 #[cfg(test)]
 mod testing;
+pub mod visitor;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,10 +28,12 @@ use web::session::Session;
 use crate::challenge::{Challenge, ImageForm, SITE};
 use crate::road::Road;
 use crate::solver::{NoSolver, Solver, SolverError, TwoCaptcha};
+use crate::visitor::Visitor;
 
-// noon sets some cookies on the bare host and some on .noon.com; asking as www carries both
-const HOST: &str = "www.noon.com";
 const ATTEMPTS: usize = 8;
+
+// photos come from the image host, which no page waits for and which needs no pause between them
+const PHOTOS_AT_ONCE: usize = 4;
 
 // pages the finder asks for, the most pressing last. A search is one page and all a new order has to go by, so it goes
 // before what other orders have still to read
@@ -40,11 +43,13 @@ pub enum Priority {
     Search,
 }
 
+// the pace holds for the whole finder: every order it looks for shares the one site
 #[derive(Clone, Debug)]
 pub struct Config {
     // the browsers the site presents, in the order it tries them: a challenged one steps back for the next
     pub profiles: Vec<Profile>,
     pub timeout: Duration,
+    pub at_once: usize,
     pub interval: Duration,
     pub cookies: PathBuf,
     pub proxy: Option<String>,
@@ -56,7 +61,8 @@ impl Default for Config {
         Self {
             profiles: Profile::preferred().to_vec(),
             timeout: Duration::from_secs(25),
-            interval: Duration::from_secs(1),
+            at_once: 2,
+            interval: Duration::from_millis(500),
             cookies: PathBuf::from("data/noon-cookies.json"),
             proxy: None,
             solver_key: None,
@@ -101,10 +107,11 @@ impl From<Error> for PortError {
 }
 
 pub struct NoonSite {
-    session: Session,
     limiter: Limiter<Priority>,
+    photo_limiter: Limiter<()>,
     roads: Vec<Arc<dyn Road>>,
-    chosen: Mutex<usize>,
+    // who is at noon's door now
+    visitor: Mutex<Arc<Visitor>>,
     solver: Arc<dyn Solver>,
     cookies: PathBuf,
 }
@@ -137,18 +144,19 @@ impl NoonSite {
         roads: Vec<Arc<dyn Road>>,
         solver: Arc<dyn Solver>,
     ) -> Result<Self, Error> {
-        if roads.is_empty() {
+        let Some(first) = roads.first() else {
             return Err(Error::NoProfile);
-        }
+        };
 
         // each browser names itself in its own headers, so the session keeps only the cookies
         let session = Session::resumed(&config.cookies, "");
+        let visitor = Visitor::new(0, Arc::clone(first), session);
 
         Ok(Self {
-            session,
-            limiter: Limiter::new(1, config.interval),
+            limiter: Limiter::new(config.at_once, config.interval),
+            photo_limiter: Limiter::new(PHOTOS_AT_ONCE, Duration::ZERO),
             roads,
-            chosen: Mutex::new(0),
+            visitor: Mutex::new(Arc::new(visitor)),
             solver,
             cookies: config.cookies,
         })
@@ -199,7 +207,8 @@ impl NoonSite {
     }
 
     pub async fn photo(&self, url: &str) -> Result<Photo, Error> {
-        let image = self.road().await.fetch(url).await?;
+        let _turn = self.photo_limiter.turn(()).await;
+        let image = self.visitor().await.fetch(url).await?;
 
         Ok(Photo::new(image.media_type(), image.bytes().to_vec()))
     }
@@ -210,20 +219,17 @@ impl NoonSite {
         for _ in 0..ATTEMPTS {
             let _turn = self.limiter.turn(priority).await;
 
-            let road = self.road().await;
-            let asked = self.with_cookie(request.clone());
+            let visitor = self.visitor().await;
 
             // a browser Akamai won't take may be left with no answer at all, so the next call asks as another
-            let response = match road.send(asked).await {
+            let response = match self.ask(&visitor, request.clone()).await {
                 Ok(response) => response,
                 Err(error) => {
-                    self.rotate().await;
+                    self.replace(&visitor).await;
 
                     return Err(error.into());
                 }
             };
-
-            self.absorb(&response);
 
             let Some(challenge) = challenge::detect(&response) else {
                 // noon is telling the finder to slow down: another browser would only ask it for more
@@ -244,8 +250,8 @@ impl NoonSite {
             self.limiter.challenged();
 
             // a challenge that can't be cleared stays with the browser that met it
-            if let Err(error) = self.clear(challenge).await {
-                self.rotate().await;
+            if let Err(error) = self.clear(&visitor, challenge).await {
+                self.replace(&visitor).await;
 
                 return Err(error);
             }
@@ -257,40 +263,37 @@ impl NoonSite {
         })
     }
 
-    async fn clear(&self, challenge: Challenge) -> Result<(), Error> {
+    async fn clear(&self, visitor: &Arc<Visitor>, challenge: Challenge) -> Result<(), Error> {
         match challenge {
             Challenge::Behavior | Challenge::Refusal => {
-                self.rotate().await;
+                let Some(next) = self.replace(visitor).await else {
+                    return Ok(());
+                };
 
-                let road = self.road().await;
-
-                // the challenge's own page mints the jar's next cookies, but a jar is no help when it doesn't:
-                // the answer is read again on the new road regardless
-                if let Err(error) = self.refresh(&road).await {
-                    warn!(%error, "the jar couldn't be refreshed, so the new road asks on its own");
+                // the home page gives a new browser its first cookies, but it can do without: the answer is asked for
+                // again regardless
+                if let Err(error) = self.ask(&next, Request::get(&format!("{SITE}/uae-en/"))).await
+                {
+                    warn!(%error, "the home page gave no cookies, so the new browser asks without");
                 }
             }
             Challenge::Image(form) => {
-                let image = self.road().await.fetch(&form.image).await?;
+                let image = visitor.fetch(&form.image).await?;
                 let answer = self.solver.image(image.bytes()).await?;
 
-                self.submit(&form, &answer).await?;
+                self.submit(visitor, &form, &answer).await?;
             }
         }
 
         Ok(())
     }
 
-    async fn refresh(&self, road: &Arc<dyn Road>) -> Result<(), Error> {
-        let request = self.with_cookie(Request::get(&format!("{SITE}/uae-en/")));
-        let response = road.send(request).await?;
-
-        self.absorb(&response);
-
-        Ok(())
-    }
-
-    async fn submit(&self, form: &ImageForm, answer: &str) -> Result<(), Error> {
+    async fn submit(
+        &self,
+        visitor: &Arc<Visitor>,
+        form: &ImageForm,
+        answer: &str,
+    ) -> Result<(), Error> {
         let body = {
             let mut query = form_urlencoded::Serializer::new(String::new());
 
@@ -309,52 +312,47 @@ impl NoonSite {
                 .with_header("content-type", "application/x-www-form-urlencoded"),
         };
 
-        let response = self.road().await.send(self.with_cookie(request)).await?;
-
-        self.absorb(&response);
+        self.ask(visitor, request).await?;
 
         Ok(())
     }
 
-    fn with_cookie(&self, request: Request) -> Request {
-        match self.session.cookie_header(HOST, OffsetDateTime::now_utc()) {
-            Some(cookie) => request.with_header("cookie", &cookie),
-            None => request,
-        }
+    async fn visitor(&self) -> Arc<Visitor> {
+        Arc::clone(&*self.visitor.lock().await)
     }
 
-    async fn road(&self) -> Arc<dyn Road> {
-        let chosen = *self.chosen.lock().await;
+    async fn ask(&self, visitor: &Arc<Visitor>, request: Request) -> Result<Response, ClientError> {
+        let response = visitor.send(request).await?;
 
-        Arc::clone(&self.roads[chosen])
-    }
-
-    async fn rotate(&self) {
-        let mut chosen = self.chosen.lock().await;
-
-        *chosen = (*chosen + 1) % self.roads.len();
-
-        // noon gave its cookies to the browser before, and may be turning it away for them
-        self.session.forget();
-
-        let profile = self.roads[*chosen].profile().name();
-
-        info!(
-            profile,
-            "the site presents another browser, as the one before wasn't let in"
-        );
-    }
-
-    fn absorb(&self, response: &Response) {
-        let now = OffsetDateTime::now_utc();
-
-        for cookie in response.set_cookies() {
-            self.session.absorb(HOST, cookie, now);
-        }
-
-        if let Err(error) = self.session.save(&self.cookies, now) {
+        // an answer can come after its browser was replaced, and the next run is to go on as the one at the door
+        if Arc::ptr_eq(visitor, &self.visitor().await)
+            && let Err(error) = visitor.session().save(&self.cookies, OffsetDateTime::now_utc())
+        {
             warn!(%error, path = %self.cookies.display(), "the noon cookies can't be saved");
         }
+
+        Ok(response)
+    }
+
+    // the next browser comes in the place of one turned away, with no cookies yet. None when the one turned away was
+    // replaced already: calls made side by side are turned away together
+    async fn replace(&self, turned_away: &Arc<Visitor>) -> Option<Arc<Visitor>> {
+        let mut visitor = self.visitor.lock().await;
+
+        if !Arc::ptr_eq(&visitor, turned_away) {
+            return None;
+        }
+
+        let place = (turned_away.place() + 1) % self.roads.len();
+        let next = Visitor::new(place, Arc::clone(&self.roads[place]), Session::new(""));
+
+        info!(
+            profile = next.profile().name(),
+            "the site presents another browser, as the one before wasn't let in"
+        );
+        *visitor = Arc::new(next);
+
+        Some(Arc::clone(&visitor))
     }
 }
 
@@ -620,6 +618,36 @@ mod tests {
         assert_eq!(products.len(), 1);
         assert_eq!(*refused.asked.lock().await, [roof()]);
         assert_eq!(*welcome.asked.lock().await, [roof()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn calls_turned_away_together_change_the_browser_once_and_leave_it_no_cookies() {
+        let turned_away = FakeRoad::new(Profile::Chrome131);
+        let welcome = FakeRoad::new(Profile::Chrome143);
+        let spare = FakeRoad::new(Profile::Chrome124);
+        turned_away.cookie("guard=old").await;
+        turned_away.always_challenges().await;
+        turned_away.takes(Duration::from_secs(1)).await;
+
+        let site = NoonSite::with_roads(
+            config(),
+            vec![
+                Arc::new(turned_away.clone()),
+                Arc::new(welcome.clone()),
+                Arc::new(spare.clone()),
+            ],
+            Arc::new(FakeSolver::new()),
+        )
+        .unwrap();
+
+        let chairs = Search::new("office chair", None);
+        let desks = Search::new("office desk", None);
+        let (chairs, desks) = tokio::join!(site.search(&chairs), site.search(&desks));
+
+        assert!(chairs.is_ok() && desks.is_ok());
+        assert_eq!(turned_away.asked.lock().await.len(), 2);
+        assert_eq!(*welcome.cookie_headers.lock().await, [None, None, None]);
+        assert!(spare.asked.lock().await.is_empty());
     }
 
     #[tokio::test]

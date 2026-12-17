@@ -87,7 +87,8 @@ the site no more than one does, and each gets its share.
 |---|---|---|
 | dubizzle.com | 4 | 250 ms |
 | amazon.ae | 4 | 500 ms |
-| noon.com, carswitch.com | 1 | 1 s |
+| noon.com | 2 | 500 ms |
+| carswitch.com | 1 | 1 s |
 
 ## A new finder
 

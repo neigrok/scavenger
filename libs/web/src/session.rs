@@ -133,11 +133,6 @@ impl Session {
         self.keep(cookie.with_expires_at(expires_at));
     }
 
-    // a new browser has no cookies
-    pub fn forget(&self) {
-        self.jar().cookies.clear();
-    }
-
     pub fn cookie_header(&self, host: &str, now: OffsetDateTime) -> Option<String> {
         let sent = self
             .cookies(now)

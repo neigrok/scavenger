@@ -1,5 +1,6 @@
 use finder::broker::{BrokerError, Envelope, File, SlotNumber};
 use finder::courier::{self, Courier, Parcel};
+use futures_util::future::join_all;
 use noon_domain::product::Product;
 use noon_domain::search::Search;
 use noon_domain::told::Told;
@@ -20,9 +21,12 @@ pub enum DeliverProductError {
     Site(#[from] SiteError),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// the order has been told of a product that was sent or is held, at the price it carries here
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivered {
-    Sent(SlotNumber),
+    Sent(SlotNumber, Product),
+    // the order already holds it
+    Held(Product),
     // it is no news to the order
     Known,
     // its page doesn't offer it now, or only past the search's price
@@ -45,7 +49,7 @@ impl<'a> DeliverProduct<'a> {
         &self,
         search: &Search,
         listed: &Product,
-        told: &mut Told,
+        told: &Told,
         courier: &Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverProductError> {
@@ -55,9 +59,7 @@ impl<'a> DeliverProduct<'a> {
 
         // the broker remembers what a finder that restarted doesn't, and saves it the page
         if courier.holds(&listed.item()) {
-            told.tell(listed);
-
-            return Ok(Delivered::Known);
+            return Ok(Delivered::Held(listed.clone()));
         }
 
         let Some(page) = self.site.product(listed.sku()).await? else {
@@ -79,9 +81,7 @@ impl<'a> DeliverProduct<'a> {
         }
 
         if courier.holds(&shown.item()) {
-            told.tell(&shown);
-
-            return Ok(Delivered::Known);
+            return Ok(Delivered::Held(shown));
         }
 
         let url = shown.url();
@@ -105,8 +105,11 @@ impl<'a> DeliverProduct<'a> {
             .with_reference(shown.sku().as_str());
         let mut parcel = Parcel::new(envelope).with_file(record, "record");
 
-        for url in page.photos().iter().take(PHOTOS) {
-            match self.site.photo(url).await {
+        let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
+        let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
+
+        for (url, photo) in urls.iter().zip(photos) {
+            match photo {
                 Ok(photo) => {
                     parcel = parcel.with_photo(photo.media_type(), photo.bytes().to_vec());
                 }
@@ -117,12 +120,9 @@ impl<'a> DeliverProduct<'a> {
             }
         }
 
-        let delivered = courier.deliver(&shown.item(), &parcel).await?;
-        told.tell(&shown);
-
-        Ok(match delivered {
-            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
-            courier::Delivered::Held => Delivered::Known,
+        Ok(match courier.deliver(&shown.item(), &parcel).await? {
+            courier::Delivered::Sent(slot) => Delivered::Sent(slot, shown),
+            courier::Delivered::Held => Delivered::Held(shown),
         })
     }
 }
@@ -174,7 +174,7 @@ mod tests {
 
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let delivered = DeliverProduct::new(&site)
-            .run(&chairs, &listed, &mut Told::new(), &courier, now)
+            .run(&chairs, &listed, &Told::new(), &courier, now)
             .await
             .unwrap();
 
@@ -192,7 +192,15 @@ mod tests {
             .with_role("photo-2.jpg", "photo")
             .with_role("photo-3.jpg", "photo");
 
-        assert_eq!(delivered, Delivered::Sent(SlotNumber::new(1)));
+        let shown = Product::new(
+            listed.sku().clone(),
+            listed.offer().clone(),
+            "office-chair-fits",
+            "Big white office chair",
+            Aed::new(149, 95),
+        );
+
+        assert_eq!(delivered, Delivered::Sent(SlotNumber::new(1), shown));
         assert_eq!(
             photos,
             [
@@ -244,16 +252,20 @@ mod tests {
             let chair = chair("Z34A2D5A0CF36C8702691Z", listed);
             site.show(chair.sku(), FakeSite::plain_page(shown)).await;
 
-            action
+            let delivered = action
                 .run(
                     &chairs,
                     &chair,
-                    &mut told,
+                    &told,
                     &courier,
                     datetime!(2026-12-16 12:00 UTC),
                 )
                 .await
                 .unwrap();
+
+            if let Delivered::Sent(_, shown) | Delivered::Held(shown) = delivered {
+                told.tell(&shown);
+            }
         }
 
         let readies = broker.readies.lock().await;
@@ -266,7 +278,7 @@ mod tests {
     async fn a_product_sold_out_or_priced_past_the_search_since_is_not_offered() {
         let broker = FakeBroker::new();
         let site = FakeSite::new();
-        let mut told = Told::new();
+        let told = Told::new();
         let chairs = Search::new("office chair", Some(Aed::new(200, 0)));
         let now = datetime!(2026-12-16 12:00 UTC);
 
@@ -278,8 +290,8 @@ mod tests {
         let action = DeliverProduct::new(&site);
 
         let delivered = [
-            action.run(&chairs, &sold_out, &mut told, &courier, now).await.unwrap(),
-            action.run(&chairs, &raised, &mut told, &courier, now).await.unwrap(),
+            action.run(&chairs, &sold_out, &told, &courier, now).await.unwrap(),
+            action.run(&chairs, &raised, &told, &courier, now).await.unwrap(),
         ];
 
         assert_eq!(delivered, [Delivered::NotOffered, Delivered::NotOffered]);
@@ -307,7 +319,7 @@ mod tests {
             .run(
                 &chairs,
                 &chair("Z34A2D5A0CF36C8702691Z", 130),
-                &mut told,
+                &told,
                 &courier,
                 now,
             )
@@ -334,13 +346,15 @@ mod tests {
             let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
             let action = DeliverProduct::new(&site);
 
-            delivered
-                .push(action.run(&chairs, &chair, &mut Told::new(), &courier, now).await.unwrap());
+            delivered.push(action.run(&chairs, &chair, &Told::new(), &courier, now).await.unwrap());
         }
 
         assert_eq!(
             delivered,
-            [Delivered::Sent(SlotNumber::new(1)), Delivered::Known]
+            [
+                Delivered::Sent(SlotNumber::new(1), chair.clone()),
+                Delivered::Held(chair)
+            ]
         );
         assert_eq!(*site.opened.lock().await, 1);
     }

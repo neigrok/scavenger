@@ -124,11 +124,13 @@ async fn product(&self, sku: &Sku) -> Result<Option<ProductPage>, SiteError>;   
 async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
 ```
 
-The finder decides what to ask for and when; the client only fetches and reads answers, and keeps its own pace.
+The finder decides what to ask for and when; the client only fetches and reads answers, and keeps its own pace: two
+requests at once at most, half a second apart, for all the orders together
+([how](../../libs/finder/README.md#asking-a-site-politely)). Photos come from another host and are fetched four at once.
 The types it fills in are in `domain/src/product.rs` and `domain/src/price.rs`.
 
-- **Every call ends.** One call is made at a time, so one that never ended would hold every order up: the client puts a
-  time limit on each (`libs/web`'s client takes one). A call that runs out is `Unread`.
+- **Every call ends.** A call holds its place at the site until it does, so the client puts a time limit on each
+  (`libs/web`'s client takes one). A call that runs out is `Unread`.
 - **A search goes first.** Calls wait their turn, a search before the products other orders wait for, or a new order
   would hear nothing until they are through.
 - **`search`** asks `/_svc/catalog/api/v3/u/search?q=<words>&limit=50&page=1&sort[by]=popularity&sort[dir]=desc`,
@@ -172,8 +174,8 @@ TLS hello, HTTP/2 settings and headers are a chosen browser's. The JSON is noon'
 its pages are built from: a search's fifty products with prices, stock, rating and images, and a product's title,
 description, specifications, photos and every seller's offer.
 
-A soak of 120 searches and 40 products at the finder's own pace, from the UAE, read every one of them, in
-83 seconds. The road is the whole of the finder's reading; no HTML page is parsed.
+A soak of 11 orders' searches and their 220 products at the finder's own pace, from the UAE, read every one of them, two
+a second, and met no challenge. The road is the whole of the finder's reading; no HTML page is parsed.
 
 ### 5.2 A challenge, and what clears it
 
@@ -203,7 +205,9 @@ carries what is in it, each cookie until the end noon gave it.
 
 **A cookie past its end shuts the finder out.** Akamai's `ak_bmsc` lives two hours. Sent after that, it has the
 connection reset (`http2 error: stream error received`) whichever browser asks, and since nothing is answered, nothing
-replaces it. So a cookie that has run out isn't sent, and another browser doesn't get the cookies of the one before.
+replaces it. So a cookie that has run out isn't sent, and a browser and its cookies are one thing, a `Visitor`: the next
+browser gets none of those of the one before, and an answer that comes late leaves its cookies with the browser that
+asked. Calls turned away together change the browser once.
 
 **A proxy**, `proxy` in the config, is the lever for a network noon won't take at all: a container's address may
 be one Akamai tarpits, and no browser profile helps there.
@@ -263,4 +267,5 @@ deliveries/deliver_product.rs  its answer read, and its record and photos handed
 - Between two runs, a price that fell and rose again isn't seen either.
 - A price is the offer's: delivery fees, coupons and bank offers are whatever the answer says in words, and of the
   sellers of one size only noon's first is named, or the one listed.
-- noon is asked one thing at a time, so orders looked for at once share its pace, page by page.
+- noon is read at one pace for all the orders together, two products a second: an order's twenty take some ten seconds
+  alone, and thirty when three are looked for at once.

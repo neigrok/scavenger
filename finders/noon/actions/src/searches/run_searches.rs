@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use finder::courier::Courier;
 use finder::look::{Again, Look, LookError};
 use finder::open_orders::OpenOrder;
+use futures_util::{StreamExt, stream};
 use noon_domain::search::Query;
 use noon_domain::told::Told;
 use time::OffsetDateTime;
@@ -11,6 +12,10 @@ use tracing::{info, warn};
 
 use crate::deliveries::deliver_product::{DeliverProduct, DeliverProductError, Delivered};
 use crate::site::{Site, SiteError};
+
+// so many of an order's products are on their way at once. How many pages the site is asked for at once, for every order
+// together, is the site's to say
+const AT_ONCE: usize = 4;
 
 // looks for an order on noon: runs each of its searches, and brings it what is news to it, then again and again. No
 // open order, no search
@@ -58,13 +63,25 @@ impl Look<Query, Told> for RunSearches<'_> {
                 "read"
             );
 
-            for product in best {
+            let told_before = told.clone();
+            let mut deliveries = stream::iter(best.into_iter().cloned())
+                .map(async |product| {
+                    let now = OffsetDateTime::now_utc();
+                    let delivered = deliver.run(search, &product, &told_before, courier, now).await;
+
+                    (product, delivered)
+                })
+                .buffer_unordered(AT_ONCE);
+
+            while let Some((product, delivered)) = deliveries.next().await {
                 let sku = product.sku().as_str();
-                let delivered =
-                    deliver.run(search, product, told, courier, OffsetDateTime::now_utc()).await;
 
                 match delivered {
-                    Ok(Delivered::Sent(slot)) => info!(order = %id, %slot, sku, "delivered"),
+                    Ok(Delivered::Sent(slot, shown)) => {
+                        info!(order = %id, %slot, sku, "delivered");
+                        told.tell(&shown);
+                    }
+                    Ok(Delivered::Held(shown)) => told.tell(&shown),
                     Ok(Delivered::Known) => {}
                     Ok(Delivered::NotOffered) => {
                         info!(order = %id, sku, "listed, but its page doesn't offer it within the search")
