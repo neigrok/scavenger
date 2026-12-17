@@ -2939,6 +2939,7 @@ name = "openweb-domain"
 version = "0.1.0"
 dependencies = [
  "finder-domain",
+ "thiserror",
 ]
 
 [[package]]

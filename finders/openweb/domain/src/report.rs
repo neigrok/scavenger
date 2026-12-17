@@ -56,6 +56,13 @@ impl Proposed {
     }
 }
 
+// a model that breaks off midway leaves claims and doesn't say what they come to: what it has is no report
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the report breaks off at question {question}: it has claims, and no answer in short")]
+pub struct Unfinished {
+    question: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answered {
     question: String,
@@ -89,7 +96,20 @@ impl Report {
     const MOST_CLAIMS: usize = 4;
 
     // a claim stands only on a page that was brought: one that cites any other was remembered or made up
-    pub fn new(inquiry: &Inquiry, proposed: &[Proposed], pages: &BTreeSet<String>) -> Self {
+    pub fn new(
+        inquiry: &Inquiry,
+        proposed: &[Proposed],
+        pages: &BTreeSet<String>,
+    ) -> Result<Self, Unfinished> {
+        let broken_off = proposed
+            .iter()
+            .find(|proposed| proposed.in_short.trim().is_empty() && !proposed.claims.is_empty());
+        if let Some(proposed) = broken_off {
+            return Err(Unfinished {
+                question: proposed.question,
+            });
+        }
+
         // a page is the same one however much of its address's start and end was left out
         let bare = |url: &str| {
             let url = url.trim_start_matches("https://").trim_start_matches("http://");
@@ -114,7 +134,7 @@ impl Report {
                 .collect::<Vec<_>>();
 
             let in_short = proposed.map(|proposed| proposed.in_short.trim().to_owned());
-            let in_short = in_short.filter(|short| !short.is_empty() && !claims.is_empty());
+            let in_short = in_short.filter(|_| !claims.is_empty());
 
             Answered {
                 question: question.clone(),
@@ -123,10 +143,10 @@ impl Report {
             }
         });
 
-        Self {
+        Ok(Self {
             about: inquiry.about().to_owned(),
             answers: answers.collect(),
-        }
+        })
     }
 
     pub fn about(&self) -> &str {
@@ -173,7 +193,7 @@ mod tests {
             Proposed::new(9, "Yes.", vec![claim("nobody asked", "https://a.test/1")]),
         ];
 
-        let report = Report::new(&inquiry, &proposed, &pages);
+        let report = Report::new(&inquiry, &proposed, &pages).unwrap();
         let answers = report.answers().iter().map(|answered| {
             let claims = answered.claims().iter().map(|claim| (claim.says(), claim.url()));
             (
@@ -196,6 +216,27 @@ mod tests {
                 ),
                 ("Is it heavy?", None, vec![]),
             ]
+        );
+    }
+
+    #[test]
+    fn claims_without_what_they_come_to_are_an_unfinished_report() {
+        let questions = ["Was it recalled?", "What breaks?"].map(str::to_owned);
+        let inquiry = Inquiry::new("Big stroller", &questions);
+        let pages = BTreeSet::from(["https://a.test/1".to_owned()]);
+        let recalled = Claim::new("1,000 were.", "A recall", None, "https://a.test/1");
+        let nothing = Proposed::new(2, "", Vec::new());
+
+        let broken_off = [Proposed::new(1, " ", vec![recalled]), nothing.clone()];
+        let found_nothing = [Proposed::new(1, "", Vec::new()), nothing];
+
+        assert_eq!(
+            Report::new(&inquiry, &broken_off, &pages),
+            Err(Unfinished { question: 1 })
+        );
+        assert_eq!(
+            Report::new(&inquiry, &found_nothing, &pages).unwrap().claims(),
+            0
         );
     }
 }

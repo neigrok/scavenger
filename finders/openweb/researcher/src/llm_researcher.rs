@@ -52,7 +52,9 @@ impl Researcher for LlmResearcher<'_> {
             ResearchError::new(&format!("the model's answer is not the schema: {error}"))
         })?;
 
-        Ok(Report::new(inquiry, &answered.proposed(), answer.pages()))
+        let report = Report::new(inquiry, &answered.proposed(), answer.pages())?;
+
+        Ok(report)
     }
 }
 

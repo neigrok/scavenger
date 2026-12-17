@@ -27,10 +27,9 @@ impl Researcher for FakeResearcher {
         let page = "https://example.com/recalls/1";
         let recall = Claim::new("1,000 were recalled.", "A recall", Some("Jan 2026"), page);
 
-        Ok(Report::new(
-            inquiry,
-            &[Proposed::new(1, "It was.", vec![recall])],
-            &BTreeSet::from([page.to_owned()]),
-        ))
+        let recalled = Proposed::new(1, "It was.", vec![recall]);
+        let report = Report::new(inquiry, &[recalled], &BTreeSet::from([page.to_owned()]))?;
+
+        Ok(report)
     }
 }
