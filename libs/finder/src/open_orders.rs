@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
-
-use time::OffsetDateTime;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::broker::{Order, OrderId};
 
@@ -29,35 +28,16 @@ impl<Q> OpenOrder<Q> {
     }
 }
 
-// an order offered that the finder couldn't take yet: the broker didn't give its terms, or it couldn't be
-// answered
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Waiting {
-    Unread(OrderId),
-    Unanswered(Order),
-}
-
-impl Waiting {
-    pub fn id(&self) -> OrderId {
-        match self {
-            Waiting::Unread(order) => *order,
-            Waiting::Unanswered(order) => order.id(),
-        }
-    }
-}
-
-// the orders a finder works on: those it answered yes, and those it couldn't take yet. An order answered no
-// is neither: it is done with
+// the orders the desk is seeing through, for whoever else in the finder asks: none once it waits to be answered, or the
+// order once it is answered yes
 pub struct OpenOrders<Q> {
-    open: BTreeMap<OrderId, OpenOrder<Q>>,
-    waiting: BTreeMap<OrderId, Waiting>,
+    orders: Mutex<BTreeMap<OrderId, Option<Arc<OpenOrder<Q>>>>>,
 }
 
 impl<Q> Default for OpenOrders<Q> {
     fn default() -> Self {
         Self {
-            open: BTreeMap::new(),
-            waiting: BTreeMap::new(),
+            orders: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -67,67 +47,32 @@ impl<Q> OpenOrders<Q> {
         Self::default()
     }
 
-    pub fn open(&mut self, order: Order, query: Q) {
-        self.waiting.remove(&order.id());
-        self.open.insert(order.id(), OpenOrder::new(order, query));
+    pub fn offer(&self, order: OrderId) {
+        self.orders().insert(order, None);
     }
 
-    pub fn wait(&mut self, waiting: Waiting) {
-        self.waiting.insert(waiting.id(), waiting);
+    pub fn open(&self, open: OpenOrder<Q>) -> Arc<OpenOrder<Q>> {
+        let open = Arc::new(open);
+
+        self.orders().insert(open.id(), Some(Arc::clone(&open)));
+
+        open
     }
 
-    pub fn end(&mut self, order: OrderId) {
-        self.open.remove(&order);
-        self.waiting.remove(&order);
+    pub fn end(&self, order: OrderId) {
+        self.orders().remove(&order);
     }
 
-    // what waits is handed back to be tried again, but for the orders that ended meanwhile
-    pub fn take_waiting(&mut self, now: OffsetDateTime) -> Vec<Waiting> {
-        std::mem::take(&mut self.waiting)
-            .into_values()
-            .filter(|waiting| match waiting {
-                Waiting::Unread(_) => true,
-                Waiting::Unanswered(order) => order.active_until() > now,
-            })
-            .collect()
+    pub fn all(&self) -> Vec<Arc<OpenOrder<Q>>> {
+        self.orders().values().flatten().cloned().collect()
     }
 
-    // the orders held here that the broker no longer offers: they ended while the finder wasn't listening
-    pub fn withdrawn(&self, offers: &[OrderId]) -> Vec<OrderId> {
-        self.open
-            .keys()
-            .chain(self.waiting.keys())
-            .filter(|order| !offers.contains(order))
-            .copied()
-            .collect()
+    pub fn waiting(&self) -> usize {
+        self.orders().values().filter(|open| open.is_none()).count()
     }
 
-    // the offers not held here: new, or answered no before, which the kept answer settles again
-    pub fn untaken(&self, offers: &[OrderId]) -> Vec<OrderId> {
-        offers
-            .iter()
-            .filter(|order| !self.open.contains_key(order) && !self.waiting.contains_key(order))
-            .copied()
-            .collect()
-    }
-
-    pub fn get(&self, order: OrderId) -> Option<&OpenOrder<Q>> {
-        self.open.get(&order)
-    }
-
-    pub fn all(&self) -> impl Iterator<Item = &OpenOrder<Q>> {
-        self.open.values()
-    }
-
-    pub fn len(&self) -> usize {
-        self.open.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.open.is_empty()
-    }
-
-    pub fn waiting_len(&self) -> usize {
-        self.waiting.len()
+    // every change is one statement, so one who panicked holding the orders left them whole
+    fn orders(&self) -> MutexGuard<'_, BTreeMap<OrderId, Option<Arc<OpenOrder<Q>>>>> {
+        self.orders.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

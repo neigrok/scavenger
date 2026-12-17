@@ -22,11 +22,10 @@ pub struct FakeBroker {
     pub feeds: Mutex<VecDeque<Result<Feed, BrokerError>>>,
     pub feeds_after: Mutex<Vec<Seq>>,
     pub answers: Mutex<Vec<(OrderId, Verdict, String)>>,
+    pub looked: Mutex<Vec<OrderId>>,
     pub slots: Mutex<Vec<(OrderId, Slot)>>,
-    pub slot_reads: Mutex<u32>,
     pub uploads: Mutex<Vec<(OrderId, SlotNumber, File)>>,
     pub readies: Mutex<Vec<(OrderId, SlotNumber, Envelope)>>,
-    pub releases: Mutex<Vec<(OrderId, SlotNumber)>>,
     pub findings: Mutex<Vec<Finding>>,
     pub refusal: Mutex<Option<BrokerError>>,
     // the next slot made ready is, but the finder doesn't hear of it
@@ -97,9 +96,13 @@ impl Broker for FakeBroker {
         Ok(())
     }
 
-    async fn slots(&self, order: OrderId) -> Result<Vec<Slot>, BrokerError> {
-        *self.slot_reads.lock().await += 1;
+    async fn looked(&self, order: OrderId) -> Result<(), BrokerError> {
+        self.looked.lock().await.push(order);
 
+        Ok(())
+    }
+
+    async fn slots(&self, order: OrderId) -> Result<Vec<Slot>, BrokerError> {
         let slots = self.slots.lock().await;
 
         Ok(slots.iter().filter(|(held, _)| *held == order).map(|(_, slot)| *slot).collect())
@@ -169,18 +172,6 @@ impl Broker for FakeBroker {
             return Err(BrokerError::Unreachable {
                 reason: "the answer was lost".to_owned(),
             });
-        }
-
-        Ok(())
-    }
-
-    async fn release(&self, order: OrderId, slot: SlotNumber) -> Result<(), BrokerError> {
-        self.releases.lock().await.push((order, slot));
-
-        for (held, kept) in self.slots.lock().await.iter_mut() {
-            if *held == order && kept.number() == slot {
-                *kept = Slot::new(slot, kept.reservation(), SlotState::Released);
-            }
         }
 
         Ok(())

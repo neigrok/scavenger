@@ -1,4 +1,5 @@
 use clients::clients_file::ClientsFileError;
+use finder::broker::BrokerError;
 use noon_store::StoreError;
 use tracing_subscriber::filter::ParseError;
 
@@ -14,6 +15,8 @@ pub enum Error {
     Clients(#[from] ClientsFileError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
     #[error(transparent)]
     Site(#[from] noon_site::Error),
     #[error("the log's filter can't be read: {0}")]

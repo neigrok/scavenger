@@ -26,7 +26,7 @@ pub const CHROME: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KH
 
 const HOST: &str = "carswitch.com";
 
-// pages the finder asks for, most urgent first: a delivery comes before a walk, whatever order they arrive in
+// pages the finder asks for, the most pressing last: a delivery comes before a walk, whatever order they arrive in
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     Walk,
@@ -202,7 +202,7 @@ impl Site {
         let mut solved = false;
 
         loop {
-            self.limiter.acquire(priority).await;
+            let _turn = self.limiter.turn(priority).await;
 
             let ask = Ask {
                 url: url.to_owned(),
@@ -218,19 +218,19 @@ impl Site {
 
             match reply.outcome {
                 Outcome::Page(document) => {
-                    self.limiter.read().await;
+                    self.limiter.read();
                     return Ok(Some(document));
                 }
                 Outcome::Gone => {
-                    self.limiter.read().await;
+                    self.limiter.read();
                     return Ok(None);
                 }
                 Outcome::Blocked(Action::Challenge) => {
-                    self.limiter.challenged().await;
+                    self.limiter.challenged();
 
                     match self.door.read(url, &self.session).await {
                         Ok(document) => {
-                            self.limiter.read().await;
+                            self.limiter.read();
                             return Ok(Some(document));
                         }
                         Err(DoorError::Challenged { .. }) if !solved => {
@@ -241,7 +241,7 @@ impl Site {
                     }
                 }
                 Outcome::Blocked(Action::Captcha) => {
-                    self.limiter.challenged().await;
+                    self.limiter.challenged();
 
                     if solved {
                         return Err(SiteError::Challenged {

@@ -26,8 +26,7 @@ finders/              one folder per finder, named after the source it searches
   telegram/             flea-market chats on Telegram, mirrored and read
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
-  finder/               the broker's finder side: its client, following its log, the order flow every finder
-                        shares, reservations
+  finder/               the broker's finder side: its client, and every order answered and looked for on its own
   finder-domain/        pure: the answer every finder gives an order
   seeker/               the broker's seeker side: its client, its log, orders, schedules and their runs,
                         findings and their files, the finders

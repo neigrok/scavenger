@@ -57,8 +57,8 @@ order's fields as seekers write them. The domain decides:
 A yes names what it watches: *Watching Amazon.ae for "dimmable floor lamp", up to 199.50 AED, until the order ends.
 A product's page may not say how warm its light is: that's yours to judge.*
 
-Following the broker, keeping the answer before sending it, sending a kept answer again, and retrying an order
-that couldn't be answered are `libs/finder`'s, shared with every finder (`FollowOrders`).
+Following the broker, keeping the answer and sending it, and looking for each order beside the others are
+[`libs/finder`](../../libs/finder/README.md)'s, shared with every finder.
 
 ---
 
@@ -72,8 +72,9 @@ So a search is read differently from a classifieds site's:
 - **Its best twenty.** Of that page, only the first twenty products within the search's price are taken. Amazon ranks
   them by fit, and each one costs a page read here and a judgment at the seeker.
 - **Until the order ends.** What an order waits for is often a price, so its searches are run every hour
-  (`search_every_minutes`) for as long as its seeker keeps it active. Orders that ask for the same search share one
-  read. A run that left a search unread is followed by another in ten minutes.
+  (`search_every_minutes`) for as long as its seeker keeps it active. Each order's searches are its own and wait for
+  no other order's. A run that missed a search or a product is followed by another within seconds, then less and less
+  often, up to every ten minutes.
 - **News is each order's own.** A product is news to an order once, and again each time it costs at least a
   twentieth less than the order was last told. Prices that rise, or move by a little, are no news.
 - **The page's price is the one told.** The list's price only says whether the page is worth reading. The page's
@@ -81,11 +82,11 @@ So a search is read differently from a classifieds site's:
 
 An order is told of a product only once it holds it. So a delivery that failed is made at the search's next run, and
 so is one whose page said the product couldn't be bought, once it can be. One that was made, though the broker's
-answer was lost, is found made and not repeated, unless the price moved in between. An order that ended meanwhile is
-skipped for the rest of the run.
+answer was lost, is found made and not repeated, unless the price moved in between. An order that ends is dropped at
+once, whatever is being read for it.
 
-What each order was told lives in memory. After a restart, the broker's reservations keep a product from going to
-an order twice at the same price; one whose price moved since goes again.
+What each order was told lives in memory. After a restart, the slots the order holds keep a product from going to it
+twice at the same price; one whose price moved since goes again.
 
 ---
 
@@ -192,16 +193,16 @@ store/    sqlx SQLite: the answers
 app/      the binary: config, the daemon
 ```
 
-`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side, with the order
-flow every finder shares) and `libs/finder-domain` (the answer every finder gives) are shared.
+`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side: every order
+answered and looked for on its own) and `libs/finder-domain` (the answer every finder gives) are shared.
 `scripts/check-architecture.sh` keeps the arrows pointing this way.
 
 **actions**
 
 ```
 orders/judge_order.rs          an order read into searches, within its budget: what libs/finder keeps and sends
-searches/run_searches.rs       each search the orders want, read once, and what is news to each order handed to it
-deliveries/deliver_product.rs  its page read; reserve, upload its record and photos, ready
+searches/run_searches.rs       an order's searches run, and what is news to it handed over: the finder's look
+deliveries/deliver_product.rs  its page read, and its record and photos handed over
 ```
 
 ---
@@ -215,4 +216,4 @@ deliveries/deliver_product.rs  its page read; reserve, upload its record and pho
   moves: the search's price is the cheap signal that decides whether the page is read.
 - Between two runs, a price that fell and rose again isn't seen either.
 - A price is the product's alone: delivery fees, coupons and Prime prices are whatever its page says in words.
-- Orders are served one after another: while a new order's first page is delivered, the next one waits.
+- Amazon is asked one thing at a time, so orders looked for at once share its pace, page by page.

@@ -13,7 +13,7 @@ request at all.
                                                                                  │
  dubizzle.com ◄── each hot search, newest first, every 10 min ◄─────────────────┘
        │
-       └──► what's new to the search ──► the hot orders that want it ──► slots
+       └──► what's new to the order ──► its page ──► slots
 ```
 
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client
@@ -52,33 +52,31 @@ cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a re
 A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, up to 40,000
 AED, in Dubai, for two days. A listing may not say the service history: that's yours to judge.*
 
-Following the broker, keeping the answer before sending it, sending a kept answer again, and retrying an order
-that couldn't be answered are `libs/finder`'s, shared with every finder (`FollowOrders`).
+Following the broker, keeping the answer and sending it, and looking for each order beside the others are
+[`libs/finder`](../../libs/finder/README.md)'s, shared with every finder.
 
 ---
 
 ## 3. Hot searches
 
 An order's query carries its searches and when they go cold: two days after the order was published, as the
-broker says, so a restart doesn't make them hot again. A search is hot while one open order that is still
-within its two days wants it; two orders asking for the same search share it.
+broker says, so a restart doesn't make them hot again.
 
-- **As an order is answered yes**, it is handed what its searches already found, and the ones not read yet
-  are read.
-- **Every 10 minutes** (`search_every_minutes`), the searches no order keeps hot are dropped with what they
-  found, and each hot one is read again.
+- **As an order is answered yes**, its searches are read. Each order's are its own, and wait for no other order's.
+- **Every 10 minutes** (`search_every_minutes`), while it is hot, they are read again. One read after its two days, as
+  after a restart, is the last.
 
-A read goes newest first and stops at the first page that brings nothing the index doesn't already have for
-that search, or at its last page, or three pages deep: the first read of a search takes what Dubizzle lists
-for it now, within reason, and later reads only what was posted since. A listing is new to a search once,
-and again when its price changes. The index lives in memory: a restart reads every hot search anew, and the
-broker's reservations keep a listing from going to an order twice.
+A read goes newest first and stops at the first page that brings nothing the order's search hasn't found before, or at
+its last page, or three pages deep: the first read of a search takes what Dubizzle lists for it now, within reason, and
+later reads only what was posted since. A listing is new to an order once, and again when its price changes. What an
+order's searches found lives in memory: a restart reads them anew, and the slots the order holds keep a listing from
+going to it twice.
 
 ---
 
 ## 4. Delivering
 
-A new listing goes to every hot order whose search found it, if its price is still within that search's.
+A new listing goes to the order whose search found it, if its price is still within that search's.
 Its own page is read first: a listing gone since, or now priced past the search, is let go. A delivery is a
 slot with:
 
@@ -89,7 +87,8 @@ slot with:
 
 Its envelope's title is the listing's title and price, with its period for a rent, its url the listing's page, its reference the
 listing's id. The item reserved is the listing at its price (`dubizzle:<id>:<price>`): a price drop is
-delivered again. A delivery that fails is tried again every minute while its order is open.
+delivered again. The order is owed a listing whose delivery failed, and gets it at the next read, within seconds at
+first and then less and less often.
 
 ---
 
@@ -161,7 +160,7 @@ there too, by model and prompt, so a schedule's next run of the same content cos
 
 ```
 domain/   pure: searches and their sections and emirates, listings and their pages, the reading, the query
-          and its two days, the answer and its reason, the index of what the hot searches found
+          and its two days, the answer and its reason, what an order's searches found
 actions/  one file per action, over the ports: the site, the order reader
 site/     the client: Dubizzle's search and listing APIs, read into the domain
 reader/   Claude: the order reader, its instructions and schema
@@ -169,17 +168,17 @@ store/    sqlx SQLite: the answers
 app/      the binary: config, the daemon
 ```
 
-`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side, with the
-order flow every finder shares) and `libs/finder-domain` (the answer every finder gives) are shared.
+`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side: every order
+answered and looked for on its own) and `libs/finder-domain` (the answer every finder gives) are shared.
 `scripts/check-architecture.sh` keeps the arrows pointing this way.
 
 **actions**
 
 ```
 orders/judge_order.rs          an order read into searches, its budget capping them: what libs/finder keeps and sends
-searches/hot_searches.rs       the searches the open orders keep hot now, and the orders each is run for
+searches/run_searches.rs       an order's searches read, and what is new to it handed over: the finder's look
 searches/read_search.rs        a search, newest first, until a page brings nothing new
-deliveries/deliver_listing.rs  its page read; reserve, upload its record and photos, ready
+deliveries/deliver_listing.rs  its page read, and its record and photos handed over
 ```
 
 ---

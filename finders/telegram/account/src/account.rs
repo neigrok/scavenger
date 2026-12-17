@@ -19,7 +19,7 @@ use telegram_domain::chat::{Chat, ChatId};
 use telegram_domain::post::{Change, Post, PostNumber};
 use telegram_domain::sign_in::{LoginCode, PhoneNumber};
 use time::OffsetDateTime;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, RwLock, mpsc};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
@@ -45,10 +45,15 @@ impl Api {
 
 // the finder's Telegram account over MTProto, kept in a session file that is the account itself
 pub struct TelegramAccount {
+    api: Api,
+    path: PathBuf,
+    // a line serves whoever signed in on it: signing out opens another, and what still runs on the old one fails
+    line: RwLock<Arc<Line>>,
+}
+
+struct Line {
     client: Client,
     session: Arc<StoredSession>,
-    path: PathBuf,
-    api: Api,
     // the connections to Telegram, and the task passing on the account's updates
     runner: Mutex<Option<JoinHandle<()>>>,
     follower: Mutex<Option<JoinHandle<()>>>,
@@ -58,8 +63,8 @@ pub struct TelegramAccount {
     password: Mutex<Option<PasswordToken>>,
 }
 
-impl TelegramAccount {
-    pub async fn open(api: Api, session: &Path) -> Result<Self, TelegramError> {
+impl Line {
+    async fn open(api: &Api, session: &Path) -> Result<Self, TelegramError> {
         let opened =
             StoredSession::open(session).await.map_err(|error| TelegramError::Unreachable {
                 reason: error.to_string(),
@@ -77,8 +82,6 @@ impl TelegramAccount {
         Ok(Self {
             client,
             session: opened,
-            path: session.to_owned(),
-            api,
             runner: Mutex::new(Some(runner)),
             follower: Mutex::new(None),
             updates: Mutex::new(Some(updates)),
@@ -88,23 +91,77 @@ impl TelegramAccount {
         })
     }
 
+    async fn peer(&self, chat: &Chat) -> Result<PeerRef, TelegramError> {
+        if let Some(peer) = self.peers.lock().await.get(&chat.id()) {
+            return Ok(*peer);
+        }
+
+        let unknown = || TelegramError::UnknownChat {
+            username: chat.username().to_owned(),
+        };
+
+        let resolved = self.client.resolve_username(chat.username()).await.map_err(unreachable)?;
+        let peer = resolved
+            .ok_or_else(unknown)?
+            .to_ref()
+            .await
+            .map_err(|error| TelegramError::Unreachable {
+                reason: format!(
+                    "@{} can't be looked up in the session: {error}",
+                    chat.username()
+                ),
+            })?
+            .ok_or_else(unknown)?;
+
+        self.peers.lock().await.insert(chat.id(), peer);
+
+        Ok(peer)
+    }
+
+    async fn password_needed(&self) -> Result<Step, TelegramError> {
+        let password = self
+            .client
+            .invoke(&tl::functions::account::GetPassword {})
+            .await
+            .map_err(unreachable)?;
+        let token = PasswordToken::new(password.into());
+        let hint = token.hint().map(str::to_owned);
+
+        *self.password.lock().await = Some(token);
+
+        Ok(Step::PasswordNeeded { hint })
+    }
+}
+
+impl TelegramAccount {
+    pub async fn open(api: Api, session: &Path) -> Result<Self, TelegramError> {
+        let line = Line::open(&api, session).await?;
+
+        Ok(Self {
+            api,
+            path: session.to_owned(),
+            line: RwLock::new(Arc::new(line)),
+        })
+    }
+
     // passes on what happens in the account's groups and channels as it happens, until it signs out;
     // an account followed already goes on as it was
     pub async fn follow(&self, changes: mpsc::Sender<Change>) -> Result<(), TelegramError> {
-        let mut follower = self.follower.lock().await;
+        let line = self.line().await;
+        let mut follower = line.follower.lock().await;
 
         if follower.is_some() {
             return Ok(());
         }
 
-        let Some(updates) = self.updates.lock().await.take() else {
+        let Some(updates) = line.updates.lock().await.take() else {
             return Err(TelegramError::Unreachable {
                 reason: "the account's updates were taken by a start that failed: they come back with a restart"
                     .to_owned(),
             });
         };
 
-        let mut stream = self
+        let mut stream = line
             .client
             .stream_updates(updates, UpdatesConfiguration { catch_up: true })
             .await
@@ -177,9 +234,11 @@ impl TelegramAccount {
     }
 
     // signs the account out at Telegram, where the session leaves the account's devices, and forgets it here:
-    // what is left is the session, empty, opened afresh for the next account to sign in
-    pub async fn sign_out(&self) -> Result<TelegramAccount, TelegramError> {
-        match self.client.sign_out().await {
+    // what is left is the session, empty, and a new line for the next account to sign in on
+    pub async fn sign_out(&self) -> Result<(), TelegramError> {
+        let line = self.line().await;
+
+        match line.client.sign_out().await {
             Ok(_) => {}
             // signed out already: from the account's devices, or by Telegram
             Err(InvocationError::Rpc(error)) if error.code == 401 => {}
@@ -187,7 +246,7 @@ impl TelegramAccount {
         }
 
         // each task is waited for, so none writes to the session after it is emptied
-        if let Some(follower) = self.follower.lock().await.take() {
+        if let Some(follower) = line.follower.lock().await.take() {
             follower.abort();
 
             if let Err(error) = follower.await
@@ -197,77 +256,45 @@ impl TelegramAccount {
             }
         }
 
-        self.client.disconnect();
+        line.client.disconnect();
 
-        if let Some(runner) = self.runner.lock().await.take()
+        if let Some(runner) = line.runner.lock().await.take()
             && let Err(error) = runner.await
         {
             warn!(%error, "the signed-out account's connections ended badly");
         }
 
-        self.session.forget().await.map_err(|error| TelegramError::Unreachable {
+        line.session.forget().await.map_err(|error| TelegramError::Unreachable {
             reason: error.to_string(),
         })?;
 
-        TelegramAccount::open(Api::new(self.api.id, &self.api.hash), &self.path).await
+        let opened = Line::open(&self.api, &self.path).await?;
+        *self.line.write().await = Arc::new(opened);
+
+        Ok(())
     }
 
-    async fn peer(&self, chat: &Chat) -> Result<PeerRef, TelegramError> {
-        if let Some(peer) = self.peers.lock().await.get(&chat.id()) {
-            return Ok(*peer);
-        }
-
-        let unknown = || TelegramError::UnknownChat {
-            username: chat.username().to_owned(),
-        };
-
-        let resolved = self.client.resolve_username(chat.username()).await.map_err(unreachable)?;
-        let peer = resolved
-            .ok_or_else(unknown)?
-            .to_ref()
-            .await
-            .map_err(|error| TelegramError::Unreachable {
-                reason: format!(
-                    "@{} can't be looked up in the session: {error}",
-                    chat.username()
-                ),
-            })?
-            .ok_or_else(unknown)?;
-
-        self.peers.lock().await.insert(chat.id(), peer);
-
-        Ok(peer)
+    async fn line(&self) -> Arc<Line> {
+        Arc::clone(&*self.line.read().await)
     }
 
     async fn export_login(&self) -> Result<tl::enums::auth::LoginToken, InvocationError> {
+        let line = self.line().await;
         let export = tl::functions::auth::ExportLoginToken {
             api_id: self.api.id,
             api_hash: self.api.hash.clone(),
             except_ids: Vec::new(),
         };
 
-        self.client.invoke(&export).await
-    }
-
-    async fn password_needed(&self) -> Result<Step, TelegramError> {
-        let password = self
-            .client
-            .invoke(&tl::functions::account::GetPassword {})
-            .await
-            .map_err(unreachable)?;
-        let token = PasswordToken::new(password.into());
-        let hint = token.hint().map(str::to_owned);
-
-        *self.password.lock().await = Some(token);
-
-        Ok(Step::PasswordNeeded { hint })
+        line.client.invoke(&export).await
     }
 }
 
 #[async_trait]
 impl Telegram for TelegramAccount {
     async fn signed_in_as(&self) -> Result<Option<String>, TelegramError> {
-        let me = match self.client.get_me().await {
+        let line = self.line().await;
+        let me = match line.client.get_me().await {
             Ok(me) => me,
             Err(InvocationError::Rpc(error)) if error.code == 401 => return Ok(None),
             Err(error) => return Err(unreachable(error)),
@@ -299,13 +326,14 @@ impl Telegram for TelegramAccount {
     }
 
     async fn await_scan(&self, login: &QrLogin) -> Result<Step, TelegramError> {
+        let line = self.line().await;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
 
             let exported = match self.export_login().await {
                 Ok(exported) => exported,
                 Err(error) if error.is("SESSION_PASSWORD_NEEDED") => {
-                    return self.password_needed().await;
+                    return line.password_needed().await;
                 }
                 Err(error) => return Err(unreachable(error)),
             };
@@ -322,7 +350,7 @@ impl Telegram for TelegramAccount {
             };
 
             // the account lives in another datacenter: the session moves there before the login is taken
-            self.session.set_home_dc_id(step.dc_id).await.map_err(|error| {
+            line.session.set_home_dc_id(step.dc_id).await.map_err(|error| {
                 TelegramError::Unreachable {
                     reason: format!(
                         "the session can't move to datacenter {}: {error}",
@@ -333,7 +361,7 @@ impl Telegram for TelegramAccount {
 
             let import = tl::functions::auth::ImportLoginToken { token: step.token };
 
-            return match self.client.invoke_in_dc(step.dc_id, &import).await {
+            return match line.client.invoke_in_dc(step.dc_id, &import).await {
                 Ok(tl::enums::auth::LoginToken::Success(_)) => Ok(Step::SignedIn),
                 Ok(
                     tl::enums::auth::LoginToken::Token(_)
@@ -341,14 +369,15 @@ impl Telegram for TelegramAccount {
                 ) => Err(TelegramError::SignInRefused {
                     reason: format!("datacenter {} didn't take the scanned code", step.dc_id),
                 }),
-                Err(error) if error.is("SESSION_PASSWORD_NEEDED") => self.password_needed().await,
+                Err(error) if error.is("SESSION_PASSWORD_NEEDED") => line.password_needed().await,
                 Err(error) => Err(unreachable(error)),
             };
         }
     }
 
     async fn send_code(&self, phone: &PhoneNumber) -> Result<(), TelegramError> {
-        let token = match self.client.request_login_code(phone.value(), &self.api.hash).await {
+        let line = self.line().await;
+        let token = match line.client.request_login_code(phone.value(), &self.api.hash).await {
             Ok(token) => token,
             Err(InvocationError::Rpc(error)) => {
                 return Err(TelegramError::SignInRefused {
@@ -358,13 +387,14 @@ impl Telegram for TelegramAccount {
             Err(error) => return Err(unreachable(error)),
         };
 
-        *self.login.lock().await = Some(token);
+        *line.login.lock().await = Some(token);
 
         Ok(())
     }
 
     async fn enter_code(&self, code: &LoginCode) -> Result<Step, TelegramError> {
-        let login = self.login.lock().await;
+        let line = self.line().await;
+        let login = line.login.lock().await;
 
         let Some(token) = login.as_ref() else {
             return Err(TelegramError::SignInRefused {
@@ -372,12 +402,12 @@ impl Telegram for TelegramAccount {
             });
         };
 
-        match self.client.sign_in(token, code.value()).await {
+        match line.client.sign_in(token, code.value()).await {
             Ok(_) => Ok(Step::SignedIn),
             Err(SignInError::PasswordRequired(password)) => {
                 let hint = password.hint().map(str::to_owned);
 
-                *self.password.lock().await = Some(password);
+                *line.password.lock().await = Some(password);
 
                 Ok(Step::PasswordNeeded { hint })
             }
@@ -396,12 +426,13 @@ impl Telegram for TelegramAccount {
     }
 
     async fn enter_password(&self, password: &str) -> Result<(), TelegramError> {
-        let kept = self.password.lock().await.take();
+        let line = self.line().await;
+        let kept = line.password.lock().await.take();
 
         let token = match kept {
             Some(token) => token,
             None => {
-                let fetched = self
+                let fetched = line
                     .client
                     .invoke(&tl::functions::account::GetPassword {})
                     .await
@@ -411,10 +442,10 @@ impl Telegram for TelegramAccount {
             }
         };
 
-        match self.client.check_password(token, password.as_bytes()).await {
+        match line.client.check_password(token, password.as_bytes()).await {
             Ok(_) => Ok(()),
             Err(SignInError::InvalidPassword(token)) => {
-                *self.password.lock().await = Some(token);
+                *line.password.lock().await = Some(token);
 
                 Err(TelegramError::SignInRefused {
                     reason: "the password is wrong".to_owned(),
@@ -432,12 +463,13 @@ impl Telegram for TelegramAccount {
     }
 
     async fn join(&self, username: &str) -> Result<Joined, TelegramError> {
+        let line = self.line().await;
         let username = username.trim_start_matches('@');
         let unknown = || TelegramError::UnknownChat {
             username: username.to_owned(),
         };
 
-        let resolved = self.client.resolve_username(username).await.map_err(unreachable)?;
+        let resolved = line.client.resolve_username(username).await.map_err(unreachable)?;
         let peer = resolved.ok_or_else(unknown)?;
 
         match &peer {
@@ -462,7 +494,7 @@ impl Telegram for TelegramAccount {
             })?
             .ok_or_else(unknown)?;
 
-        let joined = match self.client.join_chat(peer_ref).await {
+        let joined = match line.client.join_chat(peer_ref).await {
             Ok(_) => Joined::Member(chat),
             Err(error) if error.is("USER_ALREADY_PARTICIPANT") => Joined::Member(chat),
             // the chat's admins let members in: the request waits for one of them, as it did if asked before
@@ -475,7 +507,7 @@ impl Telegram for TelegramAccount {
             }
         };
 
-        self.peers.lock().await.insert(joined.chat().id(), peer_ref);
+        line.peers.lock().await.insert(joined.chat().id(), peer_ref);
 
         Ok(joined)
     }
@@ -485,8 +517,9 @@ impl Telegram for TelegramAccount {
         chat: &Chat,
         before: Option<PostNumber>,
     ) -> Result<Vec<Post>, TelegramError> {
-        let peer = self.peer(chat).await?;
-        let mut messages = self.client.iter_messages(peer).limit(PAGE);
+        let line = self.line().await;
+        let peer = line.peer(chat).await?;
+        let mut messages = line.client.iter_messages(peer).limit(PAGE);
 
         if let Some(before) = before {
             messages = messages.offset_id(before.value());
@@ -506,13 +539,14 @@ impl Telegram for TelegramAccount {
         chat: &Chat,
         numbers: &[PostNumber],
     ) -> Result<Vec<Photo>, TelegramError> {
+        let line = self.line().await;
         if numbers.is_empty() {
             return Ok(Vec::new());
         }
 
-        let peer = self.peer(chat).await?;
+        let peer = line.peer(chat).await?;
         let ids = numbers.iter().map(|number| number.value()).collect::<Vec<_>>();
-        let messages = self.client.get_messages_by_id(peer, &ids).await.map_err(unreachable)?;
+        let messages = line.client.get_messages_by_id(peer, &ids).await.map_err(unreachable)?;
 
         let mut photos = Vec::new();
 
@@ -521,7 +555,7 @@ impl Telegram for TelegramAccount {
                 continue;
             };
 
-            let mut download = self.client.iter_download(&media);
+            let mut download = line.client.iter_download(&media);
             let mut jpeg = Vec::new();
 
             while let Some(chunk) = download.next().await.map_err(unreachable)? {

@@ -1,90 +1,85 @@
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-use std::time::{Duration, Instant};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+pub const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Waiter<P> {
+struct Ticket<P> {
     priority: P,
     seq: Reverse<u64>,
 }
 
 #[derive(Debug)]
 struct State<P> {
+    waiting: BTreeSet<Ticket<P>>,
+    // when the turn that is on was taken
+    taken_at: Option<Instant>,
     next_at: Instant,
-    queue: BinaryHeap<Waiter<P>>,
     seq: u64,
     pause: Duration,
 }
 
+// keeps the pace a site is asked at: one at a time, the most pressing first, each an interval after the one before
 pub struct Limiter<P> {
     interval: Duration,
     changed: Notify,
     state: Mutex<State<P>>,
 }
 
-pub const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+// a place in the queue, and then the turn itself: held until the site has answered. Dropped at any time, waiting or
+// taken, it lets the next one go
+#[must_use = "the site is the next one's as soon as the turn is dropped"]
+pub struct Turn<'a, P: Copy + Ord> {
+    limiter: &'a Limiter<P>,
+    ticket: Ticket<P>,
+}
 
-impl<P: Copy + Ord + Send> Limiter<P> {
+impl<P: Copy + Ord> Limiter<P> {
     pub fn new(interval: Duration) -> Self {
         Self {
             interval,
             changed: Notify::new(),
             state: Mutex::new(State {
+                waiting: BTreeSet::new(),
+                taken_at: None,
                 next_at: Instant::now(),
-                queue: BinaryHeap::new(),
                 seq: 0,
                 pause: Duration::ZERO,
             }),
         }
     }
 
-    pub async fn acquire(&self, priority: P) {
-        let ticket = {
-            let mut state = self.state.lock().await;
-            state.seq += 1;
-
-            let waiter = Waiter {
-                priority,
-                seq: Reverse(state.seq),
-            };
-
-            state.queue.push(waiter);
-            waiter
-        };
+    pub async fn turn(&self, priority: P) -> Turn<'_, P> {
+        let turn = Turn::queued(self, priority);
 
         loop {
-            let notified = self.changed.notified();
+            // listened to before the queue is read, so nothing that changes in between is missed
+            let changed = self.changed.notified();
 
-            if self.head().await != Some(ticket) {
-                notified.await;
+            let Some(at) = turn.take() else {
+                changed.await;
                 continue;
+            };
+
+            if at <= Instant::now() {
+                return turn;
             }
 
-            let wait = self.wait().await;
-
-            if !wait.is_zero() {
-                tokio::time::sleep(wait).await;
+            // somebody more pressing may come meanwhile
+            tokio::select! {
+                _ = tokio::time::sleep_until(at) => {}
+                _ = changed => {}
             }
-
-            let mut state = self.state.lock().await;
-
-            if state.queue.peek() != Some(&ticket) {
-                continue;
-            }
-
-            state.queue.pop();
-            state.next_at = Instant::now() + self.interval + state.pause;
-
-            drop(state);
-            self.changed.notify_waiters();
-            return;
         }
     }
 
-    pub async fn challenged(&self) {
-        let mut state = self.state.lock().await;
+    pub fn challenged(&self) {
+        let mut state = self.state();
 
         state.pause = if state.pause.is_zero() {
             self.interval
@@ -93,31 +88,70 @@ impl<P: Copy + Ord + Send> Limiter<P> {
         };
     }
 
-    pub async fn read(&self) {
-        let mut state = self.state.lock().await;
-
-        state.pause = Duration::ZERO;
+    pub fn read(&self) {
+        self.state().pause = Duration::ZERO;
     }
 
-    pub async fn pause(&self) -> Duration {
-        self.state.lock().await.pause
+    pub fn pause(&self) -> Duration {
+        self.state().pause
     }
 
-    async fn head(&self) -> Option<Waiter<P>> {
-        self.state.lock().await.queue.peek().copied()
+    // the state is whole between any two statements, so one who panicked holding it left it fit to use
+    fn state(&self) -> MutexGuard<'_, State<P>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<'a, P: Copy + Ord> Turn<'a, P> {
+    fn queued(limiter: &'a Limiter<P>, priority: P) -> Self {
+        let mut state = limiter.state();
+        state.seq += 1;
+
+        let ticket = Ticket {
+            priority,
+            seq: Reverse(state.seq),
+        };
+        state.waiting.insert(ticket);
+
+        Self { limiter, ticket }
     }
 
-    async fn wait(&self) -> Duration {
-        let state = self.state.lock().await;
+    // when the turn may start, if it is this one's: taken at once when that is now
+    fn take(&self) -> Option<Instant> {
+        let mut state = self.limiter.state();
 
-        state.next_at.saturating_duration_since(Instant::now())
+        if state.taken_at.is_some() || state.waiting.last() != Some(&self.ticket) {
+            return None;
+        }
+
+        let now = Instant::now();
+        let next_at = state.next_at;
+
+        if next_at <= now {
+            state.waiting.remove(&self.ticket);
+            state.taken_at = Some(now);
+        }
+
+        Some(next_at)
+    }
+}
+
+impl<P: Copy + Ord> Drop for Turn<'_, P> {
+    fn drop(&mut self) {
+        let mut state = self.limiter.state();
+        let was_waiting = state.waiting.remove(&self.ticket);
+
+        if !was_waiting && let Some(taken_at) = state.taken_at.take() {
+            state.next_at = taken_at + self.limiter.interval + state.pause;
+        }
+
+        drop(state);
+        self.limiter.changed.notify_waiters();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex as StdMutex};
-
     use super::*;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,56 +161,77 @@ mod tests {
         Delivery,
     }
 
-    fn interval() -> Duration {
-        Duration::from_millis(1)
+    #[tokio::test(start_paused = true)]
+    async fn turns_go_one_at_a_time_by_priority_and_an_interval_apart() {
+        let limiter = Limiter::new(Duration::from_secs(1));
+        let started = Instant::now();
+        let served = Mutex::new(Vec::new());
+
+        let ask = async |need: Need, comes_after: u64, takes: u64| {
+            tokio::time::sleep(Duration::from_millis(comes_after)).await;
+            let turn = limiter.turn(need).await;
+
+            served.lock().unwrap().push((need, started.elapsed().as_millis()));
+            tokio::time::sleep(Duration::from_millis(takes)).await;
+            drop(turn);
+        };
+
+        // the second turn takes longer than the interval, and nobody asks before it is over
+        tokio::join!(
+            ask(Need::Walk, 0, 100),
+            ask(Need::Walk, 10, 0),
+            ask(Need::Latest, 20, 0),
+            ask(Need::Delivery, 30, 3000),
+        );
+
+        assert_eq!(
+            *served.lock().unwrap(),
+            [
+                (Need::Walk, 0),
+                (Need::Delivery, 1000),
+                (Need::Latest, 4000),
+                (Need::Walk, 5000),
+            ]
+        );
     }
 
-    #[tokio::test]
-    async fn calls_are_served_by_priority_whatever_order_they_arrived_in() {
-        let limiter = Arc::new(Limiter::new(Duration::from_millis(100)));
-        limiter.acquire(Need::Walk).await;
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_given_up_waiting_or_taken_lets_the_next_go() {
+        let limiter = Limiter::new(Duration::from_secs(1));
+        let first = limiter.turn(Need::Delivery).await;
 
-        let served = Arc::new(StdMutex::new(Vec::new()));
-        let mut tasks = Vec::new();
+        let given_up_waiting =
+            tokio::time::timeout(Duration::from_millis(100), limiter.turn(Need::Delivery)).await;
+        assert!(given_up_waiting.is_err());
 
-        for (priority, name, delay) in [
-            (Need::Walk, "walk", 0),
-            (Need::Latest, "latest", 5),
-            (Need::Delivery, "delivery", 10),
-        ] {
-            let limiter = Arc::clone(&limiter);
-            let served = Arc::clone(&served);
+        drop(first);
 
-            tasks.push(tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(delay)).await;
-                limiter.acquire(priority).await;
-                served.lock().unwrap().push(name);
-            }));
-        }
-
-        for task in tasks {
-            task.await.unwrap();
-        }
-
-        assert_eq!(*served.lock().unwrap(), ["delivery", "latest", "walk"]);
+        let next = tokio::time::timeout(Duration::from_secs(2), limiter.turn(Need::Walk)).await;
+        assert!(next.is_ok());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn challenges_double_the_pause_up_to_a_minute_and_a_page_read_clears_it() {
-        let limiter = Limiter::<Need>::new(interval());
+        let limiter = Limiter::new(Duration::from_secs(1));
+        let started = Instant::now();
 
-        limiter.challenged().await;
-        assert_eq!(limiter.pause().await, interval());
+        let challenged = limiter.turn(Need::Walk).await;
+        limiter.challenged();
+        limiter.challenged();
+        assert_eq!(limiter.pause(), Duration::from_secs(2));
+        drop(challenged);
 
-        limiter.challenged().await;
-        assert_eq!(limiter.pause().await, interval() * 2);
+        // the interval, and the pause on top
+        let next = limiter.turn(Need::Walk).await;
+        assert_eq!(started.elapsed(), Duration::from_secs(3));
+        drop(next);
 
         for _ in 0..20 {
-            limiter.challenged().await;
+            limiter.challenged();
         }
-        assert_eq!(limiter.pause().await, LONGEST_PAUSE);
+        assert_eq!(limiter.pause(), LONGEST_PAUSE);
 
-        limiter.read().await;
-        assert_eq!(limiter.pause().await, Duration::ZERO);
+        limiter.read();
+        assert_eq!(limiter.pause(), Duration::ZERO);
     }
 }

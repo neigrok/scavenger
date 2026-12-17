@@ -16,11 +16,12 @@ pub const SITE: &str = "https://uae.dubizzle.com";
 pub const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 \
                              (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-// pages the finder asks for, most urgent first: a delivery comes before a search read
+// pages the finder asks for, the most pressing last. A search is one page and all a new order has to go by, so it goes
+// before what other orders have still to read
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
-    Search,
     Listing,
+    Search,
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +126,7 @@ impl DubizzleSite {
     }
 
     async fn send(&self, request: Request, priority: Priority) -> Result<Response, SiteError> {
-        self.limiter.acquire(priority).await;
+        let _turn = self.limiter.turn(priority).await;
 
         Ok(self.api.send(request).await?)
     }

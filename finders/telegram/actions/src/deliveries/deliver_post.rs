@@ -1,5 +1,5 @@
-use finder::broker::{Broker, BrokerError, Envelope, File, OrderId, ReservationId, SlotNumber};
-use finder::reservations::Reservations;
+use finder::broker::{BrokerError, Envelope, File, SlotNumber};
+use finder::courier::{self, Courier, Parcel};
 use telegram_domain::delivery::Delivery;
 
 use crate::repositories::{ChatRepository, PostRepository, StoreError};
@@ -20,14 +20,12 @@ pub enum Delivered {
     Sent(SlotNumber),
     // the order already holds it
     Held,
-    // the post was deleted, or the order ended
+    // the post was deleted
     Moot,
 }
 
 // hands a post to an order as it was written: its text and its album's photos, fetched from Telegram
 pub struct DeliverPost<'a> {
-    broker: &'a dyn Broker,
-    reservations: &'a Reservations,
     telegram: &'a dyn Telegram,
     posts: &'a dyn PostRepository,
     chats: &'a dyn ChatRepository,
@@ -35,15 +33,11 @@ pub struct DeliverPost<'a> {
 
 impl<'a> DeliverPost<'a> {
     pub fn new(
-        broker: &'a dyn Broker,
-        reservations: &'a Reservations,
         telegram: &'a dyn Telegram,
         posts: &'a dyn PostRepository,
         chats: &'a dyn ChatRepository,
     ) -> Self {
         Self {
-            broker,
-            reservations,
             telegram,
             posts,
             chats,
@@ -52,12 +46,10 @@ impl<'a> DeliverPost<'a> {
 
     pub async fn run(
         &self,
-        order: OrderId,
         delivery: &Delivery,
+        courier: &mut Courier<'_>,
     ) -> Result<Delivered, DeliverPostError> {
-        let reservation = ReservationId::new(order, delivery.key());
-
-        if self.reservations.holds(self.broker, order, reservation).await? {
+        if courier.holds(delivery.key()) {
             return Ok(Delivered::Held);
         }
 
@@ -84,46 +76,24 @@ impl<'a> DeliverPost<'a> {
             .collect::<Vec<_>>();
         let photos = self.telegram.photos(&chat, &numbers).await?;
 
-        let mut files = vec![File::new(
+        let message = File::new(
             "message.txt",
             "text/plain; charset=utf-8",
             post.text().as_bytes().to_vec(),
-        )];
-        let mut envelope = Envelope::new(delivery.observed_at(), delivery.title())
+        );
+        let envelope = Envelope::new(delivery.observed_at(), delivery.title())
             .with_url(delivery.url())
-            .with_reference(delivery.reference())
-            .with_role("message.txt", "message");
+            .with_reference(delivery.reference());
+        let mut parcel = Parcel::new(envelope).with_file(message, "message");
 
-        for (index, photo) in photos.iter().enumerate() {
-            let name = format!("photo-{}.jpg", index + 1);
-
-            files.push(File::new(&name, "image/jpeg", photo.jpeg().to_vec()));
-            envelope = envelope.with_role(&name, "photo");
+        for photo in photos {
+            parcel = parcel.with_photo("image/jpeg", photo.jpeg().to_vec());
         }
 
-        let slot = match self.broker.reserve(order, reservation).await {
-            Ok(slot) => slot,
-            Err(error) if error.closed_order() => return Ok(Delivered::Moot),
-            Err(error) => return Err(error.into()),
-        };
-
-        for file in &files {
-            match self.broker.upload(order, slot, file).await {
-                Ok(()) => {}
-                Err(error) if error.closed_order() => return Ok(Delivered::Moot),
-                Err(error) => return Err(error.into()),
-            }
-        }
-
-        match self.broker.ready(order, slot, &envelope).await {
-            Ok(()) => {}
-            Err(error) if error.closed_order() => return Ok(Delivered::Moot),
-            Err(error) => return Err(error.into()),
-        }
-
-        self.reservations.take(order, reservation).await;
-
-        Ok(Delivered::Sent(slot))
+        Ok(match courier.deliver(delivery.key(), &parcel).await? {
+            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
+            courier::Delivered::Held => Delivered::Held,
+        })
     }
 }
 
@@ -144,7 +114,7 @@ mod tests {
     #[tokio::test]
     async fn a_post_goes_with_its_album_s_photos_once() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let telegram = FakeTelegram::new();
         let posts = FakePosts::new();
         let chats = FakeChats::new();
@@ -163,10 +133,10 @@ mod tests {
         );
         let delivery = query.deliveries(&[sofa_ad(&caption, 500)], &[watched_chat()]).remove(0);
 
-        let action = DeliverPost::new(&broker, &reservations, &telegram, &posts, &chats);
+        let action = DeliverPost::new(&telegram, &posts, &chats);
 
-        let first = action.run(order_id(1), &delivery).await.unwrap();
-        let again = action.run(order_id(1), &delivery).await.unwrap();
+        let first = action.run(&delivery, &mut courier).await.unwrap();
+        let again = action.run(&delivery, &mut courier).await.unwrap();
 
         let uploaded = broker
             .uploads
@@ -183,27 +153,5 @@ mod tests {
         assert_eq!(envelope.title(), "Grey corner sofa, 500 AED");
         assert_eq!(envelope.url(), Some("https://t.me/fleamarket/20"));
         assert_eq!(envelope.reference(), Some("fleamarket/20"));
-    }
-
-    #[tokio::test]
-    async fn an_ended_order_makes_the_delivery_moot() {
-        let broker = FakeBroker::refusing(BrokerError::NotActive { order: order_id(1) });
-        let reservations = Reservations::new();
-        let telegram = FakeTelegram::new();
-        let posts = FakePosts::new();
-        let chats = FakeChats::new();
-
-        chats.put(&watched_chat()).await.unwrap();
-        posts.put_all(&[post(1, 20)]).await.unwrap();
-
-        let query = Query::new(BTreeSet::from([Category::Furniture]), Vec::new(), None);
-        let delivery = query.deliveries(&[sofa_ad(&post(1, 20), 500)], &[watched_chat()]).remove(0);
-
-        let delivered = DeliverPost::new(&broker, &reservations, &telegram, &posts, &chats)
-            .run(order_id(1), &delivery)
-            .await
-            .unwrap();
-
-        assert_eq!(delivered, Delivered::Moot);
     }
 }

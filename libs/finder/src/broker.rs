@@ -198,7 +198,7 @@ impl Registered {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    Published(Order),
+    Published(OrderId),
     Ended(OrderId),
 }
 
@@ -434,6 +434,9 @@ pub trait Broker: Send + Sync {
         reason: &str,
     ) -> Result<(), BrokerError>;
 
+    // says that the finder has looked through all its place has for the order now; saying it again changes nothing
+    async fn looked(&self, order: OrderId) -> Result<(), BrokerError>;
+
     async fn slots(&self, order: OrderId) -> Result<Vec<Slot>, BrokerError>;
 
     async fn reserve(
@@ -455,8 +458,6 @@ pub trait Broker: Send + Sync {
         slot: SlotNumber,
         envelope: &Envelope,
     ) -> Result<(), BrokerError>;
-
-    async fn release(&self, order: OrderId, slot: SlotNumber) -> Result<(), BrokerError>;
 
     async fn findings_since(&self, since: OffsetDateTime) -> Result<Vec<Finding>, BrokerError>;
 }

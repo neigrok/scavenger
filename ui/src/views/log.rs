@@ -87,6 +87,11 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
                             ": " (reason)
                         }
                     }
+                    Ok(EventKind::OfferLooked { order, finder }) => {
+                        a href=(finder_link(finder)) { (finder.as_str()) }
+                        " has looked for "
+                        a href=(order_link(*order)) { (short_id(order.uuid())) }
+                    }
                     Ok(EventKind::OrderEnded { order, state }) => {
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                         " " (state_badge(state.name()))

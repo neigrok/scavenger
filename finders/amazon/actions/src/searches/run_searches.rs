@@ -1,54 +1,49 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
-use amazon_domain::search::{Query, Search};
+use amazon_domain::search::Query;
 use amazon_domain::told::Told;
-use finder::broker::{Broker, OrderId};
+use async_trait::async_trait;
+use finder::courier::Courier;
+use finder::look::{Again, Look, LookError};
 use finder::open_orders::OpenOrder;
-use finder::reservations::Reservations;
 use time::OffsetDateTime;
 use tracing::{info, warn};
 
-use crate::deliveries::deliver_product::{DeliverProduct, Delivered};
-use crate::site::Site;
+use crate::deliveries::deliver_product::{DeliverProduct, DeliverProductError, Delivered};
+use crate::site::{Site, SiteError};
 
-// runs the searches of the orders given, each once however many orders want it, and hands each order what is
-// news to it. A delivery that failed is still news the next time the search is run. Answers how many of the
-// searches couldn't be read
+// looks for an order on Amazon: runs each of its searches, and brings it what is news to it, then again and again. No
+// open order, no search
 pub struct RunSearches<'a> {
     site: &'a dyn Site,
-    deliver: DeliverProduct<'a>,
+    every: Duration,
 }
 
 impl<'a> RunSearches<'a> {
-    pub fn new(broker: &'a dyn Broker, reservations: &'a Reservations, site: &'a dyn Site) -> Self {
-        Self {
-            site,
-            deliver: DeliverProduct::new(broker, reservations, site),
-        }
+    pub fn new(site: &'a dyn Site, every: Duration) -> Self {
+        Self { site, every }
     }
+}
 
-    pub async fn run(
+#[async_trait]
+impl Look<Query, Told> for RunSearches<'_> {
+    async fn look(
         &self,
-        orders: &[&OpenOrder<Query>],
-        told: &mut BTreeMap<OrderId, Told>,
-    ) -> usize {
-        let mut wanted = BTreeMap::<&Search, Vec<OrderId>>::new();
+        order: &OpenOrder<Query>,
+        told: &mut Told,
+        courier: &mut Courier<'_>,
+    ) -> Result<Again, LookError> {
+        let id = order.id();
+        let deliver = DeliverProduct::new(self.site);
+        let mut searches_missed = 0;
+        let mut products_missed = 0;
 
-        for open in orders {
-            for search in open.query().searches() {
-                wanted.entry(search).or_default().push(open.id());
-            }
-        }
-
-        let mut ended = BTreeSet::new();
-        let mut unread = 0;
-
-        for (search, orders) in wanted {
+        for search in order.query().searches() {
             let listed = match self.site.search(search).await {
                 Ok(listed) => listed,
                 Err(error) => {
-                    warn!(%error, search = search.describe(), "the search can't be read");
-                    unread += 1;
+                    warn!(%error, order = %id, search = search.describe(), "the search can't be read");
+                    searches_missed += 1;
                     continue;
                 }
             };
@@ -56,6 +51,7 @@ impl<'a> RunSearches<'a> {
             let best = search.best(&listed);
 
             info!(
+                order = %id,
                 search = search.describe(),
                 listed = listed.len(),
                 taken = best.len(),
@@ -63,42 +59,45 @@ impl<'a> RunSearches<'a> {
             );
 
             for product in best {
-                for order in &orders {
-                    if ended.contains(order) {
-                        continue;
+                let asin = product.asin().as_str();
+                let delivered =
+                    deliver.run(search, product, told, courier, OffsetDateTime::now_utc()).await;
+
+                match delivered {
+                    Ok(Delivered::Sent(slot)) => info!(order = %id, %slot, asin, "delivered"),
+                    Ok(Delivered::Known) => {}
+                    Ok(Delivered::NotOffered) => {
+                        info!(order = %id, asin, "listed, but its page doesn't offer it within the search")
                     }
-
-                    let told = told.entry(*order).or_default();
-                    let delivered = self
-                        .deliver
-                        .run(*order, search, product, told, OffsetDateTime::now_utc())
-                        .await;
-                    let asin = product.asin().as_str();
-
-                    match delivered {
-                        Ok(Delivered::Sent(slot)) => info!(%order, %slot, asin, "delivered"),
-                        Ok(Delivered::Known) => {}
-                        Ok(Delivered::NotOffered) => {
-                            info!(%order, asin, "listed, but its page doesn't offer it within the search")
-                        }
-                        Ok(Delivered::OrderEnded) => {
-                            ended.insert(*order);
-                        }
-                        Err(error) => {
-                            warn!(%error, %order, asin, "the delivery failed, and waits for the search's next run")
-                        }
+                    Err(DeliverProductError::Broker(error)) if error.closed_order() => {
+                        return Err(error.into());
+                    }
+                    // a page that no longer reads won't read at the next look either
+                    Err(DeliverProductError::Site(error @ SiteError::Changed { .. })) => {
+                        warn!(%error, order = %id, asin, "the product is passed over")
+                    }
+                    Err(error) => {
+                        warn!(%error, order = %id, asin, "the delivery failed, and waits for the next look");
+                        products_missed += 1;
                     }
                 }
             }
         }
 
-        unread
+        if searches_missed + products_missed > 0 {
+            return Err(LookError::new(&format!(
+                "searches missed: {searches_missed}, products missed: {products_missed}"
+            )));
+        }
+
+        Ok(Again::After(self.every))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use amazon_domain::price::Aed;
+    use amazon_domain::search::Search;
     use finder::broker::BrokerError;
     use finder::testing::FakeBroker;
 
@@ -106,86 +105,78 @@ mod tests {
     use crate::testing::{FakeSite, lamp, order, order_id};
 
     #[tokio::test]
-    async fn a_search_two_orders_share_is_read_once_and_each_hears_only_what_is_news_to_it() {
+    async fn an_order_hears_of_a_product_once_and_again_when_it_is_clearly_cheaper() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
         let site = FakeSite::new();
-        let mut told = BTreeMap::new();
+        let mut told = Told::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let lamps = Search::new("floor lamp", Some(Aed::new(200, 0)));
-        let first = OpenOrder::new(order(1, None), Query::new(vec![lamps.clone()]));
-        let second = OpenOrder::new(order(2, None), Query::new(vec![lamps]));
+        let open = OpenOrder::new(order(1, None), Query::new(vec![lamps]));
+        let hourly = Duration::from_secs(3600);
+        let look = RunSearches::new(&site, hourly);
 
-        let action = RunSearches::new(&broker, &reservations, &site);
+        // one lamp fits and the other is too dear, then it is a little cheaper, then clearly cheaper and both fit
+        for (first, second) in [(150, 250), (148, 250), (120, 190)] {
+            site.list([lamp("B000000001", first), lamp("B000000002", second)]).await;
 
-        // one lamp fits, the other is too dear
-        site.list([lamp("B000000001", 150), lamp("B000000002", 250)]).await;
-        action.run(&[&first], &mut told).await;
-
-        // a little cheaper: news only to the order that hasn't heard of it
-        site.list([lamp("B000000001", 148), lamp("B000000002", 250)]).await;
-        action.run(&[&first, &second], &mut told).await;
-
-        // clearly cheaper, and the other lamp now fits: news to both
-        site.list([lamp("B000000001", 120), lamp("B000000002", 190)]).await;
-        action.run(&[&first, &second], &mut told).await;
+            let again = look.look(&open, &mut told, &mut courier).await.unwrap();
+            assert!(matches!(again, Again::After(every) if every == hourly));
+        }
 
         let readies = broker.readies.lock().await;
-        let delivered = readies
-            .iter()
-            .map(|(order, _, envelope)| (*order, envelope.title()))
-            .collect::<Vec<_>>();
+        let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
 
-        assert_eq!(*site.searched.lock().await, 3);
         assert_eq!(
-            delivered,
+            titles,
             [
-                (order_id(1), "Big lamp, 150 AED"),
-                (order_id(2), "Big lamp, 148 AED"),
-                (order_id(1), "Big lamp, 120 AED"),
-                (order_id(2), "Big lamp, 120 AED"),
-                (order_id(1), "Big lamp, 190 AED"),
-                (order_id(2), "Big lamp, 190 AED"),
+                "Big lamp, 150 AED",
+                "Big lamp, 120 AED",
+                "Big lamp, 190 AED"
             ]
         );
     }
 
     #[tokio::test]
-    async fn a_delivery_that_failed_is_made_on_the_next_run_and_one_unheard_of_is_not_repeated() {
+    async fn a_delivery_that_failed_is_made_at_the_next_look_and_one_unheard_of_is_not_repeated() {
         let broker = FakeBroker::refusing(BrokerError::Unreachable {
             reason: "the broker restarts".to_owned(),
         });
-        let reservations = Reservations::new();
         let site = FakeSite::new();
-        let mut told = BTreeMap::new();
+        let mut told = Told::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let lamps = Search::new("floor lamp", None);
         let open = OpenOrder::new(order(1, None), Query::new(vec![lamps]));
-        let action = RunSearches::new(&broker, &reservations, &site);
+        let look = RunSearches::new(&site, Duration::from_secs(3600));
 
         site.list([lamp("B000000001", 150)]).await;
-        action.run(&[&open], &mut told).await;
+        let refused = look.look(&open, &mut told, &mut courier).await;
 
-        // the lamp is posted now, but the broker's answer is lost; the run after finds it posted
+        // the lamp is posted now, but the broker's answer is lost; the look after finds it posted
         *broker.refusal.lock().await = None;
         *broker.loses_ready.lock().await = true;
-        action.run(&[&open], &mut told).await;
-        action.run(&[&open], &mut told).await;
+        let unheard_of = look.look(&open, &mut told, &mut courier).await;
+        let found_posted = look.look(&open, &mut told, &mut courier).await;
 
         site.list([lamp("B000000001", 149)]).await;
-        action.run(&[&open], &mut told).await;
+        look.look(&open, &mut told, &mut courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
 
+        assert_eq!(
+            [refused.is_ok(), unheard_of.is_ok(), found_posted.is_ok()],
+            [false, false, true]
+        );
         assert_eq!(titles, ["Big lamp, 150 AED"]);
     }
 
     #[tokio::test]
-    async fn a_search_that_cant_be_read_is_counted_and_keeps_no_other_from_being_run() {
+    async fn a_search_that_cant_be_read_is_missed_and_keeps_no_other_from_being_run() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
         let site = FakeSite::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
         let open = OpenOrder::new(
             order(1, None),
@@ -196,34 +187,35 @@ mod tests {
         );
         site.list([lamp("B000000001", 150)]).await;
 
-        let unread = RunSearches::new(&broker, &reservations, &site)
-            .run(&[&open], &mut BTreeMap::new())
+        let looked = RunSearches::new(&site, Duration::from_secs(3600))
+            .look(&open, &mut Told::new(), &mut courier)
             .await;
 
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
 
-        assert_eq!(unread, 1);
+        assert_eq!(
+            looked.unwrap_err(),
+            LookError::new("searches missed: 1, products missed: 0")
+        );
         assert_eq!(titles, ["Big lamp, 150 AED"]);
     }
 
     #[tokio::test]
     async fn an_order_that_ended_meanwhile_costs_no_more_pages() {
         let broker = FakeBroker::refusing(BrokerError::NotActive { order: order_id(1) });
-        let reservations = Reservations::new();
         let site = FakeSite::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
-        let open = OpenOrder::new(
-            order(1, None),
-            Query::new(vec![
-                Search::new("floor lamp", None),
-                Search::new("table lamp", None),
-            ]),
-        );
+        let lamps = Search::new("floor lamp", None);
+        let open = OpenOrder::new(order(1, None), Query::new(vec![lamps]));
         site.list([lamp("B000000001", 150), lamp("B000000002", 190)]).await;
 
-        RunSearches::new(&broker, &reservations, &site).run(&[&open], &mut BTreeMap::new()).await;
+        let looked = RunSearches::new(&site, Duration::from_secs(3600))
+            .look(&open, &mut Told::new(), &mut courier)
+            .await;
 
+        assert!(looked.is_err());
         assert_eq!(*site.opened.lock().await, 1);
     }
 }

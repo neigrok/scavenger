@@ -2,7 +2,6 @@ use carswitch_domain::ad::{Ad, ListingId};
 use carswitch_domain::heat::HeatRules;
 use carswitch_domain::index::Index;
 use carswitch_domain::query::CarQuery;
-use finder::broker::OrderId;
 use time::OffsetDateTime;
 use tracing::warn;
 
@@ -41,7 +40,7 @@ impl<'a> RefreshHotAds<'a> {
         Self { site, index, rules }
     }
 
-    pub async fn run(&self, orders: &[(OrderId, CarQuery)], now: OffsetDateTime) -> Vec<HotRead> {
+    pub async fn run(&self, wanted: &[&CarQuery], now: OffsetDateTime) -> Vec<HotRead> {
         let tolerance = self.rules.near_miss_tolerance();
         let mut reads = Vec::new();
 
@@ -49,7 +48,7 @@ impl<'a> RefreshHotAds<'a> {
             let ad = live.ad();
 
             let near_miss = tolerance.is_some_and(|tolerance| {
-                orders.iter().any(|(_, query)| query.misses_only_on_price(ad, tolerance))
+                wanted.iter().any(|query| query.misses_only_on_price(ad, tolerance))
             });
 
             let heat = self.rules.heat(live.delivered_at(), near_miss, now);
@@ -93,7 +92,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::testing::{FakeSite, ad, camry, order_id, page};
+    use crate::testing::{FakeSite, ad, camry, page};
 
     #[tokio::test]
     async fn an_ad_read_a_moment_ago_is_not_due_but_a_near_miss_is() {
@@ -108,10 +107,10 @@ mod tests {
 
         let rules = HeatRules::default();
         let action = RefreshHotAds::new(&site, &index, &rules);
-        let orders = [(order_id(1), camry(50000))];
+        let wanted = camry(50000);
 
-        let quiet = action.run(&orders, now).await;
-        let hot = action.run(&orders, now + Duration::hours(2)).await;
+        let quiet = action.run(&[&wanted], now).await;
+        let hot = action.run(&[&wanted], now + Duration::hours(2)).await;
 
         assert_eq!(quiet, []);
         assert_eq!(hot, [HotRead::new(listed.listing(), Some(listed))]);
@@ -145,7 +144,7 @@ mod tests {
 
         let rules = HeatRules::default();
         let reads = RefreshHotAds::new(&site, &index, &rules)
-            .run(&[(order_id(1), camry(50000))], now + Duration::hours(2))
+            .run(&[&camry(50000)], now + Duration::hours(2))
             .await;
 
         assert_eq!(

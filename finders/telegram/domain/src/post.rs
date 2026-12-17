@@ -265,10 +265,6 @@ impl Filled {
         &self.posts
     }
 
-    pub fn into_posts(self) -> Vec<Post> {
-        self.posts
-    }
-
     // the page reached the newest mirrored post, or the chat's beginning: no page after it is needed
     pub fn closed(&self) -> bool {
         self.closed

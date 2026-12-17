@@ -1,5 +1,6 @@
 use clients::clients_file::ClientsFileError;
 use dubizzle_store::StoreError;
+use finder::broker::BrokerError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -11,6 +12,8 @@ pub enum Error {
     Clients(#[from] ClientsFileError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
     #[error("the finder can't listen for the signal to stop: {0}")]
     Signals(#[from] std::io::Error),
 }

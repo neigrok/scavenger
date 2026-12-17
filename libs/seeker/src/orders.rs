@@ -223,6 +223,7 @@ pub struct Offer {
     finder: ClientId,
     offered_at: OffsetDateTime,
     answered: Option<Answered>,
+    looked_at: Option<OffsetDateTime>,
     findings: u64,
     slots_open: u64,
 }
@@ -252,9 +253,14 @@ impl Offer {
             finder,
             offered_at,
             answered,
+            looked_at: None,
             findings,
             slots_open,
         }
+    }
+
+    pub fn with_looked_at(self, looked_at: Option<OffsetDateTime>) -> Self {
+        Self { looked_at, ..self }
     }
 
     pub fn finder(&self) -> &ClientId {
@@ -267,6 +273,11 @@ impl Offer {
 
     pub fn answered(&self) -> Option<&Answered> {
         self.answered.as_ref()
+    }
+
+    // when its finder had first looked through all its place has for the order
+    pub fn looked_at(&self) -> Option<OffsetDateTime> {
+        self.looked_at
     }
 
     pub fn findings(&self) -> u64 {

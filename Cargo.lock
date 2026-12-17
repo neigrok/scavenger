@@ -69,7 +69,6 @@ name = "amazon"
 version = "0.1.0"
 dependencies = [
  "amazon-actions",
- "amazon-domain",
  "amazon-reader",
  "amazon-site",
  "amazon-store",
@@ -82,7 +81,6 @@ dependencies = [
  "time",
  "tokio",
  "toml",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -638,7 +636,6 @@ dependencies = [
  "time",
  "tokio",
  "toml",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -677,7 +674,6 @@ dependencies = [
  "llm",
  "serde",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -1233,7 +1229,6 @@ dependencies = [
  "clap",
  "clients",
  "dubizzle-actions",
- "dubizzle-domain",
  "dubizzle-reader",
  "dubizzle-site",
  "dubizzle-store",
@@ -1244,7 +1239,6 @@ dependencies = [
  "time",
  "tokio",
  "toml",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -1412,13 +1406,14 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "finder-domain",
+ "futures-util",
+ "reqwest",
  "serde",
  "serde_json",
  "thiserror",
  "time",
  "tokio",
  "tracing",
- "ureq",
  "uuid",
 ]
 
@@ -2585,7 +2580,6 @@ dependencies = [
  "finder",
  "llm",
  "noon-actions",
- "noon-domain",
  "noon-reader",
  "noon-site",
  "noon-store",
@@ -2594,7 +2588,6 @@ dependencies = [
  "time",
  "tokio",
  "toml",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -4195,8 +4188,6 @@ dependencies = [
  "telegram-actions",
  "telegram-domain",
  "time",
- "tokio",
- "uuid",
 ]
 
 [[package]]

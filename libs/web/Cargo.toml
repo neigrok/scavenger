@@ -21,5 +21,8 @@ ureq = { workspace = true, features = ["rustls", "gzip"] }
 wreq = { workspace = true, optional = true }
 wreq-util = { workspace = true, optional = true }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

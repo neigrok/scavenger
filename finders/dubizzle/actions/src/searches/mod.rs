@@ -1,2 +1,2 @@
-pub mod hot_searches;
 pub mod read_search;
+pub mod run_searches;

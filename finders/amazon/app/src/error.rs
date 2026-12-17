@@ -1,5 +1,6 @@
 use amazon_store::StoreError;
 use clients::clients_file::ClientsFileError;
+use finder::broker::BrokerError;
 use tracing_subscriber::filter::ParseError;
 
 #[derive(Debug, thiserror::Error)]
@@ -12,6 +13,8 @@ pub enum Error {
     Clients(#[from] ClientsFileError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
     #[error("the log's filter can't be read: {0}")]
     LogFilter(#[from] ParseError),
     #[error("the finder can't listen for the signal to stop: {0}")]

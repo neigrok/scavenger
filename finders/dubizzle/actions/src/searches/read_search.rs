@@ -1,4 +1,4 @@
-use dubizzle_domain::index::Index;
+use dubizzle_domain::finds::Finds;
 use dubizzle_domain::listing::Listing;
 use dubizzle_domain::search::Search;
 
@@ -8,7 +8,7 @@ use crate::site::{Site, SiteError};
 // within reason
 const PAGES: u32 = 3;
 
-// reads a search newest first, until a page brings nothing the index doesn't know, or its last page
+// reads a search newest first, until a page brings nothing the order hasn't found, or its last page
 pub struct ReadSearch<'a> {
     site: &'a dyn Site,
 }
@@ -18,12 +18,12 @@ impl<'a> ReadSearch<'a> {
         Self { site }
     }
 
-    pub async fn run(&self, search: &Search, index: &Index) -> Result<Vec<Listing>, SiteError> {
+    pub async fn run(&self, search: &Search, finds: &Finds) -> Result<Vec<Listing>, SiteError> {
         let mut read = Vec::new();
 
         for page in 1..=PAGES {
             let found = self.site.search(search, page).await?;
-            let known = index.knows_all(search, found.listings());
+            let known = finds.knows_all(search, found.listings());
 
             read.extend_from_slice(found.listings());
 
@@ -49,7 +49,7 @@ mod tests {
     {
         let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
         let site = FakeSite::new();
-        let mut index = Index::new();
+        let mut finds = Finds::new();
 
         site.pages.lock().await.extend([
             Found::new(vec![listing("104", 900), listing("103", 800)], false),
@@ -58,10 +58,10 @@ mod tests {
             Found::new(vec![listing("100", 500)], true),
         ]);
 
-        let first = ReadSearch::new(&site).run(&sofas, &index).await.unwrap();
-        index.add(&sofas, &first);
+        let first = ReadSearch::new(&site).run(&sofas, &finds).await.unwrap();
+        finds.add(&sofas, &first);
 
-        let second = ReadSearch::new(&site).run(&sofas, &index).await.unwrap();
+        let second = ReadSearch::new(&site).run(&sofas, &finds).await.unwrap();
 
         let ids = |read: &[Listing]| {
             read.iter().map(|listing| listing.id().as_str().to_owned()).collect::<Vec<_>>()

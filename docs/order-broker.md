@@ -167,6 +167,11 @@ no, the summary shows it, so the seeker knows the order was turned down rather t
 - A yes is a promise to look, not a claim to have anything. Only a finder that answered yes can reserve
   slots.
 
+**Looked.** `POST /orders/{id}/looked`, by a finder that answered yes, says it has looked through all its place has
+for the order now. The offer keeps when, as `looked_at`, and `offer.looked` is written, so a seeker knows that silence
+means "nothing found" and not "still looking". It is said once: saying it again changes nothing. It ends nothing either:
+the finder may go on looking, and deliver more, until the order closes.
+
 ### 4.4 Findings arrive in three phases: reserve, upload, ready
 
 Collecting a finding's files can take long (a page, its photos, a PDF), so a finder delivers each finding
@@ -341,6 +346,7 @@ A file is served once its slot is ready, at `GET /orders/{id}/slots/{n}/files/{n
 | `reason` | string | with the answer |
 | `offered_at` | time | |
 | `answered_at` | time | |
+| `looked_at` | time | after a yes: when the finder had looked through all it has (§4.3) |
 | `findings` | integer | its slots on this order that are ready |
 | `slots_open` | integer | its slots on this order that are open; 0 once the order has closed |
 
@@ -351,18 +357,18 @@ A file is served once its slot is ready, at `GET /orders/{id}/slots/{n}/files/{n
 ### 5.1 Offer
 
 An offer starts with no answer. While the order is active, its finder answers it once, yes or no, and the
-answer never changes. Only a yes lets the finder reserve slots. When the order closes, an unanswered offer
+answer never changes. Only a yes lets the finder reserve slots, and say that it has looked. When the order closes, an unanswered offer
 stays unanswered.
 
 Read a row as "the offer has this answer, then this arrives":
 
-| Answer now | `yes` | `no` | reserve slots | order closes |
-|---|---|---|---|---|
-| `none` | yes | no (with a reason) | `409 needs_yes` | stays `none` |
-| `yes` | `200`, unchanged | `409 answer_final` | slots reserved | stays `yes` |
-| `no` | `409 answer_final` | `200`, unchanged | `409 needs_yes` | stays `no` |
+| Answer now | `yes` | `no` | `looked` | reserve slots | order closes |
+|---|---|---|---|---|---|
+| `none` | yes | no (with a reason) | `409 needs_yes` | `409 needs_yes` | stays `none` |
+| `yes` | `200`, unchanged | `409 answer_final` | looked; `200`, unchanged, once it has | slots reserved | stays `yes` |
+| `no` | `409 answer_final` | `200`, unchanged | `409 needs_yes` | `409 needs_yes` | stays `no` |
 
-After the order has closed, every answer, reservation, upload, ready and release is refused; only a repeat
+After the order has closed, every answer, `looked`, reservation, upload, ready and release is refused; only a repeat
 that changes nothing is still answered with `200`.
 
 ### 5.2 Order
@@ -487,6 +493,7 @@ log, which identifies the event), `type`, `at` (when it was written) and `data`.
 | `finder.unregistered` | the finder | anyone |
 | `order.published` | `order`, the order; `audience`, the ids of the finders it is offered to | finders |
 | `offer.answered` | the offer (§4.7) | seekers |
+| `offer.looked` | the offer, with its `looked_at` | seekers |
 | `slots.reserved` | `order_id`, `finder`, `reservation`, `numbers` | seekers |
 | `finding.posted` | `order_id`, `n`, `finder`, the envelope, the file list, the order's `seeker` and `series` | seekers |
 | `slot.released` | `order_id`, `n`, `finder` | seekers |
@@ -565,6 +572,7 @@ A write answers in the shape of the matching read (§8.2), with `events_seq`: `{
 | `PUT` | `/finders/me` | finder | register or update | `200` finder |
 | `DELETE` | `/finders/me` | none | unregister | `204` |
 | `PUT` | `/orders/{id}/answer` | answer | answer the offer, yes or no, once | `200` offer |
+| `POST` | `/orders/{id}/looked` | none | say that it has looked through all it has | `200` offer |
 | `POST` | `/orders/{id}/slots` | reservation | reserve slots | `201` `{"numbers": […]}` |
 | `PUT` | `/orders/{id}/slots/{n}/files/{name}` | bytes | upload or replace a file, until ready | `200` file |
 | `DELETE` | `/orders/{id}/slots/{n}/files/{name}` | none | remove a file, until ready | `204` |
@@ -581,6 +589,7 @@ A request that would change nothing writes no event and answers as a success, wi
 | `POST /orders/{id}/slots` | same reservation id on the same order, identical body: `200`, the same numbers | same id with another body, or on another order: `409 id_conflict` |
 | `PUT /schedules/{id}` | identical to the schedule as it is: `200`, even once ended | a change to an ended schedule: `409 schedule_ended` |
 | `PUT /orders/{id}/answer` | identical answer: `200` | another answer: `409 answer_final` |
+| `POST /orders/{id}/looked` | said before: `200` | |
 | `POST /orders/{id}/cancel` | already cancelled: `200` | expired: `409 order_not_active` |
 | `POST …/slots/{n}/ready` | ready with an identical envelope: `200` | another envelope: `409 slot_ready`; released or expired: `409 slot_released` / `slot_expired` |
 | `POST …/slots/{n}/release` | already released: `200` | ready or expired: `409 slot_ready` / `slot_expired` |
@@ -607,13 +616,13 @@ a slot the slot's `state`, a `not_holder` the slot's `holder`, and a `disk_full`
 | `401` | `unauthenticated` | no token, or an unknown one |
 | `403` | `wrong_role` | a write the caller's role can't make |
 | `403` | `not_owner` | a seeker changing another seeker's order or schedule |
-| `403` | `not_in_audience` | a finder answering or reserving on an order it has no offer on |
+| `403` | `not_in_audience` | a finder answering, reserving or saying it has looked on an order it has no offer on |
 | `403` | `not_holder` | a finder writing to a slot another finder holds |
 | `404` | `not_found` | the path names something unknown, or isn't served with this method; for a file, only on `GET`, where a deleted file is unknown |
 | `409` | `id_conflict` | the id is known: with another body, on another order, or for another client |
-| `409` | `order_not_active` | an answer, reservation or cancel on a closed order |
+| `409` | `order_not_active` | an answer, `looked`, reservation or cancel on a closed order |
 | `409` | `answer_final` | an answer that differs from the one already given |
-| `409` | `needs_yes` | a reservation by a finder that hasn't answered yes |
+| `409` | `needs_yes` | a reservation or a `looked` by a finder that hasn't answered yes |
 | `409` | `slot_ready` · `slot_released` · `slot_expired` | a write to a slot that is no longer open |
 | `409` | `slot_not_ready` | a file of a slot that isn't ready yet |
 | `409` | `schedule_ended` | a change to an ended schedule, or a run of one |
@@ -707,6 +716,8 @@ made when the body is complete (§4.4).
 - An order's content is one opaque object; the broker never interprets it.
 - Orders are one-shot and immutable, active for a period set by the seeker. A finder answers each offer once,
   yes or no, while it is active.
+- A finder says once that it has looked through what it has. Without it a seeker could only guess from silence that a
+  search is complete.
 - Recurring requests live in the scheduler: each run cancels the last order and publishes the next. There is
   no long-running watch order and no amendment.
 - No cost controls: the broker neither limits nor records what finders spend.

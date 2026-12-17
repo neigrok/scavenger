@@ -48,10 +48,10 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
                 r#""published_at":"2026-01-01T09:00:00.000Z","active_until":"2026-01-01T10:00:00.000Z","#,
                 r#""content":{"want": "Camry",  "price": 1.50e2},"series":null,"state":"active","ended_at":null},"#,
                 r#""offers":[{"order_id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","finder":"jane-finder","#,
-                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"#,
+                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"looked_at":null,"#,
                 r#""findings":0,"slots_open":0},"#,
                 r#"{"order_id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","finder":"joe-finder","#,
-                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"#,
+                r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"looked_at":null,"#,
                 r#""findings":0,"slots_open":0}],"#,
                 r#""summary":{"answers":{"yes":0,"no":0,"none":2},"findings":0,"slots_open":0},"events_seq":3}"#
     )
@@ -85,32 +85,33 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
     let change_of_mind =
         broker.send(Method::PUT, &answer, "jane-finder", Some(change_of_mind)).await;
 
-    let offer = |finder: &str, answer: &str, reason: Value, answered_at: Value| {
+    let looked = format!("{order}/looked");
+    let jane_looked = broker.send(Method::POST, &looked, "jane-finder", None).await;
+    let joe_looked = broker.send(Method::POST, &looked, "joe-finder", None).await;
+
+    let offer = |finder: &str, answer: &str, reason: Value, looked_at: Value| {
         json!({
             "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
             "finder": finder,
             "answer": answer,
             "reason": reason,
             "offered_at": "2026-01-01T09:00:00.000Z",
-            "answered_at": answered_at,
+            "answered_at": "2026-01-01T09:00:00.000Z",
+            "looked_at": looked_at,
             "findings": 0,
             "slots_open": 0
         })
     };
-    let jane_yes = offer(
+    let jane_yes = offer("jane-finder", "yes", Value::Null, Value::Null);
+    let jane_through = offer(
         "jane-finder",
         "yes",
         Value::Null,
         json!("2026-01-01T09:00:00.000Z"),
     );
-    let joe_no = offer(
-        "joe-finder",
-        "no",
-        json!("Sold out"),
-        json!("2026-01-01T09:00:00.000Z"),
-    );
+    let joe_no = offer("joe-finder", "no", json!("Sold out"), Value::Null);
     assert_eq!(
-        [yes, no, change_of_mind],
+        [yes, no, change_of_mind, jane_looked, joe_looked],
         [
             (
                 StatusCode::OK,
@@ -124,6 +125,18 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
                     "message": "order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d was answered yes, and neither an answer nor its reason ever changes",
                     "answer": "yes",
                     "reason": Value::Null
+                })
+            ),
+            (
+                StatusCode::OK,
+                json!({ "offer": jane_through, "events_seq": 6 })
+            ),
+            (
+                StatusCode::CONFLICT,
+                json!({
+                    "error": "needs_yes",
+                    "message": "order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d has no yes from this finder, and only a yes looks",
+                    "answer": "no"
                 })
             ),
         ]
@@ -173,7 +186,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         closed_by_the_clock,
         (
             StatusCode::OK,
-            json!({ "order": camry, "offers": [jane_yes, joe_no], "summary": summary, "events_seq": 5 })
+            json!({ "order": camry, "offers": [jane_through, joe_no], "summary": summary, "events_seq": 6 })
         )
     );
     assert_eq!(
@@ -191,14 +204,14 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         late_repeat,
         (
             StatusCode::OK,
-            json!({ "offer": jane_yes, "events_seq": 6 })
+            json!({ "offer": jane_through, "events_seq": 7 })
         )
     );
     assert_eq!(
         expired,
         (
             StatusCode::OK,
-            json!({ "items": [camry], "offset": 0, "limit": 50, "total": 1, "events_seq": 6 })
+            json!({ "items": [camry], "offset": 0, "limit": 50, "total": 1, "events_seq": 7 })
         )
     );
     assert_eq!(
@@ -209,8 +222,9 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
                 "events": [
                     { "seq": 4, "type": "offer.answered", "at": "2026-01-01T09:00:00.000Z", "data": jane_yes },
                     { "seq": 5, "type": "offer.answered", "at": "2026-01-01T09:00:00.000Z", "data": joe_no },
+                    { "seq": 6, "type": "offer.looked", "at": "2026-01-01T09:00:00.000Z", "data": jane_through },
                     {
-                        "seq": 6,
+                        "seq": 7,
                         "type": "order.ended",
                         "at": "2026-01-01T10:30:00.000Z",
                         "data": {
@@ -221,7 +235,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
                         }
                     }
                 ],
-                "next_after": 6,
+                "next_after": 7,
                 "log_id": "11111111-1111-4111-8111-111111111111"
             })
         )
@@ -329,6 +343,7 @@ async fn a_finder_that_registers_late_is_offered_each_active_order_once(pool: Pg
                     "reason": Value::Null,
                     "offered_at": "2026-01-01T09:45:00.000Z",
                     "answered_at": "2026-01-01T09:45:00.000Z",
+                    "looked_at": Value::Null,
                     "findings": 0,
                     "slots_open": 0
                 },

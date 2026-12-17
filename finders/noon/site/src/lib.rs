@@ -32,10 +32,12 @@ use crate::solver::{NoSolver, Solver, SolverError, TwoCaptcha};
 const HOST: &str = "www.noon.com";
 const ATTEMPTS: usize = 8;
 
+// pages the finder asks for, the most pressing last. A search is one page and all a new order has to go by, so it goes
+// before what other orders have still to read
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
-    Search,
     Product,
+    Search,
 }
 
 #[derive(Clone, Debug)]
@@ -205,7 +207,7 @@ impl NoonSite {
         let url = request.url().to_owned();
 
         for _ in 0..ATTEMPTS {
-            self.limiter.acquire(priority).await;
+            let _turn = self.limiter.turn(priority).await;
 
             let road = self.road().await;
             let asked = self.with_cookie(request.clone());
@@ -225,7 +227,7 @@ impl NoonSite {
             let Some(challenge) = challenge::detect(&response) else {
                 // noon is telling the finder to slow down: another browser would only ask it for more
                 if matches!(response.status(), 429 | 503) {
-                    self.limiter.challenged().await;
+                    self.limiter.challenged();
 
                     return Err(Error::Answered {
                         url,
@@ -233,12 +235,12 @@ impl NoonSite {
                     });
                 }
 
-                self.limiter.read().await;
+                self.limiter.read();
 
                 return Ok(response);
             };
 
-            self.limiter.challenged().await;
+            self.limiter.challenged();
 
             // a challenge that can't be cleared stays with the browser that met it
             if let Err(error) = self.clear(challenge).await {
@@ -417,6 +419,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_search_goes_before_the_pages_other_orders_wait_for() {
+        let road = FakeRoad::new(Profile::Chrome131);
+        road.never_answers().await;
+
+        let site = NoonSite::with_roads(
+            config(),
+            vec![Arc::new(road.clone())],
+            Arc::new(FakeSolver::new()),
+        )
+        .unwrap();
+
+        let first = Sku::new("N10000001A");
+        let second = Sku::new("N20000002A");
+        let chairs = Search::new("office chair", None);
+
+        let (first_read, second_read, searched) = tokio::join!(
+            site.product(&first),
+            site.product(&second),
+            site.search(&chairs)
+        );
+
+        assert!(first_read.is_err() && second_read.is_err() && searched.is_err());
+        assert_eq!(
+            *road.asked.lock().await,
+            [
+                answers::product_url(&first),
+                answers::search_url(&chairs),
+                answers::product_url(&second),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_challenge_on_every_attempt_is_unread_and_the_pause_grows() {
         let road = FakeRoad::new(Profile::Chrome131);
         road.always_challenges().await;
@@ -437,7 +472,7 @@ mod tests {
             format!("noon.com let no browser in to {}, in 8 attempts", roof())
         );
         assert_eq!(searches, ATTEMPTS);
-        assert!(site.limiter.pause().await > Duration::ZERO);
+        assert!(site.limiter.pause() > Duration::ZERO);
     }
 
     #[tokio::test]
@@ -551,7 +586,7 @@ mod tests {
             format!("noon.com answered {} with 429", roof())
         );
         assert_eq!(road.asked.lock().await.len(), 1);
-        assert!(site.limiter.pause().await > Duration::ZERO);
+        assert!(site.limiter.pause() > Duration::ZERO);
     }
 
     #[tokio::test]

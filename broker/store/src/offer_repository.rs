@@ -22,6 +22,7 @@ pub struct OfferRow {
     answer: Option<String>,
     reason: Option<String>,
     answered_at: Option<OffsetDateTime>,
+    looked_at: Option<OffsetDateTime>,
 }
 
 impl TryFrom<OfferRow> for Offer {
@@ -52,7 +53,8 @@ impl TryFrom<OfferRow> for Offer {
             ClientId::new(row.finder),
             row.offered_at,
             answered,
-        ))
+        )
+        .with_looked_at(row.looked_at))
     }
 }
 
@@ -80,7 +82,7 @@ impl PgOfferRepository {
 
         let answered = offer.answered();
         sqlx::query(
-            "UPDATE offers SET answer = $3, reason = $4, answered_at = $5 \
+            "UPDATE offers SET answer = $3, reason = $4, answered_at = $5, looked_at = $6 \
              WHERE order_id = $1 AND finder = $2",
         )
         .bind(offer.order_id().value())
@@ -88,6 +90,7 @@ impl PgOfferRepository {
         .bind(answered.map(|answered| answered.answer().name()))
         .bind(answered.and_then(Answered::reason).map(Reason::as_str))
         .bind(answered.map(Answered::at))
+        .bind(offer.looked_at())
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
@@ -103,8 +106,8 @@ impl PgOfferRepository {
             let mut transaction = self.transaction.lock().await?;
             let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
             sqlx::query_as(
-                "SELECT order_id, finder, offered_at, answer, reason, answered_at FROM offers \
-                 WHERE order_id = ANY($1) ORDER BY position",
+                "SELECT order_id, finder, offered_at, answer, reason, answered_at, looked_at \
+                 FROM offers WHERE order_id = ANY($1) ORDER BY position",
             )
             .bind(ids)
             .fetch_all(&mut **transaction)

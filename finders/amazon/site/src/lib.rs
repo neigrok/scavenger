@@ -28,10 +28,12 @@ pub const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Ap
 const HOST: &str = "www.amazon.ae";
 const ATTEMPTS: usize = 8;
 
+// pages the finder asks for, the most pressing last. A search is one page and all a new order has to go by, so it goes
+// before what other orders have still to read
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
-    Search,
     Product,
+    Search,
 }
 
 #[derive(Clone, Debug)]
@@ -152,14 +154,14 @@ impl AmazonSite {
 
     async fn document(&self, url: &str, priority: Priority) -> Result<Option<Document>, Error> {
         for _ in 0..ATTEMPTS {
-            self.limiter.acquire(priority).await;
+            let _turn = self.limiter.turn(priority).await;
 
             let reply = match self.get(url).await {
                 Ok(reply) => reply,
                 Err(ClientError::Status { code, .. })
                     if code == 403 || code == 429 || code == 503 =>
                 {
-                    self.limiter.challenged().await;
+                    self.limiter.challenged();
                     self.seed().await?;
                     continue;
                 }
@@ -172,29 +174,29 @@ impl AmazonSite {
                 Outcome::Page(document) => {
                     if let Some(challenge) = challenge::detect(document.html()) {
                         self.solve(challenge).await?;
-                        self.limiter.challenged().await;
+                        self.limiter.challenged();
                         continue;
                     }
 
                     if challenge::is_challenge(document.html())
                         || challenge::is_block(document.html())
                     {
-                        self.limiter.challenged().await;
+                        self.limiter.challenged();
                         self.seed().await?;
                         continue;
                     }
 
-                    self.limiter.read().await;
+                    self.limiter.read();
 
                     return Ok(Some(document));
                 }
                 Outcome::Gone => {
-                    self.limiter.read().await;
+                    self.limiter.read();
 
                     return Ok(None);
                 }
                 Outcome::Blocked(Action::Challenge | Action::Captcha) => {
-                    self.limiter.challenged().await;
+                    self.limiter.challenged();
                     self.seed().await?;
                 }
             }

@@ -132,6 +132,9 @@ pub struct OfferIn {
     offered_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
     answered_at: Option<OffsetDateTime>,
+    // an event written before finders said they had looked doesn't tell it
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    looked_at: Option<OffsetDateTime>,
     findings: u64,
     slots_open: u64,
 }
@@ -453,7 +456,8 @@ impl TryFrom<OfferIn> for Offer {
             answered,
             offer.findings,
             offer.slots_open,
-        ))
+        )
+        .with_looked_at(offer.looked_at))
     }
 }
 
@@ -601,6 +605,14 @@ impl TryFrom<&LoggedEventIn> for EventKind {
                     finder: offer.finder().clone(),
                     answer: answered.answer(),
                     reason: answered.reason().map(str::to_string),
+                })
+            }
+            EventType::OfferLooked => {
+                let offer: OfferIn = serde_json::from_str(data)?;
+
+                Ok(EventKind::OfferLooked {
+                    order: OrderId::new(offer.order_id),
+                    finder: ClientId::new(offer.finder),
                 })
             }
             EventType::OrderEnded => {
@@ -877,6 +889,20 @@ mod tests {
                 }),
             ),
             (
+                "offer.looked",
+                json!({
+                    "order_id": order,
+                    "finder": "finder-one",
+                    "answer": "yes",
+                    "reason": null,
+                    "offered_at": at,
+                    "answered_at": "2026-01-01T10:01:00Z",
+                    "looked_at": "2026-01-01T10:02:00Z",
+                    "findings": 0,
+                    "slots_open": 0,
+                }),
+            ),
+            (
                 "slots.reserved",
                 json!({"order_id": order, "finder": "finder-one", "reservation": "r-1", "numbers": [1, 2]}),
             ),
@@ -946,6 +972,9 @@ mod tests {
                     answer.name(),
                     order.uuid()
                 ),
+                Ok(EventKind::OfferLooked { order, finder }) => {
+                    format!("{} looked for {}", finder.as_str(), order.uuid())
+                }
                 Ok(EventKind::OrderEnded { order, state }) => {
                     format!("{} ended {}", order.uuid(), state.name())
                 }
@@ -991,6 +1020,7 @@ mod tests {
                 "finder-one unregistered".to_string(),
                 format!("john-seeker published {order} to 2"),
                 format!("finder-two answered no to {order}: Some(\"Only sells cars\")"),
+                format!("finder-one looked for {order}"),
                 format!("finder-one reserved [1, 2] of {order}"),
                 format!("finder-one posted slot 1 of {order}: Red bicycle, 1500"),
                 format!("finder-one released slot 2 of {order}"),

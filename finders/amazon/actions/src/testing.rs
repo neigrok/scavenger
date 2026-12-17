@@ -36,7 +36,6 @@ pub fn lamp(asin: &str, dirhams: u64) -> Product {
 pub struct FakeSite {
     pub listed: Mutex<Vec<Product>>,
     pub pages: Mutex<BTreeMap<Asin, ProductPage>>,
-    pub searched: Mutex<u32>,
     pub opened: Mutex<u32>,
 }
 
@@ -81,8 +80,6 @@ impl FakeSite {
 impl Site for FakeSite {
     // every search is answered but one for something blocked
     async fn search(&self, search: &Search) -> Result<Vec<Product>, SiteError> {
-        *self.searched.lock().await += 1;
-
         if search.words().starts_with("blocked") {
             return Err(SiteError::Unread {
                 reason: "a challenge".to_owned(),

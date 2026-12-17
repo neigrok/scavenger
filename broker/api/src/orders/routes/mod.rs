@@ -1,6 +1,7 @@
 mod get_order;
 mod get_orders;
 mod post_order_cancel;
+mod post_order_looked;
 mod post_orders;
 mod put_order_answer;
 
@@ -23,5 +24,9 @@ pub fn routes() -> Router<ApiState> {
         .route(
             "/orders/{id}/answer",
             put(put_order_answer::put_order_answer),
+        )
+        .route(
+            "/orders/{id}/looked",
+            post(post_order_looked::post_order_looked),
         )
 }

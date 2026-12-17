@@ -161,6 +161,7 @@ pub struct OfferOut {
     reason: Option<String>,
     offered_at: String,
     answered_at: Option<String>,
+    looked_at: Option<String>,
     findings: u32,
     slots_open: u32,
 }
@@ -176,6 +177,7 @@ impl OfferOut {
             reason: answered.and_then(Answered::reason).map(|reason| reason.as_str().to_string()),
             offered_at: wire_time(offer.offered_at()),
             answered_at: answered.map(|answered| wire_time(answered.at())),
+            looked_at: offer.looked_at().map(wire_time),
             findings: offer.findings(),
             slots_open: offer.slots_open(order_state),
         }
@@ -248,7 +250,7 @@ pub struct OfferAsOfOut {
 impl OfferAsOfOut {
     pub fn new(order: &AsOf<Order>, finder: &ClientId) -> Self {
         let Some(offer) = order.value().offer(finder) else {
-            unreachable!("an order answered by {} holds its offer", finder.as_str());
+            unreachable!("an order {} wrote to holds its offer", finder.as_str());
         };
 
         Self {

@@ -5,7 +5,7 @@ use noon_domain::product::{Offer, OfferCode, Product, ProductPage, Sku};
 use noon_domain::search::Search;
 use scraper::Html;
 use serde::Deserialize;
-use serde_json::Number;
+use serde_json::{Number, Value};
 use url::form_urlencoded;
 use web::Mismatch;
 
@@ -129,7 +129,7 @@ struct AnsweredProduct {
 #[derive(Deserialize)]
 struct Specification {
     name: String,
-    value: String,
+    value: Value,
 }
 
 #[derive(Deserialize)]
@@ -221,7 +221,15 @@ pub fn page(answered: &str, url: &str) -> Result<ProductPage, Mismatch> {
     }
 
     for specification in product.specifications {
-        details.insert(specification.name, specification.value);
+        let value = match specification.value {
+            Value::String(text) => text,
+            // counts come as numbers: "No of Drawers" is 3
+            Value::Number(count) => count.to_string(),
+            // none was seen yet, and a product is worth telling without it
+            Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => continue,
+        };
+
+        details.insert(specification.name, value);
     }
 
     let mut said = Vec::new();
@@ -344,7 +352,11 @@ mod tests {
             "brand":"Nike",
             "long_description":"<p>A shoe&nbsp;that fits.</p>",
             "feature_bullets":["A soft sole","A white upper"],
-            "specifications":[{"name":"Colour","code":"colour","value":"White","value_code":"white"}],
+            "specifications":[
+                {"name":"Colour","code":"colour","value":"White","value_code":"white"},
+                {"name":"Pack Size","code":"pack_size","value":2,"value_code":2},
+                {"name":"Parts","code":"parts","value":["Top","Legs"],"value_code":null}
+            ],
             "image_urls":["https://f.nooncdn.com/p/pzsku/N70305953V.jpg"],
             "product_rating":{"value":4.7,"count":1534},
             "variants":[
@@ -371,6 +383,7 @@ mod tests {
             BTreeMap::from([
                 ("Brand".to_owned(), "Nike".to_owned()),
                 ("Colour".to_owned(), "White".to_owned()),
+                ("Pack Size".to_owned(), "2".to_owned()),
                 (
                     "Rating".to_owned(),
                     "4.7 out of 5, 1,534 ratings".to_owned(),

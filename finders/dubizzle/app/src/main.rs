@@ -1,6 +1,6 @@
 mod config;
 mod error;
-mod watch;
+mod serve;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -25,5 +25,5 @@ async fn main() -> Result<(), Error> {
         .finish()
         .init();
 
-    watch::run(&settings).await
+    serve::run(&settings).await
 }

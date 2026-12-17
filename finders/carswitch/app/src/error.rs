@@ -1,4 +1,3 @@
-use carswitch_actions::deliveries::DeliverError;
 use carswitch_actions::site::SiteError;
 use carswitch_store::StoreError;
 use clients::clients_file::ClientsFileError;
@@ -18,6 +17,6 @@ pub enum Error {
     Broker(#[from] BrokerError),
     #[error(transparent)]
     Site(#[from] SiteError),
-    #[error(transparent)]
-    Deliver(#[from] DeliverError),
+    #[error("the finder can't listen for the signal to stop: {0}")]
+    Signals(#[from] std::io::Error),
 }

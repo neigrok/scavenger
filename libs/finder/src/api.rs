@@ -1,12 +1,13 @@
+use std::error::Error;
+use std::iter;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use reqwest::{Client, Method};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use ureq::Agent;
-use ureq::http::{Method, Request};
 
 use crate::broker::{
     Broker, BrokerError, Envelope, Event, Feed, File, Finding, Order, OrderId, Registered,
@@ -30,7 +31,7 @@ pub struct Config {
 
 pub struct Api {
     config: Config,
-    agent: Agent,
+    http: Client,
 }
 
 enum Body {
@@ -40,81 +41,73 @@ enum Body {
 }
 
 impl Api {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config) -> Result<Self, BrokerError> {
         // the log's long poll holds a request for 30 s
-        let agent = Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
+        let http = Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(60))
             .build()
-            .new_agent();
+            .map_err(|error| BrokerError::Unreachable {
+                reason: format!("its client can't be built: {error}"),
+            })?;
 
-        Self { config, agent }
+        Ok(Self { config, http })
     }
 
-    async fn call<T: DeserializeOwned + Send + 'static>(
+    async fn call<T: DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
         body: Body,
     ) -> Result<T, BrokerError> {
-        let agent = self.agent.clone();
-        let url = format!("{}{path}", self.config.base);
         let call = format!("{method} {path}");
-        let authorization = format!("Bearer {}", self.config.token);
-
-        tokio::task::spawn_blocking(move || {
-            let request =
-                Request::builder().method(method).uri(&url).header("authorization", authorization);
-
-            let sent = match body {
-                Body::Empty => request.body(()).map(|request| agent.run(request)),
-                Body::Json(value) => request
-                    .header("content-type", "application/json")
-                    .body(value.to_string())
-                    .map(|request| agent.run(request)),
-                Body::Bytes { media_type, bytes } => request
-                    .header("content-type", media_type)
-                    .body(bytes)
-                    .map(|request| agent.run(request)),
-            };
-
-            let unreachable = |reason: String| BrokerError::Unreachable {
-                reason: format!("{call}: {reason}"),
-            };
-
-            let mut response = sent
-                .map_err(|error| unreachable(error.to_string()))?
-                .map_err(|error| unreachable(error.to_string()))?;
-
-            let status = response.status().as_u16();
-            let text = response
-                .body_mut()
-                .read_to_string()
-                .map_err(|error| unreachable(error.to_string()))?;
-
-            if status >= 400 {
-                let refusal = serde_json::from_str::<ErrorIn>(&text).unwrap_or(ErrorIn {
-                    error: String::new(),
-                    message: text,
-                });
-
-                return Err(BrokerError::Refused {
-                    call,
-                    status,
-                    code: refusal.error,
-                    message: refusal.message,
-                });
-            }
-
-            serde_json::from_str(&text).map_err(|error| BrokerError::Unreadable {
-                call,
-                reason: error.to_string(),
+        let unreachable = |error: reqwest::Error| {
+            let error = error.without_url();
+            let causes = iter::successors(Some(&error as &(dyn Error + 'static)), |cause| {
+                (*cause).source()
             })
-        })
-        .await
-        .map_err(|error| BrokerError::Unreachable {
+            .map(|cause| cause.to_string())
+            .collect::<Vec<_>>();
+
+            BrokerError::Unreachable {
+                reason: format!("{call}: {}", causes.join(": ")),
+            }
+        };
+
+        let request = self
+            .http
+            .request(method, format!("{}{path}", self.config.base))
+            .bearer_auth(&self.config.token);
+        let request = match body {
+            Body::Empty => request,
+            Body::Json(value) => request.json(&value),
+            Body::Bytes { media_type, bytes } => {
+                request.header("content-type", media_type).body(bytes)
+            }
+        };
+
+        let response = request.send().await.map_err(unreachable)?;
+        let status = response.status().as_u16();
+        let text = response.text().await.map_err(unreachable)?;
+
+        if status >= 400 {
+            let refusal = serde_json::from_str::<ErrorIn>(&text).unwrap_or(ErrorIn {
+                error: String::new(),
+                message: text,
+            });
+
+            return Err(BrokerError::Refused {
+                call,
+                status,
+                code: refusal.error,
+                message: refusal.message,
+            });
+        }
+
+        serde_json::from_str(&text).map_err(|error| BrokerError::Unreadable {
+            call,
             reason: error.to_string(),
-        })?
+        })
     }
 }
 
@@ -187,7 +180,7 @@ impl Broker for Api {
                         serde_json::from_str(event.data.get()).map_err(unreadable)?;
 
                     if published.audience.contains(&self.config.finder) {
-                        events.push(Event::Published(Order::from(published.order)));
+                        events.push(Event::Published(published.order.id));
                     }
                 }
                 "order.ended" => {
@@ -218,6 +211,16 @@ impl Broker for Api {
         let body = json!({ "answer": verdict, "reason": reason });
 
         self.call::<Value>(Method::PUT, &path, Body::Json(body))
+            .await
+            .map_err(|error| error.about(order, None))?;
+
+        Ok(())
+    }
+
+    async fn looked(&self, order: OrderId) -> Result<(), BrokerError> {
+        let path = format!("/orders/{order}/looked");
+
+        self.call::<Value>(Method::POST, &path, Body::Empty)
             .await
             .map_err(|error| error.about(order, None))?;
 
@@ -310,17 +313,6 @@ impl Broker for Api {
         Ok(())
     }
 
-    async fn release(&self, order: OrderId, slot: SlotNumber) -> Result<(), BrokerError> {
-        let path = format!("/orders/{order}/slots/{slot}/release");
-
-        self.call::<Value>(Method::POST, &path, Body::Empty)
-            .await
-            .map_err(|error| error.about(order, Some(slot)))?;
-
-        Ok(())
-    }
-
-    // findings list in the order they became ready, so the newest are read from the end, back to `since`
     async fn findings_since(&self, since: OffsetDateTime) -> Result<Vec<Finding>, BrokerError> {
         let finder = &self.config.finder;
         let counted: PageIn<FindingIn> = self

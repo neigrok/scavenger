@@ -28,7 +28,7 @@ In the order of importance the owner gave them.
 |---|---|---|
 | `/` | findings, newest first, filtered by `order`, `series`, `finder` and `ref` | |
 | `/orders` | orders, newest first, filtered by `state`, `seeker` and `series` | |
-| `/orders/{id}` | the order: its content, times, state, summary, each offer with its answer and reason, its slots and its findings | cancel, when it is the UI's own and active |
+| `/orders/{id}` | the order: its content, times, state, summary, each offer with its answer, its reason and when its finder had looked, its slots and its findings | cancel, when it is the UI's own and active |
 | `/orders/new` | the publish form: content and `active_until` | publish |
 | `/schedules` | schedules, newest first, filtered by `state` and `seeker` | |
 | `/schedules/{id}` | the schedule: template, cron, `active_for`, state, `next_fire_at`, its latest order with that order's state, `last_error`, and its orders, newest first | change, pause or resume, end, when it is the UI's own and not ended |

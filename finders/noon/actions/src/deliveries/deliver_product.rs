@@ -1,5 +1,5 @@
-use finder::broker::{Broker, BrokerError, Envelope, File, OrderId, ReservationId, SlotNumber};
-use finder::reservations::Reservations;
+use finder::broker::{BrokerError, Envelope, File, SlotNumber};
+use finder::courier::{self, Courier, Parcel};
 use noon_domain::product::Product;
 use noon_domain::search::Search;
 use noon_domain::told::Told;
@@ -27,33 +27,26 @@ pub enum Delivered {
     Known,
     // its page doesn't offer it now, or only past the search's price
     NotOffered,
-    OrderEnded,
 }
 
 // hands an order a product the search says is news, as the product's own answer shows it now: its record, and
 // its first photos. The search's price is the cheap signal that decides whether the page is read at all; once
 // read, the price its page asks for the offer listed is what the order is told, and what has to be news
 pub struct DeliverProduct<'a> {
-    broker: &'a dyn Broker,
-    reservations: &'a Reservations,
     site: &'a dyn Site,
 }
 
 impl<'a> DeliverProduct<'a> {
-    pub fn new(broker: &'a dyn Broker, reservations: &'a Reservations, site: &'a dyn Site) -> Self {
-        Self {
-            broker,
-            reservations,
-            site,
-        }
+    pub fn new(site: &'a dyn Site) -> Self {
+        Self { site }
     }
 
     pub async fn run(
         &self,
-        order: OrderId,
         search: &Search,
         listed: &Product,
         told: &mut Told,
+        courier: &mut Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverProductError> {
         if !told.is_news(listed) {
@@ -61,9 +54,7 @@ impl<'a> DeliverProduct<'a> {
         }
 
         // the broker remembers what a finder that restarted doesn't, and saves it the page
-        let told_before = ReservationId::new(order, &listed.item());
-
-        if self.reservations.holds(self.broker, order, told_before).await? {
+        if courier.holds(&listed.item()) {
             told.tell(listed);
 
             return Ok(Delivered::Known);
@@ -87,9 +78,7 @@ impl<'a> DeliverProduct<'a> {
             return Ok(Delivered::Known);
         }
 
-        let reservation = ReservationId::new(order, &shown.item());
-
-        if self.reservations.holds(self.broker, order, reservation).await? {
+        if courier.holds(&shown.item()) {
             told.tell(&shown);
 
             return Ok(Delivered::Known);
@@ -106,63 +95,35 @@ impl<'a> DeliverProduct<'a> {
             "photos": page.photos(),
         });
 
-        let mut files = vec![File::new(
+        let record = File::new(
             "product.json",
             "application/json",
             record.to_string().into_bytes(),
-        )];
-        let mut envelope = Envelope::new(now, &shown.headline())
+        );
+        let envelope = Envelope::new(now, &shown.headline())
             .with_url(&url)
-            .with_reference(shown.sku().as_str())
-            .with_role("product.json", "record");
+            .with_reference(shown.sku().as_str());
+        let mut parcel = Parcel::new(envelope).with_file(record, "record");
 
         for url in page.photos().iter().take(PHOTOS) {
-            let photo = match self.site.photo(url).await {
-                Ok(photo) => photo,
+            match self.site.photo(url).await {
+                Ok(photo) => {
+                    parcel = parcel.with_photo(photo.media_type(), photo.bytes().to_vec());
+                }
                 // a product is worth telling without one of its photos
                 Err(error) => {
                     warn!(%error, url, "the photo can't be read, so the product goes without it");
-                    continue;
                 }
-            };
-            let extension = match photo.media_type() {
-                "image/png" => "png",
-                "image/webp" => "webp",
-                "image/avif" => "avif",
-                _ => "jpg",
-            };
-            // the record is the first file
-            let name = format!("photo-{}.{extension}", files.len());
-
-            files.push(File::new(&name, photo.media_type(), photo.bytes().to_vec()));
-            envelope = envelope.with_role(&name, "photo");
-        }
-
-        let posted = async {
-            let slot = self.broker.reserve(order, reservation).await?;
-
-            for file in &files {
-                self.broker.upload(order, slot, file).await?;
             }
-
-            self.broker.ready(order, slot, &envelope).await?;
-
-            Ok(Delivered::Sent(slot))
         }
-        .await;
 
-        let delivered = match posted {
-            Ok(sent) => sent,
-            // its slot was made ready before, and only the broker's answer was lost
-            Err(BrokerError::SlotClosed { .. }) => Delivered::Known,
-            Err(BrokerError::NotActive { .. }) => return Ok(Delivered::OrderEnded),
-            Err(error) => return Err(error.into()),
-        };
-
-        self.reservations.take(order, reservation).await;
+        let delivered = courier.deliver(&shown.item(), &parcel).await?;
         told.tell(&shown);
 
-        Ok(delivered)
+        Ok(match delivered {
+            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
+            courier::Delivered::Held => Delivered::Known,
+        })
     }
 }
 
@@ -182,7 +143,6 @@ mod tests {
     #[tokio::test]
     async fn a_product_goes_at_the_offer_listed_with_its_first_four_photos_that_read() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
         let site = FakeSite::new();
         let chairs = Search::new("office chair", Some(Aed::new(200, 0)));
         let listed = chair("Z34A2D5A0CF36C8702691Z", 150);
@@ -212,8 +172,9 @@ mod tests {
         );
         site.show(listed.sku(), page).await;
 
-        let delivered = DeliverProduct::new(&broker, &reservations, &site)
-            .run(order_id(1), &chairs, &listed, &mut Told::new(), now)
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let delivered = DeliverProduct::new(&site)
+            .run(&chairs, &listed, &mut Told::new(), &mut courier, now)
             .await
             .unwrap();
 
@@ -272,11 +233,11 @@ mod tests {
     #[tokio::test]
     async fn the_price_on_the_page_is_the_one_told_and_the_one_that_has_to_be_news() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
         let site = FakeSite::new();
         let mut told = Told::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let chairs = Search::new("office chair", None);
-        let action = DeliverProduct::new(&broker, &reservations, &site);
+        let action = DeliverProduct::new(&site);
 
         // what the search lists the chair at, and what its page says then
         for (listed, shown) in [(150, 100), (100, 100), (80, 100), (80, 99), (90, 90)] {
@@ -285,10 +246,10 @@ mod tests {
 
             action
                 .run(
-                    order_id(1),
                     &chairs,
                     &chair,
                     &mut told,
+                    &mut courier,
                     datetime!(2026-12-16 12:00 UTC),
                 )
                 .await
@@ -304,7 +265,6 @@ mod tests {
     #[tokio::test]
     async fn a_product_sold_out_or_priced_past_the_search_since_is_not_offered() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
         let site = FakeSite::new();
         let mut told = Told::new();
         let chairs = Search::new("office chair", Some(Aed::new(200, 0)));
@@ -314,11 +274,12 @@ mod tests {
         let raised = chair("Z3F3AF7371FDEB78AA650Z", 150);
         site.show(raised.sku(), FakeSite::plain_page(250)).await;
 
-        let action = DeliverProduct::new(&broker, &reservations, &site);
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let action = DeliverProduct::new(&site);
 
         let delivered = [
-            action.run(order_id(1), &chairs, &sold_out, &mut told, now).await.unwrap(),
-            action.run(order_id(1), &chairs, &raised, &mut told, now).await.unwrap(),
+            action.run(&chairs, &sold_out, &mut told, &mut courier, now).await.unwrap(),
+            action.run(&chairs, &raised, &mut told, &mut courier, now).await.unwrap(),
         ];
 
         assert_eq!(delivered, [Delivered::NotOffered, Delivered::NotOffered]);
@@ -329,7 +290,6 @@ mod tests {
     #[tokio::test]
     async fn a_page_drop_the_search_does_not_show_is_not_seen() {
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
         let site = FakeSite::new();
         let chairs = Search::new("office chair", None);
         let now = datetime!(2026-12-16 12:00 UTC);
@@ -342,12 +302,13 @@ mod tests {
         )
         .await;
 
-        let delivered = DeliverProduct::new(&broker, &reservations, &site)
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let delivered = DeliverProduct::new(&site)
             .run(
-                order_id(1),
                 &chairs,
                 &chair("Z34A2D5A0CF36C8702691Z", 130),
                 &mut told,
+                &mut courier,
                 now,
             )
             .await
@@ -370,11 +331,11 @@ mod tests {
         let mut delivered = Vec::new();
 
         for _ in 0..2 {
-            let reservations = Reservations::new();
-            let action = DeliverProduct::new(&broker, &reservations, &site);
+            let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+            let action = DeliverProduct::new(&site);
 
             delivered.push(
-                action.run(order_id(1), &chairs, &chair, &mut Told::new(), now).await.unwrap(),
+                action.run(&chairs, &chair, &mut Told::new(), &mut courier, now).await.unwrap(),
             );
         }
 

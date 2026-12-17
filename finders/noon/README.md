@@ -56,8 +56,8 @@ order's fields as seekers write them. The domain decides:
 A yes names what it watches: *Watching noon.com for "dimmable floor lamp", up to 199.50 AED, until the order ends.
 A product's page may not say how warm its light is: that's yours to judge.*
 
-Following the broker, keeping the answer before sending it, sending a kept answer again, and retrying an order
-that couldn't be answered are `libs/finder`'s, shared with every finder (`FollowOrders`).
+Following the broker, keeping the answer and sending it, and looking for each order beside the others are
+[`libs/finder`](../../libs/finder/README.md)'s, shared with every finder.
 
 ---
 
@@ -70,8 +70,9 @@ So a search is read as amazon's is:
   fits them. So only the first page is read, with the search's most price asked of noon itself
   (`f[price][max]`), or dearer products would fill it, and the first twenty within that price are taken.
 - **Until the order ends.** What an order waits for is often a price, so its searches are run every hour
-  (`search_every_minutes`) for as long as its seeker keeps it active. Orders that ask for the same search share one
-  read. A run that left a search unread is followed by another in ten minutes.
+  (`search_every_minutes`) for as long as its seeker keeps it active. Each order's searches are its own and wait for
+  no other order's. A run that missed a search or a product is followed by another within seconds, then less and less
+  often, up to every ten minutes.
 - **News is each order's own.** A product is news to an order once, and again each time it costs at least a
   twentieth less than the order was last told. Prices that rise, or move by a little, are no news.
 - **The offer listed is the one told.** A product's sizes are sold apart, often by other sellers and at other
@@ -81,10 +82,10 @@ So a search is read as amazon's is:
 
 An order is told of a product only once it holds it. So a delivery that failed is made at the search's next run.
 One that was made, though the broker's answer was lost, is found made and not repeated, unless the price moved in
-between. An order that ended meanwhile is skipped for the rest of the run.
+between. An order that ends is dropped at once, whatever is being read for it.
 
-What each order was told lives in memory. After a restart, the broker's reservations keep a product from going to
-an order twice at the same price; one whose price moved since goes again.
+What each order was told lives in memory. After a restart, the slots the order holds keep a product from going to it
+twice at the same price; one whose price moved since goes again.
 
 ---
 
@@ -126,8 +127,10 @@ async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
 The finder decides what to ask for and when; the client only fetches and reads answers, and keeps its own pace.
 The types it fills in are in `domain/src/product.rs` and `domain/src/price.rs`.
 
-- **Every call ends.** The finder waits for each one, and neither answers orders nor stops meanwhile, so the client
-  puts a time limit on every request (`libs/web`'s client takes one). A call that runs out is `Unread`.
+- **Every call ends.** One call is made at a time, so one that never ended would hold every order up: the client puts a
+  time limit on each (`libs/web`'s client takes one). A call that runs out is `Unread`.
+- **A search goes first.** Calls wait their turn, a search before the products other orders wait for, or a new order
+  would hear nothing until they are through.
 - **`search`** asks `/_svc/catalog/api/v3/u/search?q=<words>&limit=50&page=1&sort[by]=popularity&sort[dir]=desc`,
   under `search.max_price()` when it names one, and reads noon's own JSON. It leaves out products that can't be
   bought now and products with no price, checks every price against the cap, and reads a product listed twice
@@ -145,7 +148,7 @@ The types it fills in are in `domain/src/product.rs` and `domain/src/price.rs`.
   them as AVIF or JPEG; the file is named for what it is.
 - **One language and one address.** noon prices and lists for a market and an address; the client asks as the
   UAE, in English, every time, or prices would seem to move.
-- **`details`** are the page's own (the specifications noon lists by name, `Brand`, `Rating`) and each offer's
+- **`details`** are the page's own (the specifications noon lists by name, in words or as a count, `Brand`, `Rating`) and each offer's
   (`Seller`, `Stock`, `Delivery`, `Warranty`); the domain puts together those of the offer told (§4).
 - **`description`** is the answer's own text: the feature bullets, then what it says about the item.
 
@@ -232,16 +235,16 @@ store/    sqlx SQLite: the answers
 app/      the binary: config, the daemon
 ```
 
-`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side, with the order
-flow every finder shares) and `libs/finder-domain` (the answer every finder gives) are shared.
+`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side: every order
+answered and looked for on its own) and `libs/finder-domain` (the answer every finder gives) are shared.
 `scripts/check-architecture.sh` keeps the arrows pointing this way.
 
 **actions**
 
 ```
 orders/judge_order.rs          an order read into searches, within its budget: what libs/finder keeps and sends
-searches/run_searches.rs       each search the orders want, read once, and what is news to each order handed to it
-deliveries/deliver_product.rs  its answer read; reserve, upload its record and photos, ready
+searches/run_searches.rs       an order's searches run, and what is news to it handed over: the finder's look
+deliveries/deliver_product.rs  its answer read, and its record and photos handed over
 ```
 
 ---
@@ -256,4 +259,4 @@ deliveries/deliver_product.rs  its answer read; reserve, upload its record and p
 - Between two runs, a price that fell and rose again isn't seen either.
 - A price is the offer's: delivery fees, coupons and bank offers are whatever the answer says in words, and of the
   sellers of one size only noon's first is named, or the one listed.
-- Orders are served one after another: while a new order's first page is delivered, the next one waits.
+- noon is asked one thing at a time, so orders looked for at once share its pace, page by page.

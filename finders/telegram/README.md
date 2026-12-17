@@ -89,8 +89,8 @@ fetched when a post is delivered.
 
 ## 5. Reading posts
 
-Every 20 seconds the finder reads, in batches of 25, the posts within the horizon whose latest revision has
-no ad yet, oldest first. A post with no text (an album's other photos, a service message) is not read.
+Every 20 seconds, beside the mirror and the orders, the finder reads, in batches of 25, the posts within the horizon
+whose latest revision has no ad yet, oldest first. A post with no text (an album's other photos, a service message) is not read.
 
 The reader is Claude Haiku 5.5 at low effort, given the posts as JSON and the categories as its reference,
 and answering with a schema: for each post its kind and its items. The answer is a proposal, taken item by
@@ -99,12 +99,9 @@ over is kept as offering nothing, so it isn't read again until it is edited. Abo
 
 ## 6. Following the broker
 
-The finder registers at start (`PUT /finders/me`), answers the offers still open, then long-polls the log
-for `order.published` and `order.ended`. When the broker no longer knows its cursor, the finder registers
-again and takes the offers as they stand: an offer it held that is gone has ended. An order that can't be
-answered yet waits and is tried again every minute until it ends. This loop lives in `libs/finder`, shared
-with every finder: Telegram brings only its judging, `JudgeOrder`, and the table its answers are kept in.
-Its order reader reads through `Remembering`, so a schedule's next run of the same content costs no model
+Following the broker, answering each order and looking for it beside the others are
+[`libs/finder`](../../libs/finder/README.md)'s, shared with every finder. Telegram brings its judging, `JudgeOrder`,
+its look, `LookThroughPosts`, and the table its answers are kept in. Its order reader reads through `Remembering`, so a schedule's next run of the same content costs no model
 call (see `Remembering` in the CarSwitch README).
 
 ## 7. Answering an order
@@ -133,8 +130,8 @@ An item fits a query when it is in one of its categories, says one of its phrase
 saying its singular), and costs no more than its top price. A post with no price, or a price in another
 currency, fits: that is the seeker's to judge. Only a `sale` is delivered.
 
-A yes is handed every post within the horizon that fits at once, and every post read later that fits. A
-delivery reserves a slot with an id derived from the order and `telegram:{chat}:{post}:{prices}`, so a post is
+A yes is handed every post within the horizon that fits at once, and every post read later that fits: each batch read is
+news to every open order, which then looks through the horizon again. A delivery reserves a slot with an id derived from the order and `telegram:{chat}:{post}:{prices}`, so a post is
 delivered once, and again only when an edit changes its price. It carries:
 
 | file | role |
@@ -190,7 +187,7 @@ anything else: `posts` (one row per message, its text indexed in `posts_fts`), `
   and the live updates, when they stop, are covered by the catch-up.
 - **Signed out**: found on a catch-up, and signed in again through the bot.
 - **The model unavailable**: the posts stay unread and are read on a later tick; an order stays unanswered
-  and is tried again every minute while it is active.
+  and is tried again, within seconds at first, then up to every ten minutes, while it is active.
 - **The broker unreachable**: the log is polled again after five seconds.
 - **The finder stops**: the bot says why.
 
@@ -202,7 +199,7 @@ actions/  one file per action, over the ports: telegram (the account), repositor
 account/  grammers: the session, signing in, chats, pages of history, photos, live updates
 reader/   Claude: the post reader and the order reader, their instructions and schemas
 store/    sqlx SQLite: chats, posts with their full-text index, ads, answers; one repository per table
-app/      the binary: config, the daemon, search, bot-chats
+app/      the binary: config, the mirror's loop with its operator, the daemon, search, bot-chats
 ```
 
 `domain` ← `actions` ← `account` / `reader` / `store` ← `app`; `libs/finder` (the broker's finder side) and

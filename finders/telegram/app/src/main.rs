@@ -1,7 +1,8 @@
 mod config;
 mod error;
+mod mirror;
 mod search;
-mod watch;
+mod serve;
 
 use clap::Parser;
 use operator::Operator;
@@ -31,7 +32,7 @@ async fn main() -> Result<(), Error> {
         .init();
 
     let outcome = match &command {
-        Command::Watch => watch::run(&settings).await,
+        Command::Watch => serve::run(&settings).await,
         Command::Search { words, limit } => search::run(&settings, words, *limit).await,
         Command::BotChats => {
             let bot = Bot::new(&settings.bot_token()?);

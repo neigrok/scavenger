@@ -18,6 +18,9 @@ what is wanted. A finder that can't make sense of an order answers no, with a re
 
 All fields are optional; `want` is the one every finder reads first.
 
+**An order asks for one thing.** For someone who would take either of two, a Yoyo 2 or a Yoyo 3, a seeker publishes two
+orders. Each is searched for and answered on its own, at its own price, and the seeker puts what they bring together.
+
 A **constraint** is an object with `key` (free form, e.g. `"price"`), `op` (one of `eq`, `in`, `gte`, `lte`,
 `between`, `contains`, `near`), `value` (any JSON) and `hard` (boolean, default `true`). A hard constraint
 rules an item out; a soft one is a preference.

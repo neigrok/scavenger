@@ -74,6 +74,10 @@ pub enum EventKind {
         answer: Answer,
         reason: Option<String>,
     },
+    OfferLooked {
+        order: OrderId,
+        finder: ClientId,
+    },
     OrderEnded {
         order: OrderId,
         state: OrderState,
@@ -101,6 +105,7 @@ pub enum EventType {
     FinderUnregistered,
     OrderPublished,
     OfferAnswered,
+    OfferLooked,
     OrderEnded,
     SlotsReserved,
     FindingPosted,
@@ -166,6 +171,7 @@ impl EventKind {
             EventKind::FinderUnregistered(_) => EventType::FinderUnregistered,
             EventKind::OrderPublished { .. } => EventType::OrderPublished,
             EventKind::OfferAnswered { .. } => EventType::OfferAnswered,
+            EventKind::OfferLooked { .. } => EventType::OfferLooked,
             EventKind::OrderEnded { .. } => EventType::OrderEnded,
             EventKind::SlotsReserved { .. } => EventType::SlotsReserved,
             EventKind::FindingPosted(_) => EventType::FindingPosted,
@@ -181,6 +187,7 @@ impl EventKind {
             | EventKind::FinderUnregistered(_)
             | EventKind::OrderPublished { .. }
             | EventKind::OfferAnswered { .. }
+            | EventKind::OfferLooked { .. }
             | EventKind::OrderEnded { .. }
             | EventKind::SlotsReserved { .. }
             | EventKind::SlotReleased { .. }
@@ -190,12 +197,13 @@ impl EventKind {
 }
 
 impl EventType {
-    pub fn all() -> [EventType; 9] {
+    pub fn all() -> [EventType; 10] {
         [
             EventType::FinderRegistered,
             EventType::FinderUnregistered,
             EventType::OrderPublished,
             EventType::OfferAnswered,
+            EventType::OfferLooked,
             EventType::OrderEnded,
             EventType::SlotsReserved,
             EventType::FindingPosted,
@@ -214,6 +222,7 @@ impl EventType {
             EventType::FinderUnregistered => "finder.unregistered",
             EventType::OrderPublished => "order.published",
             EventType::OfferAnswered => "offer.answered",
+            EventType::OfferLooked => "offer.looked",
             EventType::OrderEnded => "order.ended",
             EventType::SlotsReserved => "slots.reserved",
             EventType::FindingPosted => "finding.posted",

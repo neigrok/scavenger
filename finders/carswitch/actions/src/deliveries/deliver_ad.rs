@@ -1,10 +1,12 @@
 use carswitch_domain::ad::Ad;
-use carswitch_domain::delivery::{AdPage, DeliveryKey};
+use carswitch_domain::delivery::DeliveryKey;
+use carswitch_domain::index::Refresh;
 use carswitch_domain::query::CarQuery;
-use finder::broker::{Broker, BrokerError, Envelope, File, OrderId, ReservationId};
-use finder::reservations::Reservations;
+use finder::broker::{BrokerError, Envelope, File, SlotNumber};
+use finder::courier::{self, Courier, Parcel};
 use time::OffsetDateTime;
 
+use crate::index::SharedIndex;
 use crate::site::{Site, SiteError};
 
 #[derive(Debug, thiserror::Error)]
@@ -15,95 +17,59 @@ pub enum DeliverError {
     Broker(#[from] BrokerError),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Delivered {
-    page: Option<Ad>,
-    orders: Vec<OrderId>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivered {
+    Sent(SlotNumber),
+    // the order holds the ad at this price already
+    Held,
+    // the ad is gone, or no longer passes
+    Moot,
 }
 
-impl Delivered {
-    pub fn new(page: Option<Ad>, orders: Vec<OrderId>) -> Self {
-        Self { page, orders }
-    }
-
-    pub fn page(&self) -> Option<&Ad> {
-        self.page.as_ref()
-    }
-
-    pub fn gone(&self) -> bool {
-        self.page.is_none()
-    }
-
-    pub fn orders(&self) -> &[OrderId] {
-        &self.orders
-    }
-}
-
+// hands an order an ad of the index as its own page shows it now, and tells the index what the page said
 pub struct DeliverAd<'a> {
     site: &'a dyn Site,
-    broker: &'a dyn Broker,
-    reservations: &'a Reservations,
+    index: &'a SharedIndex,
 }
 
 impl<'a> DeliverAd<'a> {
-    pub fn new(site: &'a dyn Site, broker: &'a dyn Broker, reservations: &'a Reservations) -> Self {
-        Self {
-            site,
-            broker,
-            reservations,
-        }
+    pub fn new(site: &'a dyn Site, index: &'a SharedIndex) -> Self {
+        Self { site, index }
     }
 
     pub async fn run(
         &self,
-        ad: &Ad,
-        orders: &[(OrderId, CarQuery)],
+        query: &CarQuery,
+        listed: &Ad,
+        courier: &mut Courier<'_>,
         now: OffsetDateTime,
     ) -> Result<Delivered, DeliverError> {
-        let Some(page) = self.site.ad_page(ad).await? else {
-            for (order, _) in orders {
-                self.release_unfilled(ad, *order).await?;
-            }
-
-            return Ok(Delivered::new(None, Vec::new()));
-        };
-
-        let delivered_ad = page.ad().clone();
-        let mut delivered = Vec::new();
-
-        for (order, query) in orders {
-            if !query.admits(&delivered_ad) {
-                self.release_unfilled(ad, *order).await?;
-                continue;
-            }
-
-            let reservation = ReservationId::new(*order, DeliveryKey::new(&delivered_ad).value());
-
-            if self.reservations.holds(self.broker, *order, reservation).await? {
-                continue;
-            }
-
-            match self.fill_slot(*order, reservation, &page, now).await {
-                Ok(()) => {}
-                Err(error) if error.closed_order() => continue,
-                Err(error) => return Err(error.into()),
-            }
-
-            self.reservations.take(*order, reservation).await;
-            delivered.push(*order);
+        if courier.holds(DeliveryKey::new(listed).value()) {
+            return Ok(Delivered::Held);
         }
 
-        Ok(Delivered::new(Some(delivered_ad), delivered))
-    }
+        let page = self.site.ad_page(listed).await?;
 
-    async fn fill_slot(
-        &self,
-        order: OrderId,
-        reservation: ReservationId,
-        page: &AdPage,
-        now: OffsetDateTime,
-    ) -> Result<(), BrokerError> {
-        let slot = self.broker.reserve(order, reservation).await?;
+        self.index.apply(
+            Refresh::Read {
+                listing: listed.listing(),
+                ad: page.as_ref().map(|page| page.ad()),
+            },
+            now,
+        );
+
+        let Some(page) = page else {
+            return Ok(Delivered::Moot);
+        };
+
+        if !query.admits(page.ad()) {
+            return Ok(Delivered::Moot);
+        }
+
+        let title = format!("{}, {}", page.name(), page.ad().price());
+        let envelope = Envelope::new(now, &title)
+            .with_url(page.url())
+            .with_reference(&page.ad().listing().to_string());
 
         let car = File::new(
             "car.jsonld",
@@ -115,77 +81,60 @@ impl<'a> DeliverAd<'a> {
             "application/json",
             page.record().as_bytes().to_vec(),
         );
+        let parcel = Parcel::new(envelope).with_file(car, "body").with_file(record, "record");
 
-        self.broker.upload(order, slot, &car).await?;
-        self.broker.upload(order, slot, &record).await?;
+        match courier.deliver(DeliveryKey::new(page.ad()).value(), &parcel).await? {
+            courier::Delivered::Sent(slot) => {
+                self.index.delivered(listed.listing(), now);
 
-        let title = format!("{}, {}", page.name(), page.ad().price());
-        let envelope = Envelope::new(now, &title)
-            .with_url(page.url())
-            .with_reference(&page.ad().listing().to_string())
-            .with_role(car.name(), "body")
-            .with_role(record.name(), "record");
-
-        self.broker.ready(order, slot, &envelope).await
-    }
-
-    async fn release_unfilled(&self, ad: &Ad, order: OrderId) -> Result<(), BrokerError> {
-        let reservation = ReservationId::new(order, DeliveryKey::new(ad).value());
-
-        if !self.reservations.holds(self.broker, order, reservation).await? {
-            return Ok(());
-        }
-
-        // a reservation reserved again answers with the slot that holds it
-        let slot = match self.broker.reserve(order, reservation).await {
-            Ok(slot) => slot,
-            Err(error) if error.closed_order() => return Ok(()),
-            Err(error) => return Err(error),
-        };
-
-        match self.broker.release(order, slot).await {
-            Ok(()) => Ok(()),
-            Err(error) if error.closed_order() => Ok(()),
-            Err(error) => Err(error),
+                Ok(Delivered::Sent(slot))
+            }
+            courier::Delivered::Held => Ok(Delivered::Held),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use finder::broker::{Slot, SlotNumber, SlotState};
     use finder::testing::FakeBroker;
     use time::macros::datetime;
 
     use super::*;
     use crate::testing::{FakeSite, ad, camry, order_id, page};
 
-    fn now() -> OffsetDateTime {
-        datetime!(2026-12-13 09:00 +04:00)
-    }
-
     #[tokio::test]
     async fn an_ad_is_delivered_once_at_a_price_and_again_when_it_drops() {
         let site = FakeSite::new();
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
-        let action = DeliverAd::new(&site, &broker, &reservations);
-        let orders = [(order_id(1), camry(60000))];
+        let index = SharedIndex::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let now = datetime!(2026-12-13 09:00 +04:00);
+        let query = camry(60000);
+        let action = DeliverAd::new(&site, &index);
 
         let listed = ad(1, 55000);
         site.pages.lock().unwrap().insert(listed.listing(), page(listed.clone()));
 
-        let first = action.run(&listed, &orders, now()).await.unwrap();
-        let again = action.run(&listed, &orders, now()).await.unwrap();
+        let first = action.run(&query, &listed, &mut courier, now).await.unwrap();
+        let again = action.run(&query, &listed, &mut courier, now).await.unwrap();
 
         let cheaper = ad(1, 54000);
         site.pages.lock().unwrap().insert(cheaper.listing(), page(cheaper.clone()));
 
-        let dropped = action.run(&cheaper, &orders, now()).await.unwrap();
+        let dropped = action.run(&query, &cheaper, &mut courier, now).await.unwrap();
 
-        assert_eq!(first.orders(), [order_id(1)]);
-        assert_eq!(again.orders(), []);
-        assert_eq!(dropped.orders(), [order_id(1)]);
+        assert_eq!(
+            [first, again, dropped],
+            [
+                Delivered::Sent(SlotNumber::new(1)),
+                Delivered::Held,
+                Delivered::Sent(SlotNumber::new(2)),
+            ]
+        );
+        assert_eq!(
+            index.snapshot().live().next().and_then(|live| live.delivered_at()),
+            Some(now)
+        );
 
         let uploads = broker
             .uploads
@@ -206,7 +155,7 @@ mod tests {
         );
 
         let envelope = |title: &str| {
-            Envelope::new(now(), title)
+            Envelope::new(now, title)
                 .with_url("https://carswitch.com/dubai/used-car/toyota/camry/2020/1")
                 .with_reference("1")
                 .with_role("car.jsonld", "body")
@@ -231,42 +180,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_gone_ad_releases_the_slot_it_had() {
+    async fn an_ad_gone_or_raised_past_the_order_since_is_not_delivered_and_the_index_learns_it() {
         let site = FakeSite::new();
         let broker = FakeBroker::new();
-        let reservations = Reservations::new();
-        let listed = ad(1, 55000);
-        let order = order_id(1);
+        let index = SharedIndex::new();
+        let mut courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let now = datetime!(2026-12-13 09:00 +04:00);
+        let query = camry(60000);
 
-        let reservation = ReservationId::new(order, DeliveryKey::new(&listed).value());
-        broker.slots.lock().await.push((
-            order,
-            Slot::new(SlotNumber::new(4), reservation, SlotState::Ready),
-        ));
+        let gone = ad(1, 55000);
+        let raised = ad(2, 55000);
+        index.apply(Refresh::Walked(&[gone.clone(), raised.clone()]), now);
+        site.pages.lock().unwrap().insert(raised.listing(), page(ad(2, 65000)));
 
-        let delivered = DeliverAd::new(&site, &broker, &reservations)
-            .run(&listed, &[(order, camry(60000))], now())
-            .await
-            .unwrap();
+        let action = DeliverAd::new(&site, &index);
+        let delivered = [
+            action.run(&query, &gone, &mut courier, now).await.unwrap(),
+            action.run(&query, &raised, &mut courier, now).await.unwrap(),
+        ];
 
-        assert!(delivered.gone());
-        assert_eq!(*broker.releases.lock().await, [(order, SlotNumber::new(4))]);
-    }
-
-    #[tokio::test]
-    async fn an_order_that_closed_mid_delivery_is_not_an_error() {
-        let site = FakeSite::new();
-        let broker = FakeBroker::refusing(BrokerError::NotActive { order: order_id(1) });
-        let reservations = Reservations::new();
-        let listed = ad(1, 55000);
-
-        site.pages.lock().unwrap().insert(listed.listing(), page(listed.clone()));
-
-        let delivered = DeliverAd::new(&site, &broker, &reservations)
-            .run(&listed, &[(order_id(1), camry(60000))], now())
-            .await
-            .unwrap();
-
-        assert_eq!(delivered.orders(), []);
+        assert_eq!(delivered, [Delivered::Moot, Delivered::Moot]);
+        assert!(broker.slots.lock().await.is_empty());
+        assert_eq!(
+            index.snapshot().ads().cloned().collect::<Vec<_>>(),
+            [ad(2, 65000)]
+        );
     }
 }

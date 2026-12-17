@@ -42,6 +42,7 @@ pub enum Event {
     FinderUnregistered(Finder),
     OrderPublished(Order),
     OfferAnswered(Offer),
+    OfferLooked(Offer),
     OrderEnded(Order),
     SlotsReserved(Reservation),
     FindingPosted { slot: Slot, seeker: ClientId },
@@ -56,6 +57,7 @@ impl Event {
             Event::FinderUnregistered(_) => EventKind::FinderUnregistered,
             Event::OrderPublished(_) => EventKind::OrderPublished,
             Event::OfferAnswered(_) => EventKind::OfferAnswered,
+            Event::OfferLooked(_) => EventKind::OfferLooked,
             Event::OrderEnded(_) => EventKind::OrderEnded,
             Event::SlotsReserved(_) => EventKind::SlotsReserved,
             Event::FindingPosted { .. } => EventKind::FindingPosted,
@@ -71,6 +73,7 @@ pub enum EventKind {
     FinderUnregistered,
     OrderPublished,
     OfferAnswered,
+    OfferLooked,
     OrderEnded,
     SlotsReserved,
     FindingPosted,
@@ -79,12 +82,13 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub fn all() -> [EventKind; 9] {
+    pub fn all() -> [EventKind; 10] {
         [
             EventKind::FinderRegistered,
             EventKind::FinderUnregistered,
             EventKind::OrderPublished,
             EventKind::OfferAnswered,
+            EventKind::OfferLooked,
             EventKind::OrderEnded,
             EventKind::SlotsReserved,
             EventKind::FindingPosted,
@@ -99,6 +103,7 @@ impl EventKind {
             EventKind::FinderUnregistered => "finder.unregistered",
             EventKind::OrderPublished => "order.published",
             EventKind::OfferAnswered => "offer.answered",
+            EventKind::OfferLooked => "offer.looked",
             EventKind::OrderEnded => "order.ended",
             EventKind::SlotsReserved => "slots.reserved",
             EventKind::FindingPosted => "finding.posted",

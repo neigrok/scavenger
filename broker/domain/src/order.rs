@@ -218,6 +218,7 @@ pub struct Offer {
     finder: ClientId,
     offered_at: OffsetDateTime,
     answered: Option<Answered>,
+    looked_at: Option<OffsetDateTime>,
     findings: u32,
     slots_open: u32,
 }
@@ -234,9 +235,14 @@ impl Offer {
             finder,
             offered_at,
             answered,
+            looked_at: None,
             findings: 0,
             slots_open: 0,
         }
+    }
+
+    pub fn with_looked_at(self, looked_at: Option<OffsetDateTime>) -> Self {
+        Self { looked_at, ..self }
     }
 
     pub fn with_slot_counts(self, findings: u32, slots_open: u32) -> Self {
@@ -261,6 +267,10 @@ impl Offer {
 
     pub fn answered(&self) -> Option<&Answered> {
         self.answered.as_ref()
+    }
+
+    pub fn looked_at(&self) -> Option<OffsetDateTime> {
+        self.looked_at
     }
 
     pub fn findings(&self) -> u32 {
@@ -520,23 +530,50 @@ impl Order {
             answered: Some(Answered::new(answer, reason, now)),
             ..offer.clone()
         };
-        let offers = self
-            .offers
-            .iter()
-            .map(|offer| {
-                if &offer.finder == finder {
-                    return answered.clone();
-                }
-
-                offer.clone()
-            })
-            .collect();
 
         let mut batch = Batch::new();
         batch.write(Write::ChangedOffer(answered.clone()));
-        batch.record(Event::OfferAnswered(answered));
+        batch.record(Event::OfferAnswered(answered.clone()));
 
-        Ok(Outcome::new(Order { offers, ..self }, batch))
+        Ok(Outcome::new(self.with_offer(answered), batch))
+    }
+
+    pub fn mark_looked(
+        self,
+        finder: &ClientId,
+        now: OffsetDateTime,
+    ) -> Result<Outcome<Order>, LookedError> {
+        let Some(offer) = self.offer(finder) else {
+            return Err(LookedError::NotInAudience {
+                id: self.id,
+                finder: finder.clone(),
+            });
+        };
+
+        if offer.looked_at.is_some() {
+            return Ok(Outcome::new(self, Batch::new()));
+        }
+
+        let state = self.state(now);
+        if state != OrderState::Active {
+            return Err(LookedError::OrderNotActive { id: self.id, state });
+        }
+
+        let answer = offer.answered.as_ref().map(Answered::answer);
+        if answer != Some(Answer::Yes) {
+            return Err(LookedError::NeedsYes {
+                id: self.id,
+                answer,
+            });
+        }
+
+        let looked = offer.clone().with_looked_at(Some(now));
+
+        let mut batch = Batch::new();
+        batch.write(Write::ChangedOffer(looked.clone()));
+        batch.record(Event::OfferLooked(looked.clone()));
+
+        Ok(Outcome::new(self.with_offer(looked), batch))
     }
 
     pub fn cancel(self, by: &ClientId, now: OffsetDateTime) -> Result<Outcome<Order>, CancelError> {
@@ -579,6 +616,22 @@ impl Order {
 
         let at = self.terms.active_until;
         self.close(OrderEnd::Expired { at })
+    }
+
+    fn with_offer(self, changed: Offer) -> Order {
+        let offers = self
+            .offers
+            .into_iter()
+            .map(|offer| {
+                if offer.finder == changed.finder {
+                    return changed.clone();
+                }
+
+                offer
+            })
+            .collect();
+
+        Order { offers, ..self }
     }
 
     fn close(self, end: OrderEnd) -> Outcome<Order> {
@@ -741,24 +794,13 @@ impl Reservation {
         let reservation =
             Reservation::new(id, order_id, finder.clone(), order.next_slot, count, now);
         let next_slot = SlotNumber::new(order.next_slot.value() + u64::from(count));
-        let offers = order
-            .offers
-            .into_iter()
-            .map(|offer| {
-                if &offer.finder != finder {
-                    return offer;
-                }
-
-                Offer {
-                    slots_open: offer.slots_open + count,
-                    ..offer
-                }
-            })
-            .collect();
+        let reserved = Offer {
+            slots_open: offer.slots_open + count,
+            ..offer.clone()
+        };
         let order = Order {
             next_slot,
-            offers,
-            ..order
+            ..order.with_offer(reserved)
         };
 
         let mut batch = Batch::new();
@@ -802,6 +844,16 @@ pub enum AnswerError {
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LookedError {
+    #[error("order {} isn't offered to {}", .id.value(), .finder.as_str())]
+    NotInAudience { id: OrderId, finder: ClientId },
+    #[error("order {} is {}, and nobody looks for it any more", .id.value(), .state.name())]
+    OrderNotActive { id: OrderId, state: OrderState },
+    #[error("order {} has no yes from this finder, and only a yes looks", .id.value())]
+    NeedsYes { id: OrderId, answer: Option<Answer> },
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CancelError {
     #[error("order {} belongs to {}", .id.value(), .seeker.as_str())]
     NotOwner { id: OrderId, seeker: ClientId },
@@ -839,9 +891,9 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        Answer, AnswerError, Answered, CancelError, Content, Offer, Order, OrderEnd, OrderId,
-        OrderState, OrderTerms, Publication, PublishError, Reason, Reservation, ReservationId,
-        ReserveError, Reserved, SlotNumber, Summary,
+        Answer, AnswerError, Answered, CancelError, Content, LookedError, Offer, Order, OrderEnd,
+        OrderId, OrderState, OrderTerms, Publication, PublishError, Reason, Reservation,
+        ReservationId, ReserveError, Reserved, SlotNumber, Summary,
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
@@ -1089,6 +1141,58 @@ mod tests {
     }
 
     #[test]
+    fn a_finder_that_said_yes_has_looked_once_and_only_while_the_order_is_active() {
+        let quarter_past = datetime!(2026-01-01 9:15 UTC);
+        let half_past = datetime!(2026-01-01 9:30 UTC);
+        let eleven = datetime!(2026-01-01 11:00 UTC);
+        let order_id = OrderId::new(Uuid::from_u128(1));
+        let jane = client("jane-finder");
+        let looked = |order: &Order, finder: &str, now| {
+            order.clone().mark_looked(&client(finder), now).map(|outcome| outcome.into_parts())
+        };
+
+        let (yes, _) =
+            camry_order().answer(&jane, Answer::Yes, None, quarter_past).unwrap().into_parts();
+        let (looked_through, batch) = looked(&yes, "jane-finder", half_past).unwrap();
+
+        let offer = looked_through.offer(&jane).unwrap().clone();
+        assert_eq!(offer.looked_at(), Some(half_past));
+        assert_eq!(
+            (batch.writes().to_vec(), batch.events().to_vec()),
+            (
+                vec![Write::ChangedOffer(offer.clone())],
+                vec![Event::OfferLooked(offer)]
+            )
+        );
+        assert_eq!(
+            looked(&looked_through, "jane-finder", eleven),
+            Ok((looked_through.clone(), Batch::new()))
+        );
+        assert_eq!(
+            [
+                looked(&yes, "zoe-finder", half_past),
+                looked(&yes, "jane-finder", eleven),
+                looked(&yes, "joe-finder", half_past),
+            ]
+            .map(Result::err),
+            [
+                Some(LookedError::NotInAudience {
+                    id: order_id,
+                    finder: client("zoe-finder")
+                }),
+                Some(LookedError::OrderNotActive {
+                    id: order_id,
+                    state: OrderState::Expired
+                }),
+                Some(LookedError::NeedsYes {
+                    id: order_id,
+                    answer: None
+                }),
+            ]
+        );
+    }
+
+    #[test]
     fn only_its_seeker_cancels_an_order_and_only_while_it_is_active() {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
@@ -1145,6 +1249,7 @@ mod tests {
     enum Step {
         Answer(&'static str, Answer, Option<&'static str>),
         Offer(&'static str),
+        Looked(&'static str),
         Cancel(&'static str),
         Expire,
         Clock(OffsetDateTime),
@@ -1158,6 +1263,7 @@ mod tests {
             Step::Answer("joe-finder", Answer::No, None),
             Step::Answer("zoe-finder", Answer::Yes, None),
             Step::Offer("zoe-finder"),
+            Step::Looked("jane-finder"),
             Step::Cancel("john-seeker"),
             Step::Cancel("mary-seeker"),
             Step::Expire,
@@ -1172,6 +1278,7 @@ mod tests {
                     order.answer(&client(finder), answer, reason, now).ok()
                 }
                 Step::Offer(finder) => Some(order.offer_to(&client(finder), now)),
+                Step::Looked(finder) => order.mark_looked(&client(finder), now).ok(),
                 Step::Cancel(by) => order.cancel(&client(by), now).ok(),
                 Step::Expire => Some(order.expire(now)),
                 Step::Clock(later_or_earlier) => return (order, later_or_earlier),
@@ -1184,6 +1291,11 @@ mod tests {
             for offer in before.offers().iter().filter(|offer| offer.answered().is_some()) {
                 let kept = after.offer(offer.finder()).and_then(Offer::answered);
                 assert_eq!(kept, offer.answered(), "{step:?} changed a given answer");
+            }
+
+            for offer in after.offers().iter().filter(|offer| offer.looked_at().is_some()) {
+                let answer = offer.answered().map(Answered::answer);
+                assert_eq!(answer, Some(Answer::Yes), "{step:?} looked without a yes");
             }
 
             if before.end().is_some() {

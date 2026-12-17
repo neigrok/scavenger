@@ -236,7 +236,9 @@ mod tests {
                 Event::OrderPublished(order) | Event::OrderEnded(order) => {
                     order.id().value().as_u128().to_string()
                 }
-                Event::OfferAnswered(offer) => offer.finder().as_str().to_string(),
+                Event::OfferAnswered(offer) | Event::OfferLooked(offer) => {
+                    offer.finder().as_str().to_string()
+                }
                 Event::SlotsReserved(reservation) => reservation.finder().as_str().to_string(),
                 Event::FindingPosted { slot, .. } | Event::SlotReleased(slot) => {
                     slot.holder().as_str().to_string()

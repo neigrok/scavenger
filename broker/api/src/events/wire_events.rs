@@ -21,7 +21,7 @@ impl EventEncoder for WireEvents {
             Event::OrderPublished(order) => {
                 serde_json::to_string(&OrderPublishedOut::new(order, at))
             }
-            Event::OfferAnswered(offer) => {
+            Event::OfferAnswered(offer) | Event::OfferLooked(offer) => {
                 serde_json::to_string(&OfferOut::new(offer, OrderState::Active))
             }
             Event::OrderEnded(order) => serde_json::to_string(&OrderEndedOut::new(order, at)),

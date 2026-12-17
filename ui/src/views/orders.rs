@@ -83,6 +83,7 @@ pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
                     th { "Reason" }
                     th { "Offered" }
                     th { "Answered" }
+                    th { "Looked" }
                     th { "Findings" }
                     th { "Slots open" }
                 }
@@ -104,6 +105,9 @@ pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
                                 td { (readable_time(offer.offered_at())) }
                                 td {}
                             }
+                        }
+                        td {
+                            @if let Some(looked_at) = offer.looked_at() { (readable_time(looked_at)) }
                         }
                         td { (offer.findings()) }
                         td { (offer.slots_open()) }

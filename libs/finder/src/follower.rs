@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -15,14 +14,14 @@ pub enum Followed {
 
 // registers the finder and follows the broker's log from there; a log that changes under it is registered
 // for again, so its offers stand for whatever the finder missed
-pub struct Follower {
-    broker: Arc<dyn Broker>,
+pub struct Follower<'a> {
+    broker: &'a dyn Broker,
     after: Option<Seq>,
     pause: Duration,
 }
 
-impl Follower {
-    pub fn new(broker: Arc<dyn Broker>) -> Self {
+impl<'a> Follower<'a> {
+    pub fn new(broker: &'a dyn Broker) -> Self {
         Self {
             broker,
             after: None,
@@ -93,7 +92,7 @@ mod tests {
     #[tokio::test]
     async fn the_finder_registers_and_registers_again_once_the_broker_forgets_its_cursor() {
         let order = OrderId::new(Uuid::from_u128(1));
-        let broker = Arc::new(FakeBroker::new());
+        let broker = FakeBroker::new();
 
         broker.offers.lock().await.push(order);
         broker.feeds.lock().await.extend([
@@ -104,12 +103,15 @@ mod tests {
         ]);
 
         let (sender, mut followed) = mpsc::channel(8);
-        tokio::spawn(Follower::new(broker.clone()).run(sender));
-
         let mut received = Vec::new();
 
-        for _ in 0..3 {
-            received.push(followed.recv().await.unwrap());
+        tokio::select! {
+            () = Follower::new(&broker).run(sender) => {}
+            () = async {
+                while received.len() < 3 {
+                    received.push(followed.recv().await.unwrap());
+                }
+            } => {}
         }
 
         let registered = Followed::Registered(Registered::new(Seq::new(7), vec![order]));

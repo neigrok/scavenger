@@ -55,11 +55,9 @@ a car the seeker has already seen: both are the seeker's job.
 
 The cursor lives in memory. A restart starts again from step 1 and misses nothing. All of this is
 `libs/finder`'s, shared by every finder: its `Follower` registers and follows, and when the broker answers
-`cursor_unknown`, its log is no longer the one the cursor came from, so the finder registers again.
-`FollowOrders` takes what the follower hears into the open orders: an order offered is answered (§4), an order
-held that is no longer offered ended unseen, and one that couldn't be read or answered waits and is tried
-again every 15 s until it ends. CarSwitch brings only its judging, `JudgeOrder`, and the table its answers
-are kept in.
+`cursor_unknown`, its log is no longer the one the cursor came from, so the finder registers again. Its `Desk`
+answers each order (§4) and looks for it beside the others ([README](../../libs/finder/README.md)). CarSwitch brings
+its judging, `JudgeOrder`, its look, `LookThroughIndex`, and the table its answers are kept in.
 
 ---
 
@@ -269,11 +267,11 @@ doesn't parse is logged and passed over, so it keeps no other from being read.
 
 ## 6. Matching
 
-An ad meets orders at two moments:
+Each order is matched against the whole index, on its own, at two moments:
 
-- **An order is answered yes**: it is matched against the whole index.
-- **An ad is new, or its price, km or availability changed**, by any refresh: it is matched against every
-  active order.
+- **As it is answered yes.**
+- **When the index has news**: an ad is new, or its price or km changed, by any refresh or by another order's delivery.
+  Ads the order holds at their price are passed over without a request.
 
 An ad passes an order when it passes any alternative of its query, on what the index knows. An alternative
 that filters by body is checked on the ad's body, which the walk and its own page give.
@@ -282,18 +280,18 @@ that filters by body is checked on the ad's body, which the walk and its own pag
 
 ## 7. Delivering
 
-Every ad that passes an order goes into one queue, with the orders it passes. For each:
+Each ad that passes an order is delivered to it:
 
 1. **Read its page.** If the ad is gone, it leaves the index and is skipped. Otherwise its page replaces what
-   the index knew, and each order is checked again on it: an ad whose price went up since it was indexed may
+   the index knew, and the order is checked again on it: an ad whose price went up since it was indexed may
    no longer pass.
 2. **Once per price.** An ad is delivered on an order once at each price it is seen at. Its reservation id is
    the UUID v5 of the order's id and the ad's `DeliveryKey`, `carswitch:<listing>:<price>`. A price drop is a new reservation, so a
    new slot and a new finding with a new `observed_at`; a price the order already had is skipped. The
    reservations an order already has are its slots' `reservation`s
    (`GET /orders/{id}/slots?holder=carswitch`), read once per order and then kept in memory while it is active.
-3. **Reserve** one slot under that id, for each order the ad still passes.
-4. **Upload** two files into each, about 4 KB together:
+3. **Reserve** one slot under that id.
+4. **Upload** two files into it, about 4 KB together:
    | File | Role | Holds |
    |---|---|---|
    | `car.jsonld` | `body` | the page's schema.org `Car`, exactly as embedded, its photos' addresses included |
@@ -334,15 +332,14 @@ that no longer parses (§10), so a change on CarSwitch shows at once rather than
 
 These lists were settled on 28 live ads across six cities, from CarSwitch, private sellers and dealers.
 
-An ad that passes several orders is read once and delivered to each. A delivery cut off by a crash resumes in
-the same slot, because the same ad at the same price on the same order gets the same reservation id. A slot
-whose ad has gone, or no longer passes, is released. Nothing is delivered on an order that has ended.
+A delivery cut off by a crash resumes in the same slot, because the same ad at the same price on the same order gets the
+same reservation id. If the ad has gone by then, or no longer passes, the slot stays open and the broker expires it with
+the order. Nothing is delivered on an order that has ended.
 
 **An order can close mid-delivery**: its `active_until` passes, its seeker cancels it, or its schedule's next run
 does. The broker judges that by its clock, so the refusal can come before `order.ended` does. A
-`409 order_not_active` or `409 slot_expired` during a delivery means exactly that, and isn't an error: nothing is
-retried or released, since the broker expires the order's open slots itself, and every delivery queued for the
-order is dropped at once.
+`409 order_not_active` or `409 slot_expired` during a delivery means exactly that: the look ends there, and
+`order.ended` then drops the order.
 
 ---
 
@@ -443,14 +440,14 @@ to read it; the finder reads its token from there. Its keys, the model's and the
 libs/
   llm/                llm                  the Llm port and its Claude implementation; nothing about cars
   web/                web                  a site through one session: the plain client, the Chromium that answers a challenge, the limiter; nothing about cars
-  finder/             finder               the broker, as every finder uses it: the Broker port, its API, the Follower, Reservations, a fake
+  finder/             finder               the broker, as every finder uses it: the Broker port, its API, the desk that sees each order through, the courier, a fake
 finders/carswitch/
   domain/             carswitch-domain     pure: ads, the index, heat, the catalogue, readings, queries, answers
   actions/            carswitch-actions    one file per action, and the ports: Site, OrderReader, Answers
   site/               carswitch-site       carswitch.com through one session: the client that takes its pages, the browser that answers a challenge, the solver behind it, the limiter; its listings, its pages and the flight rows they carry, parsed into the domain
   reader/             carswitch-reader     OrderReader over an Llm: the instructions, the reading's schema, its parsing
   store/              carswitch-store      SQLite: the answers
-  app/                carswitch            the binary: carswitch.toml, wiring, the index's task, the log loop, the timers
+  app/                carswitch            the binary: carswitch.toml, and the wiring
   Dockerfile
 ```
 
@@ -465,11 +462,10 @@ couldn't. Chromium arrives with `site`, since a page a browser fetched is `site`
 the browser itself, the client and the limiter are `libs/web`'s, and the Dubizzle finder's `site` uses the
 same client and limiter over its APIs.
 
-**One task owns the index.** The walk, the latest check, hot refreshes and deliveries all change what the index
-knows; answers and those changes start matching. None of them touches the index: each sends what it found to the
-index's task, which applies it, matches, and queues the deliveries. No lock, and every change to the index
-happens in one order. Actions stay as the broker's are: they load, the domain decides, and they hand back what
-changed.
+**One index, shared.** `KeepIndex` keeps it true to the site in one loop: the walk, the latest check and the hot
+refreshes, one after another. Every order looks through it at its own pace, on a snapshot, so nobody holds it while a
+page is fetched. A change is one call on it, and `SharedIndex` then tells whoever listens. Actions stay as the broker's
+are: they load, the domain decides, and they hand back what changed.
 
 **Politeness lives in `site`.** Every call on the `Site` port names its priority (delivery, hot ad, latest,
 walk). The adapter holds the limiter, the session, the client and the browser, and serves waiting calls by
@@ -492,15 +488,17 @@ delivery.rs    AdPage, the page an ad uploads, and DeliveryKey: an ad at one pri
 
 ```
 orders/judge_order.rs        an order read against the catalogue, its budget capping the yes: what libs/finder keeps and sends
-orders/match_order.rs        a yes-order against the whole index, or an ad against every yes-order: its Deliveries
+index/shared_index.rs        the index every order looks through, and the news that it changed
+index/keep_index.rs          the loop that keeps it: when to walk, check the latest, read hot ads again
+index/look_through_index.rs  an order against the whole index, and what passes handed over: the finder's look
 index/walk_site.rs           the daily walk, into a fresh index
 index/check_latest.rs        the latest listings against the index: new ads added
 index/refresh_hot_ads.rs     the hot ads that are due, read again
-deliveries/deliver_ad.rs     its page read; reserve, upload and ready on each order it still passes at this price
+deliveries/deliver_ad.rs     its page read, the index told, and its two files handed over if it still passes
 catalogue/read_catalogue.rs  the landing sitemap and the search page's own body types, read into a catalogue
 ```
 
-Each refresh returns the ads it added or changed, and those are matched against every active order.
+A refresh that adds or changes an ad is news, and every active order looks through the index again.
 
 ---
 
@@ -527,9 +525,8 @@ Each refresh returns the ads it added or changed, and those are matched against 
 - **actions**: `libs/finder`'s fake broker, and fakes for the site, the reader and the keep, with a fake site's
   pages; an answer kept and sent as a verdict with its reason, sent again from the keep, never read twice; the
   broker's answer standing over a lost one; a budget that isn't a number answered no, unread; a delivery once per
-  price, its files and envelope whole; a gone ad's
-  slot released; an order that closed mid-delivery not an error; the latest stopping at a page that holds
-  nothing new; a near miss made hot while an ad read a moment ago is not.
+  price, its files and envelope whole; an ad gone or raised since not delivered, and the index told; an order looked for
+  again when the index has news; the latest stopping at a page that holds nothing new; a near miss made hot while an ad read a moment ago is not.
 - **store**: a query written and read back whole; the first answer kept standing against a second.
 - **one functional test** against the broker of `infra/compose.test.yaml`, with a fake site and reader: an order
   is published, answered yes, and a finding is posted; the ad's price drops, and a second finding is posted.

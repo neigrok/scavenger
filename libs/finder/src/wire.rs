@@ -82,8 +82,13 @@ pub struct EventIn {
 
 #[derive(Deserialize)]
 pub struct PublishedIn {
-    pub order: OrderIn,
+    pub order: PublishedOrderIn,
     pub audience: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct PublishedOrderIn {
+    pub id: OrderId,
 }
 
 #[derive(Deserialize)]
