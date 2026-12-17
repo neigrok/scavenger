@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# a road that presents a browser's TLS hello, HTTP/2 settings and headers; heavier, as it builds BoringSSL
+impersonating = ["dep:wreq", "dep:wreq-util"]
+
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
@@ -14,6 +18,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["process", "io-util"] }
 tokio-tungstenite.workspace = true
 ureq = { workspace = true, features = ["rustls", "gzip"] }
+wreq = { workspace = true, optional = true }
+wreq-util = { workspace = true, optional = true }
 
 [lints]
 workspace = true

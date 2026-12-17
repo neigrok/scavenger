@@ -1,10 +1,10 @@
 /target
 /infra/clients.toml
 /data
-/finders/telegram/telegram.toml
-/finders/amazon/amazon.toml
-/finders/carswitch/carswitch.toml
-/finders/dubizzle/dubizzle.toml
-/seekers/shopper/shopper.toml
+# a bot's config holds its keys: only its example is kept
+/finders/*/*.toml
+!/finders/*/*.example.toml
+/seekers/*/*.toml
+!/seekers/*/*.example.toml
 /new_config.toml
 *.session

@@ -22,6 +22,7 @@ finders/              one folder per finder, named after the source it searches
   amazon/               what amazon.ae sells, new or cheaper, for as long as an order is active
   carswitch/            used cars on carswitch.com
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
+  noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
   telegram/             flea-market chats on Telegram, mirrored and read
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
@@ -35,8 +36,8 @@ libs/                 what every bot shares
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
   llm/                  Claude, behind a port: one structured answer, asked each prompt once while its answer
                         reads, or a conversation whose turns call tools
-  web/                  a site read like a person reads it: a plain client, a real Chromium for its
-                        challenges, one session and a polite pace
+  web/                  a site read like a person reads it: a plain client, a client that presents a browser's
+                        TLS and headers, a real Chromium for its challenges, one session and a polite pace
 seekers/              one folder per seeker, named after the part it plays for people
   shopper/              a personal shopper over Telegram: asks, has finders look, judges, shows each thing once
 ui/                   the web UI: a seeker console, rendered on its own small server

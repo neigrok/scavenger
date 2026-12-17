@@ -25,6 +25,12 @@ members = [
     "finders/dubizzle/reader",
     "finders/dubizzle/store",
     "finders/dubizzle/app",
+    "finders/noon/domain",
+    "finders/noon/actions",
+    "finders/noon/site",
+    "finders/noon/reader",
+    "finders/noon/store",
+    "finders/noon/app",
     "finders/telegram/domain",
     "finders/telegram/actions",
     "finders/telegram/store",
@@ -77,6 +83,11 @@ dubizzle-domain = { path = "finders/dubizzle/domain" }
 dubizzle-reader = { path = "finders/dubizzle/reader" }
 dubizzle-site = { path = "finders/dubizzle/site" }
 dubizzle-store = { path = "finders/dubizzle/store" }
+noon-actions = { path = "finders/noon/actions" }
+noon-domain = { path = "finders/noon/domain" }
+noon-reader = { path = "finders/noon/reader" }
+noon-site = { path = "finders/noon/site" }
+noon-store = { path = "finders/noon/store" }
 telegram-account = { path = "finders/telegram/account" }
 telegram-actions = { path = "finders/telegram/actions" }
 telegram-domain = { path = "finders/telegram/domain" }
@@ -131,6 +142,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 ureq = { version = "3.6.0", default-features = false }
 uuid = "1.29.3"
+wreq = { version = "0.16.5", default-features = false, features = ["tokio-rt", "webpki-roots", "gzip", "brotli"] }
+wreq-util = "0.2.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

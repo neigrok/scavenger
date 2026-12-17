@@ -1,6 +1,8 @@
 pub mod browser;
 pub mod cdp;
 pub mod client;
+#[cfg(feature = "impersonating")]
+pub mod impersonating;
 pub mod limiter;
 pub mod session;
 

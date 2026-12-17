@@ -35,6 +35,14 @@ rules='{
     "dubizzle-store": ["dubizzle-domain", "dubizzle-actions"],
     "dubizzle": ["dubizzle-domain", "dubizzle-actions", "dubizzle-site", "dubizzle-reader", "dubizzle-store"]
   },
+  "finders/noon": {
+    "noon-domain": [],
+    "noon-actions": ["noon-domain"],
+    "noon-site": ["noon-domain", "noon-actions"],
+    "noon-reader": ["noon-domain", "noon-actions"],
+    "noon-store": ["noon-domain", "noon-actions"],
+    "noon": ["noon-domain", "noon-actions", "noon-site", "noon-reader", "noon-store"]
+  },
   "finders/telegram": {
     "telegram-domain": [],
     "telegram-actions": ["telegram-domain"],
@@ -52,7 +60,7 @@ rules='{
     "shopper-judge": ["shopper-domain", "shopper-actions"],
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent", "shopper-judge"]
   },
-  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "telegram-domain", "shopper-domain"],
+  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "telegram-domain", "shopper-domain"],
   "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

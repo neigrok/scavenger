@@ -152,6 +152,7 @@ pub struct Response {
     status: u16,
     media_type: String,
     body: Vec<u8>,
+    set_cookies: Vec<String>,
 }
 
 impl Response {
@@ -160,6 +161,14 @@ impl Response {
             status,
             media_type: media_type.to_owned(),
             body,
+            set_cookies: Vec::new(),
+        }
+    }
+
+    pub fn with_set_cookies(self, set_cookies: Vec<String>) -> Self {
+        Self {
+            set_cookies,
+            ..self
         }
     }
 
@@ -173,6 +182,11 @@ impl Response {
 
     pub fn body(&self) -> &[u8] {
         &self.body
+    }
+
+    // a road that keeps a session hands its cookies back with the answer
+    pub fn set_cookies(&self) -> &[String] {
+        &self.set_cookies
     }
 }
 
@@ -302,12 +316,19 @@ fn send_request(agent: &Agent, request: &Request) -> Result<Response, ClientErro
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
+    let set_cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .collect();
     let body = response.body_mut().read_to_vec().map_err(|error| ClientError::Unreachable {
         url: url.clone(),
         reason: error.to_string(),
     })?;
 
-    Ok(Response::new(status, &media_type, body))
+    Ok(Response::new(status, &media_type, body).with_set_cookies(set_cookies))
 }
 
 fn fetch(agent: &Agent, ask: &Ask) -> Result<Reply, ClientError> {

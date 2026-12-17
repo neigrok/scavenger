@@ -153,6 +153,30 @@ services:
         target: /etc/amazon/clients.toml
         read_only: true
 
+  # reads noon.com's catalog answers over a Chrome-emulated client, with a cookie jar and no browser
+  noon:
+    build:
+      context: ..
+      dockerfile: finders/noon/Dockerfile
+    image: scavenger/noon
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/noon/clients.toml
+    volumes:
+      - noon:/data
+      - type: bind
+        source: ../finders/noon/noon.toml
+        target: /etc/noon/noon.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/noon/clients.toml
+        read_only: true
+
   # a seeker for a few people over Telegram (seekers/shopper/README.md)
   shopper:
     build:
@@ -207,4 +231,5 @@ volumes:
   carswitch:
   dubizzle:
   amazon:
+  noon:
   shopper:
