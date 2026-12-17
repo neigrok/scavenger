@@ -15,8 +15,12 @@ async fn main() -> Result<(), Error> {
     let cli = Cli::parse();
     let settings = Settings::read(&cli.config)?;
 
-    let log_filter =
-        EnvFilter::builder().with_default_directive(LevelFilter::INFO.into()).from_env_lossy();
+    // the HTML parser warns of every tag out of place, and Amazon's pages are full of them: they still read
+    let parser_errors = "html5ever=error".parse()?;
+    let log_filter = EnvFilter::builder()
+        .with_default_directive(LevelFilter::INFO.into())
+        .from_env_lossy()
+        .add_directive(parser_errors);
     tracing_subscriber::fmt()
         .json()
         .flatten_event(true)
