@@ -137,10 +137,10 @@ impl Api for Client {
             asking = asking.body(body.to_owned());
         }
 
-        let response = asking.send().await.map_err(|error| ClientError::Unreachable {
-            url: url.clone(),
-            reason: error.to_string(),
-        })?;
+        let response = asking
+            .send()
+            .await
+            .map_err(|error| ClientError::unreachable(&url, &error.without_uri()))?;
 
         let status = response.status().as_u16();
         let media_type = response
@@ -156,10 +156,10 @@ impl Api for Client {
             .filter_map(|value| value.to_str().ok())
             .map(str::to_owned)
             .collect();
-        let body = response.bytes().await.map_err(|error| ClientError::Unreachable {
-            url: url.clone(),
-            reason: error.to_string(),
-        })?;
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| ClientError::unreachable(&url, &error.without_uri()))?;
 
         Ok(Response::new(status, &media_type, body.to_vec()).with_set_cookies(set_cookies))
     }
@@ -168,13 +168,13 @@ impl Api for Client {
 #[async_trait]
 impl Files for Client {
     async fn fetch(&self, url: &str) -> Result<Image, ClientError> {
-        let response =
-            self.agent.get(url).header("accept", "image/*,*/*;q=0.8").send().await.map_err(
-                |error| ClientError::Unreachable {
-                    url: url.to_owned(),
-                    reason: error.to_string(),
-                },
-            )?;
+        let response = self
+            .agent
+            .get(url)
+            .header("accept", "image/*,*/*;q=0.8")
+            .send()
+            .await
+            .map_err(|error| ClientError::unreachable(url, &error.without_uri()))?;
 
         let status = response.status().as_u16();
 
@@ -192,10 +192,10 @@ impl Files for Client {
             .map(|value| value.split(';').next().unwrap_or(value).trim())
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let bytes = response.bytes().await.map_err(|error| ClientError::Unreachable {
-            url: url.to_owned(),
-            reason: error.to_string(),
-        })?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| ClientError::unreachable(url, &error.without_uri()))?;
 
         Ok(Image::new(&media_type, bytes.to_vec()))
     }

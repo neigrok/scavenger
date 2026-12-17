@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -205,6 +206,29 @@ pub enum ClientError {
     Unreachable { url: String, reason: String },
     #[error("{url} answered with {code}")]
     Status { url: String, code: u16 },
+}
+
+impl ClientError {
+    // an error may say only that it failed, and leave why to its causes
+    pub fn unreachable(url: &str, error: &dyn Error) -> Self {
+        let mut reason = error.to_string();
+        let mut cause = error.source();
+
+        while let Some(error) = cause {
+            let said = error.to_string();
+
+            if !reason.contains(&said) {
+                reason = format!("{reason}: {said}");
+            }
+
+            cause = error.source();
+        }
+
+        ClientError::Unreachable {
+            url: url.to_owned(),
+            reason,
+        }
+    }
 }
 
 impl Client {
@@ -485,4 +509,31 @@ fn fetch_image(agent: &Agent, url: &str) -> Result<Image, ClientError> {
     })?;
 
     Ok(Image::new(&media_type, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the stream was reset")]
+    struct Reset;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("http2 error: {0}")]
+    struct Http2(#[source] Reset);
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("error sending request")]
+    struct Sending(#[source] Http2);
+
+    #[test]
+    fn a_site_that_did_not_answer_is_told_of_with_every_cause_once() {
+        let error = ClientError::unreachable("https://example.com", &Sending(Http2(Reset)));
+
+        assert_eq!(
+            error.to_string(),
+            "https://example.com did not answer: error sending request: http2 error: the stream was reset"
+        );
+    }
 }

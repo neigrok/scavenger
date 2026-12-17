@@ -4,11 +4,12 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::sync::{Mutex, broadcast};
 
 use crate::cdp::Connection;
 use crate::client::Document;
-use crate::session::Session;
+use crate::session::{Cookie, Session};
 
 const SETTLE: Duration = Duration::from_secs(30);
 
@@ -247,7 +248,16 @@ impl Chromium {
             let value = cookie["value"].as_str().unwrap_or_default();
             let domain = cookie["domain"].as_str().unwrap_or_default();
 
-            session.set(name, value, domain.trim_start_matches('.'));
+            // in seconds, and below zero for a cookie with no end
+            let expires_at = cookie["expires"]
+                .as_f64()
+                .filter(|expires| *expires > 0.0)
+                .and_then(|expires| OffsetDateTime::from_unix_timestamp(expires as i64).ok());
+
+            session.keep(
+                Cookie::new(name, value, domain.trim_start_matches('.'))
+                    .with_expires_at(expires_at),
+            );
         }
     }
 }
@@ -267,20 +277,19 @@ impl Door for Chromium {
             });
         };
 
-        for cookie in session.cookies() {
-            let set = running
-                .connection
-                .call(
-                    "Network.setCookie",
-                    json!({
-                        "name": cookie.name(),
-                        "value": cookie.value(),
-                        "url": url,
-                        "domain": cookie.domain(),
-                    }),
-                    Some(&running.page),
-                )
-                .await;
+        for cookie in session.cookies(OffsetDateTime::now_utc()) {
+            let mut kept = json!({
+                "name": cookie.name(),
+                "value": cookie.value(),
+                "url": url,
+                "domain": cookie.domain(),
+            });
+
+            if let Some(expires_at) = cookie.expires_at() {
+                kept["expires"] = json!(expires_at.unix_timestamp());
+            }
+
+            let set = running.connection.call("Network.setCookie", kept, Some(&running.page)).await;
 
             if let Err(error) = set {
                 return Err(DoorError::Read {
@@ -452,7 +461,7 @@ mod tests {
             Arc::new(Marker),
             None,
         );
-        let session = Session::new("Chrome".to_owned());
+        let session = Session::new("Chrome");
         let page = format!("http://{address}/");
         let gone = format!("http://{address}/gone");
 

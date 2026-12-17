@@ -121,6 +121,7 @@ axum = "0.8.9"
 bytes = "1.12.2"
 tokio-tungstenite = "0.28.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+cookie = "0.18.4"
 futures-util = "0.3.34"
 grammers-client = "0.12.0"
 # its default sqlite-storage bundles a second SQLite that clashes with sqlx's at link time

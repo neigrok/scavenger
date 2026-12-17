@@ -1,7 +1,6 @@
 pub mod answers;
 pub mod challenge;
 pub mod road;
-pub mod session;
 pub mod solver;
 #[cfg(test)]
 mod testing;
@@ -14,6 +13,7 @@ use async_trait::async_trait;
 use noon_actions::site::{Photo, Site as Port, SiteError as PortError};
 use noon_domain::product::{Product, ProductPage, Sku};
 use noon_domain::search::Search;
+use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 use url::form_urlencoded;
@@ -141,7 +141,8 @@ impl NoonSite {
             return Err(Error::NoProfile);
         }
 
-        let session = session::load(&config.cookies);
+        // each browser names itself in its own headers, so the session keeps only the cookies
+        let session = Session::resumed(&config.cookies, "");
 
         Ok(Self {
             session,
@@ -316,7 +317,7 @@ impl NoonSite {
     }
 
     fn with_cookie(&self, request: Request) -> Request {
-        match self.session.cookie_header(HOST) {
+        match self.session.cookie_header(HOST, OffsetDateTime::now_utc()) {
             Some(cookie) => request.with_header("cookie", &cookie),
             None => request,
         }
@@ -333,6 +334,9 @@ impl NoonSite {
 
         *chosen = (*chosen + 1) % self.roads.len();
 
+        // noon gave its cookies to the browser before, and may be turning it away for them
+        self.session.forget();
+
         let profile = self.roads[*chosen].profile().name();
 
         info!(
@@ -342,11 +346,13 @@ impl NoonSite {
     }
 
     fn absorb(&self, response: &Response) {
+        let now = OffsetDateTime::now_utc();
+
         for cookie in response.set_cookies() {
-            self.session.absorb(HOST, cookie);
+            self.session.absorb(HOST, cookie, now);
         }
 
-        if let Err(error) = session::save(&self.cookies, &self.session) {
+        if let Err(error) = self.session.save(&self.cookies, now) {
             warn!(%error, path = %self.cookies.display(), "the noon cookies can't be saved");
         }
     }
@@ -508,7 +514,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_jar_a_challenge_mints_is_sent_with_the_questions_after_it() {
+    async fn a_new_browser_starts_without_cookies_and_sends_those_the_home_page_gives_it() {
         let road = FakeRoad::new(Profile::Chrome131);
         road.cookie("nguestv2=abc").await;
         road.answer(behavioral()).await;
@@ -525,14 +531,7 @@ mod tests {
 
         let cookies = road.cookie_headers.lock().await.clone();
 
-        assert_eq!(
-            cookies,
-            [
-                None,
-                Some("nguestv2=abc".to_owned()),
-                Some("nguestv2=abc".to_owned())
-            ]
-        );
+        assert_eq!(cookies, [None, None, Some("nguestv2=abc".to_owned())]);
     }
 
     #[tokio::test]

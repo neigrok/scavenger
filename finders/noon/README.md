@@ -183,12 +183,12 @@ picture and the form its answer goes to in `sec-captcha` markup, and a refusal: 
 catalog would have answered in JSON.
 
 - **Behavior or a refusal** — the ladder: the client moves to the next browser profile
-  (`chrome131 → chrome143 → chrome124 → safari26`), asks the site's own page for the cookies that page mints,
-  and asks again. Eight attempts, then `Unread`.
+  (`chrome131 → chrome143 → chrome124 → safari26`) with an empty jar, asks the site's own page for the cookies that page
+  mints, and asks again. Eight attempts, then `Unread`.
 - **Image** — the picture goes to 2captcha, and the text it answers with goes into the form's own fields.
 
 A browser that gets no answer at all, or an image that can't be solved, makes the call `Unread`, and the next call
-asks as the next browser. A 429 or a 503 is noon asking for less, so the client slows down and keeps its browser.
+asks as the next browser, with an empty jar too. A 429 or a 503 is noon asking for less, so the client slows down and keeps its browser.
 
 Challenges in a row slow every request down, doubling the pause up to a minute, until an answer is read. A
 challenge never makes a product gone: it is always `Unread`, and waits for the next run.
@@ -198,8 +198,12 @@ challenge never makes a product gone: it is always `Unread`, and waits for the n
 for the image captcha noon may show instead, and it is a config value: without one, an image challenge is `Unread`
 too.
 
-The jar lives in `data/noon-cookies.json` (in a container, the volume). noon's answers mint it, and every call
-after them carries what it holds.
+The jar lives in `data/noon-cookies.json` (in a container, the volume). noon's answers mint it, and every call after them
+carries what is in it, each cookie until the end noon gave it.
+
+**A cookie past its end shuts the finder out.** Akamai's `ak_bmsc` lives two hours. Sent after that, it has the
+connection reset (`http2 error: stream error received`) whichever browser asks, and since nothing is answered, nothing
+replaces it. So a cookie that has run out isn't sent, and another browser doesn't get the cookies of the one before.
 
 **A proxy**, `proxy` in the config, is the lever for a network noon won't take at all: a container's address may
 be one Akamai tarpits, and no browser profile helps there.

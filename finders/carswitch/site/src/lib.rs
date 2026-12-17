@@ -10,11 +10,12 @@ use carswitch_domain::ad::{Ad, ListingId};
 use carswitch_domain::catalogue::{BodySlug, Catalogue};
 use carswitch_domain::delivery::AdPage;
 use carswitch_domain::index::Listing;
+use time::OffsetDateTime;
 use web::Mismatch;
 use web::browser::{Chromium, Door, DoorError, Succeeded};
 use web::client::{Action, Ask, Client, ClientError, Document, Outcome, Road};
 use web::limiter::Limiter;
-use web::session::Session;
+use web::session::{Cookie, Session};
 
 use crate::names::Names;
 use crate::solver::{CapSolver, NoSolver, Solver, SolverError};
@@ -110,7 +111,7 @@ impl Site {
         solver: Arc<dyn Solver>,
     ) -> Self {
         Self {
-            session: Session::new(config.user_agent),
+            session: Session::new(&config.user_agent),
             limiter: Limiter::new(1, config.interval),
             road,
             door,
@@ -207,13 +208,13 @@ impl Site {
             let ask = Ask {
                 url: url.to_owned(),
                 user_agent: self.session.user_agent().to_owned(),
-                cookie: self.session.cookie_header(HOST),
+                cookie: self.session.cookie_header(HOST, OffsetDateTime::now_utc()),
             };
 
             let reply = self.road.get(ask).await?;
 
             for cookie in &reply.set_cookies {
-                self.session.absorb(HOST, cookie);
+                self.session.absorb(HOST, cookie, OffsetDateTime::now_utc());
             }
 
             match reply.outcome {
@@ -265,7 +266,7 @@ impl Site {
     async fn solve(&self, url: &str) -> Result<(), SiteError> {
         let token = self.solver.token(url).await?;
 
-        self.session.set(token.name(), token.value(), HOST);
+        self.session.keep(Cookie::new(token.name(), token.value(), HOST));
 
         Ok(())
     }

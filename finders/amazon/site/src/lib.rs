@@ -1,6 +1,5 @@
 pub mod challenge;
 pub mod pages;
-pub mod session;
 pub mod solver;
 
 use std::path::PathBuf;
@@ -12,6 +11,7 @@ use amazon_domain::product::{Asin, Product, ProductPage};
 use amazon_domain::search::Search;
 use async_trait::async_trait;
 use serde_json::json;
+use time::OffsetDateTime;
 use tracing::warn;
 use web::Mismatch;
 use web::client::{Action, Api, Ask, Client, ClientError, Document, Files, Outcome, Road};
@@ -123,7 +123,7 @@ impl AmazonSite {
         files: Arc<dyn Files>,
         solver: Arc<dyn Solver>,
     ) -> Self {
-        let session = session::load(&config.cookies, &config.user_agent);
+        let session = Session::resumed(&config.cookies, &config.user_agent);
 
         Self {
             session,
@@ -288,16 +288,18 @@ impl AmazonSite {
         Ask {
             url: url.to_owned(),
             user_agent: self.session.user_agent().to_owned(),
-            cookie: self.session.cookie_header(HOST),
+            cookie: self.session.cookie_header(HOST, OffsetDateTime::now_utc()),
         }
     }
 
     fn absorb(&self, cookies: &[String]) {
+        let now = OffsetDateTime::now_utc();
+
         for cookie in cookies {
-            self.session.absorb(HOST, cookie);
+            self.session.absorb(HOST, cookie, now);
         }
 
-        if let Err(error) = session::save(&self.cookies, &self.session) {
+        if let Err(error) = self.session.save(&self.cookies, now) {
             warn!(%error, path = %self.cookies.display(), "the amazon cookies can't be saved");
         }
     }
