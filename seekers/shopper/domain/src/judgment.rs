@@ -248,7 +248,7 @@ impl Judgment {
         Self { showing, ..self }
     }
 
-    // a card nobody will be sent: its request ended, or the chat refuses it for good
+    // a card nobody will be sent, as the chat refuses it for good
     pub fn without_card(self) -> Self {
         Self {
             showing: self.showing.let_go(),

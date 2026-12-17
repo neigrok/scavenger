@@ -240,6 +240,13 @@ impl RequestRepository for FakeRequests {
         Ok(live.cloned().collect())
     }
 
+    async fn searching(&self) -> Result<Vec<Request>, StoreError> {
+        let kept = self.kept.lock().await;
+        let searching = kept.iter().filter(|request| request.state() == RequestState::Searching);
+
+        Ok(searching.cloned().collect())
+    }
+
     async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError> {
         let live = self.all_live().await?;
 
@@ -371,17 +378,21 @@ impl JudgmentRepository for FakeJudgments {
         Ok(Judgments::new(asked_for.cloned().collect()))
     }
 
-    async fn next_to_judge(&self) -> Result<Option<Judgment>, StoreError> {
+    async fn next_to_judge(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError> {
         let kept = self.kept.lock().await;
-        let waiting = kept.iter().filter(|judgment| judgment.reading() == Reading::Waiting);
+        let waiting = kept
+            .iter()
+            .filter(|judgment| requests.contains(&judgment.request()))
+            .filter(|judgment| judgment.reading() == Reading::Waiting);
 
         Ok(waiting.min_by_key(|judgment| judgment.sighting().seen_at()).cloned())
     }
 
-    async fn next_to_show(&self) -> Result<Option<Judgment>, StoreError> {
+    async fn next_to_show(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError> {
         let kept = self.kept.lock().await;
         let due = kept
             .iter()
+            .filter(|judgment| requests.contains(&judgment.request()))
             .filter(|judgment| matches!(judgment.showing(), Showing::Due | Showing::DueAgain));
 
         Ok(due.min_by_key(|judgment| judgment.sighting().seen_at()).cloned())

@@ -154,6 +154,17 @@ impl RequestRepository for RequestStore {
         rows.into_iter().map(Request::try_from).collect()
     }
 
+    async fn searching(&self) -> Result<Vec<Request>, StoreError> {
+        let rows = sqlx::query_as::<_, RequestRow>(
+            "SELECT * FROM requests WHERE state = 'searching' ORDER BY number",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("read the searching requests", &error.to_string()))?;
+
+        rows.into_iter().map(Request::try_from).collect()
+    }
+
     async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError> {
         let rows = sqlx::query_as::<_, RequestRow>(
             "SELECT * FROM requests WHERE person = ? AND state <> 'ended' ORDER BY number",
@@ -206,6 +217,8 @@ impl RequestRepository for RequestStore {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use shopper_domain::message::MessageNumber;
     use shopper_domain::request::{Change, TurnId};
 
@@ -255,16 +268,25 @@ mod tests {
         let owed = requests.owed().await.unwrap();
         let janes = requests.find(jane, sofa.id()).await.unwrap();
 
+        let desk_paused = desk.clone().changed(&Change::Pause).unwrap();
+        requests.put(&desk_paused).await.unwrap();
+        let live_once_paused = requests.all_live().await.unwrap();
+        let searching = requests.searching().await.unwrap();
+
         assert_eq!([&added, &added_again], [&sofa, &sofa]);
         assert_eq!(
             outdated,
             Err(PutError::Outdated(format!("request {}", sofa.id())))
         );
         assert_eq!(kept, revised.with_version(2));
-        assert_eq!(live, [kept.taken().with_version(3), desk.clone()]);
-        assert_eq!(owed, [bike_ended.with_version(2), desk.clone()]);
+        assert_eq!(live, [kept.clone().taken().with_version(3), desk.clone()]);
+        assert_eq!(owed, [bike_ended.with_version(2), desk]);
         assert_eq!(janes, None);
-        assert_eq!(requests.by_id(desk.id()).await.unwrap(), Some(desk));
-        assert_eq!(requests.all_live().await.unwrap(), live);
+
+        let sofa_now = kept.taken().with_version(3);
+        let desk_now = desk_paused.with_version(2);
+        assert_eq!(searching, slice::from_ref(&sofa_now));
+        assert_eq!(live_once_paused, [sofa_now, desk_now.clone()]);
+        assert_eq!(requests.by_id(desk_now.id()).await.unwrap(), Some(desk_now));
     }
 }

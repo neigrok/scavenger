@@ -67,6 +67,9 @@ pub trait RequestRepository: Send + Sync {
     // everyone's requests that haven't ended, oldest first
     async fn all_live(&self) -> Result<Vec<Request>, StoreError>;
 
+    // everyone's requests that are searching, neither paused nor ended, oldest first
+    async fn searching(&self) -> Result<Vec<Request>, StoreError>;
+
     // a person's requests that haven't ended, oldest first
     async fn live(&self, person: TelegramId) -> Result<Vec<Request>, StoreError>;
 
@@ -85,11 +88,11 @@ pub trait JudgmentRepository: Send + Sync {
 
     async fn on_requests(&self, requests: &[RequestId]) -> Result<Judgments, StoreError>;
 
-    // the one whose item was seen first, of those that wait for the judge
-    async fn next_to_judge(&self) -> Result<Option<Judgment>, StoreError>;
+    // the one whose item was seen first, of those on the requests that wait for the judge
+    async fn next_to_judge(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError>;
 
-    // the one whose item was seen first, of those a card is due for
-    async fn next_to_show(&self) -> Result<Option<Judgment>, StoreError>;
+    // the one whose item was seen first, of those on the requests that a card is due for
+    async fn next_to_show(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError>;
 
     // replaces the judgment it was read as, and no later one
     async fn put(&self, judgment: &Judgment) -> Result<(), PutError>;

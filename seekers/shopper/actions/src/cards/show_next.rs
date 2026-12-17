@@ -1,6 +1,6 @@
 use seeker::port::BrokerError;
 use shopper_domain::card::Card;
-use shopper_domain::request::RequestState;
+use shopper_domain::request::Request;
 use tracing::warn;
 
 use crate::chat::{Chat, ChatError};
@@ -23,12 +23,12 @@ pub enum ShowNextError {
 pub enum Shown {
     Nothing,
     Card(Card),
-    // nobody is sent it: its request has ended, or the chat refuses it for good
+    // the chat refuses it for good, so nobody is sent it
     LetGo { why: String },
 }
 
-// shows the person the next item a card is due for; a card is sent before it is kept, so a stop between the two may
-// send it twice but never loses it
+// shows the person the next item a card is due for, of those on a request that is searching; a card is sent before it
+// is kept, so a stop between the two may send it twice but never loses it
 pub struct ShowNext<'a> {
     requests: &'a dyn RequestRepository,
     judgments: &'a dyn JudgmentRepository,
@@ -55,21 +55,18 @@ impl<'a> ShowNext<'a> {
     }
 
     pub async fn run(&self) -> Result<Shown, ShowNextError> {
-        let Some(mut judgment) = self.judgments.next_to_show().await? else {
+        let searching = self.requests.searching().await?;
+        let searching_ids = searching.iter().map(Request::id).collect::<Vec<_>>();
+
+        let Some(mut judgment) = self.judgments.next_to_show(&searching_ids).await? else {
             return Ok(Shown::Nothing);
         };
-        let request = self.requests.by_id(judgment.request()).await?;
-        let request = request.filter(|request| request.state() != RequestState::Ended);
-
-        let (Some(request), Some(verdict), Some(face)) =
-            (request, judgment.verdict().cloned(), judgment.face())
+        let Some(request) = searching.iter().find(|request| request.id() == judgment.request())
         else {
-            return match self.judgments.put(&judgment.without_card()).await {
-                Ok(()) | Err(PutError::Outdated(_)) => Ok(Shown::LetGo {
-                    why: "its request has ended".to_owned(),
-                }),
-                Err(PutError::Store(error)) => Err(error.into()),
-            };
+            unreachable!("only the requests asked about have their items shown");
+        };
+        let (Some(verdict), Some(face)) = (judgment.verdict().cloned(), judgment.face()) else {
+            unreachable!("a card is due only for an item that was judged");
         };
 
         let photo = match self.findings.first_photo(judgment.sighting().place()).await {
@@ -259,7 +256,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_card_pressed_while_it_is_kept_stays_shown_and_none_is_sent_for_an_ended_request() {
+    async fn a_card_pressed_while_it_is_kept_stays_shown_and_none_is_sent_while_its_request_is_paused_or_ended()
+     {
         let john = TelegramId::new(100);
         let turn = TurnId::new(TelegramId::new(1), john, MessageNumber::new(8));
         let sofa = Request::new(turn.request(1), john, Terms::new(r#"{"want":"sofa"}"#), "");
@@ -274,7 +272,7 @@ mod tests {
         requests.add(&sofa).await.unwrap();
 
         // their findings are gone from the broker, so their cards have no photo
-        for n in 1..=2 {
+        for n in 1..=3 {
             let place = FindingPlace::new(Uuid::from_u128(1), n);
             let seen_at = datetime!(2026-01-05 10:00 UTC) + time::Duration::minutes(n as i64);
             let sighting = Sighting::new(
@@ -293,27 +291,28 @@ mod tests {
         let first = judgments.all().await.remove(0);
         judgments.put_before_next(first.clone().marked(Mark::Liked)).await;
         show_next.run().await.unwrap();
-        ChangeRequest::new(&requests).run(john, sofa.id(), &Change::End).await.unwrap();
+
+        // the second waits out the pause, and the third is never sent
+        let change_request = ChangeRequest::new(&requests);
+        change_request.run(john, sofa.id(), &Change::Pause).await.unwrap();
+        let paused = show_next.run().await.unwrap();
+        change_request.run(john, sofa.id(), &Change::Resume).await.unwrap();
+        show_next.run().await.unwrap();
+        change_request.run(john, sofa.id(), &Change::End).await.unwrap();
         let ended = show_next.run().await.unwrap();
-        let none_left = show_next.run().await.unwrap();
 
         let verdict = first.verdict().unwrap().clone();
         assert_eq!(
             judgments.all().await[0],
             first.marked(Mark::Liked).shown(&verdict).with_version(3)
         );
-        assert_eq!(
-            [ended, none_left],
-            [
-                Shown::LetGo {
-                    why: "its request has ended".to_owned(),
-                },
-                Shown::Nothing,
-            ]
-        );
+        assert_eq!([paused, ended], [Shown::Nothing, Shown::Nothing]);
         assert_eq!(
             chat.done().await,
-            ["card to 100: Sofa 1 / Grey, as you asked / no photo"]
+            [
+                "card to 100: Sofa 1 / Grey, as you asked / no photo",
+                "card to 100: Sofa 2 / Grey, as you asked / no photo",
+            ]
         );
     }
 }

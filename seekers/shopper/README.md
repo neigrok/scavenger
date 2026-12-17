@@ -71,7 +71,8 @@ broker hasn't taken is sent, in one loop, again until it is. Every call below is
 when made twice, so a send cut off halfway is made again, whole, and a crash loses nothing. The loop is
 told after each turn of the agent, so what one turn changes goes out at once, usually as one change, and it
 looks again every minute for what the broker didn't take. A paused or ended request's latest order runs out on
-its own (broker §6), so findings may still come on it.
+its own (broker §6), so findings may still come on it: a paused one's wait until it is resumed (§6, §7), and an
+ended one's are passed over.
 
 | The request is | Sent as |
 |---|---|
@@ -161,6 +162,9 @@ One judgment at a time, in one loop, the oldest waiting first, so each item is j
 fit before it. An item **fits** a request when its latest judgment for it fits, stale or not, or the person
 pressed ✅.
 
+Only a request that is searching has its items judged and shown. A paused one's wait, and go on where they were
+once it is resumed; an ended one's stay as they are.
+
 While a segment that has no market from before is asked for, its requests' items wait until every finder asked has
 told its market or said no, so that "cheap" is read against something, but no longer than fifteen minutes after the
 ask; then they are judged with what has come. Waiting items let the others pass. A request from before segments has
@@ -184,13 +188,13 @@ they write in.
 
 Nothing is claimed while the judge reads: a revision, a newer sighting or a press of ✅ or ❌ meanwhile leaves its
 answer unkept, and the item is read again, or left to the person. An item is **passed over** when its finding is
-gone from the broker, its request has ended or the judge's answer can't be used: it waits for no one, and is
-judged at its next sighting. A judge or a broker that can't be reached is asked again every minute, and the
-maintenance bot hears of it once.
+gone from the broker or the judge's answer can't be used: it waits for no one, and is judged at its next sighting.
+A judge or a broker that can't be reached is asked again every minute, and the maintenance bot hears of it once.
 
 ## 7. Cards
 
-An item that fits is shown as soon as it is judged: one card for each request it fits, in the order judged,
+An item that fits is shown as soon as it is judged, unless its request was paused meanwhile: one card for each
+request it fits, in the order judged,
 at Telegram's pace of about one message a second in a chat. It is shown again only for a change it still fits
 after, or that a person who pressed ✅ is told of, and only when the judge named what changed: that line
 comes first. A change the judge found nothing in is judged silently. A miss or a repeat is never sent

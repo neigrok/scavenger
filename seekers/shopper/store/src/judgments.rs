@@ -274,24 +274,37 @@ impl JudgmentRepository for JudgmentStore {
         Ok(Judgments::new(judgments))
     }
 
-    async fn next_to_judge(&self) -> Result<Option<Judgment>, StoreError> {
-        let row = sqlx::query_as::<_, JudgmentRow>(
-            "SELECT * FROM judgments WHERE reading = 'waiting' ORDER BY seen_at, number LIMIT 1",
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("find the next item to judge", &error.to_string()))?;
+    async fn next_to_judge(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError> {
+        let mut query =
+            QueryBuilder::new("SELECT * FROM judgments WHERE reading = 'waiting' AND request IN (");
+        let mut ids = query.separated(", ");
+        for request in requests {
+            ids.push_bind(request.to_string());
+        }
+        query.push(") ORDER BY seen_at, number LIMIT 1");
+
+        let row =
+            query.build_query_as::<JudgmentRow>().fetch_optional(&self.pool).await.map_err(
+                |error| StoreError::new("find the next item to judge", &error.to_string()),
+            )?;
 
         row.map(Judgment::try_from).transpose()
     }
 
-    async fn next_to_show(&self) -> Result<Option<Judgment>, StoreError> {
-        let row = sqlx::query_as::<_, JudgmentRow>(
-            "SELECT * FROM judgments WHERE showing IN ('due', 'due_again') ORDER BY seen_at, number LIMIT 1",
-        )
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("find the next item to show", &error.to_string()))?;
+    async fn next_to_show(&self, requests: &[RequestId]) -> Result<Option<Judgment>, StoreError> {
+        let mut query = QueryBuilder::new(
+            "SELECT * FROM judgments WHERE showing IN ('due', 'due_again') AND request IN (",
+        );
+        let mut ids = query.separated(", ");
+        for request in requests {
+            ids.push_bind(request.to_string());
+        }
+        query.push(") ORDER BY seen_at, number LIMIT 1");
+
+        let row =
+            query.build_query_as::<JudgmentRow>().fetch_optional(&self.pool).await.map_err(
+                |error| StoreError::new("find the next item to show", &error.to_string()),
+            )?;
 
         row.map(Judgment::try_from).transpose()
     }
@@ -388,9 +401,12 @@ mod tests {
         for judgment in [&third, &second, &first] {
             judgments.add(judgment).await.unwrap();
         }
-        let elsewhere = Judgment::new(turn.request(2), seen(1, None)).passed_over();
+        let first_to_judge = judgments.next_to_judge(&[sofas]).await.unwrap();
+
+        // a request nobody asks about, whose item was seen before them all
+        let elsewhere = Judgment::new(turn.request(2), seen(0, None));
         judgments.add(&elsewhere).await.unwrap();
-        let first_to_judge = judgments.next_to_judge().await.unwrap();
+        let first_of_both = judgments.next_to_judge(&[sofas, turn.request(2)]).await.unwrap();
 
         let cheaper = Opinion::new(
             Ruling::Fits,
@@ -406,12 +422,15 @@ mod tests {
         );
         let first_judged = first.clone().judged(cheaper, 4).marked(Mark::Liked);
         let second_judged = second.clone().judged(repeats, 4);
+        let elsewhere_fits = Opinion::new(Ruling::Fits, "Blue, as you asked", None, "2 seats");
         judgments.put(&first_judged).await.unwrap();
         judgments.put(&second_judged).await.unwrap();
+        judgments.put(&elsewhere.clone().judged(elsewhere_fits, 1)).await.unwrap();
         let outdated = judgments.put(&first).await;
 
         let on_sofas = judgments.on_requests(&[sofas]).await.unwrap();
         assert_eq!(first_to_judge, Some(first.clone()));
+        assert_eq!(first_of_both, Some(elsewhere));
         assert_eq!(
             outdated,
             Err(PutError::Outdated(format!(
@@ -427,11 +446,15 @@ mod tests {
                 third.clone()
             ])
         );
-        assert_eq!(judgments.next_to_judge().await.unwrap(), Some(third));
         assert_eq!(
-            judgments.next_to_show().await.unwrap(),
+            judgments.next_to_judge(&[sofas]).await.unwrap(),
+            Some(third)
+        );
+        assert_eq!(
+            judgments.next_to_show(&[sofas]).await.unwrap(),
             Some(first_judged.with_version(2))
         );
+        assert_eq!(judgments.next_to_show(&[]).await.unwrap(), None);
         assert_eq!(
             judgments.on_requests(&[]).await.unwrap(),
             Judgments::default()

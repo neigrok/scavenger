@@ -60,8 +60,8 @@ impl<'a> ShopperTools<'a> {
             ),
             Tool::new(
                 "pause_request",
-                "Pauses a request: no new order goes out for it until it is resumed. The latest one runs out by \
-                 itself within days, so some things may still be found and sent to them.",
+                "Pauses a request: no new order goes out for it, and nothing found for it is sent to them, until it \
+                 is resumed. What its latest order still finds waits until then.",
                 RequestIdIn::schema(),
             ),
             Tool::new(

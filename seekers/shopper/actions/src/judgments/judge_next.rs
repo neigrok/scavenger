@@ -1,6 +1,6 @@
 use seeker::port::BrokerError;
 use shopper_domain::judgment::Judgment;
-use shopper_domain::request::{Request, RequestState};
+use shopper_domain::request::Request;
 use tracing::warn;
 
 use crate::findings::Findings;
@@ -27,7 +27,8 @@ pub enum Judged {
     PassedOver { judgment: Judgment, why: String },
 }
 
-// has the judge read the item that has waited longest, knowing every item that fit before it
+// has the judge read the item that has waited longest on a request that is searching, knowing every item that fit
+// before it
 pub struct JudgeNext<'a> {
     requests: &'a dyn RequestRepository,
     judgments: &'a dyn JudgmentRepository,
@@ -51,12 +52,15 @@ impl<'a> JudgeNext<'a> {
     }
 
     pub async fn run(&self) -> Result<Judged, JudgeNextError> {
-        let Some(judgment) = self.judgments.next_to_judge().await? else {
+        let searching = self.requests.searching().await?;
+        let searching_ids = searching.iter().map(Request::id).collect::<Vec<_>>();
+
+        let Some(judgment) = self.judgments.next_to_judge(&searching_ids).await? else {
             return Ok(Judged::Nothing);
         };
-        let request = match self.requests.by_id(judgment.request()).await? {
-            Some(request) if request.state() != RequestState::Ended => request,
-            Some(_) | None => return self.pass_over(judgment, "its request has ended").await,
+        let Some(request) = searching.iter().find(|request| request.id() == judgment.request())
+        else {
+            unreachable!("only the requests asked about have their items judged");
         };
 
         let text = match self.findings.text(judgment.sighting().place()).await {
@@ -79,7 +83,7 @@ impl<'a> JudgeNext<'a> {
 
         let standing = self.judgments.on_requests(&[request.id()]).await?;
         let case = Case::new(
-            &request,
+            request,
             standing.examples(request.id()),
             standing.fitting(request.id(), judgment.item()),
             judgment.sighting().title(),
@@ -339,7 +343,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_item_whose_request_ended_or_whose_finding_is_gone_waits_for_no_judge() {
+    async fn an_item_whose_finding_is_gone_is_passed_over_and_none_is_read_while_its_request_is_paused_or_ended()
+     {
         let john = TelegramId::new(100);
         let turn = TurnId::new(TelegramId::new(1), john, MessageNumber::new(8));
         let sofa = Request::new(turn.request(1), john, Terms::new(r#"{"want":"sofa"}"#), "");
@@ -350,22 +355,37 @@ mod tests {
         let take_sighting = TakeSighting::new(&requests, &judgments);
         deliver(1, "sofa-1", "500 AED", sofa.id(), &broker, &take_sighting).await;
         deliver(2, "sofa-2", "600 AED", sofa.id(), &broker, &take_sighting).await;
+        deliver(3, "sofa-3", "700 AED", sofa.id(), &broker, &take_sighting).await;
 
         let judge = FakeJudge::new(Vec::new());
         let judge_next = JudgeNext::new(&requests, &judgments, Findings::new(&broker), &judge);
         broker.lose_database().await;
         let gone = judge_next.run().await.unwrap();
-        ChangeRequest::new(&requests).run(john, sofa.id(), &Change::End).await.unwrap();
+
+        // the second waits out the pause, and the third is never read
+        let change_request = ChangeRequest::new(&requests);
+        change_request.run(john, sofa.id(), &Change::Pause).await.unwrap();
+        let paused = judge_next.run().await.unwrap();
+        change_request.run(john, sofa.id(), &Change::Resume).await.unwrap();
+        let resumed = judge_next.run().await.unwrap();
+        change_request.run(john, sofa.id(), &Change::End).await.unwrap();
         let ended = judge_next.run().await.unwrap();
 
-        let why = [gone, ended].map(|judged| match judged {
-            Judged::PassedOver { why, .. } => why,
-            Judged::Nothing | Judged::Judged(_) | Judged::ChangedMeanwhile => "judged".to_owned(),
+        let came_to = [gone, paused, resumed, ended].map(|judged| match judged {
+            Judged::PassedOver { judgment, why } => {
+                format!("{}: {why}", judgment.sighting().title())
+            }
+            Judged::Nothing => "nothing".to_owned(),
+            Judged::Judged(_) | Judged::ChangedMeanwhile => "read".to_owned(),
         });
         assert_eq!(
-            why,
-            ["the broker no longer has it", "its request has ended"]
+            came_to,
+            [
+                "Sofa 1: the broker no longer has it",
+                "nothing",
+                "Sofa 2: the broker no longer has it",
+                "nothing",
+            ]
         );
-        assert_eq!(judge_next.run().await.unwrap(), Judged::Nothing);
     }
 }
