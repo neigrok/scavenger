@@ -1,3 +1,4 @@
+use seeker::findings::Finding;
 use seeker::ids::Seq;
 use seeker::log::{Cursor, EventKind};
 use seeker::orders::Answer;
@@ -10,6 +11,7 @@ use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::errands::take_fact::TakeFact;
+use crate::findings::Findings;
 use crate::repositories::{
     Batches, CursorRepository, ErrandRepository, StepRepository, StoreError,
 };
@@ -29,6 +31,13 @@ pub enum Followed {
     // the broker has another log, so a new database: the orders of open errands are gone with the old one, and the
     // errands end by themselves once they have waited long enough
     AnotherLog,
+}
+
+// what an event tells of an order
+enum News {
+    Fact(Fact),
+    // what it says is in its file
+    Reported(Finding),
 }
 
 // reads the next page of the broker's log, waiting there for one, and tells each errand what happened to its orders
@@ -90,12 +99,22 @@ impl<'a> FollowLog<'a> {
                     continue;
                 }
             };
-            let Some((order, fact)) = Self::fact(event.seq(), kind) else {
+            let Some((order, news)) = Self::news(event.seq(), kind) else {
                 continue;
             };
             // an order no step of the shopper asked for is someone else's
             let Some(step) = self.steps.find(StepId::asking(order)).await? else {
                 continue;
+            };
+
+            let fact = match news {
+                News::Fact(fact) => fact,
+                News::Reported(finding) => {
+                    match Findings::new(self.broker).report(&finding).await? {
+                        Some(report) => Fact::Reported { order, report },
+                        None => continue,
+                    }
+                }
             };
 
             self.take_fact.run(step.errand(), &fact, now).await?;
@@ -109,7 +128,7 @@ impl<'a> FollowLog<'a> {
     }
 
     // what an event says of an order, in the errands' words
-    fn fact(seq: Seq, kind: &EventKind) -> Option<(OrderId, Fact)> {
+    fn news(seq: Seq, kind: &EventKind) -> Option<(OrderId, News)> {
         match kind {
             EventKind::OfferAnswered {
                 order,
@@ -128,30 +147,35 @@ impl<'a> FollowLog<'a> {
                     },
                 };
 
-                Some((order, fact))
+                Some((order, News::Fact(fact)))
             }
             EventKind::OfferLooked { order, finder } => {
                 let order = OrderId::new(order.uuid());
                 let finder = FinderId::new(finder.as_str());
 
-                Some((order, Fact::SourceDone { order, finder }))
+                Some((order, News::Fact(Fact::SourceDone { order, finder })))
             }
             EventKind::FindingPosted(posted) => {
                 let finding = posted.finding(seq);
                 let envelope = finding.envelope();
                 let order = OrderId::new(finding.order_id().uuid());
+
+                if Findings::is_report(&finding) {
+                    return Some((order, News::Reported(finding)));
+                }
+
                 let finder = FinderId::new(finding.holder().as_str());
                 let place = FindingPlace::new(order, finding.n());
 
                 let item = ItemId::found(&finder, envelope.reference(), place);
                 let find = Find::new(item, finder, place, envelope.title(), envelope.web_url());
 
-                Some((order, Fact::Found(find)))
+                Some((order, News::Fact(Fact::Found(find))))
             }
             EventKind::OrderEnded { order, .. } => {
                 let order = OrderId::new(order.uuid());
 
-                Some((order, Fact::OrderEnded(order)))
+                Some((order, News::Fact(Fact::OrderEnded(order))))
             }
             EventKind::FinderRegistered(_)
             | EventKind::FinderUnregistered(_)

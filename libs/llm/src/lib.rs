@@ -3,6 +3,7 @@ pub mod conversation;
 #[cfg(feature = "sqlite")]
 pub mod remembered_answers;
 pub mod remembering;
+pub mod web;
 
 use async_trait::async_trait;
 use serde_json::Value;

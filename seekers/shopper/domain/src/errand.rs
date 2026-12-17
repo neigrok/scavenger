@@ -7,11 +7,12 @@ use uuid::{Uuid, uuid};
 use crate::batch::{Batch, Outcome, Write};
 use crate::candidate::{Candidate, CandidateNumber, Mark};
 use crate::fact::Fact;
-use crate::goal::{Goal, GoalChange, GoalError, Want};
+use crate::goal::{Goal, GoalChange, GoalError, Inquiry, Want};
 use crate::message::MessageNumber;
 use crate::people::TelegramId;
 use crate::picks::{Ending, Glance, PassedOver, Picks, Shortlist};
-use crate::search::{OrderId, Search, SearchState, SourceState};
+use crate::report::Report;
+use crate::search::{OrderId, Search, SearchState, Sought, SourceState};
 use crate::step::{Step, Work};
 
 // the namespace the shopper's turns are named in
@@ -52,6 +53,13 @@ impl ErrandId {
 
         OrderId::new(Uuid::new_v5(&self.0, name.as_bytes()))
     }
+
+    // the order that asks for a report on an inquiry
+    pub fn report_order(self, inquiry: &Inquiry) -> OrderId {
+        let name = format!("report/{}/{}", inquiry.number().value(), inquiry.revision());
+
+        OrderId::new(Uuid::new_v5(&self.0, name.as_bytes()))
+    }
 }
 
 impl fmt::Display for ErrandId {
@@ -63,7 +71,7 @@ impl fmt::Display for ErrandId {
 // how far an errand is, with what it goes on from there
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
-    // its wants are looked for; whatever came by then is looked at again at wakes_at
+    // its wants and inquiries are looked for; whatever came by then is looked at again at wakes_at
     Searching { wakes_at: OffsetDateTime },
     Sifting,
     Comparing(Shortlist),
@@ -87,7 +95,7 @@ pub struct Errand {
     person: TelegramId,
     goal: Goal,
     stage: Stage,
-    // one for each revision of each want, those of no matter by now among them
+    // one for each revision of each want and of each inquiry, those of no matter by now among them
     searches: Vec<Search>,
     // all it was ever brought, numbered as they came
     candidates: Vec<Candidate>,
@@ -200,8 +208,11 @@ impl Errand {
             Fact::SourceDone { order, finder } => self.with_search(*order, |search| {
                 search.heard_from(finder, SourceState::Done)
             }),
-            // it chooses among what it had when it began to
-            Fact::Found(_) if !self.is_searching() => self,
+            // it chooses among what it had when it began to, by the reports it had
+            Fact::Found(_) | Fact::Reported { .. } if !self.is_searching() => self,
+            Fact::Reported { order, report } => {
+                self.with_search(*order, |search| search.reported(report))
+            }
             Fact::Found(find) => {
                 let known = self.candidates.iter().find(|known| known.find().item() == find.item());
 
@@ -328,12 +339,24 @@ impl Errand {
         orders.chain(next).collect()
     }
 
-    // a search for a want as it stands now
+    // a search for a want or an inquiry as it stands now
     pub fn is_current(&self, search: &Search) -> bool {
-        self.goal
-            .wants()
-            .iter()
-            .any(|want| want.number() == search.want() && want.revision() == search.revision())
+        let order = search.order();
+
+        match search.sought() {
+            Sought::Things(_) => self.goal.wants().iter().any(|want| self.id.order(want) == order),
+            Sought::Report { .. } => {
+                let mut inquiries = self.goal.inquiries().iter();
+                inquiries.any(|inquiry| self.id.report_order(inquiry) == order)
+            }
+        }
+    }
+
+    // what came of its inquiries so far, in their order
+    pub fn reports(&self) -> Vec<&Report> {
+        let current = self.searches.iter().filter(|search| self.is_current(search));
+
+        current.flat_map(Search::reports).collect()
     }
 
     // the wants a candidate was found for, as they stand now
@@ -390,14 +413,27 @@ impl Errand {
         }
     }
 
-    // each want that wasn't looked for as it stands gets a search, and what is there already counts at once
+    // each want and inquiry that wasn't looked for as it stands gets a search, and what is there already counts at once
     fn looked_for(self, now: OffsetDateTime) -> Self {
         let mut searches = self.searches;
 
-        for want in self.goal.wants() {
-            let order = self.id.order(want);
-            if searches.iter().all(|search| search.order() != order) {
-                searches.push(Search::new(order, want.number(), want.revision(), now));
+        let wants = self.goal.wants().iter().map(|want| {
+            let things = Sought::Things(want.number());
+            Search::new(self.id.order(want), things, want.revision(), now)
+        });
+        let inquiries = self.goal.inquiries().iter().map(|inquiry| {
+            let report = Sought::report(inquiry.number());
+            Search::new(
+                self.id.report_order(inquiry),
+                report,
+                inquiry.revision(),
+                now,
+            )
+        });
+
+        for new in wants.chain(inquiries) {
+            if searches.iter().all(|search| search.order() != new.order()) {
+                searches.push(new);
             }
         }
 
@@ -429,18 +465,34 @@ impl Errand {
             let wakes_at = placed_at + Self::PATIENCE;
             return self.at(Stage::Searching { wakes_at });
         }
-        if !is_done && choices.is_empty() && now < placed_at + Self::LONGEST {
+
+        // reports help to choose, and only a question is answered with them
+        let is_question = self.goal.is_question();
+        let has_nothing = match is_question {
+            true => self.reports().is_empty(),
+            false => choices.is_empty(),
+        };
+        let mut awaited = searches.iter().filter(|search| match search.sought() {
+            Sought::Things(_) => true,
+            Sought::Report { .. } => is_question,
+        });
+
+        if has_nothing && now < placed_at + Self::LONGEST && !awaited.all(|search| search.is_done())
+        {
             let wakes_at = placed_at + Self::LONGEST;
             return self.at(Stage::Searching { wakes_at });
         }
-
-        if choices.is_empty() {
+        if has_nothing {
             let has_failed = searches.iter().any(|search| search.state() == SearchState::Failed);
             let ending = match has_failed {
                 true => Ending::Failed,
                 false => Ending::NothingFound,
             };
             return self.at(Stage::Answering(ending));
+        }
+
+        if is_question {
+            return self.at(Stage::Answering(Ending::Told));
         }
         if choices.len() <= Shortlist::MOST {
             return self.at(Stage::Comparing(Shortlist::new(choices, Vec::new())));
@@ -597,7 +649,7 @@ mod tests {
 
     use super::*;
     use crate::candidate::{Find, FindingPlace, ItemId};
-    use crate::goal::{NewWant, Terms, WantChange, WantNumber};
+    use crate::goal::{NewInquiry, NewWant, Terms, WantChange, WantNumber};
     use crate::picks::{Fit, Pick};
     use crate::search::FinderId;
     use crate::showing::Showing;
@@ -612,7 +664,7 @@ mod tests {
             .iter()
             .map(|want| NewWant::new(want, Terms::new(&format!(r#"{{"want":"{want}"}}"#))))
             .collect::<Vec<_>>();
-        let goal = Goal::new("A sofa", &wants, Vec::new(), "").unwrap();
+        let goal = Goal::new("A sofa", &wants, &[], Vec::new(), "").unwrap();
 
         Errand::new(
             turn.errand(nth),
@@ -682,7 +734,12 @@ mod tests {
     fn words(errand: &Errand) -> String {
         let name = |order: OrderId| {
             let search = errand.searches().iter().find(|search| search.order() == order).unwrap();
-            format!("{}r{}", search.want().value(), search.revision())
+            let revision = search.revision();
+
+            match search.sought() {
+                Sought::Things(want) => format!("{}r{revision}", want.value()),
+                Sought::Report { inquiry, .. } => format!("report {}r{revision}", inquiry.value()),
+            }
         };
         let stage = match errand.stage() {
             Stage::Searching { wakes_at } => {
@@ -1041,6 +1098,114 @@ mod tests {
             ]
         );
         assert_eq!(revived, Err(ChangeError::Stopped(ended.id())));
+    }
+
+    #[test]
+    fn a_report_is_waited_for_beside_the_things_and_goes_without_saying_when_it_is_late() {
+        let sturdy = NewInquiry::new("Grey sofa", &["What breaks?".to_owned()]);
+        let wants = [NewWant::new(
+            "grey sofa",
+            Terms::new(r#"{"want":"grey sofa"}"#),
+        )];
+        let goal = Goal::new("A sofa", &wants, &[sturdy], Vec::new(), "").unwrap();
+        let plain = sofa_errand(1, &["grey sofa"]);
+        let errand = Errand::new(plain.id(), plain.person(), goal, plain.started_at());
+
+        let (errand, _) = errand.started().into_parts();
+        let grey = order(&errand, 1);
+        let inquired = errand.id().report_order(&errand.goal().inquiries()[0]);
+        let reported = Fact::Reported {
+            order: inquired,
+            report: Report::new("Grey sofa", Vec::new()),
+        };
+
+        let found = told(
+            errand.clone(),
+            &[
+                (1, asked(grey, &["big-shop"])),
+                (1, asked(inquired, &["library"])),
+                (2, found(grey, "big-shop", "100")),
+                (3, done(grey, "big-shop")),
+            ],
+        );
+        let in_time = told(
+            found.clone(),
+            &[(9, reported.clone()), (9, done(inquired, "library"))],
+        );
+        let late = told(found.clone(), &[(40, Fact::TimePassed), (41, reported)]);
+        let nothing_to_buy = told(
+            errand.clone(),
+            &[
+                (1, asked(grey, &["big-shop"])),
+                (1, asked(inquired, &["library"])),
+                (3, done(grey, "big-shop")),
+                (40, Fact::TimePassed),
+            ],
+        );
+
+        assert_eq!(
+            [&errand, &found, &in_time, &late, &nothing_to_buy].map(words),
+            [
+                "searching until 40 s: ask 1r1, ask report 1r1",
+                "searching until 40 s",
+                "comparing 1: cancel 1r1, cancel report 1r1, compare r1",
+                "comparing 1: cancel 1r1, cancel report 1r1, compare r1",
+                "answering NothingFound: cancel 1r1, cancel report 1r1, answer r1",
+            ]
+        );
+        assert_eq!([in_time.reports().len(), late.reports().len()], [1, 0]);
+    }
+
+    #[test]
+    fn a_question_is_answered_by_its_reports_as_soon_as_they_are_all_in() {
+        let inquiries = ["Grey sofa", "Blue sofa"]
+            .map(|about| NewInquiry::new(about, &["What breaks?".to_owned()]));
+        let goal = Goal::new("Which sofa lasts", &[], &inquiries, Vec::new(), "").unwrap();
+        let plain = sofa_errand(1, &["grey sofa"]);
+        let errand = Errand::new(plain.id(), plain.person(), goal, plain.started_at());
+
+        let (errand, _) = errand.started().into_parts();
+        let orders =
+            [0, 1].map(|nth: usize| errand.id().report_order(&errand.goal().inquiries()[nth]));
+        let reported = |order: OrderId, about: &str| Fact::Reported {
+            order,
+            report: Report::new(about, Vec::new()),
+        };
+
+        let asked = told(errand, &orders.map(|order| (1, asked(order, &["library"]))));
+        // a log read again tells of the same report twice
+        let one = told(
+            asked.clone(),
+            &[
+                (9, reported(orders[0], "A sofa")),
+                (9, reported(orders[0], "A sofa")),
+                (9, done(orders[0], "library")),
+            ],
+        );
+        let both = told(
+            one.clone(),
+            &[
+                (12, reported(orders[1], "A sofa")),
+                (12, reported(orders[1], "The sofa of a forum")),
+                (12, done(orders[1], "library")),
+            ],
+        );
+        let one_in_time = told(one.clone(), &[(40, Fact::TimePassed)]);
+        let neither = told(asked, &[(40, Fact::TimePassed)]);
+
+        assert_eq!(
+            [&one, &both, &one_in_time, &neither].map(words),
+            [
+                "searching until 40 s",
+                "answering Told: cancel report 1r1, cancel report 2r1, answer r1",
+                "answering Told: cancel report 1r1, cancel report 2r1, answer r1",
+                "searching until 180 s",
+            ]
+        );
+        assert_eq!(
+            both.reports().iter().map(|report| report.about()).collect::<Vec<_>>(),
+            ["A sofa", "A sofa", "The sofa of a forum"]
+        );
     }
 
     #[test]

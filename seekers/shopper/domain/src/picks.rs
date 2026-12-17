@@ -1,4 +1,5 @@
 use crate::candidate::CandidateNumber;
+use crate::report::Claim;
 
 // how well a thing suits its person as far as a glance tells, from 0, something else altogether, to 10
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -98,9 +99,11 @@ impl Shortlist {
     }
 }
 
-// how a check stands for a thing on offer, as far as its listing tells
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// how a check stands for a thing on offer
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {
+    // somebody who doesn't sell it says so of every such thing
+    Shown(Claim),
     // its seller says so, and nobody else
     Claimed,
     Unknown,
@@ -124,8 +127,8 @@ impl Checked {
         &self.what
     }
 
-    pub fn standing(&self) -> Standing {
-        self.standing
+    pub fn standing(&self) -> &Standing {
+        &self.standing
     }
 }
 
@@ -195,10 +198,35 @@ impl Pick {
     }
 }
 
+// what a buyer of such things has to know before paying, and whose word it rests on
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    text: String,
+    source: Claim,
+}
+
+impl Warning {
+    pub fn new(text: &str, source: Claim) -> Self {
+        Self {
+            text: text.to_owned(),
+            source,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn source(&self) -> &Claim {
+        &self.source
+    }
+}
+
 // the few candidates advised, best first, and why the rest weren't; none at all when nothing found would do
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picks {
     advice: String,
+    warnings: Vec<Warning>,
     picks: Vec<Pick>,
     passed_over: Vec<PassedOver>,
 }
@@ -206,12 +234,22 @@ pub struct Picks {
 impl Picks {
     // people choose well between a few, and badly among many
     pub const MOST: usize = 5;
+    // more of them, and none is read
+    const MOST_WARNINGS: usize = 3;
 
     pub fn new(advice: &str, picks: Vec<Pick>, passed_over: Vec<PassedOver>) -> Self {
         Self {
             advice: advice.to_owned(),
+            warnings: Vec::new(),
             picks: picks.into_iter().take(Self::MOST).collect(),
             passed_over,
+        }
+    }
+
+    pub fn with_warnings(self, warnings: Vec<Warning>) -> Self {
+        Self {
+            warnings: warnings.into_iter().take(Self::MOST_WARNINGS).collect(),
+            ..self
         }
     }
 
@@ -230,6 +268,10 @@ impl Picks {
         &self.advice
     }
 
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
     pub fn picks(&self) -> &[Pick] {
         &self.picks
     }
@@ -243,6 +285,8 @@ impl Picks {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ending {
     Picked(Picks),
+    // what they asked is answered by the reports it has
+    Told,
     NothingFound,
     // a step it couldn't do without failed for good
     Failed,

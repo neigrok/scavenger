@@ -27,6 +27,7 @@ pub enum Span {
     Plain(String),
     Bold(String),
     Italic(String),
+    Link { text: String, url: String },
 }
 
 // a line of a checklist, which the bot ticks and its reader can't

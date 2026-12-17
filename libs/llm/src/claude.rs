@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,6 +10,7 @@ use tracing::warn;
 use crate::conversation::{
     Block, Calls, Conversation, Message, Reply, Talker, Tool, ToolAnswer, ToolCall, ToolOutcome,
 };
+use crate::web::{WebAnswer, WebLlm};
 use crate::{Llm, LlmError, Prompt};
 
 const MESSAGES: &str = "https://api.anthropic.com/v1/messages";
@@ -113,20 +115,19 @@ impl Claude {
 
         unreachable!("the last try returns")
     }
-}
 
-#[async_trait]
-impl Llm for Claude {
-    async fn answer(&self, prompt: &Prompt) -> Result<String, LlmError> {
+    // asks the model, and the fallback when the model declines
+    async fn ask(&self, prompt: &Prompt, tools: Vec<Value>) -> Result<Reply, LlmError> {
         let config = self.config.clone();
         let prompt = prompt.clone();
 
         tokio::task::spawn_blocking(move || {
             let claude = Claude::new(config);
             let ask = |model: &str| {
-                let answered =
-                    claude.post(model, &[], &PromptOut::new(&prompt, &claude.config, model))?;
-                read_answer(&answered)
+                let body = PromptOut::new(&prompt, &tools, &claude.config, model);
+                let answered = claude.post(model, &[], &body)?;
+
+                read_reply(&answered)
             };
 
             match ask(&claude.config.model) {
@@ -138,6 +139,34 @@ impl Llm for Claude {
         .map_err(|error| LlmError::Unavailable {
             reason: error.to_string(),
         })?
+    }
+}
+
+#[async_trait]
+impl Llm for Claude {
+    async fn answer(&self, prompt: &Prompt) -> Result<String, LlmError> {
+        let reply = self.ask(prompt, Vec::new()).await?;
+
+        read_answer(&reply)
+    }
+}
+
+#[async_trait]
+impl WebLlm for Claude {
+    async fn answer_from_web(
+        &self,
+        prompt: &Prompt,
+        most_searches: usize,
+    ) -> Result<WebAnswer, LlmError> {
+        let web_search = json!({
+            "type": "web_search_20250305",
+            "name": "web_search",
+            "max_uses": most_searches,
+        });
+        let reply = self.ask(prompt, vec![web_search]).await?;
+        let pages = read_pages(&reply)?;
+
+        Ok(WebAnswer::new(&read_answer(&reply)?, pages))
     }
 }
 
@@ -169,8 +198,7 @@ impl Talker for Claude {
     }
 }
 
-pub fn read_answer(answered: &str) -> Result<String, LlmError> {
-    let reply = read_reply(answered)?;
+pub fn read_answer(reply: &Reply) -> Result<String, LlmError> {
     let text = reply
         .blocks()
         .iter()
@@ -187,6 +215,40 @@ pub fn read_answer(answered: &str) -> Result<String, LlmError> {
     }
 
     Ok(text)
+}
+
+// the pages a reply's searches brought. When every search failed there is nothing to answer from, which isn't the same as
+// having found nothing
+pub fn read_pages(reply: &Reply) -> Result<BTreeSet<String>, LlmError> {
+    let mut pages = BTreeSet::new();
+    let mut brought = false;
+    let mut failure = None;
+
+    for block in reply.blocks() {
+        let Block::Opaque(block) = block else {
+            continue;
+        };
+        // a block of another kind has no search results in it
+        let Ok(WebBlockIn::WebSearchToolResult { content }) = serde_json::from_str(block.get())
+        else {
+            continue;
+        };
+
+        match content {
+            SearchedIn::Pages(found) => {
+                brought = true;
+                pages.extend(found.into_iter().map(|page| page.url));
+            }
+            SearchedIn::Failed { error_code } => failure = Some(error_code),
+        }
+    }
+
+    match failure {
+        Some(failure) if !brought => Err(LlmError::Unavailable {
+            reason: format!("no web search worked: {failure}"),
+        }),
+        Some(_) | None => Ok(pages),
+    }
 }
 
 // a refused or cut reply runs none of its calls: a call cut short may be missing the end of its input
@@ -212,7 +274,7 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
         }
         Some("pause_turn") => {
             return Err(LlmError::Unusable {
-                reason: "the reply paused, though it was given no tool of the API's own".to_owned(),
+                reason: "the reply paused before it was done".to_owned(),
             });
         }
         Some(other) => {
@@ -278,20 +340,41 @@ struct ToolUseIn {
     input: Box<RawValue>,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WebBlockIn {
+    WebSearchToolResult { content: SearchedIn },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SearchedIn {
+    Pages(Vec<WebPageIn>),
+    Failed { error_code: String },
+}
+
+#[derive(Deserialize)]
+struct WebPageIn {
+    url: String,
+}
+
 #[derive(Serialize)]
 struct PromptOut<'a> {
     model: &'a str,
     max_tokens: u32,
     output_config: Value,
+    #[serde(skip_serializing_if = "<[Value]>::is_empty")]
+    tools: &'a [Value],
     system: Value,
     messages: Vec<MessageOut<'a>>,
 }
 
 impl<'a> PromptOut<'a> {
-    fn new(prompt: &'a Prompt, config: &Config, model: &'a str) -> Self {
+    fn new(prompt: &'a Prompt, tools: &'a [Value], config: &Config, model: &'a str) -> Self {
         Self {
             model,
             max_tokens: config.tokens,
+            tools,
             output_config: json!({
                 "effort": config.effort,
                 "format": { "type": "json_schema", "schema": prompt.answer_schema() },
@@ -485,7 +568,7 @@ mod tests {
             json!({ "type": "object" }),
         );
 
-        let body = PromptOut::new(&prompt, &config(), "claude-opus-5-5");
+        let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-5");
 
         assert_eq!(
             serde_json::to_value(&body).unwrap(),
@@ -688,7 +771,7 @@ mod tests {
                 r#"the model declined: {"type":"refusal","category":"cyber"}"#,
                 "the model's answer is unusable: the reply was cut short at max_tokens",
                 "the model's answer is unusable: the reply was cut short at model_context_window_exceeded",
-                "the model's answer is unusable: the reply paused, though it was given no tool of the API's own",
+                "the model's answer is unusable: the reply paused before it was done",
             ]
         );
     }
@@ -700,9 +783,45 @@ mod tests {
             "content": [{ "type": "text", "text": "{\"outcome\":\"search\"}" }],
         });
 
+        let reply = read_reply(&answered.to_string()).unwrap();
+
+        assert_eq!(read_answer(&reply).unwrap(), "{\"outcome\":\"search\"}");
+    }
+
+    #[test]
+    fn the_pages_of_every_search_that_worked_are_told_and_none_working_is_no_answer() {
+        let searched = |content: Value| json!({ "type": "web_search_tool_result", "tool_use_id": "s1", "content": content });
+        let page = |url: &str| json!({ "type": "web_search_result", "url": url, "title": "A page", "encrypted_content": "x" });
+        let failed =
+            json!({ "type": "web_search_tool_result_error", "error_code": "too_many_requests" });
+
+        let pages = [
+            vec![
+                searched(json!([page("https://a.test/1"), page("https://b.test/2")])),
+                searched(failed.clone()),
+                searched(json!([page("https://a.test/1")])),
+            ],
+            vec![searched(json!([]))],
+            vec![searched(failed)],
+        ]
+        .map(|mut content| {
+            content.push(json!({ "type": "text", "text": "{}" }));
+            let answered = json!({ "stop_reason": "end_turn", "content": content });
+            let reply = read_reply(&answered.to_string()).unwrap();
+
+            match read_pages(&reply) {
+                Ok(pages) => pages.into_iter().collect::<Vec<_>>().join(" "),
+                Err(error) => error.to_string(),
+            }
+        });
+
         assert_eq!(
-            read_answer(&answered.to_string()).unwrap(),
-            "{\"outcome\":\"search\"}"
+            pages,
+            [
+                "https://a.test/1 https://b.test/2",
+                "",
+                "the model could not be reached: no web search worked: too_many_requests",
+            ]
         );
     }
 

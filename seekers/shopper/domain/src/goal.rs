@@ -79,6 +79,73 @@ impl Want {
     }
 }
 
+// an inquiry's number within its goal, as the agent names it
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InquiryNumber(u32);
+
+impl InquiryNumber {
+    pub fn new(number: u32) -> Self {
+        Self(number)
+    }
+
+    pub fn value(self) -> u32 {
+        self.0
+    }
+}
+
+// questions about a thing or a kind of thing, for those who know it and don't sell it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewInquiry {
+    about: String,
+    questions: Vec<String>,
+}
+
+impl NewInquiry {
+    pub fn new(about: &str, questions: &[String]) -> Self {
+        Self {
+            about: about.to_owned(),
+            questions: questions.to_vec(),
+        }
+    }
+}
+
+// one of the things a goal wants to know. It never changes: other questions are another inquiry, and the revision it
+// came with tells it from one that had its number before
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inquiry {
+    number: InquiryNumber,
+    about: String,
+    questions: Vec<String>,
+    revision: u32,
+}
+
+impl Inquiry {
+    pub fn new(number: InquiryNumber, inquiry: &NewInquiry, revision: u32) -> Self {
+        Self {
+            number,
+            about: inquiry.about.clone(),
+            questions: inquiry.questions.clone(),
+            revision,
+        }
+    }
+
+    pub fn number(&self) -> InquiryNumber {
+        self.number
+    }
+
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    pub fn questions(&self) -> &[String] {
+        &self.questions
+    }
+
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
     Safety,
@@ -112,21 +179,25 @@ impl Check {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GoalError {
-    #[error("nothing is left to look for: a goal has at least one want")]
-    NoWants,
+    #[error("nothing is left to look for: a goal has at least one want, or something to find out")]
+    Nothing,
     #[error("it has no want {}: its wants are {}", .number.value(), .wants.join(", "))]
     UnknownWant {
         number: WantNumber,
         wants: Vec<String>,
     },
+    #[error("it has nothing to find out by the number {}", .0.value())]
+    UnknownInquiry(InquiryNumber),
 }
 
-// what an errand is after: one want or several, any of which would do, what to check of each thing found, and the
-// person's taste in plain words
+// what an errand is after: one want or several, any of which would do, what to find out about such things, what to check
+// of each one found, and the person's taste in plain words. A goal with no wants is a question: all there is to it is to
+// find out
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Goal {
     title: String,
     wants: Vec<Want>,
+    inquiries: Vec<Inquiry>,
     checks: Vec<Check>,
     notes: String,
     // counts its changes, a want's included
@@ -148,6 +219,8 @@ pub struct GoalChange {
     pub added: Vec<NewWant>,
     pub changed: Vec<WantChange>,
     pub dropped: Vec<WantNumber>,
+    pub inquiries_added: Vec<NewInquiry>,
+    pub inquiries_dropped: Vec<InquiryNumber>,
     pub checks: Option<Vec<Check>>,
     pub notes: Option<String>,
 }
@@ -156,25 +229,31 @@ impl Goal {
     pub fn new(
         title: &str,
         wants: &[NewWant],
+        inquiries: &[NewInquiry],
         checks: Vec<Check>,
         notes: &str,
     ) -> Result<Self, GoalError> {
-        if wants.is_empty() {
-            return Err(GoalError::NoWants);
+        if wants.is_empty() && inquiries.is_empty() {
+            return Err(GoalError::Nothing);
         }
 
         let wants = (1..)
             .zip(wants)
             .map(|(number, want)| Want::new(WantNumber::new(number), want, 1))
             .collect();
+        let inquiries = (1..)
+            .zip(inquiries)
+            .map(|(number, inquiry)| Inquiry::new(InquiryNumber::new(number), inquiry, 1))
+            .collect();
 
-        Ok(Self::restored(title, wants, checks, notes, 1))
+        Ok(Self::restored(title, wants, inquiries, checks, notes, 1))
     }
 
     // a goal as it was kept
     pub fn restored(
         title: &str,
         wants: Vec<Want>,
+        inquiries: Vec<Inquiry>,
         checks: Vec<Check>,
         notes: &str,
         revision: u32,
@@ -182,6 +261,7 @@ impl Goal {
         Self {
             title: title.to_owned(),
             wants,
+            inquiries,
             checks,
             notes: notes.to_owned(),
             revision,
@@ -219,13 +299,25 @@ impl Goal {
             wants.push(Want::new(WantNumber::new(number), added, revision));
         }
 
-        if wants.is_empty() {
-            return Err(GoalError::NoWants);
+        let mut inquiries = self.inquiries.clone();
+        for dropped in &change.inquiries_dropped {
+            self.find_inquiry(*dropped)?;
+            inquiries.retain(|inquiry| inquiry.number != *dropped);
+        }
+
+        let last = self.inquiries.iter().map(|inquiry| inquiry.number.0).max().unwrap_or(0);
+        for (number, added) in (last + 1..).zip(&change.inquiries_added) {
+            inquiries.push(Inquiry::new(InquiryNumber::new(number), added, revision));
+        }
+
+        if wants.is_empty() && inquiries.is_empty() {
+            return Err(GoalError::Nothing);
         }
 
         let changed = Self {
             title: change.title.clone().unwrap_or_else(|| self.title.clone()),
             wants,
+            inquiries,
             checks: change.checks.clone().unwrap_or_else(|| self.checks.clone()),
             notes: change.notes.clone().unwrap_or_else(|| self.notes.clone()),
             revision: self.revision,
@@ -251,12 +343,27 @@ impl Goal {
         })
     }
 
+    pub fn find_inquiry(&self, number: InquiryNumber) -> Result<&Inquiry, GoalError> {
+        let inquiry = self.inquiries.iter().find(|inquiry| inquiry.number == number);
+
+        inquiry.ok_or(GoalError::UnknownInquiry(number))
+    }
+
+    // nothing is to be bought: they want to know
+    pub fn is_question(&self) -> bool {
+        self.wants.is_empty()
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }
 
     pub fn wants(&self) -> &[Want] {
         &self.wants
+    }
+
+    pub fn inquiries(&self) -> &[Inquiry] {
+        &self.inquiries
     }
 
     pub fn checks(&self) -> &[Check] {
@@ -285,6 +392,7 @@ mod tests {
             NewWant::new("blue sofa", Terms::new(r#"{"want":"blue sofa"}"#)),
         ];
         let red = NewWant::new("red sofa", Terms::new(r#"{"want":"red sofa"}"#));
+        let sturdy = NewInquiry::new("Grey sofa", &["What breaks?".to_owned()]);
         let first = WantNumber::new(1);
 
         let new_terms = |terms: &Terms| GoalChange {
@@ -308,6 +416,21 @@ mod tests {
                 },
             ),
             (
+                "is it sturdy",
+                GoalChange {
+                    inquiries_added: vec![sturdy.clone()],
+                    ..GoalChange::default()
+                },
+            ),
+            (
+                "and asked anew",
+                GoalChange {
+                    inquiries_added: vec![sturdy],
+                    inquiries_dropped: vec![InquiryNumber::new(1)],
+                    ..GoalChange::default()
+                },
+            ),
+            (
                 "no leather",
                 GoalChange {
                     notes: Some("No leather".to_owned()),
@@ -316,7 +439,7 @@ mod tests {
             ),
         ];
 
-        let mut goal = Goal::new("A sofa", &wants, Vec::new(), "").unwrap();
+        let mut goal = Goal::new("A sofa", &wants, &[], Vec::new(), "").unwrap();
         let mut lines = Vec::new();
         for (name, change) in &changes {
             goal = goal.changed(change).unwrap();
@@ -331,6 +454,13 @@ mod tests {
                         want.revision()
                     )
                 })
+                .chain(goal.inquiries().iter().map(|inquiry| {
+                    format!(
+                        "inquiry {} r{}",
+                        inquiry.number().value(),
+                        inquiry.revision()
+                    )
+                }))
                 .collect::<Vec<_>>();
             lines.push(format!(
                 "{name}: r{}, {}",
@@ -341,6 +471,7 @@ mod tests {
 
         let nothing_left = GoalChange {
             dropped: vec![first, WantNumber::new(3)],
+            inquiries_dropped: vec![InquiryNumber::new(2)],
             ..GoalChange::default()
         };
         let unknown = GoalChange {
@@ -354,10 +485,12 @@ mod tests {
                 "cheaper again: r2, 1 grey sofa r2, 2 blue sofa r1",
                 "as before: r3, 1 grey sofa r3, 2 blue sofa r1",
                 "red for blue: r4, 1 grey sofa r3, 3 red sofa r4",
-                "no leather: r5, 1 grey sofa r3, 3 red sofa r4",
+                "is it sturdy: r5, 1 grey sofa r3, 3 red sofa r4, inquiry 1 r5",
+                "and asked anew: r6, 1 grey sofa r3, 3 red sofa r4, inquiry 2 r6",
+                "no leather: r7, 1 grey sofa r3, 3 red sofa r4, inquiry 2 r6",
             ]
         );
-        assert_eq!(goal.changed(&nothing_left), Err(GoalError::NoWants));
+        assert_eq!(goal.changed(&nothing_left), Err(GoalError::Nothing));
         assert_eq!(
             goal.changed(&unknown).map_err(|error| error.to_string()),
             Err("it has no want 2: its wants are 1 (grey sofa), 3 (red sofa)".to_owned())

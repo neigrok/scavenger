@@ -2901,6 +2901,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "openweb"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clients",
+ "finder",
+ "llm",
+ "openweb-actions",
+ "openweb-researcher",
+ "serde",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "openweb-actions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "finder",
+ "finder-domain",
+ "openweb-domain",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "openweb-domain"
+version = "0.1.0"
+dependencies = [
+ "finder-domain",
+]
+
+[[package]]
+name = "openweb-researcher"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "llm",
+ "openweb-actions",
+ "openweb-domain",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "operator"
 version = "0.1.0"
 dependencies = [
@@ -3691,6 +3745,8 @@ dependencies = [
  "async-trait",
  "futures-util",
  "seeker",
+ "serde",
+ "serde_json",
  "shopper-domain",
  "thiserror",
  "time",

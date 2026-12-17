@@ -45,7 +45,18 @@ impl<'a, Q: Send + Sync> AnswerOrder<'a, Q> {
             return Ok(kept);
         }
 
-        let answer = self.judge.judge(order).await?.with_reason_within(REASON_BYTES);
+        let wanted = order.wanted();
+        let brings = self.judge.brings();
+        let answer = match wanted == brings {
+            true => self.judge.judge(order).await?.with_reason_within(REASON_BYTES),
+            false => Answer::No {
+                reason: format!(
+                    "The order wants {}, and this finder brings {}.",
+                    wanted.name(),
+                    brings.name()
+                ),
+            },
+        };
 
         self.answers.keep(order.id(), &answer).await?;
         self.send(order.id(), &answer).await?;
@@ -71,6 +82,7 @@ impl<'a, Q: Send + Sync> AnswerOrder<'a, Q> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::broker::Wanted;
     use crate::testing::{FakeAnswers, FakeBroker, FakeJudge, order};
 
     #[tokio::test]
@@ -95,6 +107,23 @@ mod tests {
         assert_eq!(*judge.judged.lock().await, [sofa.id()]);
         assert_eq!(answers.kept.lock().await.get(&sofa.id()), Some(&yes));
         assert_eq!(*broker.answers.lock().await, [sent.clone(), sent]);
+    }
+
+    #[tokio::test]
+    async fn an_order_for_what_the_finder_never_brings_is_answered_no_unread() {
+        let broker = FakeBroker::new();
+        let judge = FakeJudge::new();
+        let answers = FakeAnswers::new();
+        let report = order(1, "a sofa").with_wanted(Wanted::Report);
+
+        let answered = AnswerOrder::new(&broker, &judge, &answers).run(&report).await.unwrap();
+
+        assert!(judge.judged.lock().await.is_empty());
+        assert_eq!(
+            answered.reason(),
+            "The order wants a report, and this finder brings things on offer."
+        );
+        assert_eq!(broker.answers.lock().await[0].1, Verdict::No);
     }
 
     #[tokio::test]

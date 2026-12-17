@@ -8,6 +8,7 @@ pub mod message;
 pub mod people;
 pub mod picks;
 pub mod progress;
+pub mod report;
 pub mod search;
 pub mod showing;
 pub mod step;

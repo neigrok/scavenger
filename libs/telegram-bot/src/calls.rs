@@ -309,6 +309,7 @@ impl Span {
             Span::Plain(text) => json!(text),
             Span::Bold(text) => json!({"type": "bold", "text": text}),
             Span::Italic(text) => json!({"type": "italic", "text": text}),
+            Span::Link { text, url } => json!({"type": "url", "text": text, "url": url}),
         }
     }
 }
@@ -455,6 +456,10 @@ mod tests {
                 Span::Bold("900 AED".to_owned()),
                 Span::Plain(" in Dubai, ".to_owned()),
                 Span::Italic("as the seller says".to_owned()),
+                Span::Link {
+                    text: "a test".to_owned(),
+                    url: "https://example.com/tests/1".to_owned(),
+                },
             ]))
             .with_block(Block::Buttons(vec![
                 Button::open("Open", "https://example.com/listing/7"),
@@ -493,6 +498,7 @@ mod tests {
                             {"type": "bold", "text": "900 AED"},
                             " in Dubai, ",
                             {"type": "italic", "text": "as the seller says"},
+                            {"type": "url", "text": "a test", "url": "https://example.com/tests/1"},
                         ]},
                         {"type": "buttons", "buttons": [
                             {"text": "Open", "url": "https://example.com/listing/7"},

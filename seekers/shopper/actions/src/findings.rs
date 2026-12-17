@@ -4,9 +4,59 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use seeker::findings::Finding;
 use seeker::ids::OrderId;
 use seeker::port::{Broker, BrokerError};
+use serde::Deserialize;
 use shopper_domain::candidate::{Candidate, CandidateNumber, FindingPlace};
+use shopper_domain::report::{Answered, Claim, Report};
+use tracing::warn;
 
 use crate::chat::Photo;
+
+// the file of a report (docs/report-orders.md §3)
+#[derive(Deserialize)]
+struct ReportIn {
+    about: String,
+    answers: Vec<AnsweredIn>,
+}
+
+#[derive(Deserialize)]
+struct AnsweredIn {
+    question: String,
+    in_short: Option<String>,
+    claims: Vec<ClaimIn>,
+}
+
+#[derive(Deserialize)]
+struct ClaimIn {
+    says: String,
+    who: String,
+    when: Option<String>,
+    url: String,
+}
+
+impl From<ReportIn> for Report {
+    fn from(report: ReportIn) -> Self {
+        let answers = report.answers.iter().map(|answered| {
+            // what can't be looked at where it was said is no claim
+            let claims = answered
+                .claims
+                .iter()
+                .filter(|claim| {
+                    claim.url.starts_with("https://") || claim.url.starts_with("http://")
+                })
+                .map(|claim| {
+                    Claim::new(&claim.says, &claim.who, claim.when.as_deref(), &claim.url)
+                });
+
+            Answered::new(
+                &answered.question,
+                answered.in_short.as_deref(),
+                claims.collect(),
+            )
+        });
+
+        Report::new(&report.about, answers.collect())
+    }
+}
 
 // what findings hold, read from the broker when it is needed: it keeps their files, and the shopper never does
 pub struct Findings<'a> {
@@ -17,11 +67,45 @@ impl<'a> Findings<'a> {
     // a text file past this is no listing, and Telegram takes no photo past ten megabytes
     const LARGEST_TEXT: u64 = 1_000_000;
     const LARGEST_PHOTO: u64 = 10_000_000;
+    // the role of a report's file
+    const REPORT: &str = "report";
     // how many candidates are read at once
     const AT_ONCE: usize = 8;
 
     pub fn new(broker: &'a dyn Broker) -> Self {
         Self { broker }
+    }
+
+    pub fn is_report(finding: &Finding) -> bool {
+        finding.files().iter().any(|file| file.role() == Some(Self::REPORT))
+    }
+
+    // the report a finding is, if it is one that reads
+    pub async fn report(&self, finding: &Finding) -> Result<Option<Report>, BrokerError> {
+        let file = finding
+            .files()
+            .iter()
+            .find(|file| file.role() == Some(Self::REPORT) && file.size() <= Self::LARGEST_TEXT);
+        let Some(file) = file else {
+            return Ok(None);
+        };
+
+        let download = match self.broker.file(finding.order_id(), finding.n(), file.name()).await {
+            Ok(download) => download,
+            Err(error) if error.is_refused_as("not_found") => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let bytes = download.read_whole().await?;
+
+        match serde_json::from_slice::<ReportIn>(&bytes) {
+            Ok(report) => Ok(Some(Report::from(report))),
+            Err(error) => {
+                let finder = finding.holder().as_str();
+                warn!(order = %finding.order_id().uuid(), finder, %error, "a report doesn't read");
+
+                Ok(None)
+            }
+        }
     }
 
     // each candidate's text as its finder delivered it, without its links, which say nothing to a reader; empty for

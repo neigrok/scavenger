@@ -60,10 +60,11 @@ mod tests {
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId, Mark};
     use shopper_domain::errand::Errand;
     use shopper_domain::fact::Fact;
-    use shopper_domain::goal::{Check, GoalChange, Weight};
+    use shopper_domain::goal::{Check, GoalChange, NewInquiry, Weight};
     use shopper_domain::message::MessageNumber;
     use shopper_domain::people::TelegramId;
-    use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing};
+    use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing, Warning};
+    use shopper_domain::report::{Answered, Claim, Report};
     use shopper_domain::search::{FinderId, OrderId};
     use shopper_domain::showing::{LiveMessage, Showing};
     use shopper_domain::step::{Step, StepState, Trouble};
@@ -109,19 +110,34 @@ mod tests {
                 Check::new("Washable cover", Weight::Nice),
             ]),
             notes: Some("No leather".to_owned()),
+            inquiries_added: ["Grey sofa", "Blue sofa"]
+                .map(|about| NewInquiry::new(about, &["What breaks?".to_owned()]))
+                .to_vec(),
             ..GoalChange::default()
         };
         let (sofa, batch) = sofa.changed(&checks, now).unwrap().into_parts();
+        let [grey_report, blue_report] =
+            [0, 1].map(|nth: usize| sofa.id().report_order(&sofa.goal().inquiries()[nth]));
         batches.commit(&batch).await.unwrap();
         let mut read = vec![errands.find(sofa.id()).await.unwrap()];
         let mut kept = vec![Some(sofa.clone())];
 
         let finders = vec![(FinderId::new("big-shop"), "Big shop".to_owned())];
         let first = CandidateNumber::new(1);
+        let recall = Claim::new(
+            "100 were recalled.",
+            "A recall",
+            Some("Jan 2026"),
+            "https://example.com/recalls/1",
+        );
+        let legs = Answered::new("What breaks?", Some("The legs."), vec![recall.clone()]);
+        let report = Report::new("Grey sofa", vec![legs]);
+        let warnings = vec![Warning::new("Look at the legs.", recall.clone())];
         let pick = Pick::new(first, "Grey sofa", "It fits the wall")
             .with_price(Some("900 AED"))
             .with_speaks_against(Some("No photos of the back"))
             .with_checks(vec![
+                Checked::new("No sharp edges", Standing::Shown(recall.clone())),
                 Checked::new("Fits a wall of 2 m", Standing::Claimed),
                 Checked::new("Washable cover", Standing::Unknown),
             ]);
@@ -148,8 +164,14 @@ mod tests {
                     candidate: first,
                     mark: Mark::Liked,
                 },
+                Fact::Reported {
+                    order: grey_report,
+                    report,
+                },
                 Fact::OrderEnded(grey),
                 Fact::OrderEnded(blue),
+                Fact::OrderEnded(grey_report),
+                Fact::OrderEnded(blue_report),
                 Fact::Sifted {
                     revision: 2,
                     glances: vec![
@@ -159,7 +181,7 @@ mod tests {
                 },
                 Fact::Compared {
                     revision: 2,
-                    picks: Picks::new("Take it", vec![pick], sold()),
+                    picks: Picks::new("Take it", vec![pick], sold()).with_warnings(warnings),
                 },
                 Fact::Answered {
                     revision: 2,

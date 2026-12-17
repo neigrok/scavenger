@@ -38,9 +38,7 @@ A segment has no price in it, since a price would cut off the market it asks abo
 
 A seeker may hold its judging until the market has come, so a finder tells it as soon as it can: in minutes.
 
-A finder that doesn't know `answer` takes a market order for any other, and posts a finding for each thing it
-finds. So a seeker keeps a market order active for about an hour, and passes over its findings that have no file
-with the role `market`.
+A seeker passes over findings on a market order that have no file with the role `market`.
 
 ## 3. The finding
 

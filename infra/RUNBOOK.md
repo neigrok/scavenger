@@ -15,6 +15,7 @@ cp finders/carswitch/carswitch.example.toml finders/carswitch/carswitch.toml
 cp finders/dubizzle/dubizzle.example.toml finders/dubizzle/dubizzle.toml
 cp finders/amazon/amazon.example.toml finders/amazon/amazon.toml
 cp finders/noon/noon.example.toml finders/noon/noon.toml
+cp finders/openweb/openweb.example.toml finders/openweb/openweb.toml
 cp seekers/shopper/shopper.example.toml seekers/shopper/shopper.toml
 openssl rand -hex 32
 ```
@@ -39,10 +40,10 @@ every connection without a password.
 
 The finders start after the broker is healthy, and each joins the same way:
 
-- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`),
-  mounted read-only; it reads its own token from there;
+- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`,
+  `openweb`), mounted read-only; it reads its own token from there;
 - **how it runs**: its own `finders/<finder>/<finder>.toml`, mounted read-only, the only place its keys are;
-- **what it keeps**: its own volume (see Data).
+- **what it keeps**: its own volume (see Data); `openweb` keeps nothing.
 
 Their environment says only where things are: `BROKER_URL` and `BROKER_CLIENTS`, as the UI's does. Compose
 won't start a finder whose settings file is missing. On its first start, the Telegram finder asks for the
@@ -57,6 +58,9 @@ challenges ([finders/amazon/README.md](../finders/amazon/README.md) §5).
 The noon finder reads noon's own catalog answers over a client that presents Chrome's TLS and headers, with a
 jar and a ladder of browser profiles for the challenges Akamai sends. No browser is needed
 ([finders/noon/README.md](../finders/noon/README.md) §5).
+
+The open web finder brings reports, not things. It searches with Claude's own web search, so it needs no more than a
+Claude key ([finders/openweb/README.md](../finders/openweb/README.md) §4).
 
 The shopper talks to its people through a bot of its own, apart from the finders' maintenance bot, which
 hears of its troubles. It runs from `seekers/shopper/shopper.toml`, mounted read-only, reaches the broker as
@@ -86,8 +90,8 @@ The broker refuses to start on an id listed twice, a token shared by two clients
 and says which client is wrong. It never logs a token.
 
 Every other app reads its own entry from the same file at start: the UI `ui-seeker`, a seeker; the finders
-`telegram`, `carswitch`, `dubizzle`, `amazon` and `noon`. Each refuses to start if its entry is missing or has the
-other role, and says which. After changing an entry, restart the broker and that app:
+`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon` and `openweb`. Each refuses to start if its entry is missing or
+has the other role, and says which. After changing an entry, restart the broker and that app:
 
 ```
 docker compose -f infra/compose.yaml restart broker ui
@@ -121,7 +125,7 @@ docker compose -f infra/compose.yaml exec postgres psql --username broker
 
 ```
 docker compose -f infra/compose.yaml logs -f broker
-docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon
+docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon openweb
 ```
 
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a

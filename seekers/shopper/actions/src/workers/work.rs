@@ -92,6 +92,7 @@ mod tests {
     use seeker::log::EventKind;
     use seeker::port::Connection;
     use seeker::testing::{FakeBroker, FakeFinding};
+    use shopper_domain::goal::{GoalChange, NewInquiry};
     use shopper_domain::step::{Lane, StepState};
     use time::macros::datetime;
     use time::{Duration, OffsetDateTime};
@@ -232,6 +233,79 @@ mod tests {
         assert_eq!(
             ErrandRepository::open(errands, sofa.person()).await.unwrap(),
             []
+        );
+    }
+
+    #[tokio::test]
+    async fn a_report_is_asked_for_beside_the_things_and_read_by_whoever_compares_them() {
+        let shopper = Shopper::new();
+        let cursor = FakeCursor::new();
+        let errands = &shopper.errands;
+        let follow_log = FollowLog::new(&shopper.broker, &cursor, errands, errands, errands);
+        let sofa = errand(100, 1, &["grey sofa"]);
+        let now = sofa.started_at();
+        let lasting = GoalChange {
+            inquiries_added: vec![NewInquiry::new("Grey sofa", &["Does it last?".to_owned()])],
+            ..GoalChange::default()
+        };
+        let goal = sofa.goal().changed(&lasting).unwrap();
+
+        cursor.put(&shopper.broker.log_end().await.unwrap()).await.unwrap();
+        let start_errand = StartErrand::new(errands, errands);
+        start_errand.run(sofa.person(), sofa.id(), goal.clone(), now).await.unwrap();
+        shopper.work(now).await;
+
+        let things = BrokerOrderId::new(sofa.id().order(&goal.wants()[0]).uuid());
+        let report = BrokerOrderId::new(sofa.id().report_order(&goal.inquiries()[0]).uuid());
+        let found = FakeFinding::new("big-shop", things, 1, "Grey sofa").with_file(
+            "record.json",
+            "record",
+            "900 AED",
+        );
+        let unreadable = FakeFinding::new("car-shop", report, 1, "Report: Grey sofa").with_file(
+            "report.json",
+            "report",
+            "It lasts.",
+        );
+        let reported = FakeFinding::new("big-shop", report, 2, "Report: Grey sofa").with_file(
+            "report.json",
+            "report",
+            r#"{
+                "about": "Grey sofa",
+                "answers": [{
+                    "question": "Does it last?",
+                    "in_short": "It does.",
+                    "claims": [{
+                        "says": "It lasts ten years.", "who": "A test", "when": null,
+                        "url": "https://example.com/tests/1"
+                    }, {
+                        "says": "It is lovely.", "who": "A shop", "when": null, "url": "shop"
+                    }]
+                }]
+            }"#,
+        );
+        for finding in [&found, &unreadable, &reported] {
+            shopper.broker.post(finding).await;
+        }
+        follow_log.run(now).await.unwrap();
+
+        let later = now + Duration::seconds(40);
+        WakeErrands::new(errands, errands).run(later).await.unwrap();
+        shopper.work(later).await;
+
+        assert_eq!(
+            shopper.broker.asked().await[..2],
+            [
+                r#"publish {"want":"grey sofa"}"#,
+                r#"publish {"answer":"report","extra":{"questions":["Does it last?"]},"want":"Grey sofa"}"#,
+            ]
+        );
+        assert_eq!(
+            shopper.models.read().await,
+            [
+                "compared Grey sofa for grey sofa: 900 AED",
+                "compared knowing: It lasts ten years.",
+            ]
         );
     }
 

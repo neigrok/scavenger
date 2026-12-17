@@ -1,7 +1,7 @@
 use crate::errand::{Errand, Stage};
 use crate::goal::Check;
 use crate::picks::Ending;
-use crate::search::{SearchState, Source, SourceState};
+use crate::search::{Search, SearchState, Source, SourceState};
 
 // how far the looking is, for a want or in one place
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,12 +61,38 @@ impl WantProgress {
     }
 }
 
+// how far the reading up on something is
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InquiryProgress {
+    about: String,
+    // none when nobody could be asked
+    look: Option<Look>,
+    // how many things were said of it
+    said: usize,
+}
+
+impl InquiryProgress {
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    pub fn look(&self) -> Option<Look> {
+        self.look
+    }
+
+    pub fn said(&self) -> usize {
+        self.said
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Searching,
     Choosing,
     // with this many picks, shown in a message of their own
     Picked(usize),
+    // what they asked, in a message of its own
+    Told,
     NothingFound,
     Failed,
     Stopped,
@@ -77,6 +103,7 @@ pub enum Phase {
 pub struct Progress {
     title: String,
     wants: Vec<WantProgress>,
+    inquiries: Vec<InquiryProgress>,
     checks: Vec<Check>,
     found: usize,
     phase: Phase,
@@ -88,9 +115,24 @@ impl Progress {
             Stage::Searching { .. } => Phase::Searching,
             Stage::Sifting | Stage::Comparing(_) | Stage::Answering(_) => Phase::Choosing,
             Stage::Answered(Ending::Picked(picks)) => Phase::Picked(picks.picks().len()),
+            Stage::Answered(Ending::Told) => Phase::Told,
             Stage::Answered(Ending::NothingFound) => Phase::NothingFound,
             Stage::Answered(Ending::Failed) => Phase::Failed,
             Stage::Stopped => Phase::Stopped,
+        };
+
+        let look = |search: &Search| match search.state() {
+            SearchState::Failed => None,
+            SearchState::Due => Some(Look::Underway),
+            SearchState::Open | SearchState::Closed => {
+                let is_complete = search.sources().iter().all(Source::is_done);
+
+                match (search.is_done(), is_complete) {
+                    (false, _) => Some(Look::Underway),
+                    (true, true) => Some(Look::Over),
+                    (true, false) => Some(Look::CutShort),
+                }
+            }
         };
 
         let candidates = errand.candidates();
@@ -117,27 +159,30 @@ impl Progress {
                 })
             };
 
-            let look = match (search.state(), search.is_done()) {
-                (SearchState::Failed, _) => None,
-                (SearchState::Due | SearchState::Open | SearchState::Closed, true) => {
-                    Some(Look::Over)
-                }
-                (SearchState::Due | SearchState::Open | SearchState::Closed, false) => {
-                    Some(Look::Underway)
-                }
-            };
-
             Some(WantProgress {
                 name: want.name().to_owned(),
-                look,
+                look: look(search),
                 found: found.len(),
                 sources: search.sources().iter().filter_map(source).collect(),
+            })
+        });
+
+        let inquiries = errand.goal().inquiries().iter().filter_map(|inquiry| {
+            let order = errand.id().report_order(inquiry);
+            let search = errand.searches().iter().find(|search| search.order() == order)?;
+            let said = search.reports().iter().map(|report| report.claims().count()).sum();
+
+            Some(InquiryProgress {
+                about: inquiry.about().to_owned(),
+                look: look(search),
+                said,
             })
         });
 
         Self {
             title: errand.goal().title().to_owned(),
             wants: wants.collect(),
+            inquiries: inquiries.collect(),
             checks: errand.goal().checks().to_vec(),
             found: errand.choices().len(),
             phase,
@@ -150,6 +195,10 @@ impl Progress {
 
     pub fn wants(&self) -> &[WantProgress] {
         &self.wants
+    }
+
+    pub fn inquiries(&self) -> &[InquiryProgress] {
+        &self.inquiries
     }
 
     pub fn checks(&self) -> &[Check] {
@@ -169,7 +218,11 @@ impl Progress {
     pub fn is_over(&self) -> bool {
         match self.phase {
             Phase::Searching | Phase::Choosing => false,
-            Phase::Picked(_) | Phase::NothingFound | Phase::Failed | Phase::Stopped => true,
+            Phase::Picked(_)
+            | Phase::Told
+            | Phase::NothingFound
+            | Phase::Failed
+            | Phase::Stopped => true,
         }
     }
 }

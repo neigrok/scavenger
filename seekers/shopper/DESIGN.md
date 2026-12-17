@@ -3,8 +3,8 @@
 A proposal. What runs today is in [README.md](README.md), and its words and shape are used here; each part of this
 moves there as it is built.
 
-Errands run side by side and end in at most five picks. What they can't do yet is know more than the sellers say: what
-owners complain of, whether a product was recalled, what such things cost. And each looks only once.
+Errands run side by side, end in at most five picks, and know what others say of such things. What they can't do yet is
+know what such things cost, or what is said of one very thing found. And each looks only once.
 
 ---
 
@@ -12,40 +12,18 @@ owners complain of, whether a product was recalled, what such things cost. And e
 
 | Step | Needed when | Brings |
 |---|---|---|
-| **ask** | a want's revision wasn't asked for yet | its orders: things, their market, a report on their kind |
-| **inquire** | the sift is done | orders: a report on each thing sifted |
-| **compare** | the reports and the market are in, or 30 s passed | the picks |
+| **ask** | a want's revision wasn't asked for yet | its orders: things, and now their market too |
+| **inquire** | the sift is done | orders: a report on each kind of thing left that nobody asked about |
 
-With several wants, each has its own price and its own complaints, so the choice between them is part of the advice:
-"The Yoyo 3 is 600 AED dearer, and what it adds is the newborn set. If you have one, take the Yoyo 2."
+Today a report is on what the person named, or on the kind of thing when they named nothing, since it is asked for
+before anything is found. So for "a baby pacifier" the tests tell which to look for, but nobody looks up the very one
+picked. **Inquire** does, for the two or three models the sift leaves. It costs 18 s more, so it is for what was named by
+its kind alone, and it waits until the rest is quicker (§4).
 
-## 2. Reports: the broker as a hub of information
+With several wants, each has its own price, so the choice between them is part of the advice: "The Yoyo 3 is 600 AED
+dearer, and what it adds is the newborn set. If you have one, take the Yoyo 2."
 
-A third kind of answer, beside `items` and `market` ([order-content.md](../../docs/order-content.md)): `"report"`.
-
-```json
-{
-  "answer": "report",
-  "want": "Nissan Patrol Super Safari 2022",
-  "extra": { "questions": ["What do owners complain about?", "Which driver assistance does it have?"] }
-}
-```
-
-The finding holds `report.txt`, role `report`: for each question what was found, in words, a line for each claim with
-who says it, when and where. "Nothing found" is an answer too. Its full shape is a page of its own, beside
-[market-orders.md](../../docs/market-orders.md), written before the first finder that tells one.
-
-The first such finder is `web`: it searches the open web and reads what it finds. Others follow without a change to
-the shopper: buyers' reviews on Amazon and noon, lists of recalled products, owners' forums.
-
-**A check is then *shown*** by a report or an official list, where today it is at best *claimed* by the seller. A
-safety check needs to be shown: claimed or unknown keeps a thing out of the picks, and the answer says how many that
-left out.
-
-**A question is an errand too.** "What do people say about this car?" takes looking up, so it has a live message, and
-its answer is a report in the agent's words. And before anyone asks, an errand inquires about what its checks need.
-
-## 3. The market
+## 2. The market
 
 "Cheap" means nothing without a market, and a price alone doesn't say why it is low. So the shopper asks the finders
 for the market of what a person wants, with a market order ([market-orders.md](../../docs/market-orders.md)), and the
@@ -77,29 +55,31 @@ it: a running car against running cars, not against the whole segment. The agent
 The agent then speaks of prices from the market, never from memory. The picks show each price beside what such things
 cost.
 
-## 4. Watching
+## 3. Watching
 
 An errand runs once. 🔔 under the picks, or the agent when asked (`watch_errand`), makes it **watched**: a schedule at
 the broker, every day, for each want. It then speaks only when something new would make the five, and says what it
 would replace.
 
-## 5. Sooner
+## 4. Sooner
 
 Picks take 55 to 75 s, and 40 s of it is waiting for the slowest place. A finder reads its detail pages one after
 another, about two seconds each: read side by side, a few at a time, they would be there in a third of it.
 
-## 6. Simpler shapes, and why not
+## 5. Simpler shapes, and why not
 
 - **A task in memory for each errand**, running from "ask" to "answer" like a script. The least code. But a restart
   loses it, a change halfway has to be threaded through every wait, and nobody can see where it stands.
 - **A workflow engine.** It would do this well, and be another server to run for a bot that serves a few people.
 
-## 7. In this order
+## 6. In this order
 
 Each is of use by itself, and each waits for its own go-ahead.
 
 1. **Side by side in the finders**: `looked` at the broker, and the loop in `libs/finder`. *Built.*
 2. **Errands**: facts, needs and steps; the agent's tools; the live message; five picks; a stop that stops. *Built.*
-3. **Reports**: the order, the `web` finder, checks shown by sources.
-4. **Markets.**
-5. **Watching**: 🔔.
+3. **Reports**: the order, the `openweb` finder, warnings and checks shown by sources. *Built.*
+4. **Sooner**: pages read a few at a time in the finders.
+5. **Markets.**
+6. **Inquire**: a report on the very models left.
+7. **Watching**: 🔔.

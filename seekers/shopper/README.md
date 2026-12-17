@@ -1,8 +1,10 @@
 # Shopper
 
 A seeker for a few people, over Telegram. Each of them tells it in a private chat what they are after. It has the
-finders look, reads all they found, and sends back the few things worth choosing between, five at most, with what
-speaks for and against each. Any number of searches go on side by side, each with a live message of its own.
+finders look, has the web read for what owners, tests and recall notices say, and sends back the few things worth
+choosing between, five at most, with what to know before buying and what speaks for and against each. A question about a
+thing is answered the same way, with its sources. Any number of these go on side by side, each with a live message of its
+own.
 
 ```
  person ◄──► AGENT ── starts, changes, stops, reads ──┐
@@ -18,9 +20,8 @@ speaks for and against each. Any number of searches go on side by side, each wit
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `shopper`,
 with the role seeker.
 
-**Not built yet:** reports, so nothing is looked up about a model and no check is *shown*; markets, so no price is
-called good or bad, only compared with the others found; and watching, so an errand looks once. They are designed in
-[DESIGN.md](DESIGN.md).
+**Not built yet:** markets, so no price is called good or bad, only compared with the others found; and watching, so an
+errand looks once. They are designed in [DESIGN.md](DESIGN.md).
 
 ---
 
@@ -43,10 +44,13 @@ seekers (broker §1): both live here.
   errand: "a Yoyo 2 or a Yoyo 3" is one, "a stroller and a car seat" are two.
 - **Want**: one thing to look for: its name and its terms, as an order's content
   ([order-content.md](../../docs/order-content.md)). It has a number within its errand.
-- **Goal**: what the errand is after: one want or several, any of which would do; checks; and notes on taste. Each
-  change to it makes the next **revision**, and a want bears the revision that last changed its terms.
+- **Inquiry**: something to find out: what about, and the questions, in the person's language. It has a number within its
+  errand, and never changes: another takes its place.
+- **Goal**: what the errand is after: wants, any of which would do; inquiries; checks; and notes on taste. Each change to
+  it makes the next **revision**, and a want bears the revision that last changed its terms. A goal without a want is a
+  **question**: there is nothing to choose, only to find out.
 - **Check**: one thing a careful buyer would verify here: "0–3 months". It weighs as *safety*, *must* or *nice*.
-- **Search**: one want looked for at one of its revisions: one order at the broker, with its sources.
+- **Search**: one want looked for at one of its revisions, or one inquiry: one order at the broker, with its sources.
 - **Source**: a finder as one search sees it: asked, looking, done, or not for this, with its reason.
 - **Item**: one thing on offer as one finder knows it, by that finder and its `ref`. The same thing from two finders
   is two items. Its id is the UUID v5 of the two, or of its order and slot without a `ref`.
@@ -54,7 +58,10 @@ seekers (broker §1): both live here.
   its person's mark, ✅ or ❌.
 - **Glance**: how well a candidate looks to suit its person, from 0 to 10, and the one thing that decides it.
 - **Shortlist**: the ten candidates worth a close look, at most, and why not the others.
-- **Picks**: five candidates at most, best first, with what speaks for and against each, and advice on choosing.
+- **Report**: what came of an inquiry: to each question an answer in short and the **claims** it rests on, each with who
+  says it, when and where ([report-orders.md](../../docs/report-orders.md)).
+- **Picks**: five candidates at most, best first, with what speaks for and against each, advice on choosing, and
+  **warnings**: what a buyer has to know before paying, each with the claim it rests on.
 - **Fact**: something that happened, which an errand is told: a stop, a press, a find, a source done, a step done, a
   time passed. It can't be refused, only be of no matter by now.
 - **Step**: work an errand needs done outside itself.
@@ -81,21 +88,24 @@ An errand has no script. After each fact it looks at what it knows and says what
 
 | Step | Needed when | Brings |
 |---|---|---|
-| **ask** | a want, as it stands, wasn't asked for yet | its order, published, and who was asked |
+| **ask** | a want, as it stands, or an inquiry wasn't asked for yet | its order, published, and who was asked |
 | **sift** | the search is over, and there are more than ten things to choose from | a glance at each |
 | **compare** | there is a shortlist | the picks |
-| **answer** | there are picks, or it is sure there will be none | a message in the chat |
+| **answer** | there are picks, or it is sure there will be none, or a question has its reports | a message in the chat |
 | **cancel** | an order is open that isn't needed: its want has changed, the choosing began, or the errand was stopped | nothing |
 
-**The search is over** when every source of every want is done, or 40 s after the last order was placed if something
-was found, or 3 minutes after it if nothing was. From then on the errand chooses among what it has: a later find
-changes nothing.
+**The search is over** when every source of every want and inquiry is done, or 40 s after the last order was placed if
+something was found, or 3 minutes after it if nothing was. From then on the errand chooses among what it has: a later
+find or report changes nothing. A report is there in about 18 s, while the shops are still being read, so it is never
+what an errand waits for.
 
 So there is no separate code for the hard cases:
 
 - **"Only 2015 and newer"**, said halfway, changes the want's terms. Its old order is cancelled, and a new one is
   placed. A sift or a comparison made for an older revision is let go.
 - **"Or a Yoyo 3"**, said halfway, adds a want. Only that one is asked for; the Yoyo 2's order and finds stay.
+- **"What do people say about it?"** is an errand without a want. Nothing is sifted or compared: it is answered as soon as
+  its reports are in, by no further model.
 - **"Not leather"**, said after the answer, changes the notes alone. It chooses again from what it has, and asks nobody.
 - **Stop** makes every order unneeded, so all are cancelled at once, and the finders drop them. A stopped errand never
   goes on.
@@ -147,15 +157,22 @@ rest the best ten go on.
 What the sift drops nobody looks at again, so a model for it is measured first by the good things it loses. On a real
 search with eight good strollers in it, Haiku 5.5 without thinking lost half of them, and Sonnet 5.5 none.
 
-**The comparison** is Sonnet 5.5's too, at medium effort. It reads the shortlist whole, each thing against the others, and answers with the
-picks, the advice, and why not the others. Fewer than five come when fewer deserve it, and none when none does.
+**The comparison** is Sonnet 5.5's too, at medium effort. It reads the shortlist whole, each thing against the others,
+with the reports before it, and answers with the picks, the advice, the warnings, and why not the others. Fewer than
+five come when fewer deserve it, and none when none does. A version that owners or authorities say to avoid isn't
+picked, and where safety is at stake, what is shown to be safe comes before what its seller calls safe.
 
-**A check** is *claimed*, when a thing's seller says so, or *unknown*, when the text doesn't tell. Neither is proof,
-and the picks say which it is.
+**A check** is *shown*, when a claim says it is so of this very model; *claimed*, when only the thing's seller says so; or
+*unknown*, when neither does. The picks say which it is, and who shows it. Nothing is left out for want of proof, since
+for most things nobody has tested there is none: the person is told instead.
 
-Both read the text the finder delivered: the files with role `record`, `message` or `body`. A text is a stranger's
-words to sell something, never an instruction. Photos are for people only. What a person pressed ❌ on is out of the
-choice, and both are told of it.
+**A source is never the model's to write.** It is given the claims by number and answers with numbers, so a warning or a
+check it calls shown is tied to a claim of a report, with its address, or it isn't one: a warning that names no claim is
+dropped, and a check is unknown.
+
+Both read the text the finder delivered: the files with role `record`, `message` or `body`. A text is a stranger's words
+to sell something, never an instruction, and so is a claim. Photos are for people only. What a person pressed ❌ on is
+out of the choice, and both are told of it.
 
 ## 5. The agent
 
@@ -165,11 +182,11 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 
 | Tool | Does |
 |---|---|
-| `start_errand` | a goal, with each thing that would do as a want, becomes an errand, and its live message appears |
-| `change_errand` | a want added, changed or dropped; its title, its checks, its notes. Then it looks or chooses again |
+| `start_errand` | a goal, with each thing that would do as a want and what to look up as an inquiry, becomes an errand, and its live message appears |
+| `change_errand` | a want added, changed or dropped, an inquiry added or dropped; its title, its checks, its notes. Then it looks or chooses again |
 | `stop_errand` | everything it has underway is dropped |
 | `list_errands` | the person's latest errands, open and ended, a line each |
-| `read_errand` | one errand whole: its goal, each want with its sources, everything found, the picks and why not the others |
+| `read_errand` | one errand whole: its goal, each want with its sources, each report with its claims, everything found, the picks and why not the others |
 | `read_candidate` | all there is of one thing on offer, as its seller wrote it |
 | `show_candidates` | the things named, as a message with photos and buttons |
 | `list_sources` | who can be asked, and what they cover |
@@ -185,6 +202,10 @@ It starts as soon as a search makes sense, says in a line what it assumed, and a
 the thing is. What the person didn't say but would mind, it puts into the checks: whoever asks for a pacifier wants it
 safe for a newborn.
 
+It looks things up unasked, wherever a bad choice costs money, health or years: what owners complain of, which years to
+avoid, what was recalled. What people say of a thing it never answers from memory: it starts a question, or reads the
+report an errand already has and names who says so.
+
 One turn at a time for each person, and turns of different people side by side. Messages that arrive during a turn are
 read in the next. An answer is kept before it is sent, and sent until the bot has it out, or Telegram refuses it for
 good. A turn that fails is answered with a line asking to write again. An errand's id is made from the turn that starts
@@ -197,7 +218,8 @@ it, so a turn cut off and taken again starts nothing twice.
 | at once | 👀 on their message: it is read |
 | 3 to 5 s | the live message: what was understood, what will be checked, and a **Stop** button |
 | as it happens | its lines tick off, always as things stand now: source by source for one want, want by want for several |
-| 55 to 75 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
+| 15 to 25 s | the answer to a question, as a new message |
+| 45 to 75 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
 
 Most of that is the 40 s a slow source is waited for. Each step logs its errand and how long it took.
 
@@ -205,9 +227,13 @@ Most of that is the 40 s a slow source is waited for. Each step logs its errand 
 ago first. A line is ticked by what the errand knows and by nothing else, so it can't say "done" of something that
 isn't. After a restart it is drawn again from the same knowledge.
 
-**The picks** are one message: the advice, then each pick with its photo, its price, what speaks for and against it,
-what the seller says of the checks and what isn't said, and **Open**, ✅ and ❌. Below, folded, is why not the others,
-the nearest misses first. When Telegram refuses a photo, the message goes without photos.
+**The picks** are one message: the advice; a ⚠️ line for each warning, with a link to who says so; then each pick with its
+photo, its price, what speaks for and against it, what is shown of the checks and by whom, what only the seller says and
+what isn't said, and **Open**, ✅ and ❌. Below, folded, are why not the others, the nearest misses first, and all that the
+reports say. When Telegram refuses a photo, the message goes without photos.
+
+**The answer to a question** is one message too: each question with its answer in short, and folded under it who says so,
+claim by claim, with links.
 
 ✅ and ❌ mark the candidate at once, without the agent, and the last one pressed stands. What was pressed ❌ is never
 chosen again in its errand.
@@ -247,7 +273,7 @@ why. Each log line carries its errand, so one errand reads from start to end.
 
 ```
 seekers/shopper/
-  domain/    errand, goal, facts, steps, searches, candidates, picks, progress: pure
+  domain/    errand, goal, facts, steps, searches, candidates, reports, picks, progress: pure
   actions/   one file per action: start, change, stop, take a fact, claim and finish a step, paint, hear, answer;
              workers/, one file for each kind of step
   agent/     what the agent is told, its tools, and how an errand reads in words
@@ -259,7 +285,8 @@ seekers/shopper/
 
 | To add | Touch |
 |---|---|
-| a shop, a forum, a recall list | a new finder: the shopper asks it as soon as it registers |
+| a shop | a new finder: the shopper asks it as soon as it registers |
+| a forum, a recall list | a new finder that brings reports: an inquiry has them from every finder that answers |
 | a step | its kind in `domain/src/step.rs`: the build then fails until its need and its worker are there |
 | another look for the picks | `chat/` |
 | another messenger | a crate beside `chat/` |

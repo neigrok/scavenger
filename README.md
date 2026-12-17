@@ -10,6 +10,7 @@ docs/                 the contracts every part builds against
   order-broker.md       the broker: orders, offers, slots, findings, events, API
   order-content.md      what seekers put in an order, for finders to read
   market-orders.md      an order for a market: what such things are offered for, a line each
+  report-orders.md      an order for a report: what is said of a thing, by whom and where
   ui.md                 the UI: a seeker console, its pages, how it stays live
 broker/               the order broker, in Rust
   domain/               the rules, pure: orders, offers, slots, schedules
@@ -23,6 +24,7 @@ finders/              one folder per finder, named after the source it searches
   carswitch/            used cars on carswitch.com
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
+  openweb/              reports from the open web: what owners, tests and authorities say about a thing
   telegram/             flea-market chats on Telegram, mirrored and read
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
@@ -34,7 +36,7 @@ libs/                 what every bot shares
                         presses
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
   llm/                  Claude, behind a port: one structured answer, asked each prompt once while its answer
-                        reads, or a conversation whose turns call tools
+                        reads, one answer from the open web, or a conversation whose turns call tools
   web/                  a site read like a person reads it: a plain client, a client that presents a browser's
                         TLS and headers, a real Chromium for its challenges, one session and a polite pace
 seekers/              one folder per seeker, named after the part it plays for people

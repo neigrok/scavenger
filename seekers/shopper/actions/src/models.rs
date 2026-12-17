@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use shopper_domain::candidate::Candidate;
 use shopper_domain::goal::{Goal, Want};
 use shopper_domain::picks::{Glance, Picks};
+use shopper_domain::report::Report;
 
 // a candidate as a model reads it: the wants it was found for, and its text as its finder delivered it
 pub struct Thing<'a> {
@@ -38,6 +39,8 @@ pub struct Case<'a> {
     things: Vec<Thing<'a>>,
     // what the person was shown before and pressed ❌ on
     turned_down: Vec<&'a Candidate>,
+    // what those who don't sell such things say of them
+    reports: Vec<&'a Report>,
 }
 
 impl<'a> Case<'a> {
@@ -46,7 +49,12 @@ impl<'a> Case<'a> {
             goal,
             things,
             turned_down,
+            reports: Vec::new(),
         }
+    }
+
+    pub fn with_reports(self, reports: Vec<&'a Report>) -> Self {
+        Self { reports, ..self }
     }
 
     pub fn goal(&self) -> &'a Goal {
@@ -59,6 +67,10 @@ impl<'a> Case<'a> {
 
     pub fn turned_down(&self) -> &[&'a Candidate] {
         &self.turned_down
+    }
+
+    pub fn reports(&self) -> &[&'a Report] {
+        &self.reports
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::candidate::{CandidateNumber, Find, Mark};
 use crate::picks::{Glance, Picks};
+use crate::report::Report;
 use crate::search::{FinderId, OrderId};
 use crate::showing::Showing;
 use crate::step::Work;
@@ -29,6 +30,10 @@ pub enum Fact {
         finder: FinderId,
     },
     Found(Find),
+    Reported {
+        order: OrderId,
+        report: Report,
+    },
     OrderEnded(OrderId),
 
     // from the clock

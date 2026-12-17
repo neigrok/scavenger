@@ -5,7 +5,10 @@ brings what only it knows: how to read an order, how to look through its place, 
 
 ```rust
 // reads an order: yes with a query, or no with a reason
-trait Judge<Q> { async fn judge(&self, order: &Order) -> Result<Answer<Q>, JudgeError>; }
+trait Judge<Q> {
+    fn brings(&self) -> Wanted;
+    async fn judge(&self, order: &Order) -> Result<Answer<Q>, JudgeError>;
+}
 
 // looks through all its place has for an order now, and gives the courier each thing as it is found
 trait Look<Q, S> {
@@ -28,8 +31,10 @@ one whose look takes minutes keeps none from being answered.
 
 1. **Offered.** The follower registers, then follows the log. When the broker no longer knows its cursor it registers
    again and takes the offers as they stand: an order it held that is no longer offered has ended.
-2. **Answered.** The order is read by its judge once. The answer is kept, then sent; a kept answer is sent again as it
-   was, never read again, since an answer is final.
+2. **Answered.** An order for what the finder never brings, a market or a report where it brings things on offer, is
+   answered no, unread. Any other is read by its judge once. The answer is kept, then sent; a kept answer is sent
+   again as it was, never read again, since an answer is final. A finder that reads its orders without a model keeps
+   none (`NoneKept`): judged again, an order gets the same answer.
 3. **Looked for.** After a yes, the finder's look goes through all its place has. The first time one gets to the end,
    the finder says so (`POST /orders/{id}/looked`), and the log has `looked through` with the seconds since the order
    was published.

@@ -25,3 +25,17 @@ pub trait Answers<Q>: Send + Sync {
     // the first answer kept stands: the broker takes an order's answer once
     async fn keep(&self, order: OrderId, answer: &Answer<Q>) -> Result<(), AnswersError>;
 }
+
+// for a finder that reads no order with a model: judged again, an order gets the same answer, so none need be kept
+pub struct NoneKept;
+
+#[async_trait]
+impl<Q: Sync> Answers<Q> for NoneKept {
+    async fn kept(&self, _: OrderId) -> Result<Option<Answer<Q>>, AnswersError> {
+        Ok(None)
+    }
+
+    async fn keep(&self, _: OrderId, _: &Answer<Q>) -> Result<(), AnswersError> {
+        Ok(())
+    }
+}

@@ -1,7 +1,8 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::goal::WantNumber;
+use crate::goal::{InquiryNumber, WantNumber};
+use crate::report::Report;
 
 // an order at the broker, which is named by the step that asks for it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,11 +89,32 @@ pub enum SearchState {
     Failed,
 }
 
-// one want's revision looked for: an order, and how each finder stands to it
+// what a search is to bring
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sought {
+    // things on offer that would do for a want
+    Things(WantNumber),
+    // reports on an inquiry, one from each finder that has looked it up by now
+    Report {
+        inquiry: InquiryNumber,
+        reports: Vec<Report>,
+    },
+}
+
+impl Sought {
+    pub fn report(inquiry: InquiryNumber) -> Self {
+        Self::Report {
+            inquiry,
+            reports: Vec::new(),
+        }
+    }
+}
+
+// one want's or one inquiry's revision looked for: an order, and how each finder stands to it
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Search {
     order: OrderId,
-    want: WantNumber,
+    sought: Sought,
     revision: u32,
     state: SearchState,
     sources: Vec<Source>,
@@ -100,10 +122,10 @@ pub struct Search {
 }
 
 impl Search {
-    pub fn new(order: OrderId, want: WantNumber, revision: u32, placed_at: OffsetDateTime) -> Self {
+    pub fn new(order: OrderId, sought: Sought, revision: u32, placed_at: OffsetDateTime) -> Self {
         Self {
             order,
-            want,
+            sought,
             revision,
             state: SearchState::Due,
             sources: Vec::new(),
@@ -155,6 +177,26 @@ impl Search {
         Self { sources, ..self }
     }
 
+    // a report on what it was asked for; one that looks for things has no use for any
+    pub fn reported(mut self, report: &Report) -> Self {
+        match &mut self.sought {
+            // the same one is told of again when the log is read again
+            Sought::Report { reports, .. } if !reports.contains(report) => {
+                reports.push(report.clone());
+            }
+            Sought::Things(_) | Sought::Report { .. } => {}
+        }
+
+        self
+    }
+
+    pub fn reports(&self) -> &[Report] {
+        match &self.sought {
+            Sought::Things(_) => &[],
+            Sought::Report { reports, .. } => reports,
+        }
+    }
+
     pub fn closed(self) -> Self {
         Self {
             state: SearchState::Closed,
@@ -182,8 +224,8 @@ impl Search {
         self.order
     }
 
-    pub fn want(&self) -> WantNumber {
-        self.want
+    pub fn sought(&self) -> &Sought {
+        &self.sought
     }
 
     pub fn revision(&self) -> u32 {

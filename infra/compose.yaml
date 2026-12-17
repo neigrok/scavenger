@@ -177,6 +177,29 @@ services:
         target: /etc/noon/clients.toml
         read_only: true
 
+  # writes reports from the open web with Claude's own web search: it keeps nothing, so it has no volume
+  openweb:
+    build:
+      context: ..
+      dockerfile: finders/openweb/Dockerfile
+    image: scavenger/openweb
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/openweb/clients.toml
+    volumes:
+      - type: bind
+        source: ../finders/openweb/openweb.toml
+        target: /etc/openweb/openweb.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/openweb/clients.toml
+        read_only: true
+
   # a seeker for a few people over Telegram (seekers/shopper/README.md)
   shopper:
     build:

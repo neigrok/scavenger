@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::ErrandId;
-use shopper_domain::goal::{Check, GoalChange, NewWant, Terms, WantChange, WantNumber, Weight};
+use shopper_domain::goal::{
+    Check, GoalChange, InquiryNumber, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
+};
 use uuid::Uuid;
 
 // each call's input beside the schema the model writes it by
@@ -10,7 +12,10 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub struct StartErrandIn {
     title: String,
+    #[serde(default)]
     wants: Vec<WantIn>,
+    #[serde(default)]
+    look_up: Vec<InquiryIn>,
     #[serde(default)]
     checks: Vec<CheckIn>,
     #[serde(default)]
@@ -24,10 +29,11 @@ impl StartErrandIn {
             "properties": {
                 "title": title_schema(),
                 "wants": { "type": "array", "items": WantIn::schema(), "description": WANTS },
+                "look_up": { "type": "array", "items": InquiryIn::schema(), "description": LOOK_UP },
                 "checks": CheckIn::list_schema(),
                 "notes": notes_schema()
             },
-            "required": ["title", "wants", "checks"],
+            "required": ["title", "wants", "look_up", "checks"],
             "additionalProperties": false
         })
     }
@@ -40,6 +46,10 @@ impl StartErrandIn {
         self.wants.iter().map(WantIn::want).collect()
     }
 
+    pub fn look_up(&self) -> Vec<NewInquiry> {
+        self.look_up.iter().map(InquiryIn::inquiry).collect()
+    }
+
     pub fn checks(&self) -> Vec<Check> {
         self.checks.iter().map(CheckIn::check).collect()
     }
@@ -50,7 +60,11 @@ impl StartErrandIn {
 }
 
 const WANTS: &str = "The things any one of which would do, usually one. Each is searched for by its own name, so two \
-                     models to choose between are two wants.";
+                     models to choose between are two wants. None when they only ask a question.";
+
+const LOOK_UP: &str = "What to find out on the web, from owners, tests and recall notices: one for each model they \
+                       named, or one for the kind of thing when they named none, three at most. When they only ask \
+                       which of several is better, one for all of them together, since only then are they compared.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,6 +77,10 @@ pub struct ChangeErrandIn {
     change: Vec<WantChangeIn>,
     #[serde(default)]
     drop: Vec<u32>,
+    #[serde(default)]
+    look_up: Vec<InquiryIn>,
+    #[serde(default)]
+    drop_look_up: Vec<u32>,
     checks: Option<Vec<CheckIn>>,
     notes: Option<String>,
 }
@@ -96,6 +114,17 @@ impl ChangeErrandIn {
                     "type": "array",
                     "items": { "type": "integer" },
                     "description": "The numbers of wants that no longer would do."
+                },
+                "look_up": {
+                    "type": "array",
+                    "items": InquiryIn::schema(),
+                    "description": "More to find out on the web, as for a model just added. What was found out before \
+                                    stays, so don't ask it again."
+                },
+                "drop_look_up": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "description": "The numbers of what no longer has to be known, as of a model just dropped."
                 },
                 "checks": CheckIn::list_schema(),
                 "notes": notes_schema()
@@ -131,6 +160,8 @@ impl ChangeErrandIn {
             added,
             changed,
             dropped: self.drop.iter().copied().map(WantNumber::new).collect(),
+            inquiries_added: self.look_up.iter().map(InquiryIn::inquiry).collect(),
+            inquiries_dropped: self.drop_look_up.iter().copied().map(InquiryNumber::new).collect(),
             checks: checks.map(Iterator::collect),
             notes: self.notes.clone(),
         })
@@ -169,6 +200,46 @@ impl WantIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct InquiryIn {
+    about: String,
+    questions: Vec<String>,
+}
+
+impl InquiryIn {
+    fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "about": {
+                    "type": "string",
+                    "description": "The model with its maker, or the kind of thing, as it would be searched for: \
+                                    \"Stokke Yoyo 3 stroller\", \"pacifier for a newborn\", \"Philips Avent Soothie or \
+                                    MAM Start pacifier\"."
+                },
+                "questions": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What to find out, 2 to 4 questions, short, in the person's language, since they \
+                                    read them with the answers. If they asked something, theirs comes first. Then what \
+                                    matters of: what owners complain of, which years or versions are \
+                                    better avoided, whether it was recalled or found unsafe, how a fake is told, and \
+                                    for a kind of thing, which ones do best in tests."
+                }
+            },
+            "required": ["about", "questions"],
+            "additionalProperties": false
+        })
+    }
+
+    fn inquiry(&self) -> NewInquiry {
+        let questions = self.questions.iter().map(|question| question.trim().to_owned());
+
+        NewInquiry::new(self.about.trim(), &questions.collect::<Vec<_>>())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CheckIn {
     what: String,
     weight: WeightIn,
@@ -196,7 +267,7 @@ impl CheckIn {
                 "additionalProperties": false
             },
             "description": "What a careful buyer who knows the subject would verify of each thing found, 2 to 6 of \
-                            them, the weightiest first, a few words each, in the person's language. Each is so or \
+                            them, or none when they only ask a question, the weightiest first, a few words each, in the person's language. Each is so or \
                             isn't: \"free of latex and BPA\", \"GCC specs, not an import\", \"accident-free\". They \
                             see this list. `safety` is what could hurt someone, `must` is what makes it useless if \
                             it fails, `nice` is the rest. Given anew, it replaces the whole list."

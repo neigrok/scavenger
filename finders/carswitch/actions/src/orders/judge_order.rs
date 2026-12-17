@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use carswitch_domain::answer::Budget;
 use carswitch_domain::catalogue::Catalogue;
 use carswitch_domain::query::CarQuery;
-use finder::broker::Order;
+use finder::broker::{Order, Wanted};
 use finder::judge::{Judge, JudgeError};
 use finder_domain::answer::Answer;
 
@@ -22,6 +22,10 @@ impl<'a> JudgeOrder<'a> {
 
 #[async_trait]
 impl Judge<CarQuery> for JudgeOrder<'_> {
+    fn brings(&self) -> Wanted {
+        Wanted::Items
+    }
+
     async fn judge(&self, order: &Order) -> Result<Answer<CarQuery>, JudgeError> {
         let budget = order
             .budget()

@@ -43,6 +43,12 @@ rules='{
     "noon-store": ["noon-domain", "noon-actions"],
     "noon": ["noon-domain", "noon-actions", "noon-site", "noon-reader", "noon-store"]
   },
+  "finders/openweb": {
+    "openweb-domain": [],
+    "openweb-actions": ["openweb-domain"],
+    "openweb-researcher": ["openweb-domain", "openweb-actions"],
+    "openweb": ["openweb-domain", "openweb-actions", "openweb-researcher"]
+  },
   "finders/telegram": {
     "telegram-domain": [],
     "telegram-actions": ["telegram-domain"],
@@ -60,7 +66,7 @@ rules='{
     "shopper-models": ["shopper-domain", "shopper-actions"],
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent", "shopper-models"]
   },
-  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "telegram-domain", "shopper-domain"],
+  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "telegram-domain", "shopper-domain"],
   "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

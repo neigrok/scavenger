@@ -3,6 +3,7 @@ use shopper_actions::models::{Case, Thing};
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::goal::Weight;
 use shopper_domain::picks::PassedOver;
+use shopper_domain::report::{Claim, Report};
 
 // a case as its models read it, in words, each thing numbered by its place among those given
 pub struct CaseText<'a> {
@@ -66,6 +67,46 @@ impl<'a> CaseText<'a> {
             "They are after: {}\n\nAny of these would do:\n{wants}\n\n{checks}\n\n{notes}\n\n{turned_down}",
             goal.title()
         )
+    }
+
+    // what is said of such things, each claim by its number among all of them
+    pub fn reports(&self) -> Option<String> {
+        if self.case.reports().is_empty() {
+            return None;
+        }
+
+        let mut number = 0;
+        let mut lines =
+            vec!["What is said of such things by others than their sellers:".to_owned()];
+        for report in self.case.reports() {
+            lines.push(format!("\nOf {}:", report.about()));
+
+            for answered in report.answers() {
+                lines.push(format!("- {}", answered.question()));
+                if answered.claims().is_empty() {
+                    lines.push("  Nothing was found on it.".to_owned());
+                }
+
+                for claim in answered.claims() {
+                    number += 1;
+                    let when = claim.when().map(|when| format!(", {when}")).unwrap_or_default();
+                    lines.push(format!(
+                        "  [{number}] {} ({}{when})",
+                        claim.says(),
+                        claim.who()
+                    ));
+                }
+            }
+        }
+
+        Some(lines.join("\n"))
+    }
+
+    // the claim a model calls by this number, if it was given one
+    pub fn claim(&self, number: usize) -> Option<&'a Claim> {
+        let mut claims = self.case.reports().iter().copied().flat_map(Report::claims);
+
+        claims.nth(number.checked_sub(1)?)
     }
 
     // each thing with its text as far as it fits; several wants are told apart

@@ -29,7 +29,7 @@ beauty, books, groceries — and the electronics it sells renewed.
 - what noon doesn't sell: cars, homes, rentals, services;
 - things only wanted used, unless they are of a kind sold renewed;
 - anything wanted outside the UAE, or a budget in another currency: the finder doesn't convert;
-- markets ([market-orders.md](../../docs/market-orders.md)): it answers such an order no.
+- markets and reports ([order-content.md](../../docs/order-content.md), `answer`): it answers such an order no.
 
 Judging the products it delivers is the seeker's job.
 
@@ -41,8 +41,8 @@ Judging the products it delivers is the seeker's job.
 order ─► rules ─► reader (Opus 5.5) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
 ```
 
-What no reading could change is answered first, without the model: an order for a market is a no, and so is a
-budget that isn't an amount in AED, which the no quotes.
+What no reading could change is answered first, without the model: an order for anything but things on offer is a no,
+and so is a budget that isn't an amount in AED, which the no quotes.
 
 The reader then proposes `search`, one or more searches, each the words to type and the most it may cost, with
 caveats; or `unservable`, with a reason. It is given [order-content.md](../../docs/order-content.md), so it reads an

@@ -8,7 +8,7 @@ use crate::findings::Findings;
 use crate::models::{Case, Comparer, Thing};
 use crate::workers::work::{broker_trouble, model_trouble};
 
-// has the few worth it read closely, each against the others, for the picks
+// has the few worth it read closely, each against the others and by what is said of such things, for the picks
 pub struct Compare<'a> {
     findings: Findings<'a>,
     comparer: &'a dyn Comparer,
@@ -48,7 +48,7 @@ impl<'a> Compare<'a> {
             .filter(|candidate| candidate.mark() == Some(Mark::Disliked))
             .collect();
 
-        let case = Case::new(errand.goal(), things, turned_down);
+        let case = Case::new(errand.goal(), things, turned_down).with_reports(errand.reports());
         let picks = self.comparer.compare(&case).await.map_err(model_trouble)?;
 
         Ok(Fact::Compared { revision, picks })

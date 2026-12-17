@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::answers::{Answers, AnswersError};
 use crate::broker::{
     Broker, BrokerError, Envelope, Feed, File, Finding, Order, OrderId, Registered, ReservationId,
-    Seq, Slot, SlotNumber, SlotState, Verdict,
+    Seq, Slot, SlotNumber, SlotState, Verdict, Wanted,
 };
 use crate::judge::{Judge, JudgeError};
 
@@ -209,6 +209,10 @@ impl FakeJudge {
 
 #[async_trait]
 impl Judge<String> for FakeJudge {
+    fn brings(&self) -> Wanted {
+        Wanted::Items
+    }
+
     async fn judge(&self, order: &Order) -> Result<Answer<String>, JudgeError> {
         if *self.failing.lock().await {
             return Err(JudgeError::new("the model is unavailable: overloaded"));

@@ -4,15 +4,17 @@ use seeker::finders::FinderState;
 use seeker::ids::OrderId as BrokerOrderId;
 use seeker::orders::{Content, NewOrder};
 use seeker::port::{Broker, Window};
+use serde_json::json;
 use shopper_domain::errand::Errand;
 use shopper_domain::fact::Fact;
-use shopper_domain::search::{FinderId, OrderId};
+use shopper_domain::goal::GoalError;
+use shopper_domain::search::{FinderId, OrderId, Sought};
 use shopper_domain::step::Trouble;
 use time::Duration;
 
 use crate::workers::work::broker_trouble;
 
-// publishes the order that looks for a want, and brings whom it was offered to
+// publishes the order that looks for a want, or asks for a report, and brings whom it was offered to
 pub struct Ask<'a> {
     broker: &'a dyn Broker,
 }
@@ -35,11 +37,27 @@ impl<'a> Ask<'a> {
                 order.uuid()
             )));
         };
-        let want = errand
-            .goal()
-            .find_want(search.want())
-            .map_err(|error| lasting(format!("its want is gone: {error}")))?;
-        let content = Content::typed(want.terms().json().to_owned())
+
+        let gone = |error: GoalError| lasting(format!("what it was for is gone: {error}"));
+        let content = match search.sought() {
+            Sought::Things(want) => {
+                let want = errand.goal().find_want(*want).map_err(gone)?;
+
+                want.terms().json().to_owned()
+            }
+            // docs/report-orders.md §1
+            Sought::Report { inquiry, .. } => {
+                let inquiry = errand.goal().find_inquiry(*inquiry).map_err(gone)?;
+
+                json!({
+                    "answer": "report",
+                    "want": inquiry.about(),
+                    "extra": { "questions": inquiry.questions() },
+                })
+                .to_string()
+            }
+        };
+        let content = Content::typed(content)
             .map_err(|error| lasting(format!("its terms can't be sent: {error}")))?;
 
         // the same order however often it is sent, so asking twice is asking once

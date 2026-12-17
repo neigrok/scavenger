@@ -104,12 +104,26 @@ impl Budget {
     }
 }
 
-// what an order wants to be answered with: a finding for each thing that fits, or the market of such things
-// (docs/market-orders.md)
+// what an order wants to be answered with: a finding for each thing that fits, the market of such things
+// (docs/market-orders.md), or a report on them (docs/report-orders.md)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Items,
     Market,
+    Report,
+    // a kind newer than this finder
+    Unknown,
+}
+
+impl Wanted {
+    pub fn name(self) -> &'static str {
+        match self {
+            Wanted::Items => "things on offer",
+            Wanted::Market => "a market",
+            Wanted::Report => "a report",
+            Wanted::Unknown => "an answer of a kind unknown here",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

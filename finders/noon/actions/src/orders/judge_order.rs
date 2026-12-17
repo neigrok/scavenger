@@ -21,17 +21,11 @@ impl<'a> JudgeOrder<'a> {
 
 #[async_trait]
 impl Judge<Query> for JudgeOrder<'_> {
-    async fn judge(&self, order: &Order) -> Result<Answer<Query>, JudgeError> {
-        match order.wanted() {
-            Wanted::Items => {}
-            Wanted::Market => {
-                return Ok(Answer::No {
-                    reason: "The order asks for a market, and the noon finder only finds things."
-                        .to_owned(),
-                });
-            }
-        }
+    fn brings(&self) -> Wanted {
+        Wanted::Items
+    }
 
+    async fn judge(&self, order: &Order) -> Result<Answer<Query>, JudgeError> {
         let budget =
             order.budget().map(|budget| Aed::parse(budget.amount(), budget.currency())).transpose();
 
@@ -58,20 +52,18 @@ mod tests {
     use crate::testing::{ScriptedReader, order};
 
     #[tokio::test]
-    async fn a_market_or_a_budget_outside_aed_is_answered_no_unread() {
+    async fn a_budget_outside_aed_is_answered_no_unread() {
         let reader = ScriptedReader::chairs();
-        let judge = JudgeOrder::new(&reader);
 
-        let market = judge.judge(&order(1, None).with_wanted(Wanted::Market)).await.unwrap();
-        let dollars = judge.judge(&order(2, Some(Budget::new("100.00", "USD")))).await.unwrap();
+        let dollars = JudgeOrder::new(&reader)
+            .judge(&order(1, Some(Budget::new("100.00", "USD"))))
+            .await
+            .unwrap();
 
         assert_eq!(*reader.reads.lock().await, 0);
         assert_eq!(
-            [market.reason(), dollars.reason()],
-            [
-                "The order asks for a market, and the noon finder only finds things.",
-                "The order's budget can't be served: noon.com prices in AED, not in USD."
-            ]
+            dollars.reason(),
+            "The order's budget can't be served: noon.com prices in AED, not in USD."
         );
     }
 

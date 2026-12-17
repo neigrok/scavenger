@@ -37,7 +37,7 @@ pub fn errand(person: i64, nth: u32, wants: &[&str]) -> Errand {
         .iter()
         .map(|want| NewWant::new(want, Terms::new(&format!(r#"{{"want":"{want}"}}"#))))
         .collect::<Vec<_>>();
-    let Ok(goal) = Goal::new(&title, &wants, Vec::new(), "") else {
+    let Ok(goal) = Goal::new(&title, &wants, &[], Vec::new(), "") else {
         unreachable!("an errand has a want");
     };
 
@@ -461,7 +461,7 @@ impl Chat for FakeChat {
         let title = errand.goal().title();
         let picks = match ending {
             Ending::Picked(picks) => picks.picks(),
-            Ending::NothingFound | Ending::Failed => {
+            Ending::Told | Ending::NothingFound | Ending::Failed => {
                 return self.send(format!("to {to}: {title} ends in {ending:?}")).await;
             }
         };
@@ -588,6 +588,10 @@ impl FakeModels {
             let line = format!("{doing} {title} for {wants}: {}", thing.text());
 
             self.read.lock().await.push(line);
+        }
+
+        for claim in case.reports().iter().flat_map(|report| report.claims()) {
+            self.read.lock().await.push(format!("{doing} knowing: {}", claim.says()));
         }
     }
 }

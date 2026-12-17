@@ -31,6 +31,10 @@ members = [
     "finders/noon/reader",
     "finders/noon/store",
     "finders/noon/app",
+    "finders/openweb/domain",
+    "finders/openweb/actions",
+    "finders/openweb/researcher",
+    "finders/openweb/app",
     "finders/telegram/domain",
     "finders/telegram/actions",
     "finders/telegram/store",
@@ -88,6 +92,9 @@ noon-domain = { path = "finders/noon/domain" }
 noon-reader = { path = "finders/noon/reader" }
 noon-site = { path = "finders/noon/site" }
 noon-store = { path = "finders/noon/store" }
+openweb-actions = { path = "finders/openweb/actions" }
+openweb-domain = { path = "finders/openweb/domain" }
+openweb-researcher = { path = "finders/openweb/researcher" }
 telegram-account = { path = "finders/telegram/account" }
 telegram-actions = { path = "finders/telegram/actions" }
 telegram-domain = { path = "finders/telegram/domain" }

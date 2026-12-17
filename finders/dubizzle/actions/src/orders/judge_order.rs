@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use dubizzle_domain::answer::Budget;
 use dubizzle_domain::query::Query;
-use finder::broker::Order;
+use finder::broker::{Order, Wanted};
 use finder::judge::{Judge, JudgeError};
 use finder_domain::answer::Answer;
 
@@ -20,6 +20,10 @@ impl<'a> JudgeOrder<'a> {
 
 #[async_trait]
 impl Judge<Query> for JudgeOrder<'_> {
+    fn brings(&self) -> Wanted {
+        Wanted::Items
+    }
+
     async fn judge(&self, order: &Order) -> Result<Answer<Query>, JudgeError> {
         let budget = order
             .budget()

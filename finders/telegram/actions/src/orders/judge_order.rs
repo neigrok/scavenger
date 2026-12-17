@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use finder::broker::Order;
+use finder::broker::{Order, Wanted};
 use finder::judge::{Judge, JudgeError};
 use finder_domain::answer::Answer;
 use telegram_domain::money::Price;
@@ -22,6 +22,10 @@ impl<'a> JudgeOrder<'a> {
 
 #[async_trait]
 impl Judge<Query> for JudgeOrder<'_> {
+    fn brings(&self) -> Wanted {
+        Wanted::Items
+    }
+
     async fn judge(&self, order: &Order) -> Result<Answer<Query>, JudgeError> {
         let budget = order
             .budget()

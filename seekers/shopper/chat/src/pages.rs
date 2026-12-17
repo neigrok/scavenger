@@ -4,7 +4,10 @@ use shopper_actions::chat::{Button, Photo};
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing};
-use shopper_domain::progress::{Look, Phase, Progress, SourceProgress, WantProgress};
+use shopper_domain::progress::{
+    InquiryProgress, Look, Phase, Progress, SourceProgress, WantProgress,
+};
+use shopper_domain::report::{Answered, Claim, Report};
 use telegram_bot::messages::{Button as BotButton, Upload};
 use telegram_bot::pages::{Block, Page, Span, Task};
 
@@ -54,6 +57,7 @@ pub fn progress_page(progress: &Progress) -> Page {
         Phase::Searching | Phase::Choosing => None,
         Phase::Picked(0) => Some(format!("{title}: I looked at {found}, and none would do")),
         Phase::Picked(picked) => Some(format!("{title}: I looked at {found} and picked {picked}")),
+        Phase::Told => Some(format!("{title}: I looked it up")),
         Phase::NothingFound => Some(format!("{title}: nothing found")),
         Phase::Failed => Some(format!("{title}: I couldn't finish")),
         Phase::Stopped => Some(format!("{title}: stopped")),
@@ -67,15 +71,21 @@ pub fn progress_page(progress: &Progress) -> Page {
         [want] => source_tasks(want),
         wants => wants.iter().map(want_task).collect(),
     };
+    tasks.extend(progress.inquiries().iter().map(inquiry_task));
+
     let choosing = match progress.phase() {
         Phase::Choosing => format!("Choosing among {found}…"),
         Phase::Searching
         | Phase::Picked(_)
+        | Phase::Told
         | Phase::NothingFound
         | Phase::Failed
         | Phase::Stopped => "Choosing the best few".to_owned(),
     };
-    tasks.push(Task::new(&choosing, false));
+    // a question has nothing to choose from
+    if !progress.wants().is_empty() {
+        tasks.push(Task::new(&choosing, false));
+    }
 
     let checks = progress.checks().iter().map(|check| check.what()).collect::<Vec<_>>();
     let checks = match checks.is_empty() {
@@ -133,7 +143,27 @@ fn want_task(want: &WantProgress) -> Task {
     }
 }
 
-// what an errand came to: the advice, then the few picked, each with what it takes to choose, and why not the others
+fn inquiry_task(inquiry: &InquiryProgress) -> Task {
+    let about = inquiry.about();
+
+    match (inquiry.look(), inquiry.said()) {
+        (None, _) => Task::new(&format!("{about}: I couldn't read up on it"), true),
+        (Some(Look::Underway), _) => {
+            Task::new(&format!("Reading what people say of {about}…"), false)
+        }
+        (Some(Look::Over), 0) => Task::new(&format!("Nobody says much of {about}"), true),
+        (Some(Look::CutShort), 0) => Task::new(
+            &format!("What people say of {about}: nothing in time"),
+            true,
+        ),
+        (Some(Look::Over | Look::CutShort), _) => {
+            Task::new(&format!("Read what people say of {about}"), true)
+        }
+    }
+}
+
+// what an errand came to: the advice and what to know before buying, then the few picked, each with what it takes to
+// choose, why not the others, and what all of it rests on
 pub fn ending_page(
     errand: &Errand,
     ending: &Ending,
@@ -143,6 +173,17 @@ pub fn ending_page(
 
     let picks = match ending {
         Ending::Picked(picks) => picks,
+        Ending::Told => {
+            let reports = errand.reports();
+            let blocks = reports.iter().flat_map(|report| told_blocks(report, reports.len() > 1));
+
+            return blocks.fold(page, Page::with_block);
+        }
+        Ending::NothingFound if errand.goal().is_question() => {
+            return page
+                .with_block(Block::plain("I looked, and found nothing said of it."))
+                .with_block(Block::plain("Ask me another way, and I'll look again."));
+        }
         Ending::NothingFound => {
             let progress = Progress::new(errand);
             let mut looked = Vec::new();
@@ -172,13 +213,84 @@ pub fn ending_page(
         ("", _) => page.with_block(Block::plain("Of all I found, nothing would do.")),
         (advice, _) => page.with_block(Block::plain(advice)),
     };
+    let page = picks.warnings().iter().fold(page, |page, warning| {
+        page.with_block(Block::Paragraph(vec![
+            Span::Plain(format!("⚠️ {} ", warning.text())),
+            source_link(warning.source()),
+        ]))
+    });
     let page = (1..).zip(picks.picks()).fold(page, |page, (place, pick)| {
         pick_blocks(errand, place, pick, photos).into_iter().fold(page, Page::with_block)
     });
 
-    match passed_over_block(picks) {
-        Some(passed_over) => page.with_block(Block::Divider).with_block(passed_over),
-        None => page,
+    let folds = [passed_over_block(picks), said_block(&errand.reports())];
+    let folds = folds.into_iter().flatten().collect::<Vec<_>>();
+    if folds.is_empty() {
+        return page;
+    }
+
+    folds.into_iter().fold(page.with_block(Block::Divider), Page::with_block)
+}
+
+// a question answered: each thing asked in short, with who says so a press away
+fn told_blocks(report: &Report, is_one_of_several: bool) -> Vec<Block> {
+    let about = Block::Paragraph(vec![Span::Bold(report.about().to_owned())]);
+    let about = [about].into_iter().filter(|_| is_one_of_several);
+
+    let answers = report.answers().iter().flat_map(|answered| {
+        let in_short = answered.in_short().unwrap_or("I found nothing on this.");
+        let question = Block::Paragraph(vec![Span::Bold(answered.question().to_owned())]);
+        let claims = answered.claims();
+        let sources = match claims.is_empty() {
+            true => None,
+            false => Some(Block::Fold {
+                summary: format!("Who says so: {}", claims.len()),
+                blocks: claims.iter().map(claim_block).collect(),
+            }),
+        };
+
+        [question, Block::plain(in_short)].into_iter().chain(sources)
+    });
+
+    about.chain(answers).collect()
+}
+
+// all that was said of such things, for whoever wants to see what the picks rest on
+fn said_block(reports: &[&Report]) -> Option<Block> {
+    let count = reports.iter().map(|report| report.claims().count()).sum::<usize>();
+    if count == 0 {
+        return None;
+    }
+
+    let answered = |answered: &Answered| {
+        let question = Block::Paragraph(vec![Span::Bold(answered.question().to_owned())]);
+        [question].into_iter().chain(answered.claims().iter().map(claim_block)).collect::<Vec<_>>()
+    };
+    let answers = reports.iter().flat_map(|report| report.answers());
+    let answers = answers.filter(|answered| !answered.claims().is_empty());
+
+    Some(Block::Fold {
+        summary: format!("What owners and tests say: {count}"),
+        blocks: answers.flat_map(answered).collect(),
+    })
+}
+
+fn claim_block(claim: &Claim) -> Block {
+    Block::Paragraph(vec![
+        Span::Plain(format!("• {} ", claim.says())),
+        source_link(claim),
+    ])
+}
+
+fn source_link(claim: &Claim) -> Span {
+    let text = match claim.when() {
+        Some(when) => format!("{}, {when}", claim.who()),
+        None => claim.who().to_owned(),
+    };
+
+    Span::Link {
+        text,
+        url: claim.url().to_owned(),
     }
 }
 
@@ -195,13 +307,20 @@ fn pick_blocks(
     let price = pick.price().unwrap_or("no price given");
     let speaks_against = pick.speaks_against().map(|against| Block::plain(&format!("− {against}")));
 
-    let checked = |standing: Standing| {
+    let shown = pick.checks().iter().filter_map(|checked| match checked.standing() {
+        Standing::Shown(claim) => Some(Block::Paragraph(vec![
+            Span::Italic(format!("Shown: {} ", checked.what())),
+            source_link(claim),
+        ])),
+        Standing::Claimed | Standing::Unknown => None,
+    });
+    let checked = |standing: &Standing| {
         let checks = pick.checks().iter().filter(|checked| checked.standing() == standing);
         checks.map(|checked| checked.what()).collect::<Vec<_>>().join("; ")
     };
     let checks = [
-        ("The seller says", checked(Standing::Claimed)),
-        ("Not said", checked(Standing::Unknown)),
+        ("The seller says", checked(&Standing::Claimed)),
+        ("Not said", checked(&Standing::Unknown)),
     ]
     .into_iter()
     .filter(|(_, what)| !what.is_empty())
@@ -215,6 +334,7 @@ fn pick_blocks(
             Block::plain(&format!("+ {}", pick.speaks_for())),
         ])
         .chain(speaks_against)
+        .chain(shown)
         .chain(checks)
         .chain(candidate.map(candidate_buttons))
         .collect()
@@ -288,8 +408,8 @@ mod tests {
     use shopper_actions::testing::errand;
     use shopper_domain::candidate::{Find, FindingPlace, ItemId};
     use shopper_domain::fact::Fact;
-    use shopper_domain::goal::{Check, GoalChange, Weight};
-    use shopper_domain::picks::Checked;
+    use shopper_domain::goal::{Check, Goal, GoalChange, NewInquiry, Weight};
+    use shopper_domain::picks::{Checked, Warning};
     use shopper_domain::search::{FinderId, OrderId};
     use telegram_bot::messages::Action;
 
@@ -305,6 +425,7 @@ mod tests {
             Span::Plain(text) => text.clone(),
             Span::Bold(text) => format!("*{text}*"),
             Span::Italic(text) => format!("_{text}_"),
+            Span::Link { text, url } => format!("[{text} {url}]"),
         };
         let task = |task: &Task| {
             let tick = if task.is_done() { "x" } else { " " };
@@ -415,6 +536,133 @@ mod tests {
         );
         assert_eq!(choosing[4], "[ ] Choosing among 2…");
         assert_eq!(stopped, ["sofa: stopped"]);
+    }
+
+    fn questions() -> Vec<String> {
+        vec!["What breaks?".to_owned(), "Is it washable?".to_owned()]
+    }
+
+    fn legs() -> Claim {
+        Claim::new(
+            "The legs come off.",
+            "A test",
+            Some("Jan 2026"),
+            "https://example.com/tests/1",
+        )
+    }
+
+    // what is said of a sofa: much of its legs, nothing of its cover
+    fn report() -> Report {
+        Report::new(
+            "Grey sofa",
+            vec![
+                Answered::new("What breaks?", Some("The legs."), vec![legs()]),
+                Answered::new("Is it washable?", None, Vec::new()),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_question_is_answered_in_short_with_who_says_so_folded_under_it() {
+        let sofa = sofa_errand(&["sofa"]);
+        let inquiry = NewInquiry::new("Grey sofa", &questions());
+        let goal = Goal::new("Does it last?", &[], &[inquiry], Vec::new(), "").unwrap();
+        let errand = Errand::new(sofa.id(), sofa.person(), goal, sofa.started_at());
+
+        let (asking, _) = errand.started().into_parts();
+        let order = asking.searches()[0].order();
+        let told = told(
+            asking.clone(),
+            &[
+                Fact::Asked {
+                    order,
+                    finders: finders(&["Library"]),
+                },
+                Fact::Reported {
+                    order,
+                    report: report(),
+                },
+            ],
+        );
+
+        let answer = ending_page(&told, &Ending::Told, &HashMap::new());
+        let nothing = ending_page(&asking, &Ending::NothingFound, &HashMap::new());
+
+        assert_eq!(
+            lines(progress_page(&Progress::new(&asking)).blocks()),
+            [
+                "# Does it last?",
+                "[ ] Reading what people say of Grey sofa…",
+                "[Stop stop]",
+            ]
+        );
+        assert_eq!(
+            lines(answer.blocks()),
+            [
+                "# Does it last?",
+                "*What breaks?*",
+                "The legs.",
+                "> Who says so: 1",
+                "> • The legs come off. [A test, Jan 2026 https://example.com/tests/1]",
+                "*Is it washable?*",
+                "I found nothing on this.",
+            ]
+        );
+        assert_eq!(
+            lines(nothing.blocks()),
+            [
+                "# Does it last?",
+                "I looked, and found nothing said of it.",
+                "Ask me another way, and I'll look again.",
+            ]
+        );
+    }
+
+    #[test]
+    fn picks_come_with_what_to_know_before_buying_and_whose_word_it_is() {
+        let errand = sofa_errand(&["sofa"]);
+        let now = errand.started_at();
+        let inquired = GoalChange {
+            inquiries_added: vec![NewInquiry::new("Grey sofa", &questions())],
+            ..GoalChange::default()
+        };
+        let (errand, _) = errand.changed(&inquired, now).unwrap().into_parts();
+        let errand = told(
+            errand.clone(),
+            &[
+                found(errand.searches()[0].order(), "Big shop", 1, None),
+                Fact::Reported {
+                    order: errand.searches()[1].order(),
+                    report: report(),
+                },
+            ],
+        );
+
+        let sturdy = Checked::new("sturdy", Standing::Shown(legs()));
+        let pick =
+            Pick::new(CandidateNumber::new(1), "Grey sofa", "It fits").with_checks(vec![sturdy]);
+        let picks = Picks::new("Take it.", vec![pick], Vec::new())
+            .with_warnings(vec![Warning::new("Look at the legs.", legs())]);
+
+        let page = ending_page(&errand, &Ending::Picked(picks), &HashMap::new());
+
+        assert_eq!(
+            lines(page.blocks()),
+            [
+                "# sofa",
+                "Take it.",
+                "⚠️ Look at the legs. [A test, Jan 2026 https://example.com/tests/1]",
+                "---",
+                "*1. Grey sofa* · no price given",
+                "+ It fits",
+                "_Shown: sturdy _[A test, Jan 2026 https://example.com/tests/1]",
+                "[✅ liked/1] [❌ disliked/1]",
+                "---",
+                "> What owners and tests say: 1",
+                "> *What breaks?*",
+                "> • The legs come off. [A test, Jan 2026 https://example.com/tests/1]",
+            ]
+        );
     }
 
     #[test]

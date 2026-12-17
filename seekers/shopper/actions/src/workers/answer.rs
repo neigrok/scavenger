@@ -35,7 +35,7 @@ impl<'a> Answer<'a> {
         };
         let picked = match ending {
             Ending::Picked(picks) => picks.picks().iter().map(Pick::candidate).collect(),
-            Ending::NothingFound | Ending::Failed => Vec::<CandidateNumber>::new(),
+            Ending::Told | Ending::NothingFound | Ending::Failed => Vec::<CandidateNumber>::new(),
         };
 
         let candidates = picked.iter().filter_map(|number| errand.candidate(*number));

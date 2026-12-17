@@ -51,9 +51,11 @@ impl From<OrderIn> for Order {
             .budget
             .and_then(|budget| serde_json::from_value::<BudgetIn>(budget).ok())
             .map(|budget| Budget::new(&budget.amount, &budget.currency));
-        let wanted = match content.answer.as_ref().and_then(Value::as_str) {
-            Some("market") => Wanted::Market,
-            Some(_) | None => Wanted::Items,
+        let wanted = match content.answer.as_ref().map(Value::as_str) {
+            None | Some(Some("items")) => Wanted::Items,
+            Some(Some("market")) => Wanted::Market,
+            Some(Some("report")) => Wanted::Report,
+            Some(Some(_) | None) => Wanted::Unknown,
         };
 
         Order::new(
@@ -168,12 +170,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_order_says_if_it_wants_the_market_and_wants_items_whatever_else_it_says() {
+    fn an_order_says_what_to_answer_it_with_and_wants_items_when_it_says_nothing() {
         let wanted = [
-            json!({ "want": "a sofa", "answer": "market" }),
-            json!({ "want": "a sofa", "answer": "market", "budget": "500 AED" }),
-            json!({ "want": "a sofa", "answer": 5 }),
             json!({ "want": "a sofa" }),
+            json!({ "want": "a sofa", "answer": "items" }),
+            json!({ "want": "a sofa", "answer": "market", "budget": "500 AED" }),
+            json!({ "want": "a sofa", "answer": "report" }),
+            json!({ "want": "a sofa", "answer": "poem" }),
+            json!({ "want": "a sofa", "answer": 5 }),
         ]
         .map(|content| {
             let order = json!({
@@ -189,7 +193,14 @@ mod tests {
 
         assert_eq!(
             wanted,
-            [Wanted::Market, Wanted::Market, Wanted::Items, Wanted::Items]
+            [
+                Wanted::Items,
+                Wanted::Items,
+                Wanted::Market,
+                Wanted::Report,
+                Wanted::Unknown,
+                Wanted::Unknown,
+            ]
         );
     }
 }

@@ -1,13 +1,19 @@
 use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::StoreError;
 use shopper_domain::candidate::CandidateNumber;
-use shopper_domain::goal::{Check, Goal, NewWant, Terms, Want, WantNumber, Weight};
-use shopper_domain::picks::{Checked, Ending, PassedOver, Pick, Picks, Shortlist, Standing};
-use shopper_domain::search::{FinderId, OrderId, Search, SearchState, Source, SourceState};
+use shopper_domain::goal::{
+    Check, Goal, Inquiry, InquiryNumber, NewInquiry, NewWant, Terms, Want, WantNumber, Weight,
+};
+use shopper_domain::picks::{
+    Checked, Ending, PassedOver, Pick, Picks, Shortlist, Standing, Warning,
+};
+use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::search::{FinderId, OrderId, Search, SearchState, Sought, Source, SourceState};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-// the parts of an errand no query reads, as JSON in its row: what is renamed here needs a migration
+// the parts of an errand no query reads, as JSON in its row: what is renamed here needs a migration, and what is added
+// has a default, since the rows from before don't have it
 
 pub fn written<T: Serialize>(document: &T) -> Result<String, StoreError> {
     serde_json::to_string(document)
@@ -32,8 +38,18 @@ pub fn time(milliseconds: i64) -> Result<OffsetDateTime, StoreError> {
 pub struct GoalDocument {
     title: String,
     wants: Vec<WantDocument>,
+    #[serde(default)]
+    inquiries: Vec<InquiryDocument>,
     checks: Vec<CheckDocument>,
     notes: String,
+    revision: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct InquiryDocument {
+    number: u32,
+    about: String,
+    questions: Vec<String>,
     revision: u32,
 }
 
@@ -67,6 +83,12 @@ impl From<&Goal> for GoalDocument {
             terms: want.terms().json().to_owned(),
             revision: want.revision(),
         });
+        let inquiries = goal.inquiries().iter().map(|inquiry| InquiryDocument {
+            number: inquiry.number().value(),
+            about: inquiry.about().to_owned(),
+            questions: inquiry.questions().to_vec(),
+            revision: inquiry.revision(),
+        });
         let checks = goal.checks().iter().map(|check| CheckDocument {
             what: check.what().to_owned(),
             weight: match check.weight() {
@@ -79,6 +101,7 @@ impl From<&Goal> for GoalDocument {
         Self {
             title: goal.title().to_owned(),
             wants: wants.collect(),
+            inquiries: inquiries.collect(),
             checks: checks.collect(),
             notes: goal.notes().to_owned(),
             revision: goal.revision(),
@@ -92,6 +115,10 @@ impl From<GoalDocument> for Goal {
             let named = NewWant::new(&want.name, Terms::new(&want.terms));
             Want::new(WantNumber::new(want.number), &named, want.revision)
         });
+        let inquiries = document.inquiries.iter().map(|inquiry| {
+            let asked = NewInquiry::new(&inquiry.about, &inquiry.questions);
+            Inquiry::new(InquiryNumber::new(inquiry.number), &asked, inquiry.revision)
+        });
         let checks = document.checks.iter().map(|check| {
             let weight = match check.weight {
                 WeightDocument::Safety => Weight::Safety,
@@ -104,6 +131,7 @@ impl From<GoalDocument> for Goal {
         Goal::restored(
             &document.title,
             wants.collect(),
+            inquiries.collect(),
             checks.collect(),
             &document.notes,
             document.revision,
@@ -112,9 +140,86 @@ impl From<GoalDocument> for Goal {
 }
 
 #[derive(Serialize, Deserialize)]
+struct ClaimDocument {
+    says: String,
+    who: String,
+    when: Option<String>,
+    url: String,
+}
+
+impl From<&Claim> for ClaimDocument {
+    fn from(claim: &Claim) -> Self {
+        Self {
+            says: claim.says().to_owned(),
+            who: claim.who().to_owned(),
+            when: claim.when().map(str::to_owned),
+            url: claim.url().to_owned(),
+        }
+    }
+}
+
+impl From<ClaimDocument> for Claim {
+    fn from(document: ClaimDocument) -> Self {
+        Claim::new(
+            &document.says,
+            &document.who,
+            document.when.as_deref(),
+            &document.url,
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ReportDocument {
+    about: String,
+    answers: Vec<AnsweredDocument>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AnsweredDocument {
+    question: String,
+    in_short: Option<String>,
+    claims: Vec<ClaimDocument>,
+}
+
+impl From<&Report> for ReportDocument {
+    fn from(report: &Report) -> Self {
+        let answers = report.answers().iter().map(|answered| AnsweredDocument {
+            question: answered.question().to_owned(),
+            in_short: answered.in_short().map(str::to_owned),
+            claims: answered.claims().iter().map(ClaimDocument::from).collect(),
+        });
+
+        Self {
+            about: report.about().to_owned(),
+            answers: answers.collect(),
+        }
+    }
+}
+
+impl From<ReportDocument> for Report {
+    fn from(document: ReportDocument) -> Self {
+        let answers = document.answers.into_iter().map(|answered| {
+            Answered::new(
+                &answered.question,
+                answered.in_short.as_deref(),
+                answered.claims.into_iter().map(Claim::from).collect(),
+            )
+        });
+
+        Report::new(&document.about, answers.collect())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct SearchDocument {
     order: Uuid,
-    want: u32,
+    // the number of the want it looks for, or else of the inquiry it is a report on
+    want: Option<u32>,
+    #[serde(default)]
+    inquiry: Option<u32>,
+    #[serde(default)]
+    reports: Vec<ReportDocument>,
     revision: u32,
     state: SearchStateDocument,
     sources: Vec<SourceDocument>,
@@ -161,9 +266,16 @@ impl From<&Search> for SearchDocument {
             },
         });
 
+        let (want, inquiry) = match search.sought() {
+            Sought::Things(want) => (Some(want.value()), None),
+            Sought::Report { inquiry, .. } => (None, Some(inquiry.value())),
+        };
+
         Self {
             order: search.order().uuid(),
-            want: search.want().value(),
+            want,
+            inquiry,
+            reports: search.reports().iter().map(ReportDocument::from).collect(),
             revision: search.revision(),
             state: match search.state() {
                 SearchState::Due => SearchStateDocument::Due,
@@ -197,9 +309,21 @@ impl TryFrom<SearchDocument> for Search {
             Source::new(FinderId::new(&source.finder), &source.title, state)
         });
 
+        let sought = match (document.want, document.inquiry) {
+            (Some(want), None) => Sought::Things(WantNumber::new(want)),
+            (None, Some(inquiry)) => Sought::Report {
+                inquiry: InquiryNumber::new(inquiry),
+                reports: document.reports.into_iter().map(Report::from).collect(),
+            },
+            (Some(_), Some(_)) | (None, None) => {
+                let reason = format!("{} is for a want or for an inquiry", document.order);
+                return Err(StoreError::new("read a search", &reason));
+            }
+        };
+
         let placed = Search::new(
             OrderId::new(document.order),
-            WantNumber::new(document.want),
+            sought,
             document.revision,
             time(document.placed_at)?,
         );
@@ -262,11 +386,20 @@ impl From<ShortlistDocument> for Shortlist {
 pub enum EndingDocument {
     Picked {
         advice: String,
+        #[serde(default)]
+        warnings: Vec<WarningDocument>,
         picks: Vec<PickDocument>,
         passed_over: Vec<PassedOverDocument>,
     },
+    Told,
     NothingFound,
     Failed,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct WarningDocument {
+    text: String,
+    source: ClaimDocument,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -288,6 +421,7 @@ struct CheckedDocument {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum StandingDocument {
+    Shown(ClaimDocument),
     Claimed,
     Unknown,
 }
@@ -297,9 +431,18 @@ impl From<&Ending> for EndingDocument {
         match ending {
             Ending::Picked(picks) => EndingDocument::Picked {
                 advice: picks.advice().to_owned(),
+                warnings: picks
+                    .warnings()
+                    .iter()
+                    .map(|warning| WarningDocument {
+                        text: warning.text().to_owned(),
+                        source: ClaimDocument::from(warning.source()),
+                    })
+                    .collect(),
                 picks: picks.picks().iter().map(PickDocument::from).collect(),
                 passed_over: picks.passed_over().iter().map(PassedOverDocument::from).collect(),
             },
+            Ending::Told => EndingDocument::Told,
             Ending::NothingFound => EndingDocument::NothingFound,
             Ending::Failed => EndingDocument::Failed,
         }
@@ -311,13 +454,22 @@ impl From<EndingDocument> for Ending {
         match document {
             EndingDocument::Picked {
                 advice,
+                warnings,
                 picks,
                 passed_over,
-            } => Ending::Picked(Picks::new(
-                &advice,
-                picks.into_iter().map(Pick::from).collect(),
-                passed_over.into_iter().map(PassedOver::from).collect(),
-            )),
+            } => {
+                let warnings = warnings
+                    .into_iter()
+                    .map(|warning| Warning::new(&warning.text, Claim::from(warning.source)));
+                let picked = Picks::new(
+                    &advice,
+                    picks.into_iter().map(Pick::from).collect(),
+                    passed_over.into_iter().map(PassedOver::from).collect(),
+                );
+
+                Ending::Picked(picked.with_warnings(warnings.collect()))
+            }
+            EndingDocument::Told => Ending::Told,
             EndingDocument::NothingFound => Ending::NothingFound,
             EndingDocument::Failed => Ending::Failed,
         }
@@ -329,6 +481,7 @@ impl From<&Pick> for PickDocument {
         let checks = pick.checks().iter().map(|checked| CheckedDocument {
             what: checked.what().to_owned(),
             standing: match checked.standing() {
+                Standing::Shown(claim) => StandingDocument::Shown(ClaimDocument::from(claim)),
                 Standing::Claimed => StandingDocument::Claimed,
                 Standing::Unknown => StandingDocument::Unknown,
             },
@@ -347,8 +500,9 @@ impl From<&Pick> for PickDocument {
 
 impl From<PickDocument> for Pick {
     fn from(document: PickDocument) -> Self {
-        let checks = document.checks.iter().map(|checked| {
+        let checks = document.checks.into_iter().map(|checked| {
             let standing = match checked.standing {
+                StandingDocument::Shown(claim) => Standing::Shown(Claim::from(claim)),
                 StandingDocument::Claimed => Standing::Claimed,
                 StandingDocument::Unknown => Standing::Unknown,
             };

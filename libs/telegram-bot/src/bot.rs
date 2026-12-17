@@ -460,6 +460,10 @@ mod tests {
                 Span::Bold("900 AED".to_owned()),
                 Span::Plain(" in Dubai, ".to_owned()),
                 Span::Italic("as the seller says".to_owned()),
+                Span::Link {
+                    text: "a test".to_owned(),
+                    url: "https://example.com/tests/1".to_owned(),
+                },
             ]))
             .with_block(Block::Buttons(vec![
                 Button::open("Open", "https://example.com/listing/7"),

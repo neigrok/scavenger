@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use finder_domain::answer::Answer;
 
-use crate::broker::Order;
+use crate::broker::{Order, Wanted};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
@@ -21,5 +21,8 @@ impl JudgeError {
 // answer is kept first, and sent as kept
 #[async_trait]
 pub trait Judge<Q>: Send + Sync {
+    // what it answers orders with: one that wants anything else is answered no, unread
+    fn brings(&self) -> Wanted;
+
     async fn judge(&self, order: &Order) -> Result<Answer<Q>, JudgeError>;
 }
