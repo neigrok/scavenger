@@ -22,7 +22,7 @@ impl JudgeError {
 #[async_trait]
 pub trait Judge<Q>: Send + Sync {
     // what it answers orders with: one that wants anything else is answered no, unread
-    fn brings(&self) -> Wanted;
+    fn brings(&self) -> &'static [Wanted];
 
     async fn judge(&self, order: &Order) -> Result<Answer<Q>, JudgeError>;
 }

@@ -6,6 +6,7 @@ use seeker::ids::OrderId;
 use seeker::port::{Broker, BrokerError};
 use serde::Deserialize;
 use shopper_domain::candidate::{Candidate, CandidateNumber, FindingPlace};
+use shopper_domain::market::{Market, MarketText};
 use shopper_domain::report::{Answered, Claim, Report};
 use tracing::warn;
 
@@ -58,6 +59,22 @@ impl From<ReportIn> for Report {
     }
 }
 
+// a market's listing as its finder keeps it in full (docs/market-orders.md §3.2)
+#[derive(Deserialize)]
+struct ListedIn {
+    number: u32,
+    price: AmountIn,
+    per: Option<String>,
+    url: Option<String>,
+    description: String,
+}
+
+#[derive(Deserialize)]
+struct AmountIn {
+    amount: String,
+    currency: String,
+}
+
 // what findings hold, read from the broker when it is needed: it keeps their files, and the shopper never does
 pub struct Findings<'a> {
     broker: &'a dyn Broker,
@@ -67,8 +84,10 @@ impl<'a> Findings<'a> {
     // a text file past this is no listing, and Telegram takes no photo past ten megabytes
     const LARGEST_TEXT: u64 = 1_000_000;
     const LARGEST_PHOTO: u64 = 10_000_000;
-    // the role of a report's file
+    // the roles of a report's file, and of a market's two
     const REPORT: &str = "report";
+    const MARKET: &str = "market";
+    const LISTINGS: &str = "listings";
     // how many candidates are read at once
     const AT_ONCE: usize = 8;
 
@@ -78,6 +97,45 @@ impl<'a> Findings<'a> {
 
     pub fn is_report(finding: &Finding) -> bool {
         finding.files().iter().any(|file| file.role() == Some(Self::REPORT))
+    }
+
+    pub fn is_market(finding: &Finding) -> bool {
+        finding.files().iter().any(|file| file.role() == Some(Self::MARKET))
+    }
+
+    // a market as its finder wrote it, if the broker still has it
+    pub async fn market(&self, market: &Market) -> Result<Option<MarketText>, BrokerError> {
+        let Some(bytes) = self.file(market.place(), Self::MARKET).await? else {
+            return Ok(None);
+        };
+
+        Ok(Some(MarketText::new(&String::from_utf8_lossy(&bytes))))
+    }
+
+    // one of a market's listings by its number there, with its price, its address and all its finder has of it
+    pub async fn listing(
+        &self,
+        market: &Market,
+        number: u32,
+    ) -> Result<Option<String>, BrokerError> {
+        let Some(bytes) = self.file(market.place(), Self::LISTINGS).await? else {
+            return Ok(None);
+        };
+
+        let text = String::from_utf8_lossy(&bytes);
+        let mut listings =
+            text.lines().filter_map(|line| serde_json::from_str::<ListedIn>(line).ok());
+        let Some(listed) = listings.find(|listed| listed.number == number) else {
+            return Ok(None);
+        };
+
+        let per = listed.per.map(|per| format!(" a {per}")).unwrap_or_default();
+        let url = listed.url.map(|url| format!("\n{url}")).unwrap_or_default();
+
+        Ok(Some(format!(
+            "{} {}{per}{url}\n\n{}",
+            listed.price.currency, listed.price.amount, listed.description
+        )))
     }
 
     // the report a finding is, if it is one that reads
@@ -187,6 +245,24 @@ impl<'a> Findings<'a> {
             photo.media_type(),
             bytes,
         )))
+    }
+
+    // the file of a finding that has this role, whole, unless it is too long to be text
+    async fn file(&self, place: FindingPlace, role: &str) -> Result<Option<Vec<u8>>, BrokerError> {
+        let Some(finding) = self.finding(place).await? else {
+            return Ok(None);
+        };
+        let file = finding
+            .files()
+            .iter()
+            .find(|file| file.role() == Some(role) && file.size() <= Self::LARGEST_TEXT);
+        let Some(file) = file else {
+            return Ok(None);
+        };
+
+        let download = self.broker.file(finding.order_id(), finding.n(), file.name()).await?;
+
+        Ok(Some(download.read_whole().await?))
     }
 
     async fn finding(&self, place: FindingPlace) -> Result<Option<Finding>, BrokerError> {

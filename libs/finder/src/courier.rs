@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
+use finder_domain::market::Market;
+use serde::Serialize;
+
 use crate::broker::{Broker, BrokerError, Envelope, File, OrderId, ReservationId, SlotNumber};
 
 // a thing found, as the seeker gets it: what is said of it, and its files, each in its role
@@ -38,6 +41,43 @@ impl Parcel {
         self.with_file(File::new(&name, media_type, bytes), "photo")
     }
 
+    // a market as its finding holds it: market.txt to read, and listings.jsonl to open a line by its number
+    // (docs/market-orders.md §3)
+    pub fn market(market: &Market) -> Self {
+        let envelope = Envelope::new(market.looked_at(), &market.title());
+        let envelope = match market.url() {
+            Some(url) => envelope.with_url(url),
+            None => envelope,
+        };
+
+        let listings = market
+            .lines()
+            .into_iter()
+            .map(|(number, offer)| {
+                let listed = Listed {
+                    number,
+                    price: Amount {
+                        amount: offer.price().amount(),
+                        currency: offer.price().currency(),
+                    },
+                    per: offer.price().period(),
+                    url: offer.url(),
+                    description: offer.description(),
+                };
+
+                // plain strings and numbers, which always serialize
+                let listed = serde_json::to_string(&listed).unwrap_or_default();
+
+                format!("{listed}\n")
+            })
+            .collect::<String>();
+
+        let text = File::new("market.txt", "text/plain", market.text().into_bytes());
+        let listings = File::new("listings.jsonl", "application/jsonl", listings.into_bytes());
+
+        Parcel::new(envelope).with_file(text, "market").with_file(listings, "listings")
+    }
+
     pub fn envelope(&self) -> &Envelope {
         &self.envelope
     }
@@ -45,6 +85,24 @@ impl Parcel {
     pub fn files(&self) -> &[File] {
         &self.files
     }
+}
+
+// a line of a market, as listings.jsonl holds it
+#[derive(Serialize)]
+struct Listed<'a> {
+    number: usize,
+    price: Amount<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    per: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<&'a str>,
+    description: &'a str,
+}
+
+#[derive(Serialize)]
+struct Amount<'a> {
+    amount: String,
+    currency: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +182,8 @@ mod tests {
     use time::macros::datetime;
     use uuid::Uuid;
 
+    use finder_domain::market::{Offer, Price};
+
     use super::*;
     use crate::broker::{Slot, SlotState};
     use crate::testing::FakeBroker;
@@ -188,6 +248,68 @@ mod tests {
                     .with_role("photo-1.webp", "photo")
                     .with_role("photo-2.jpg", "photo")
             )
+        );
+    }
+
+    #[test]
+    fn a_market_is_one_parcel_with_its_text_and_a_listing_for_each_line() {
+        let offers = vec![
+            Offer::new(
+                Price::whole(2000, "AED").per("month"),
+                &["Corolla to rent"],
+                "Corolla to rent\nYear: 2024",
+            )
+            .with_url("https://example.com/ad/1"),
+            Offer::new(
+                Price::whole(1800, "AED").per("month"),
+                &["Old Corolla"],
+                "Old Corolla",
+            ),
+        ];
+        let market = Market::new(
+            "\"corolla\" in Rental Cars",
+            "Dubizzle",
+            datetime!(2026-12-16 06:04 UTC),
+            offers,
+            0,
+        );
+
+        let parcel = Parcel::market(&market);
+        let files = parcel
+            .files()
+            .iter()
+            .map(|file| {
+                (
+                    file.name(),
+                    file.media_type(),
+                    String::from_utf8_lossy(file.bytes()).into_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            parcel.envelope(),
+            &Envelope::new(
+                datetime!(2026-12-16 06:04 UTC),
+                "Market: \"corolla\" in Rental Cars, 2 listings"
+            )
+            .with_role("market.txt", "market")
+            .with_role("listings.jsonl", "listings")
+        );
+        assert_eq!(
+            files,
+            [
+                ("market.txt", "text/plain", market.text()),
+                (
+                    "listings.jsonl",
+                    "application/jsonl",
+                    "{\"number\":1,\"price\":{\"amount\":\"1800.00\",\"currency\":\"AED\"},\"per\":\"month\",\
+                     \"description\":\"Old Corolla\"}\n\
+                     {\"number\":2,\"price\":{\"amount\":\"2000.00\",\"currency\":\"AED\"},\"per\":\"month\",\
+                     \"url\":\"https://example.com/ad/1\",\"description\":\"Corolla to rent\\nYear: 2024\"}\n"
+                        .to_owned()
+                ),
+            ]
         );
     }
 }

@@ -2,6 +2,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::goal::{Inquiry, InquiryNumber, Want, WantNumber};
+use crate::market::SegmentId;
 use crate::report::Report;
 
 // an order at the broker, which is named by the step that asks for it
@@ -111,6 +112,8 @@ pub enum Sought {
         inquiry: InquiryNumber,
         reports: Vec<Report>,
     },
+    // what the things of a segment are offered for, which is kept apart for every errand that names it
+    Market(SegmentId),
 }
 
 impl Sought {
@@ -122,7 +125,7 @@ impl Sought {
     }
 }
 
-// one want's or one inquiry's revision looked for: an order, and how each finder stands to it
+// one want's or one inquiry's revision looked for, or a segment's market: an order, and how each finder stands to it
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Search {
     order: OrderId,
@@ -217,7 +220,7 @@ impl Search {
             Sought::Report { reports, .. } if !reports.contains(report) => {
                 reports.push(report.clone());
             }
-            Sought::Things(_) | Sought::Report { .. } => {}
+            Sought::Things(_) | Sought::Report { .. } | Sought::Market(_) => {}
         }
 
         self
@@ -225,7 +228,7 @@ impl Search {
 
     pub fn reports(&self) -> &[Report] {
         match &self.sought {
-            Sought::Things(_) => &[],
+            Sought::Things(_) | Sought::Market(_) => &[],
             Sought::Report { reports, .. } => reports,
         }
     }
@@ -279,7 +282,7 @@ impl Search {
     pub fn looks_for(&self, want: &Want) -> bool {
         match self.sought {
             Sought::Things(number) => number == want.number() && self.revision == want.revision(),
-            Sought::Report { .. } => false,
+            Sought::Report { .. } | Sought::Market(_) => false,
         }
     }
 
@@ -289,7 +292,7 @@ impl Search {
             Sought::Report {
                 inquiry: number, ..
             } => *number == inquiry.number() && self.revision == inquiry.revision(),
-            Sought::Things(_) => false,
+            Sought::Things(_) | Sought::Market(_) => false,
         }
     }
 

@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 
 use crate::candidates::CandidateTable;
 use crate::errands::ErrandStore;
+use crate::markets::MarketStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
 
@@ -42,6 +43,7 @@ impl Batches for BatchStore {
                 Write::ChangedStep(step) => StepStore::replace(&mut transaction, step).await?,
                 Write::UnneededStep(step) => StepStore::delete(&mut transaction, step).await?,
                 Write::Showing(showing) => ShowingStore::insert(&mut transaction, showing).await?,
+                Write::Market(market) => MarketStore::put(&mut transaction, market).await?,
             }
         }
 
@@ -54,13 +56,15 @@ impl Batches for BatchStore {
 #[cfg(test)]
 mod tests {
     use shopper_actions::repositories::{
-        ErrandRepository, LiveMessageRepository, ShowingRepository, StepRepository,
+        ErrandRepository, LiveMessageRepository, MarketRepository, ShowingRepository,
+        StepRepository,
     };
     use shopper_actions::testing::errand;
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId, Mark};
     use shopper_domain::errand::{Errand, Stage};
     use shopper_domain::fact::Fact;
-    use shopper_domain::goal::{Check, GoalChange, NewInquiry, Weight};
+    use shopper_domain::goal::{Check, GoalChange, NewInquiry, WantChange, WantNumber, Weight};
+    use shopper_domain::market::{Market, Segment};
     use shopper_domain::message::MessageNumber;
     use shopper_domain::people::TelegramId;
     use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing, Warning};
@@ -103,7 +107,14 @@ mod tests {
         let blue = sofa.searches()[1].order();
         let john = sofa.person();
 
+        let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
         let checks = GoalChange {
+            changed: vec![WantChange {
+                number: WantNumber::new(1),
+                name: None,
+                terms: None,
+                segment: Some(sofas.clone()),
+            }],
             checks: Some(vec![
                 Check::new("No sharp edges", Weight::Safety),
                 Check::new("Fits a wall of 2 m", Weight::Must),
@@ -118,6 +129,13 @@ mod tests {
         let (sofa, batch) = sofa.changed(&checks, now).unwrap().into_parts();
         let [grey_report, blue_report] =
             [0, 1].map(|nth: usize| sofa.id().report_order(&sofa.goal().inquiries()[nth]));
+        let market = sofa.id().market_order(sofas.id());
+        let told = |slot: u64, told_at| Fact::MarketTold {
+            finder: FinderId::new("big-shop"),
+            title: format!("Market: sofas in Dubai, {slot}0 listings"),
+            place: FindingPlace::new(market, slot),
+            told_at,
+        };
         batches.commit(&batch).await.unwrap();
         let mut read = vec![errands.find(sofa.id()).await.unwrap()];
         let mut kept = vec![Some(sofa.clone())];
@@ -135,6 +153,7 @@ mod tests {
         let warnings = vec![Warning::new("Look at the legs.", recall.clone())];
         let pick = Pick::new(first, "Grey sofa", "It fits the wall")
             .with_price(Some("900 AED"))
+            .with_market(Some("300 AED under 3 like ones"))
             .with_speaks_against(Some("No photos of the back"))
             .with_checks(vec![
                 Checked::new("No sharp edges", Standing::Shown(recall.clone())),
@@ -173,10 +192,14 @@ mod tests {
                     order: grey_report,
                     report,
                 },
+                // an older market is no news
+                told(4, now + Duration::seconds(30)),
+                told(2, now),
                 Fact::OrderEnded(grey),
                 Fact::OrderEnded(blue),
                 Fact::OrderEnded(grey_report),
                 Fact::OrderEnded(blue_report),
+                Fact::OrderEnded(market),
                 Fact::Sifted {
                     revision: 2,
                     round: 0,
@@ -234,6 +257,16 @@ mod tests {
         assert_eq!(round.number(), 1);
         assert_eq!(round.news(), [CandidateNumber::new(12)]);
         assert_eq!(read, kept);
+        assert_eq!(
+            database.markets().by_segments(&[sofas.id()]).await.unwrap(),
+            [Market::new(
+                sofas.id(),
+                FinderId::new("big-shop"),
+                "Market: sofas in Dubai, 40 listings",
+                FindingPlace::new(market, 4),
+                now + Duration::seconds(30),
+            )]
+        );
         assert_eq!(errands.open(john).await.unwrap(), [sofa.clone()]);
         assert_eq!(errands.recent(john, 5).await.unwrap(), [sofa.clone()]);
         assert_eq!(

@@ -1,5 +1,6 @@
 use crate::candidate::Candidate;
 use crate::errand::{Errand, ErrandId};
+use crate::market::Market;
 use crate::showing::Showing;
 use crate::step::Step;
 
@@ -19,6 +20,8 @@ pub enum Write {
     // one its errand no longer needed when its turn came; gone, so it is a step again once it is needed again
     UnneededStep(Step),
     Showing(Showing),
+    // kept over an older one of its segment from its finder
+    Market(Market),
 }
 
 // what is kept together or not at all

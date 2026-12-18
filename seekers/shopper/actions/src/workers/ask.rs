@@ -4,26 +4,35 @@ use seeker::finders::FinderState;
 use seeker::ids::OrderId as BrokerOrderId;
 use seeker::orders::{Content, NewOrder};
 use seeker::port::{Broker, Window};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use shopper_domain::errand::Errand;
 use shopper_domain::fact::Fact;
 use shopper_domain::goal::GoalError;
 use shopper_domain::search::{FinderId, OrderId, Sought};
 use shopper_domain::step::Trouble;
+use time::OffsetDateTime;
 
-use crate::workers::work::broker_trouble;
+use crate::repositories::MarketRepository;
+use crate::workers::work::{broker_trouble, store_trouble};
 
-// publishes the order that looks for a want, or asks for a report, and brings whom it was offered to
+// publishes the order that looks for a want, asks for a report or for a segment's market, and brings whom it was offered
+// to; a market told lately is read as it is
 pub struct Ask<'a> {
     broker: &'a dyn Broker,
+    markets: &'a dyn MarketRepository,
 }
 
 impl<'a> Ask<'a> {
-    pub fn new(broker: &'a dyn Broker) -> Self {
-        Self { broker }
+    pub fn new(broker: &'a dyn Broker, markets: &'a dyn MarketRepository) -> Self {
+        Self { broker, markets }
     }
 
-    pub async fn run(&self, errand: &Errand, order: OrderId) -> Result<Fact, Trouble> {
+    pub async fn run(
+        &self,
+        errand: &Errand,
+        order: OrderId,
+        now: OffsetDateTime,
+    ) -> Result<Fact, Trouble> {
         let lasting = |reason: String| Trouble::Lasting { reason };
 
         let search = errand.searches().iter().find(|search| search.order() == order);
@@ -51,6 +60,25 @@ impl<'a> Ask<'a> {
                     "extra": { "questions": inquiry.questions() },
                 })
                 .to_string()
+            }
+            // docs/market-orders.md §1
+            Sought::Market(segment) => {
+                let markets = self.markets.by_segments(&[*segment]).await.map_err(store_trouble)?;
+                if markets.iter().any(|market| market.is_fresh(now)) {
+                    return Ok(Fact::MarketKnown(order));
+                }
+
+                let segments = errand.goal().segments();
+                let Some(named) = segments.iter().find(|named| named.id() == *segment) else {
+                    return Err(lasting(
+                        "what it was for is gone: no want names its segment".to_owned(),
+                    ));
+                };
+                let mut content = serde_json::from_str::<Map<String, Value>>(named.json())
+                    .map_err(|error| lasting(format!("its segment can't be read: {error}")))?;
+                content.insert("answer".to_owned(), json!("market"));
+
+                Value::Object(content).to_string()
             }
         };
         let content = Content::typed(content)

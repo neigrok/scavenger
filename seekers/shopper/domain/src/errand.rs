@@ -8,6 +8,7 @@ use crate::batch::{Batch, Outcome, Write};
 use crate::candidate::{Candidate, CandidateNumber, Find, Mark};
 use crate::fact::Fact;
 use crate::goal::{Goal, GoalChange, GoalError, Inquiry, Want};
+use crate::market::{Market, SegmentId};
 use crate::message::MessageNumber;
 use crate::people::TelegramId;
 use crate::picks::{Ending, Glance, PassedOver, Pick, Picks, Shortlist};
@@ -72,6 +73,13 @@ impl ErrandId {
 
         OrderId::new(Uuid::new_v5(&self.0, name.as_bytes()))
     }
+
+    // the order that asks for a segment's market
+    pub fn market_order(self, segment: SegmentId) -> OrderId {
+        let name = format!("market/{}", segment.uuid());
+
+        OrderId::new(Uuid::new_v5(&self.0, name.as_bytes()))
+    }
 }
 
 impl fmt::Display for ErrandId {
@@ -126,6 +134,8 @@ impl Errand {
     const PATIENCE: Duration = Duration::seconds(40);
     // how long the last of them are, while there is nothing
     const LONGEST: Duration = Duration::minutes(3);
+    // how long a market is waited for, once there is something to choose from: its prices are read against it
+    const MARKET_PATIENCE: Duration = Duration::seconds(90);
     // how long its own orders stay open at the broker if nothing cancels them: the errand is over long before
     const ASKED_FOR: Duration = Duration::minutes(15);
 
@@ -251,6 +261,10 @@ impl Errand {
                 self.with_search(*order, |search| search.reported(report))
             }
             Fact::Found(find) => self.found(find, now),
+            Fact::MarketTold { finder, place, .. } => {
+                self.with_search(place.order(), |search| search.brought_by(finder))
+            }
+            Fact::MarketKnown(order) => self.with_search(*order, Search::closed),
             Fact::OrderEnded(order)
             | Fact::Cancelled(order)
             | Fact::Failed(Work::Cancel(order)) => self.with_search(*order, Search::closed),
@@ -351,6 +365,20 @@ impl Errand {
         if let Fact::Answered { showing, .. } = fact {
             batch.write(Write::Showing(showing.clone()));
         }
+        // a market is kept for every errand that names its segment, whatever this one is at by now
+        if let Fact::MarketTold {
+            finder,
+            title,
+            place,
+            told_at,
+        } = fact
+            && let Some(search) =
+                errand.searches.iter().find(|search| search.order() == place.order())
+            && let Sought::Market(segment) = search.sought()
+        {
+            let market = Market::new(*segment, finder.clone(), title, *place, *told_at);
+            batch.write(Write::Market(market));
+        }
 
         Outcome::new(errand, batch)
     }
@@ -390,7 +418,7 @@ impl Errand {
         orders.chain(next).collect()
     }
 
-    // a search for a want or an inquiry as it stands now, its watches' among them
+    // a search for a want, an inquiry or a segment as it stands now, its watches' among them
     pub fn is_current(&self, search: &Search) -> bool {
         match search.sought() {
             Sought::Things(_) => self.goal.wants().iter().any(|want| search.looks_for(want)),
@@ -398,14 +426,19 @@ impl Errand {
                 let mut inquiries = self.goal.inquiries().iter();
                 inquiries.any(|inquiry| search.reports_on(inquiry))
             }
+            Sought::Market(segment) => {
+                self.goal.segments().iter().any(|named| named.id() == *segment)
+            }
         }
     }
 
-    // its own search is open while it searches, and a watch's until the watch is over
+    // its own search is open while it searches, and a watch's until the watch is over. A market is let finish unless it
+    // is stopped, since what it tells is kept for every errand
     fn keeps_open(&self, search: &Search) -> bool {
-        match search.watch() {
-            None => self.is_searching(),
-            Some(number) => {
+        match (search.sought(), search.watch()) {
+            (Sought::Market(_), _) => self.stage != Stage::Stopped,
+            (Sought::Things(_) | Sought::Report { .. }, None) => self.is_searching(),
+            (Sought::Things(_) | Sought::Report { .. }, Some(number)) => {
                 self.watch.as_ref().is_some_and(|watch| watch.is_on() && watch.number() == number)
             }
         }
@@ -566,14 +599,20 @@ impl Errand {
                 now,
             )
         });
+        let markets = self.goal.segments().into_iter().map(|segment| {
+            let segment = segment.id();
+            let order = self.id.market_order(segment);
 
-        for new in wants.chain(inquiries) {
+            Search::new(order, Sought::Market(segment), self.goal.revision(), now)
+        });
+
+        for new in wants.chain(inquiries).chain(markets) {
             let is_looked_for = |search: &Search| match new.sought() {
                 Sought::Things(want) => {
                     let want = self.goal.wants().iter().find(|stands| stands.number() == *want);
                     want.is_some_and(|want| search.looks_for(want))
                 }
-                Sought::Report { .. } => search.order() == new.order(),
+                Sought::Report { .. } | Sought::Market(_) => search.order() == new.order(),
             };
 
             if !searches.iter().any(is_looked_for) {
@@ -698,8 +737,9 @@ impl Errand {
         Self { watch, ..told }
     }
 
-    // whether the search is over: every source is done, or they were waited for long enough. One that keeps failing holds
-    // up nothing found elsewhere; while there is nothing, what it may yet bring is waited for too
+    // whether the search is over: every source is done, or they were waited for long enough, a market's a little longer.
+    // One that keeps failing holds up nothing found elsewhere; while there is nothing, what it may yet bring is waited for
+    // too, but a market isn't, having nothing to price
     fn settled(self, now: OffsetDateTime) -> Self {
         let Stage::Searching { .. } = self.stage else {
             return self;
@@ -727,6 +767,7 @@ impl Errand {
         let needed = searches.iter().filter(|search| match search.sought() {
             Sought::Things(_) => true,
             Sought::Report { .. } => is_question,
+            Sought::Market(_) => false,
         });
         let needed = needed.collect::<Vec<_>>();
         let is_done = needed.iter().all(|search| search.is_done());
@@ -746,6 +787,17 @@ impl Errand {
         if is_question {
             return self.at(Stage::Answering(Round::First, Ending::Told));
         }
+
+        let markets = searches.iter().filter(|search| matches!(search.sought(), Sought::Market(_)));
+        let market_awaited =
+            markets.filter(|search| search.is_awaited()).map(|search| search.placed_at());
+        if let Some(placed_at) = market_awaited.max()
+            && now < placed_at + Self::MARKET_PATIENCE
+        {
+            let wakes_at = placed_at + Self::MARKET_PATIENCE;
+            return self.at(Stage::Searching { wakes_at });
+        }
+
         if choices.len() <= Shortlist::MOST {
             let shortlist = Shortlist::new(choices, Vec::new());
             return self.at(Stage::Comparing(Round::First, shortlist));
@@ -1001,6 +1053,7 @@ mod tests {
     use super::*;
     use crate::candidate::{Find, FindingPlace, ItemId};
     use crate::goal::{NewInquiry, NewWant, Terms, WantChange, WantNumber};
+    use crate::market::Segment;
     use crate::picks::{Fit, Pick};
     use crate::search::FinderId;
     use crate::showing::Showing;
@@ -1101,6 +1154,7 @@ mod tests {
             match search.sought() {
                 Sought::Things(want) => format!("{}r{revision}{watch}", want.value()),
                 Sought::Report { inquiry, .. } => format!("report {}r{revision}", inquiry.value()),
+                Sought::Market(_) => "market".to_owned(),
             }
         };
         let in_round = |round: u32| match round {
@@ -1430,6 +1484,7 @@ mod tests {
                 number: WantNumber::new(1),
                 name: None,
                 terms: Some(Terms::new(r#"{"want":"grey sofa under 500"}"#)),
+                segment: None,
             }],
             ..GoalChange::default()
         };
@@ -1700,6 +1755,7 @@ mod tests {
                 number: WantNumber::new(1),
                 name: None,
                 terms: Some(Terms::new(r#"{"want":"grey sofa under 500"}"#)),
+                segment: None,
             }],
             ..GoalChange::default()
         };
@@ -1827,6 +1883,71 @@ mod tests {
             ]
         );
         assert_eq!([in_time.reports().len(), late.reports().len()], [1, 0]);
+    }
+
+    #[test]
+    fn a_segments_market_is_asked_once_waited_for_a_little_longer_and_kept_whatever_the_errand_is_at()
+     {
+        let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
+        let wants = ["grey sofa", "blue sofa"].map(|want| {
+            let terms = Terms::new(&format!(r#"{{"want":"{want}"}}"#));
+            NewWant::new(want, terms).with_segment(Some(sofas.clone()))
+        });
+        let goal = Goal::new("A sofa", &wants, &[], Vec::new(), "").unwrap();
+        let plain = sofa_errand(1, &["grey sofa"]);
+        let errand = Errand::new(plain.id(), plain.person(), goal, plain.started_at());
+
+        let (errand, _) = errand.started().into_parts();
+        let grey = order(&errand, 1);
+        let blue = order(&errand, 2);
+        let market = errand.id().market_order(sofas.id());
+        let told_at = errand.started_at() + Duration::seconds(95);
+        let told_market = Fact::MarketTold {
+            finder: FinderId::new("big-shop"),
+            title: "Market: sofas in Dubai, 40 listings".to_owned(),
+            place: FindingPlace::new(market, 1),
+            told_at,
+        };
+
+        let found = told(
+            errand.clone(),
+            &[
+                (1, asked(grey, &["big-shop"])),
+                (1, asked(blue, &["big-shop"])),
+                (1, asked(market, &["big-shop"])),
+                (2, found(grey, "big-shop", "100")),
+                (3, done(grey, "big-shop")),
+                (3, done(blue, "big-shop")),
+            ],
+        );
+        let waited = told(found.clone(), &[(40, Fact::TimePassed)]);
+        let in_time = told(waited.clone(), &[(70, done(market, "big-shop"))]);
+        let late = told(waited.clone(), &[(90, Fact::TimePassed)]);
+        let stopped = told(late.clone(), &[(91, Fact::Stopped)]);
+        let known = told(errand.clone(), &[(1, Fact::MarketKnown(market))]);
+        let (_, kept) = late.told(&told_market, told_at).into_parts();
+
+        assert_eq!(
+            [&errand, &found, &waited, &in_time, &stopped, &known].map(words),
+            [
+                "searching until 40 s: ask 1r1, ask 2r1, ask market",
+                "searching until 40 s",
+                "searching until 90 s",
+                "comparing 1: cancel 1r1, cancel 2r1, compare r1",
+                "stopped: cancel 1r1, cancel 2r1, cancel market",
+                "searching until 40 s: ask 1r1, ask 2r1",
+            ]
+        );
+        assert_eq!(
+            kept.writes(),
+            [Write::Market(Market::new(
+                sofas.id(),
+                FinderId::new("big-shop"),
+                "Market: sofas in Dubai, 40 listings",
+                FindingPlace::new(market, 1),
+                told_at,
+            ))]
+        );
     }
 
     #[test]

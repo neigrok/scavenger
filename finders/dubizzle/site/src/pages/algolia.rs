@@ -4,7 +4,7 @@ use web::client::Request;
 
 use crate::USER_AGENT;
 
-// Dubizzle's own application and search-only key, the ones its pages hand every visitor (README §5)
+// Dubizzle's own application and search-only key, the ones its pages hand every visitor (README §6)
 const APP_ID: &str = "WD0PTZ13ZS";
 const API_KEY: &str = "cdd839b4fdac840289e88633779e8634";
 

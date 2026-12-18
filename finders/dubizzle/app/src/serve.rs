@@ -1,5 +1,5 @@
 use dubizzle_actions::orders::judge_order::JudgeOrder;
-use dubizzle_actions::searches::run_searches::RunSearches;
+use dubizzle_actions::orders::look_for_order::LookForOrder;
 use dubizzle_reader::LlmOrderReader;
 use dubizzle_site::{Config as SiteConfig, DubizzleSite};
 use dubizzle_store::Store;
@@ -25,7 +25,8 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         token: broker_token,
         finder: settings.client(),
         title: "Dubizzle".to_owned(),
-        description: "Cars, property and everything else for sale or rent on dubizzle.com"
+        description: "Cars, property and everything else for sale or rent on dubizzle.com, and \
+                      what they are offered for"
             .to_owned(),
     })?;
 
@@ -43,7 +44,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     let reader = LlmOrderReader::new(&model);
 
     let judge = JudgeOrder::new(&reader);
-    let look = RunSearches::new(&site, settings.search_every());
+    let look = LookForOrder::new(&site, settings.search_every());
     let orders = OpenOrders::new();
     let desk = Desk::new(&broker, &judge, &store, &look, &orders);
 

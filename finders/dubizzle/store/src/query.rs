@@ -4,12 +4,15 @@ use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-// a query as the answers table keeps it, in the slugs the reader speaks
+// a query as the answers table keeps it, in the slugs the reader speaks. A market's is told once, so it is never hot,
+// and it keeps what it can't check instead
 #[derive(Serialize, Deserialize)]
 pub struct StoredQuery {
     searches: Vec<StoredSearch>,
-    #[serde(with = "time::serde::rfc3339")]
-    hot_until: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    hot_until: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    not_checked: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,9 +36,17 @@ impl StoredQuery {
             })
             .collect();
 
-        Self {
-            searches,
-            hot_until: query.hot_until(),
+        match query {
+            Query::Listings { hot_until, .. } => Self {
+                searches,
+                hot_until: Some(*hot_until),
+                not_checked: Vec::new(),
+            },
+            Query::Market { not_checked, .. } => Self {
+                searches,
+                hot_until: None,
+                not_checked: not_checked.clone(),
+            },
         }
     }
 
@@ -63,6 +74,15 @@ impl StoredQuery {
             ));
         }
 
-        Ok(Query::new(searches, self.hot_until))
+        match self.hot_until {
+            Some(hot_until) => Ok(Query::Listings {
+                searches,
+                hot_until,
+            }),
+            None => Ok(Query::Market {
+                searches,
+                not_checked: self.not_checked,
+            }),
+        }
     }
 }

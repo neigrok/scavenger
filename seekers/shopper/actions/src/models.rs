@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::goal::{Goal, Want};
+use shopper_domain::market::MarketText;
 use shopper_domain::picks::{Glance, Picks};
 use shopper_domain::report::Report;
 
@@ -33,6 +34,26 @@ impl<'a> Thing<'a> {
     }
 }
 
+// a segment's market as a model reads it: the wants that name the segment, and the market as its finder wrote it
+pub struct SegmentMarket<'a> {
+    wants: Vec<&'a Want>,
+    text: MarketText,
+}
+
+impl<'a> SegmentMarket<'a> {
+    pub fn new(wants: Vec<&'a Want>, text: MarketText) -> Self {
+        Self { wants, text }
+    }
+
+    pub fn wants(&self) -> &[&'a Want] {
+        &self.wants
+    }
+
+    pub fn text(&self) -> &MarketText {
+        &self.text
+    }
+}
+
 // what there is to choose from, and for what
 pub struct Case<'a> {
     goal: &'a Goal,
@@ -41,6 +62,8 @@ pub struct Case<'a> {
     turned_down: Vec<&'a Candidate>,
     // what those who don't sell such things say of them
     reports: Vec<&'a Report>,
+    // what such things are offered for
+    markets: Vec<SegmentMarket<'a>>,
     // in a round of a watch, the things found since the person was shown the others
     news: Vec<CandidateNumber>,
 }
@@ -52,12 +75,17 @@ impl<'a> Case<'a> {
             things,
             turned_down,
             reports: Vec::new(),
+            markets: Vec::new(),
             news: Vec::new(),
         }
     }
 
     pub fn with_reports(self, reports: Vec<&'a Report>) -> Self {
         Self { reports, ..self }
+    }
+
+    pub fn with_markets(self, markets: Vec<SegmentMarket<'a>>) -> Self {
+        Self { markets, ..self }
     }
 
     pub fn with_news(self, news: Vec<CandidateNumber>) -> Self {
@@ -78,6 +106,10 @@ impl<'a> Case<'a> {
 
     pub fn reports(&self) -> &[&'a Report] {
         &self.reports
+    }
+
+    pub fn markets(&self) -> &[SegmentMarket<'a>] {
+        &self.markets
     }
 
     pub fn news(&self) -> &[CandidateNumber] {

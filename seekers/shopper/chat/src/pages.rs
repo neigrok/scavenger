@@ -5,7 +5,8 @@ use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing, Warning};
 use shopper_domain::progress::{
-    InquiryProgress, Look, Phase, Progress, SourceProgress, WantProgress, WatchProgress,
+    InquiryProgress, Look, MarketLook, MarketProgress, Phase, Progress, SourceProgress,
+    WantProgress, WatchProgress,
 };
 use shopper_domain::report::{Answered, Claim, Report};
 use shopper_domain::watch::Round;
@@ -96,6 +97,8 @@ pub fn progress_page(progress: &Progress) -> Page {
         wants => wants.iter().map(want_task).collect(),
     };
     tasks.extend(progress.inquiries().iter().map(inquiry_task));
+    let is_one_market = progress.markets().len() == 1;
+    tasks.extend(progress.markets().iter().map(|market| market_task(market, is_one_market)));
 
     let choosing = match progress.phase() {
         Phase::Choosing => format!("Choosing among {found}…"),
@@ -239,6 +242,20 @@ fn inquiry_task(inquiry: &InquiryProgress) -> Task {
         (Some(Look::Over | Look::CutShort | Look::Failed), _) => {
             Task::new(&format!("Read what people say of {about}"), true)
         }
+    }
+}
+
+// a segment's market, named by its wants when there are several
+fn market_task(market: &MarketProgress, is_one: bool) -> Task {
+    let of = match is_one {
+        true => String::new(),
+        false => format!(" of {}", market.names().join(" and ")),
+    };
+
+    match market.look() {
+        MarketLook::Reading => Task::new(&format!("Reading the market{of}…"), false),
+        MarketLook::Read => Task::new(&format!("Read the market{of}"), true),
+        MarketLook::Untold => Task::new(&format!("No market{of} to read"), true),
     }
 }
 
@@ -460,7 +477,11 @@ fn pick_blocks(
     let candidate = errand.candidate(number);
 
     let name = Span::Bold(format!("{place}. {}", pick.name()));
-    let price = pick.price().unwrap_or("no price given");
+    let price = match (pick.price(), pick.market()) {
+        (Some(price), Some(market)) => format!("{price} ({market})"),
+        (Some(price), None) => price.to_owned(),
+        (None, _) => "no price given".to_owned(),
+    };
     let speaks_against = pick.speaks_against().map(|against| Block::plain(&format!("− {against}")));
 
     let shown = pick.checks().iter().filter_map(|checked| match checked.standing() {
@@ -565,7 +586,10 @@ mod tests {
     use shopper_domain::candidate::{Find, FindingPlace, ItemId};
     use shopper_domain::errand::Stage;
     use shopper_domain::fact::Fact;
-    use shopper_domain::goal::{Check, Goal, GoalChange, NewInquiry, Weight};
+    use shopper_domain::goal::{
+        Check, Goal, GoalChange, NewInquiry, WantChange, WantNumber, Weight,
+    };
+    use shopper_domain::market::Segment;
     use shopper_domain::picks::{Checked, Fit, Glance};
     use shopper_domain::search::{FinderId, OrderId};
     use shopper_domain::step::Work;
@@ -870,11 +894,30 @@ mod tests {
     }
 
     #[test]
-    fn several_wants_are_a_line_each_with_what_was_found_for_them() {
+    fn several_wants_are_a_line_each_and_so_is_each_market_they_name() {
         let errand = sofa_errand(&["grey sofa", "blue sofa", "red sofa"]);
         let [grey, blue] = [0, 1].map(|want: usize| errand.searches()[want].order());
+        let sofas = Segment::new(r#"{"want":"sofa"}"#);
+        let red_sofas = Segment::new(r#"{"want":"red sofa"}"#);
+        let segment = |number: u32, segment: &Segment| WantChange {
+            number: WantNumber::new(number),
+            name: None,
+            terms: None,
+            segment: Some(segment.clone()),
+        };
+        let priced = GoalChange {
+            changed: vec![
+                segment(1, &sofas),
+                segment(2, &sofas),
+                segment(3, &red_sofas),
+            ],
+            ..GoalChange::default()
+        };
+
+        let now = errand.started_at();
+        let (errand, _) = errand.changed(&priced, now).unwrap().into_parts();
         let errand = told(
-            errand,
+            errand.clone(),
             &[
                 Fact::Asked {
                     order: grey,
@@ -883,17 +926,20 @@ mod tests {
                 found(grey, "Big shop", 1, None),
                 found(grey, "Big shop", 2, None),
                 Fact::OrderEnded(blue),
+                Fact::MarketKnown(errand.id().market_order(red_sofas.id())),
             ],
         );
 
         let lines = lines(progress_page(&Progress::new(&errand)).blocks());
 
         assert_eq!(
-            lines[1..4],
+            lines[1..6],
             [
                 "[ ] grey sofa: 2 so far…",
                 "[x] blue sofa: nothing found",
                 "[ ] red sofa: looking…",
+                "[ ] Reading the market of grey sofa and blue sofa…",
+                "[x] Read the market of red sofa",
             ]
         );
     }
@@ -915,6 +961,7 @@ mod tests {
         let number = CandidateNumber::new;
         let first = Pick::new(number(2), "Grey, three seats", "The only one under 2 m")
             .with_price(Some("900 AED"))
+            .with_market(Some("300 AED under like ones"))
             .with_speaks_against(Some("No photo of the back"))
             .with_checks(vec![
                 Checked::new("fits a wall of 2 m", Standing::Claimed),
@@ -939,7 +986,7 @@ mod tests {
                 "I'd take the first.",
                 "---",
                 "a photo",
-                "*1. Grey, three seats* · 900 AED",
+                "*1. Grey, three seats* · 900 AED (300 AED under like ones)",
                 "+ The only one under 2 m",
                 "− No photo of the back",
                 "_The seller says: fits a wall of 2 m_",

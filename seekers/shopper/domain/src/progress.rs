@@ -90,6 +90,33 @@ impl InquiryProgress {
     }
 }
 
+// how far reading a segment's market is
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarketLook {
+    Reading,
+    // a finder told it, now or lately
+    Read,
+    // nobody tells it, or nobody could be asked
+    Untold,
+}
+
+// a segment's market, for the wants that name it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarketProgress {
+    names: Vec<String>,
+    look: MarketLook,
+}
+
+impl MarketProgress {
+    pub fn names(&self) -> Vec<&str> {
+        self.names.iter().map(String::as_str).collect()
+    }
+
+    pub fn look(&self) -> MarketLook {
+        self.look
+    }
+}
+
 // how its watch is going, as its person is told
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WatchProgress {
@@ -158,6 +185,7 @@ pub struct Progress {
     title: String,
     wants: Vec<WantProgress>,
     inquiries: Vec<InquiryProgress>,
+    markets: Vec<MarketProgress>,
     checks: Vec<Check>,
     found: usize,
     phase: Phase,
@@ -241,6 +269,33 @@ impl Progress {
             })
         });
 
+        // a market known lately was asked of nobody
+        let markets = errand.goal().segments().into_iter().filter_map(|segment| {
+            let order = errand.id().market_order(segment.id());
+            let search = errand.searches().iter().find(|search| search.order() == order)?;
+            let names = errand.goal().wants().iter().filter(|want| want.segment() == Some(segment));
+
+            let is_told = search.sources().is_empty()
+                || search.sources().iter().any(|source| *source.state() == SourceState::Done);
+            let look = match (search.state(), search.is_done(), is_told) {
+                (SearchState::Failed, ..) => MarketLook::Untold,
+                (SearchState::Due | SearchState::Open | SearchState::Closed, false, _) => {
+                    MarketLook::Reading
+                }
+                (SearchState::Due | SearchState::Open | SearchState::Closed, true, true) => {
+                    MarketLook::Read
+                }
+                (SearchState::Due | SearchState::Open | SearchState::Closed, true, false) => {
+                    MarketLook::Untold
+                }
+            };
+
+            Some(MarketProgress {
+                names: names.map(|want| want.name().to_owned()).collect(),
+                look,
+            })
+        });
+
         // a stopped errand watches nothing, whatever it watched before
         let watch = errand.watch().filter(|_| *errand.stage() != Stage::Stopped);
         let watch = watch.map(|watch| {
@@ -280,6 +335,7 @@ impl Progress {
             title: errand.goal().title().to_owned(),
             wants: wants.collect(),
             inquiries: inquiries.collect(),
+            markets: markets.collect(),
             checks: errand.goal().checks().to_vec(),
             found: errand.choices().len(),
             phase,
@@ -297,6 +353,10 @@ impl Progress {
 
     pub fn inquiries(&self) -> &[InquiryProgress] {
         &self.inquiries
+    }
+
+    pub fn markets(&self) -> &[MarketProgress] {
+        &self.markets
     }
 
     pub fn checks(&self) -> &[Check] {

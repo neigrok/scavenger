@@ -102,6 +102,27 @@ impl<'a> CaseText<'a> {
         Some(lines.join("\n"))
     }
 
+    // what such things are offered for: each market as its finder wrote it, with the wants it prices
+    pub fn markets(&self) -> Option<String> {
+        if self.case.markets().is_empty() {
+            return None;
+        }
+
+        let markets = self.case.markets().iter().map(|market| {
+            let wants = market.wants().iter().map(|want| want.name()).collect::<Vec<_>>();
+            format!(
+                "The market of {}:\n{}",
+                wants.join(", "),
+                market.text().text()
+            )
+        });
+
+        Some(format!(
+            "What such things are offered for, as finders told it, a line per listing, cheapest first:\n\n{}",
+            markets.collect::<Vec<_>>().join("\n\n")
+        ))
+    }
+
     // the claim a model calls by this number, if it was given one
     pub fn claim(&self, number: usize) -> Option<&'a Claim> {
         let mut claims = self.case.reports().iter().copied().flat_map(Report::claims);

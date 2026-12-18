@@ -1,3 +1,5 @@
+use crate::market::Segment;
+
 // what finders look for, as an order's content in JSON: the agent writes it and finders read it, the shopper never
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Terms(String);
@@ -26,11 +28,12 @@ impl WantNumber {
     }
 }
 
-// one thing to look for, and how people call it
+// one thing to look for, how people call it, and the segment whose market its price is read against
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewWant {
     name: String,
     terms: Terms,
+    segment: Option<Segment>,
 }
 
 impl NewWant {
@@ -38,17 +41,24 @@ impl NewWant {
         Self {
             name: name.to_owned(),
             terms,
+            segment: None,
         }
+    }
+
+    pub fn with_segment(self, segment: Option<Segment>) -> Self {
+        Self { segment, ..self }
     }
 }
 
 // one of the things any of which would do; its revision is the goal's that last changed its terms, so a want changed
-// and then changed back is not the one asked for before
+// and then changed back is not the one asked for before. Its segment is asked for apart, so changing it changes no
+// revision
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Want {
     number: WantNumber,
     name: String,
     terms: Terms,
+    segment: Option<Segment>,
     revision: u32,
 }
 
@@ -58,6 +68,7 @@ impl Want {
             number,
             name: want.name.clone(),
             terms: want.terms.clone(),
+            segment: want.segment.clone(),
             revision,
         }
     }
@@ -72,6 +83,10 @@ impl Want {
 
     pub fn terms(&self) -> &Terms {
         &self.terms
+    }
+
+    pub fn segment(&self) -> Option<&Segment> {
+        self.segment.as_ref()
     }
 
     pub fn revision(&self) -> u32 {
@@ -204,12 +219,13 @@ pub struct Goal {
     revision: u32,
 }
 
-// a new name or new terms for one of a goal's wants
+// a new name, new terms or a new segment for one of a goal's wants
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WantChange {
     pub number: WantNumber,
     pub name: Option<String>,
     pub terms: Option<Terms>,
+    pub segment: Option<Segment>,
 }
 
 // what to change in a goal: all that is left out stays as it is
@@ -284,6 +300,9 @@ impl Goal {
             for want in wants.iter_mut().filter(|want| want.number == changed.number) {
                 if let Some(name) = &changed.name {
                     want.name = name.clone();
+                }
+                if let Some(segment) = &changed.segment {
+                    want.segment = Some(segment.clone());
                 }
                 if let Some(terms) = &changed.terms
                     && terms != &want.terms
@@ -362,6 +381,18 @@ impl Goal {
         &self.wants
     }
 
+    // the segments its wants name, each once
+    pub fn segments(&self) -> Vec<&Segment> {
+        let mut segments = Vec::<&Segment>::new();
+        for segment in self.wants.iter().filter_map(Want::segment) {
+            if !segments.contains(&segment) {
+                segments.push(segment);
+            }
+        }
+
+        segments
+    }
+
     pub fn inquiries(&self) -> &[Inquiry] {
         &self.inquiries
     }
@@ -400,9 +431,11 @@ mod tests {
                 number: first,
                 name: None,
                 terms: Some(terms.clone()),
+                segment: None,
             }],
             ..GoalChange::default()
         };
+        let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
         let changes = [
             ("cheaper", new_terms(&cheap)),
             ("cheaper again", new_terms(&cheap)),
@@ -427,6 +460,18 @@ mod tests {
                 GoalChange {
                     inquiries_added: vec![sturdy],
                     inquiries_dropped: vec![InquiryNumber::new(1)],
+                    ..GoalChange::default()
+                },
+            ),
+            (
+                "priced among sofas",
+                GoalChange {
+                    changed: vec![WantChange {
+                        number: first,
+                        name: None,
+                        terms: None,
+                        segment: Some(sofas.clone()),
+                    }],
                     ..GoalChange::default()
                 },
             ),
@@ -487,9 +532,11 @@ mod tests {
                 "red for blue: r4, 1 grey sofa r3, 3 red sofa r4",
                 "is it sturdy: r5, 1 grey sofa r3, 3 red sofa r4, inquiry 1 r5",
                 "and asked anew: r6, 1 grey sofa r3, 3 red sofa r4, inquiry 2 r6",
-                "no leather: r7, 1 grey sofa r3, 3 red sofa r4, inquiry 2 r6",
+                "priced among sofas: r7, 1 grey sofa r3, 3 red sofa r4, inquiry 2 r6",
+                "no leather: r8, 1 grey sofa r3, 3 red sofa r4, inquiry 2 r6",
             ]
         );
+        assert_eq!(goal.segments(), [&sofas]);
         assert_eq!(goal.changed(&nothing_left), Err(GoalError::Nothing));
         assert_eq!(
             goal.changed(&unknown).map_err(|error| error.to_string()),

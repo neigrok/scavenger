@@ -138,6 +138,8 @@ pub struct Pick {
     candidate: CandidateNumber,
     name: String,
     price: Option<String>,
+    // how its price stands against like things in the market: "about 8,000 AED under like ones"
+    market: Option<String>,
     speaks_for: String,
     speaks_against: Option<String>,
     checks: Vec<Checked>,
@@ -149,6 +151,7 @@ impl Pick {
             candidate,
             name: name.to_owned(),
             price: None,
+            market: None,
             speaks_for: speaks_for.to_owned(),
             speaks_against: None,
             checks: Vec::new(),
@@ -158,6 +161,13 @@ impl Pick {
     pub fn with_price(self, price: Option<&str>) -> Self {
         Self {
             price: price.map(str::to_owned),
+            ..self
+        }
+    }
+
+    pub fn with_market(self, market: Option<&str>) -> Self {
+        Self {
+            market: market.map(str::to_owned),
             ..self
         }
     }
@@ -183,6 +193,10 @@ impl Pick {
 
     pub fn price(&self) -> Option<&str> {
         self.price.as_deref()
+    }
+
+    pub fn market(&self) -> Option<&str> {
+        self.market.as_deref()
     }
 
     pub fn speaks_for(&self) -> &str {

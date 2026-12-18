@@ -69,6 +69,7 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let steps = database.steps();
     let showings = database.showings();
     let live_messages = database.live_messages();
+    let markets = database.markets();
     let cursor = database.cursor();
 
     // a stop is taken between steps and between turns, never in the middle of one
@@ -95,7 +96,9 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let talker = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "low", 8000));
     let agent = LlmAgent::new(
         Talk::new(Box::new(talker), MOST_CALLS),
-        ShopperTools::new(account, &errands, &showings, &batches, &broker, &chat),
+        ShopperTools::new(
+            account, &errands, &showings, &markets, &batches, &broker, &chat,
+        ),
         MOST_TIME,
     );
     let sifting = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "low", 8000));
@@ -124,7 +127,7 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let follow_log = FollowLog::new(&broker, &cursor, &steps, &errands, &batches);
     let wake_errands = WakeErrands::new(&errands, &batches);
     let paint_errands = PaintErrands::new(&errands, &live_messages, &chat);
-    let worker = Worker::new(&broker, &sifter, &comparer, &chat);
+    let worker = Worker::new(&broker, &markets, &sifter, &comparer, &chat);
     let lanes = [
         (Lane::Broker, BROKER_WORKERS),
         (Lane::Models, MODEL_WORKERS),

@@ -36,10 +36,11 @@ pub fn listing(id: &str, price: u64) -> Listing {
     )
 }
 
-// dubizzle.com in memory: one search's pages in turn, and the listings' own pages
+// dubizzle.com in memory: one search's pages in turn, the same listed for a market, and the listings' own pages
 #[derive(Default)]
 pub struct FakeSite {
     pub pages: Mutex<Vec<Found>>,
+    pub listed: Mutex<Vec<Found>>,
     pub searched: Mutex<Vec<u32>>,
     pub pages_of_listings: Mutex<BTreeMap<ListingId, ListingPage>>,
     pub a_page_takes: Duration,
@@ -60,6 +61,15 @@ impl Site for FakeSite {
         let index = usize::try_from(page).unwrap_or(usize::MAX) - 1;
 
         Ok(pages.get(index).cloned().unwrap_or_else(|| Found::new(Vec::new(), true)))
+    }
+
+    async fn all_listed(&self, _search: &Search, page: u32) -> Result<Found, SiteError> {
+        self.searched.lock().await.push(page);
+
+        let listed = self.listed.lock().await;
+        let index = usize::try_from(page).unwrap_or(usize::MAX) - 1;
+
+        Ok(listed.get(index).cloned().unwrap_or_else(|| Found::new(Vec::new(), true)))
     }
 
     async fn listing(

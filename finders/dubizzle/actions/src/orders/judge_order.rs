@@ -7,7 +7,8 @@ use finder_domain::answer::Answer;
 
 use crate::reader::OrderReader;
 
-// an order is read into the searches that would find it, kept hot for two days from its publishing
+// an order is read into the searches that would find it: kept hot for two days from its publishing, or run once for a
+// market
 pub struct JudgeOrder<'a> {
     reader: &'a dyn OrderReader,
 }
@@ -20,11 +21,22 @@ impl<'a> JudgeOrder<'a> {
 
 #[async_trait]
 impl Judge<Query> for JudgeOrder<'_> {
-    fn brings(&self) -> Wanted {
-        Wanted::Items
+    fn brings(&self) -> &'static [Wanted] {
+        &[Wanted::Items, Wanted::Market]
     }
 
     async fn judge(&self, order: &Order) -> Result<Answer<Query>, JudgeError> {
+        match order.wanted() {
+            Wanted::Items => {}
+            // a market order names no budget: whatever it costs, a listing is in the market
+            Wanted::Market => return Ok(self.reader.read(order).await?.market()),
+            Wanted::Report | Wanted::Unknown => {
+                unreachable!(
+                    "the desk answers no, unread, an order for what the finder doesn't bring"
+                )
+            }
+        }
+
         let budget = order
             .budget()
             .map(|budget| Budget::parse(budget.amount(), budget.currency()))

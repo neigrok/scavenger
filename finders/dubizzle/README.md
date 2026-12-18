@@ -5,7 +5,8 @@ property to rent or buy, and everything else for sale. It reads nothing for nobo
 is offered into the searches a person would type into Dubizzle's search box; those searches are run as the
 order is answered yes, then again every 10 minutes for two days, and every listing they bring that's new is
 delivered. When the two days are up the searches are dropped, and with no order to serve the finder makes no
-request at all.
+request at all. A market order ([market-orders.md](../../docs/market-orders.md)) is read the same way, and told once:
+everything its searches list, cheapest first, the cheapest read on their own pages.
 
 ```
  broker log ──follow──► an order is offered ──read (LLM), decide (rules)──► no, with a reason
@@ -52,6 +53,10 @@ cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a re
 A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, up to 40,000
 AED, in Dubai, for two days. A listing may not say the service history: that's yours to judge.*
 
+A market order is read by the same reader into the same searches, with no price: a market is of everything they list.
+Its caveats are what the searches can't check, and are told with the market: *Telling the market of "tesla model 3" in
+Motors, in Dubai. Not checked: 2019 or newer, which some listings don't say.*
+
 Following the broker, keeping the answer and sending it, and looking for each order beside the others are
 [`libs/finder`](../../libs/finder/README.md)'s, shared with every finder.
 
@@ -92,12 +97,36 @@ first and then less and less often.
 
 ---
 
-## 5. The client
+## 5. A market
+
+A market order's look reads each of its searches as Dubizzle lists them, newest first, 250 to a page and eight pages
+deep: the newest 2,000 listings. A word matched only with a typo is left out ("petrol" for "patrol"), unless nothing
+matches as typed. Each listing is in the market once, at the price the search shows, with the particulars its section's
+prices move with:
+
+| Section | Particulars |
+|---|---|
+| Motors, Rental Cars | year, kilometers, regional specs |
+| Property for Rent, for Sale | bedrooms, bathrooms, size, furnished, and the place |
+| Classifieds | condition, usage, age |
+
+The 100 cheapest are read on their own pages, as a delivery's are, so their lines have what the seller wrote: that is
+where a dead battery is. One gone since is left out; one whose page no longer reads keeps the search's line. One whose
+page didn't come fails the look, which is tried again whole, so a market is never told without its cheapest.
+
+The market is one finding, reserved under the name `dubizzle` alone, with `market.txt` and `listings.jsonl` written by
+`finder_domain::market` as every finder writes them. Then the order is done with: it is told once.
+
+---
+
+## 6. The client
 
 `site/` is dubizzle.com as the finder reads it, behind the `Site` port in `actions/src/site.rs`:
 
 ```rust
 async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;  // newest first, from page 1
+async fn all_listed(&self, search: &Search, page: u32)                         // the same for a market, 250 to
+    -> Result<Found, SiteError>;                                                 // a page, with their particulars
 async fn listing(&self, section: Section, listing: &Listing)                    // in its search's section,
     -> Result<Option<ListingPage>, SiteError>;                                   // None once it's gone
 async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
@@ -141,7 +170,7 @@ The Algolia application id and public search key are the ones Dubizzle embeds in
 
 ---
 
-## 6. Running it
+## 7. Running it
 
 Its client `dubizzle` in `infra/clients.toml`, and its settings in `finders/dubizzle/dubizzle.toml`, copied
 from `dubizzle.example.toml`: the model key is the only one it needs.
@@ -158,11 +187,11 @@ there too, by model and prompt, so a schedule's next run of the same content cos
 
 ---
 
-## 7. Layout
+## 8. Layout
 
 ```
 domain/   pure: searches and their sections and emirates, listings and their pages, the reading, the query
-          and its two days, the answer and its reason, what an order's searches found
+          and its two days, the answer and its reason, what an order's searches found, what a market's listed
 actions/  one file per action, over the ports: the site, the order reader
 site/     the client: Dubizzle's search and listing APIs, read into the domain
 reader/   Claude: the order reader, its instructions and schema
@@ -178,14 +207,16 @@ answered and looked for on its own) and `libs/finder-domain` (the answer every f
 
 ```
 orders/judge_order.rs          an order read into searches, its budget capping them: what libs/finder keeps and sends
-searches/run_searches.rs       an order's searches read, and what is new to it handed over: the finder's look
+orders/look_for_order.rs       the finder's look: an order's searches run, or its market told
+searches/run_searches.rs       an order's searches read, and what is new to it handed over
 searches/read_search.rs        a search, newest first, until a page brings nothing new
 deliveries/deliver_listing.rs  its page read, and its record and photos handed over
+markets/tell_market.rs         all its searches list read, the cheapest opened, and the market handed over once
 ```
 
 ---
 
-## 8. Limits
+## 9. Limits
 
 - How well a listing fits is Dubizzle's search's to say: the finder checks only its price.
 - The first read of a search goes three pages deep; what Dubizzle lists past that isn't seen. A price cap

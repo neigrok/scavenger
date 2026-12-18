@@ -63,7 +63,8 @@ impl<'a> Working<'a> {
 
             let started = Instant::now();
             let work = step.work().name();
-            let brought = tokio::time::timeout(MOST_TIME, self.worker.run(step.work(), &errand));
+            let working = self.worker.run(step.work(), &errand, self.bell.now());
+            let brought = tokio::time::timeout(MOST_TIME, working);
             let brought = brought.await.unwrap_or_else(|_| {
                 Err(Trouble::Passing {
                     reason: format!("it ran past its {} s", MOST_TIME.as_secs()),
@@ -165,7 +166,7 @@ mod tests {
         let follow_log = FollowLog::new(&broker, &cursor, &kept, &kept, &batches);
         let wake_errands = WakeErrands::new(&kept, &batches);
         let paint_errands = PaintErrands::new(&kept, &kept, &chat);
-        let worker = Worker::new(&broker, &models, &models, &chat);
+        let worker = Worker::new(&broker, &kept, &models, &models, &chat);
         let lanes = [Lane::Broker, Lane::Models, Lane::Chat].map(|lane| {
             Working::new(
                 lane,

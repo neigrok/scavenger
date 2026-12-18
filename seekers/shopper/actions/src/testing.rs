@@ -7,6 +7,7 @@ use shopper_domain::batch::{Batch, Write};
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::{Errand, ErrandId, TurnId};
 use shopper_domain::goal::{Goal, NewWant, Terms};
+use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::message::{Message, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Fit, Glance, Pick, Picks};
@@ -24,7 +25,8 @@ use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
 use crate::models::{Case, Comparer, ModelError, Sifter};
 use crate::repositories::{
     AnswerRepository, Batches, CommitError, CursorRepository, ErrandRepository,
-    LiveMessageRepository, MessageRepository, ShowingRepository, StepRepository, StoreError,
+    LiveMessageRepository, MarketRepository, MessageRepository, ShowingRepository, StepRepository,
+    StoreError,
 };
 
 // a person's n-th errand, named by what it looks for, with a want for each of these
@@ -137,6 +139,7 @@ struct Kept {
     steps: Vec<Step>,
     showings: Vec<Showing>,
     live_messages: Vec<LiveMessage>,
+    markets: Vec<Market>,
     // what someone else commits just before the next commit
     ahead: Option<Batch>,
 }
@@ -290,6 +293,16 @@ impl LiveMessageRepository for FakeErrands {
 }
 
 #[async_trait]
+impl MarketRepository for FakeErrands {
+    async fn by_segments(&self, segments: &[SegmentId]) -> Result<Vec<Market>, StoreError> {
+        let kept = self.kept.lock().await;
+        let markets = kept.markets.iter().filter(|market| segments.contains(&market.segment()));
+
+        Ok(markets.cloned().collect())
+    }
+}
+
+#[async_trait]
 impl Batches for FakeErrands {
     async fn commit(&self, batch: &Batch) -> Result<(), CommitError> {
         let mut kept = self.kept.lock().await;
@@ -330,7 +343,10 @@ impl Kept {
                         return Err(CommitError::OutdatedStep(step.id()));
                     }
                 }
-                Write::Candidate { .. } | Write::NeededStep(_) | Write::Showing(_) => {}
+                Write::Candidate { .. }
+                | Write::NeededStep(_)
+                | Write::Showing(_)
+                | Write::Market(_) => {}
             }
         }
 
@@ -358,6 +374,20 @@ impl Kept {
                 }
                 Write::UnneededStep(step) => self.steps.retain(|kept| kept.id() != step.id()),
                 Write::Showing(showing) => self.showings.push(showing.clone()),
+                Write::Market(market) => {
+                    let is_same = |kept: &Market| {
+                        kept.segment() == market.segment() && kept.finder() == market.finder()
+                    };
+                    let is_outdated = self
+                        .markets
+                        .iter()
+                        .any(|kept| is_same(kept) && kept.told_at() > market.told_at());
+
+                    if !is_outdated {
+                        self.markets.retain(|kept| !is_same(kept));
+                        self.markets.push(market.clone());
+                    }
+                }
             }
         }
 
@@ -612,6 +642,14 @@ impl FakeModels {
 
         for claim in case.reports().iter().flat_map(|report| report.claims()) {
             self.read.lock().await.push(format!("{doing} knowing: {}", claim.says()));
+        }
+
+        for market in case.markets() {
+            let wants = market.wants().iter().map(|want| want.name()).collect::<Vec<_>>();
+            let lines = market.text().lines().join("; ");
+            let line = format!("{doing} pricing {} by: {lines}", wants.join(" or "));
+
+            self.read.lock().await.push(line);
         }
     }
 }

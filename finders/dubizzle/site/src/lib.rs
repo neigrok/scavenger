@@ -111,6 +111,26 @@ impl DubizzleSite {
         )?)
     }
 
+    pub async fn all_listed(&self, search: &Search, page: u32) -> Result<Found, SiteError> {
+        let request = pages::search::all_listed_request(search, page);
+        let url = request.url().to_owned();
+        let response = self.send(request, Priority::Search).await?;
+
+        if response.status() != 200 {
+            return Err(SiteError::Answered {
+                url,
+                code: response.status(),
+            });
+        }
+
+        Ok(pages::search::read(
+            search.section(),
+            &response,
+            &url,
+            page,
+        )?)
+    }
+
     pub async fn listing(
         &self,
         section: Section,
@@ -145,6 +165,10 @@ impl DubizzleSite {
 impl Port for DubizzleSite {
     async fn search(&self, search: &Search, page: u32) -> Result<Found, PortError> {
         Ok(DubizzleSite::search(self, search, page).await?)
+    }
+
+    async fn all_listed(&self, search: &Search, page: u32) -> Result<Found, PortError> {
+        Ok(DubizzleSite::all_listed(self, search, page).await?)
     }
 
     async fn listing(
@@ -373,6 +397,47 @@ mod tests {
             *files.urls.lock().await,
             ["https://dbz-images.dubizzle.com/1.jpg"]
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "reads dubizzle.com's apis"]
+    async fn the_live_site_lists_a_markets_page_with_its_particulars_in_every_section() {
+        let site = DubizzleSite::new(Config::default());
+        let searches = [
+            Search::new(Section::Motors, "nissan patrol", None, None),
+            Search::new(Section::RentalCars, "toyota", None, None),
+            Search::new(
+                Section::PropertyForRent,
+                "studio",
+                None,
+                Some(Emirate::Dubai),
+            ),
+            Search::new(
+                Section::PropertyForSale,
+                "apartment",
+                None,
+                Some(Emirate::Dubai),
+            ),
+            Search::new(Section::Classifieds, "corner sofa", None, None),
+        ];
+
+        for search in &searches {
+            let found = site.all_listed(search, 1).await.unwrap();
+            let with_particulars =
+                found.listings().iter().filter(|listing| !listing.particulars().is_empty()).count();
+
+            assert_eq!(
+                found.listings().len(),
+                found.lists().min(250),
+                "{}",
+                search.describe()
+            );
+            assert!(
+                with_particulars * 10 > found.listings().len() * 9,
+                "{}: {with_particulars}",
+                search.describe()
+            );
+        }
     }
 
     #[tokio::test]

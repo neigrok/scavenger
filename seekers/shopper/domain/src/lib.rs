@@ -4,6 +4,7 @@ pub mod candidate;
 pub mod errand;
 pub mod fact;
 pub mod goal;
+pub mod market;
 pub mod message;
 pub mod people;
 pub mod picks;

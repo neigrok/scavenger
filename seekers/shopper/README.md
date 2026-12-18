@@ -1,8 +1,9 @@
 # Shopper
 
 A seeker for a few people, over Telegram. Each of them tells it in a private chat what they are after. It has the
-finders look, has the web read for what owners, tests and recall notices say, and sends back the few things worth
-choosing between, five at most, with what to know before buying and what speaks for and against each. A question about a
+finders look, has the web read for what owners, tests and recall notices say, and what such things are offered for, and
+sends back the few things worth choosing between, five at most, each priced against like things, with what to know
+before buying and what speaks for and against each. A question about a
 thing is answered the same way, with its sources. Any number of these go on side by side, each with a live message of its
 own. An answered one can be watched: it goes on looking for a month, and speaks only when something new would make its
 picks.
@@ -21,8 +22,8 @@ picks.
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `shopper`,
 with the role seeker.
 
-**Not built yet:** markets, so no price is called good or bad, only compared with the others found. They are designed in
-[DESIGN.md](DESIGN.md).
+**Not built yet:** a report on the very models a sift leaves, as against the kind of thing the person named. It is
+designed in [DESIGN.md](DESIGN.md).
 
 ---
 
@@ -51,7 +52,14 @@ seekers (broker §1): both live here.
   it makes the next **revision**, and a want bears the revision that last changed its terms. A goal without a want is a
   **question**: there is nothing to choose, only to find out.
 - **Check**: one thing a careful buyer would verify here: "0–3 months". It weighs as *safety*, *must* or *nice*.
-- **Search**: one want looked for at one of its revisions, or one inquiry: one order at the broker, with its sources.
+- **Segment**: all the things like a want's, as a market order's content without its answer
+  ([market-orders.md](../../docs/market-orders.md)): the kind of thing, where, and what moves its price most, as the
+  model or the years. Wider than the terms, and never with a price. A want may name one, and the same text is the same
+  segment, whoever wrote it.
+- **Market**: what the things of a segment are offered for, as one finder told it last: a line per listing, cheapest
+  first, with why the cheapest are cheap.
+- **Search**: one want looked for at one of its revisions, one inquiry, or one segment's market: one order at the broker,
+  with its sources.
 - **Source**: a finder as one search sees it: asked, looking, done, failing while it tries again, or not for this, with
   its reason.
 - **Item**: one thing on offer as one finder knows it, by that finder and its `ref`. The same thing from two finders
@@ -94,17 +102,17 @@ An errand has no script. After each fact it looks at what it knows and says what
 
 | Step | Needed when | Brings |
 |---|---|---|
-| **ask** | a want, as it stands, or an inquiry wasn't asked for yet; or a watched want has no order that lasts the watch | its order, published, and who was asked |
+| **ask** | a want, as it stands, an inquiry or a segment wasn't asked for yet; or a watched want has no order that lasts the watch | its order, published, and who was asked; for a segment whose market was told within a week, nothing, as that one is read |
 | **sift** | the search is over, and there are more than ten things to choose from; or a round of its watch is due | a glance at each |
 | **compare** | there is a shortlist | the picks |
 | **answer** | there are picks, or it is sure there will be none, or a question has its reports | a message in the chat |
-| **cancel** | an order is open that isn't needed: its want has changed, the choosing began and it isn't watched, the watch ended, or the errand was stopped | nothing |
+| **cancel** | an order is open that isn't needed: its want has changed, the choosing began and it isn't watched, the watch ended, or the errand was stopped; a market's only by a stop | nothing |
 
 **The search is over** when every source of every want and inquiry is done, or 40 s after the last order was placed if
 something was found, or 3 minutes after it if nothing was. A source that keeps failing isn't waited for once something
 was found elsewhere; as soon as it brings something itself, it is again. From then on the errand chooses among what it
 has: a later find or report changes nothing. A report is there in about 18 s, while the shops are still being read, so
-it is never what an errand waits for.
+it is never what an errand waits for. A market is, up to 90 s, once something was found: prices are read against it.
 
 So there is no separate code for the hard cases:
 
@@ -185,6 +193,25 @@ another, 90 at most; neither the broker nor a finder knows of watches.
 
 Rounds are numbered, so a round's sift, comparison and message are once-only steps like the first ones.
 
+### 3.6 Markets
+
+"Cheap" means nothing without a market, and a price alone doesn't say why it is low: the cheapest Teslas mostly have a
+dead battery, or none. So beside each want the agent writes its **segment**, and the errand asks the finders for its
+market with a market order ([market-orders.md](../../docs/market-orders.md)). The comparison and the agent read it as
+the finders wrote it: no averages, and no scale of conditions.
+
+- **Asking.** A segment an errand's wants name is a search of its own, asked for once per errand. Its order is the
+  segment and `"answer": "market"`. When some finder told its market within a week, nothing is asked, and that one is
+  read.
+- **Waiting.** Once something was found, the errand waits for the market up to 90 s from its order, longer than for the
+  rest, and the live message says "Reading the market…". A market that comes later still counts: its order is never
+  cancelled by the choosing, only by a stop.
+- **Keeping.** A finding with a `market` file is its segment's market from that finder, in place of an older one, for
+  every errand that names the segment. The shopper keeps where the finding is, in `markets`, and reads its files from
+  the broker.
+
+A market is told by Dubizzle for now; the shops decline such orders, as they list new things at one price.
+
 ## 4. Choosing
 
 **The sift** is Sonnet 5.5's, at low effort. All that was found is dealt into portions of fifteen, read side by side, so
@@ -196,9 +223,14 @@ What the sift drops nobody looks at again, so a model for it is measured first b
 search with eight good strollers in it, Haiku 5.5 without thinking lost half of them, and Sonnet 5.5 none.
 
 **The comparison** is Sonnet 5.5's too, at medium effort. It reads the shortlist whole, each thing against the others,
-with the reports before it, and answers with the picks, the advice, the warnings, and why not the others. Fewer than
+with the reports and its wants' markets before it, and answers with the picks, the advice, the warnings, and why not the
+others. Fewer than
 five come when fewer deserve it, and none when none does. A version that owners or authorities say to avoid isn't
 picked, and where safety is at stake, what is shown to be safe comes before what its seller calls safe.
+
+**A price** is read against the lines like it, not the whole market: a running car against running cars of about its
+year and distance. Each pick says in a few words how it stands, as "about 8,000 AED under 12 like ones". Without a
+market, prices are compared only with each other.
 
 **A check** is *shown*, when a claim says it is so of this very model; *claimed*, when only the thing's seller says so; or
 *unknown*, when neither does. The picks say which it is, and who shows it. Nothing is left out for want of proof, since
@@ -228,6 +260,8 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 | `read_errand` | one errand whole: its goal, each want with its sources, each report with its claims, everything found, the picks and why not the others |
 | `read_candidate` | all there is of one thing on offer, as its seller wrote it |
 | `show_candidates` | the things named, as a message with photos and buttons |
+| `read_market` | a want's market from each finder that told it: its header, and its lines within a range of prices, fifty at a time; when each was told, and whether it is being read now |
+| `read_listing` | one listing of a market by its number there: its price, its link and the whole of its text |
 | `list_sources` | who can be asked, and what they cover |
 
 **What it is given unasked** is what a person would have in mind: the chat's last 40 messages, each that replies to
@@ -241,6 +275,9 @@ never brings up an old wish.
 It starts as soon as a search makes sense, says in a line what it assumed, and asks first only when it can't tell what
 the thing is. What the person didn't say but would mind, it puts into the checks: whoever asks for a pacifier wants it
 safe for a newborn.
+
+It gives a want a segment wherever such things are sold by many, or second hand, and speaks of prices only from a market
+or from the things found, never from memory.
 
 It looks things up unasked, wherever a bad choice costs money, health or years: what owners complain of, which years to
 avoid, what was recalled. What people say of a thing it never answers from memory: it starts a question, or reads the
@@ -259,10 +296,11 @@ it, so a turn cut off and taken again starts nothing twice.
 | 3 to 5 s | the live message: what was understood, what will be checked, and a **Stop** button |
 | as it happens | its lines tick off, always as things stand now: source by source for one want, want by want for several |
 | 15 to 25 s | the answer to a question, as a new message |
-| 35 to 70 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
+| 35 to 95 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
 | while watched | the live line counts what was looked at; whatever makes the picks comes as a new message, without a sound between 23:00 and 08:00 |
 
-About half of that is the places being read, and a slow or failing one is waited for 40 s at most; the rest is the choosing.
+About half of that is the places being read, and a slow or failing one is waited for 40 s at most, a market 90 s; the
+rest is the choosing.
 Each step logs its errand and how long it took.
 
 **The live message** is an ordinary message that is edited, a drawing a second at most in a chat, the one drawn longest
@@ -270,9 +308,9 @@ ago first. A line is ticked by what the errand knows and by nothing else, so it 
 isn't. After a restart it is drawn again from the same knowledge.
 
 **The picks** are one message: the advice; a ⚠️ line for each warning, with a link to who says so; then each pick with its
-photo, its price, what speaks for and against it, what is shown of the checks and by whom, what only the seller says and
-what isn't said, and **Open**, ✅ and ❌. Below, folded, are why not the others, the nearest misses first, and all that the
-reports say. When Telegram refuses a photo, the message goes without photos.
+photo, its price and how it stands against like things, what speaks for and against it, what is shown of the checks and
+by whom, what only the seller says and what isn't said, and **Open**, ✅ and ❌. Below, folded, are why not the others,
+the nearest misses first, and all that the reports say. When Telegram refuses a photo, the message goes without photos.
 
 **🔔 Watch for new ones** is under every answer with something to look for: under the picks, and under "nothing would
 do", where a watch is worth most. While watched, the live message is a line that edits keep up to date without a sound:
@@ -296,7 +334,8 @@ is sent as it is written.
 ## 7. Keeps
 
 Its own SQLite file, `data/shopper.db`: errands, with their goals, searches, stage and watch; candidates; steps; what
-was shown and the live messages; messages and answers; and its cursor in the broker's log with the log's `log_id`.
+was shown and the live messages; markets, each segment's newest from each finder; messages and answers; and its cursor
+in the broker's log with the log's `log_id`.
 Findings and files are read from the broker, never copied, so a text the broker no longer has can't be read again.
 
 Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and number. An answer is kept
@@ -325,7 +364,7 @@ why. Each log line carries its errand, so one errand reads from start to end.
 
 ```
 seekers/shopper/
-  domain/    errand, goal, facts, steps, searches, candidates, reports, picks, watches, progress: pure
+  domain/    errand, goal, facts, steps, searches, candidates, reports, markets, picks, watches, progress: pure
   actions/   one file per action: start, change, stop, take a fact, claim and finish a step, paint, hear, answer;
              workers/, one file for each kind of step
   agent/     what the agent is told, its tools, and how an errand reads in words

@@ -58,6 +58,15 @@ impl Section {
         }
     }
 
+    // the same time, as a market names it: a price per month
+    pub fn rent_per(self) -> Option<&'static str> {
+        match self {
+            Section::RentalCars => Some("month"),
+            Section::PropertyForRent => Some("year"),
+            Section::Motors | Section::PropertyForSale | Section::Classifieds => None,
+        }
+    }
+
     // 40,000 AED for a thing to buy, 2,000 AED a month for a rent
     pub fn written_price(self, price: Aed) -> String {
         match self.rent_period() {
@@ -165,6 +174,14 @@ impl Search {
     pub fn with_max_price(self, max_price: Aed) -> Self {
         Self {
             max_price: Some(max_price),
+            ..self
+        }
+    }
+
+    // a market is of everything the search lists, whatever it costs
+    pub fn without_max_price(self) -> Self {
+        Self {
+            max_price: None,
             ..self
         }
     }

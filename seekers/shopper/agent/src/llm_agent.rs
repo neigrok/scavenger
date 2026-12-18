@@ -272,7 +272,7 @@ mod tests {
         let bot = TelegramId::new(1);
         let agent = LlmAgent::new(
             Talk::new(Box::new(model), 10),
-            ShopperTools::new(bot, &errands, &errands, &errands, &broker, &chat),
+            ShopperTools::new(bot, &errands, &errands, &errands, &errands, &broker, &chat),
             Duration::from_secs(120),
         );
 

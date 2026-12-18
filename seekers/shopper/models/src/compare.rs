@@ -24,11 +24,12 @@ impl LlmComparer {
 
     pub fn prompt(case: &Case<'_>) -> Prompt {
         let text = CaseText::new(case);
-        let things = text.things(Self::LONGEST_TEXT);
-        let input = match text.reports() {
-            Some(reports) => format!("{reports}\n\n{things}"),
-            None => things,
-        };
+        let input = [
+            text.reports(),
+            text.markets(),
+            Some(text.things(Self::LONGEST_TEXT)),
+        ];
+        let input = input.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
 
         Prompt::new(
             INSTRUCTIONS.to_owned(),
@@ -79,10 +80,12 @@ impl Comparer for LlmComparer {
                 Some(Checked::new(check.what(), standing))
             });
             let price = pick.price.as_deref().map(str::trim);
+            let market = pick.market.as_deref().map(str::trim);
             let speaks_against = pick.speaks_against.as_deref().map(str::trim);
 
             let picked = Pick::new(candidate, pick.name.trim(), pick.speaks_for.trim())
                 .with_price(price.filter(|price| !price.is_empty()))
+                .with_market(market.filter(|market| !market.is_empty()))
                 .with_speaks_against(speaks_against.filter(|against| !against.is_empty()))
                 .with_checks(checks.collect());
             picks.push(picked);
@@ -123,6 +126,7 @@ struct PickIn {
     number: usize,
     name: String,
     price: Option<String>,
+    market: Option<String>,
     speaks_for: String,
     speaks_against: Option<String>,
     checks: Vec<CheckedIn>,
@@ -161,6 +165,7 @@ impl ComparedIn {
                             "number": { "type": "integer" },
                             "name": { "type": "string" },
                             "price": maybe_text,
+                            "market": maybe_text,
                             "speaks_for": { "type": "string" },
                             "speaks_against": maybe_text,
                             "checks": {
@@ -181,7 +186,7 @@ impl ComparedIn {
                             }
                         },
                         "required": [
-                            "number", "name", "price", "speaks_for", "speaks_against", "checks"
+                            "number", "name", "price", "market", "speaks_for", "speaks_against", "checks"
                         ],
                         "additionalProperties": false
                     }
@@ -221,8 +226,10 @@ impl ComparedIn {
 #[cfg(test)]
 mod tests {
     use llm::LlmError;
+    use shopper_actions::models::SegmentMarket;
     use shopper_actions::models::Thing;
     use shopper_domain::candidate::CandidateNumber;
+    use shopper_domain::market::MarketText;
     use shopper_domain::picks::PassedOver;
 
     use super::*;
@@ -252,8 +259,15 @@ mod tests {
             "900 AED".to_owned(),
         );
         let report = sofa_report();
+        let market = MarketText::new(
+            "Sofas, in Dubai, on Big Shop.\n\nAED 400 · 1 · Old grey sofa\nAED 2,000 · 2 · New blue sofa",
+        );
         let case = Case::new(&goal, vec![grey, either], vec![&sofas[2]])
             .with_reports(vec![&report])
+            .with_markets(vec![SegmentMarket::new(
+                goal.wants().iter().collect(),
+                market,
+            )])
             .with_news(vec![sofas[1].number()]);
 
         let prompt = LlmComparer::prompt(&case);
@@ -280,6 +294,11 @@ mod tests {
              [2] 100 were recalled for it. (A recall, Jan 2026)\n\
              - Is it comfortable?\n  \
              Nothing was found on it.\n\n\
+             What such things are offered for, as finders told it, a line per listing, cheapest first:\n\n\
+             The market of grey sofa, blue sofa:\n\
+             Sofas, in Dubai, on Big Shop.\n\n\
+             AED 400 · 1 · Old grey sofa\n\
+             AED 2,000 · 2 · New blue sofa\n\n\
              2 things:\n\n\
              #1 Sofa 11\nfound for: grey sofa\n1.9 m, 400 AED\n\n\
              #2 Sofa 12\nfound for: grey sofa, blue sofa\nnew: found after they were given the others\n900 AED\n\n\
@@ -304,7 +323,8 @@ mod tests {
                 "advice": " I'd take the grey one. ",
                 "picks": [
                     {
-                        "number": 2, "name": "Grey sofa", "price": "900 AED", "speaks_for": "It fits the wall",
+                        "number": 2, "name": "Grey sofa", "price": "900 AED",
+                        "market": " 500 AED under 3 like ones ", "speaks_for": "It fits the wall",
                         "speaks_against": " ", "checks": [
                             {"check": 1, "standing": "shown", "claim": 1},
                             {"check": 2, "standing": "shown", "claim": 9},
@@ -312,7 +332,7 @@ mod tests {
                         ]
                     },
                     {
-                        "number": 9, "name": "Red sofa", "price": null, "speaks_for": "It is red",
+                        "number": 9, "name": "Red sofa", "price": null, "market": null, "speaks_for": "It is red",
                         "speaks_against": null, "checks": []
                     }
                 ],
@@ -329,6 +349,7 @@ mod tests {
         let claims = report.claims().collect::<Vec<_>>();
         let grey = Pick::new(CandidateNumber::new(12), "Grey sofa", "It fits the wall")
             .with_price(Some("900 AED"))
+            .with_market(Some("500 AED under 3 like ones"))
             .with_checks(vec![
                 Checked::new("Fits a wall of 2 m", Standing::Shown(claims[0].clone())),
                 Checked::new("Washable cover", Standing::Unknown),

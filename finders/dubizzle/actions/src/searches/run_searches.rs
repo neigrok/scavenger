@@ -1,11 +1,10 @@
 use std::time::Duration;
 
-use async_trait::async_trait;
 use dubizzle_domain::finds::Finds;
-use dubizzle_domain::query::Query;
+use dubizzle_domain::search::Search;
+use finder::broker::OrderId;
 use finder::courier::Courier;
-use finder::look::{Again, Look, LookError};
-use finder::open_orders::OpenOrder;
+use finder::look::{Again, LookError};
 use futures_util::{StreamExt, stream};
 use time::OffsetDateTime;
 use tracing::{info, warn};
@@ -19,7 +18,7 @@ use crate::site::{Site, SiteError};
 const AT_ONCE: usize = 6;
 
 // looks for an order on Dubizzle: reads each of its searches, and brings it what they found that's new, then again and
-// again while it is hot. No open order, no search
+// again while they are hot. No open order, no search
 pub struct RunSearches<'a> {
     site: &'a dyn Site,
     every: Duration,
@@ -29,26 +28,24 @@ impl<'a> RunSearches<'a> {
     pub fn new(site: &'a dyn Site, every: Duration) -> Self {
         Self { site, every }
     }
-}
 
-#[async_trait]
-impl Look<Query, Finds> for RunSearches<'_> {
-    async fn look(
+    pub async fn run(
         &self,
-        order: &OpenOrder<Query>,
+        order: OrderId,
+        searches: &[Search],
+        hot_until: OffsetDateTime,
         finds: &mut Finds,
         courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
-        let id = order.id();
         let deliver = DeliverListing::new(self.site);
         let mut searches_missed = 0;
         let mut listings_missed = 0;
 
-        for search in order.query().searches() {
+        for search in searches {
             match ReadSearch::new(self.site).run(search, finds).await {
                 Ok(read) => finds.add(search, &read),
                 Err(error) => {
-                    warn!(%error, order = %id, search = search.describe(), "the search can't be read");
+                    warn!(%error, %order, search = search.describe(), "the search can't be read");
                     searches_missed += 1;
                 }
             }
@@ -56,7 +53,7 @@ impl Look<Query, Finds> for RunSearches<'_> {
             let owed = finds.take_owed(search);
 
             if !owed.is_empty() {
-                info!(order = %id, search = search.describe(), listings = owed.len(), "found");
+                info!(%order, search = search.describe(), listings = owed.len(), "found");
             }
 
             let mut deliveries = stream::iter(owed)
@@ -71,7 +68,7 @@ impl Look<Query, Finds> for RunSearches<'_> {
             while let Some((listing, delivered)) = deliveries.next().await {
                 match delivered {
                     Ok(Delivered::Sent(slot)) => {
-                        info!(order = %id, %slot, listing = listing.url(), "delivered")
+                        info!(%order, %slot, listing = listing.url(), "delivered")
                     }
                     Ok(Delivered::Held | Delivered::Moot) => {}
                     Err(DeliverListingError::Broker(error)) if error.closed_order() => {
@@ -79,10 +76,10 @@ impl Look<Query, Finds> for RunSearches<'_> {
                     }
                     // a page that no longer reads won't read at the next look either
                     Err(DeliverListingError::Site(error @ SiteError::Changed { .. })) => {
-                        warn!(%error, order = %id, listing = listing.url(), "the listing is passed over")
+                        warn!(%error, %order, listing = listing.url(), "the listing is passed over")
                     }
                     Err(error) => {
-                        warn!(%error, order = %id, listing = listing.url(), "the delivery failed, and waits for the next look");
+                        warn!(%error, %order, listing = listing.url(), "the delivery failed, and waits for the next look");
                         finds.owe(search, listing);
                         listings_missed += 1;
                     }
@@ -96,7 +93,7 @@ impl Look<Query, Finds> for RunSearches<'_> {
             )));
         }
 
-        if !order.query().is_hot(OffsetDateTime::now_utc()) {
+        if OffsetDateTime::now_utc() >= hot_until {
             return Ok(Again::Never);
         }
 
@@ -109,14 +106,14 @@ mod tests {
     use std::collections::BTreeMap;
 
     use dubizzle_domain::listing::ListingPage;
-    use dubizzle_domain::search::{Search, Section};
+    use dubizzle_domain::search::Section;
     use finder::broker::BrokerError;
     use finder::testing::FakeBroker;
     use time::macros::datetime;
 
     use super::*;
     use crate::site::Found;
-    use crate::testing::{FakeSite, listing, order, order_id};
+    use crate::testing::{FakeSite, listing, order_id};
 
     #[tokio::test]
     async fn an_order_gets_what_is_new_to_it_at_each_look_and_what_failed_at_the_next() {
@@ -127,9 +124,8 @@ mod tests {
         let mut finds = Finds::new();
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
+        let sofas = [Search::new(Section::Classifieds, "corner sofa", None, None)];
         let long_past = datetime!(2026-01-01 12:00 UTC);
-        let open = OpenOrder::new(order(1, "1000"), Query::new(vec![sofas], long_past));
         let look = RunSearches::new(&site, Duration::from_secs(600));
 
         for sofa in [listing("101", 900), listing("102", 800)] {
@@ -138,15 +134,15 @@ mod tests {
         }
 
         *site.pages.lock().await = vec![Found::new(vec![listing("101", 900)], true)];
-        let refused = look.look(&open, &mut finds, &courier).await;
+        let refused = look.run(order_id(1), &sofas, long_past, &mut finds, &courier).await;
 
         *broker.refusal.lock().await = None;
         *site.pages.lock().await = vec![Found::new(
             vec![listing("102", 800), listing("101", 900)],
             true,
         )];
-        let whole = look.look(&open, &mut finds, &courier).await;
-        look.look(&open, &mut finds, &courier).await.unwrap();
+        let whole = look.run(order_id(1), &sofas, long_past, &mut finds, &courier).await;
+        look.run(order_id(1), &sofas, long_past, &mut finds, &courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let references =
@@ -169,10 +165,8 @@ mod tests {
         };
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
 
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
+        let sofas = [Search::new(Section::Classifieds, "corner sofa", None, None)];
         let long_past = datetime!(2026-01-01 12:00 UTC);
-        let open = OpenOrder::new(order(1, "1000"), Query::new(vec![sofas], long_past));
-
         let listed = (101..=112).map(|id: u64| listing(&id.to_string(), 900)).collect::<Vec<_>>();
         for sofa in &listed {
             let page = ListingPage::new(sofa.clone(), "", BTreeMap::new(), Vec::new());
@@ -182,7 +176,7 @@ mod tests {
 
         let started = tokio::time::Instant::now();
         RunSearches::new(&site, Duration::from_secs(600))
-            .look(&open, &mut Finds::new(), &courier)
+            .run(order_id(1), &sofas, long_past, &mut Finds::new(), &courier)
             .await
             .unwrap();
 

@@ -3,6 +3,7 @@ use seeker::log::Cursor;
 use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
 use shopper_domain::errand::{Errand, ErrandId};
+use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::message::{Message, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::showing::{LiveMessage, Showing};
@@ -102,6 +103,12 @@ pub trait LiveMessageRepository: Send + Sync {
 
     // an errand has one at a time: another takes its place
     async fn put(&self, live: &LiveMessage) -> Result<(), StoreError>;
+}
+
+// the markets finders told, each segment's newest from each finder, kept for every errand that names the segment
+#[async_trait]
+pub trait MarketRepository: Send + Sync {
+    async fn by_segments(&self, segments: &[SegmentId]) -> Result<Vec<Market>, StoreError>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

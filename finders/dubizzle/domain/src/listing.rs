@@ -81,7 +81,7 @@ impl Rates {
     }
 }
 
-// a listing as a search's page shows it
+// a listing as a search's page shows it, with the particulars it lists that move a price: 2019 · 160000 km · GCC Specs
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
     id: ListingId,
@@ -90,6 +90,7 @@ pub struct Listing {
     url: String,
     location: Option<String>,
     posted_at: Option<OffsetDateTime>,
+    particulars: Vec<String>,
 }
 
 impl Listing {
@@ -102,6 +103,7 @@ impl Listing {
             url: url.to_owned(),
             location: None,
             posted_at: None,
+            particulars: Vec::new(),
         }
     }
 
@@ -115,6 +117,13 @@ impl Listing {
     pub fn with_posted_at(self, posted_at: OffsetDateTime) -> Self {
         Self {
             posted_at: Some(posted_at),
+            ..self
+        }
+    }
+
+    pub fn with_particulars(self, particulars: Vec<String>) -> Self {
+        Self {
+            particulars,
             ..self
         }
     }
@@ -141,6 +150,10 @@ impl Listing {
 
     pub fn posted_at(&self) -> Option<OffsetDateTime> {
         self.posted_at
+    }
+
+    pub fn particulars(&self) -> &[String] {
+        &self.particulars
     }
 
     // a listing at one price is one item to deliver: a price drop is delivered again, as another item

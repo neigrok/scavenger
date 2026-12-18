@@ -178,6 +178,16 @@ impl<'a> FollowLog<'a> {
 
                 let finder = FinderId::new(finding.holder().as_str());
                 let place = FindingPlace::new(order, finding.n());
+                if Findings::is_market(&finding) {
+                    let told = Fact::MarketTold {
+                        finder,
+                        title: envelope.title().to_owned(),
+                        place,
+                        told_at: envelope.observed_at(),
+                    };
+
+                    return Some((order, News::Fact(told)));
+                }
 
                 let item = ItemId::found(&finder, envelope.reference(), place);
                 let find = Find::new(item, finder, place, envelope.title(), envelope.web_url());

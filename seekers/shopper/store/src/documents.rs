@@ -4,6 +4,7 @@ use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::goal::{
     Check, Goal, Inquiry, InquiryNumber, NewInquiry, NewWant, Terms, Want, WantNumber, Weight,
 };
+use shopper_domain::market::{Segment, SegmentId};
 use shopper_domain::picks::{
     Checked, Ending, PassedOver, Pick, Picks, Shortlist, Standing, Warning,
 };
@@ -59,6 +60,8 @@ struct WantDocument {
     number: u32,
     name: String,
     terms: String,
+    #[serde(default)]
+    segment: Option<String>,
     revision: u32,
 }
 
@@ -82,6 +85,7 @@ impl From<&Goal> for GoalDocument {
             number: want.number().value(),
             name: want.name().to_owned(),
             terms: want.terms().json().to_owned(),
+            segment: want.segment().map(|segment| segment.json().to_owned()),
             revision: want.revision(),
         });
         let inquiries = goal.inquiries().iter().map(|inquiry| InquiryDocument {
@@ -113,7 +117,8 @@ impl From<&Goal> for GoalDocument {
 impl From<GoalDocument> for Goal {
     fn from(document: GoalDocument) -> Self {
         let wants = document.wants.iter().map(|want| {
-            let named = NewWant::new(&want.name, Terms::new(&want.terms));
+            let segment = want.segment.as_deref().map(Segment::new);
+            let named = NewWant::new(&want.name, Terms::new(&want.terms)).with_segment(segment);
             Want::new(WantNumber::new(want.number), &named, want.revision)
         });
         let inquiries = document.inquiries.iter().map(|inquiry| {
@@ -215,10 +220,13 @@ impl From<ReportDocument> for Report {
 #[derive(Serialize, Deserialize)]
 pub struct SearchDocument {
     order: Uuid,
-    // the number of the want it looks for, or else of the inquiry it is a report on
+    // the number of the want it looks for, or else of the inquiry it is a report on, or else the segment whose market it
+    // asks for
     want: Option<u32>,
     #[serde(default)]
     inquiry: Option<u32>,
+    #[serde(default)]
+    segment: Option<Uuid>,
     #[serde(default)]
     reports: Vec<ReportDocument>,
     revision: u32,
@@ -274,15 +282,17 @@ impl From<&Search> for SearchDocument {
             },
         });
 
-        let (want, inquiry) = match search.sought() {
-            Sought::Things(want) => (Some(want.value()), None),
-            Sought::Report { inquiry, .. } => (None, Some(inquiry.value())),
+        let (want, inquiry, segment) = match search.sought() {
+            Sought::Things(want) => (Some(want.value()), None, None),
+            Sought::Report { inquiry, .. } => (None, Some(inquiry.value()), None),
+            Sought::Market(segment) => (None, None, Some(segment.uuid())),
         };
 
         Self {
             order: search.order().uuid(),
             want,
             inquiry,
+            segment,
             reports: search.reports().iter().map(ReportDocument::from).collect(),
             revision: search.revision(),
             watch: search.watch(),
@@ -319,14 +329,18 @@ impl TryFrom<SearchDocument> for Search {
             Source::new(FinderId::new(&source.finder), &source.title, state)
         });
 
-        let sought = match (document.want, document.inquiry) {
-            (Some(want), None) => Sought::Things(WantNumber::new(want)),
-            (None, Some(inquiry)) => Sought::Report {
+        let sought = match (document.want, document.inquiry, document.segment) {
+            (Some(want), None, None) => Sought::Things(WantNumber::new(want)),
+            (None, Some(inquiry), None) => Sought::Report {
                 inquiry: InquiryNumber::new(inquiry),
                 reports: document.reports.into_iter().map(Report::from).collect(),
             },
-            (Some(_), Some(_)) | (None, None) => {
-                let reason = format!("{} is for a want or for an inquiry", document.order);
+            (None, None, Some(segment)) => Sought::Market(SegmentId::new(segment)),
+            (Some(_), Some(_), _)
+            | (Some(_), _, Some(_))
+            | (_, Some(_), Some(_))
+            | (None, None, None) => {
+                let reason = format!("{} is for a want, an inquiry or a segment", document.order);
                 return Err(StoreError::new("read a search", &reason));
             }
         };
@@ -421,6 +435,8 @@ pub struct PickDocument {
     candidate: u32,
     name: String,
     price: Option<String>,
+    #[serde(default)]
+    market: Option<String>,
     speaks_for: String,
     speaks_against: Option<String>,
     checks: Vec<CheckedDocument>,
@@ -505,6 +521,7 @@ impl From<&Pick> for PickDocument {
             candidate: pick.candidate().value(),
             name: pick.name().to_owned(),
             price: pick.price().map(str::to_owned),
+            market: pick.market().map(str::to_owned),
             speaks_for: pick.speaks_for().to_owned(),
             speaks_against: pick.speaks_against().map(str::to_owned),
             checks: checks.collect(),
@@ -529,6 +546,7 @@ impl From<PickDocument> for Pick {
             &document.speaks_for,
         )
         .with_price(document.price.as_deref())
+        .with_market(document.market.as_deref())
         .with_speaks_against(document.speaks_against.as_deref())
         .with_checks(checks.collect())
     }

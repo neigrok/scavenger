@@ -47,13 +47,13 @@ impl<'a, Q: Send + Sync> AnswerOrder<'a, Q> {
 
         let wanted = order.wanted();
         let brings = self.judge.brings();
-        let answer = match wanted == brings {
+        let answer = match brings.contains(&wanted) {
             true => self.judge.judge(order).await?.with_reason_within(REASON_BYTES),
             false => Answer::No {
                 reason: format!(
                     "The order wants {}, and this finder brings {}.",
                     wanted.name(),
-                    brings.name()
+                    brings.iter().map(|kind| kind.name()).collect::<Vec<_>>().join(" or ")
                 ),
             },
         };

@@ -12,17 +12,28 @@ pub enum SiteError {
     Changed { reason: String },
 }
 
-// one page of a search's results, newest first
+// one page of a search's results, newest first, and how many the search lists in all
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     listings: Vec<Listing>,
     last: bool,
+    lists: usize,
 }
 
 impl Found {
     // last: no page comes after this one
     pub fn new(listings: Vec<Listing>, last: bool) -> Self {
-        Self { listings, last }
+        let lists = listings.len();
+
+        Self {
+            listings,
+            last,
+            lists,
+        }
+    }
+
+    pub fn with_lists(self, lists: usize) -> Self {
+        Self { lists, ..self }
     }
 
     pub fn listings(&self) -> &[Listing] {
@@ -31,6 +42,10 @@ impl Found {
 
     pub fn is_last(&self) -> bool {
         self.last
+    }
+
+    pub fn lists(&self) -> usize {
+        self.lists
     }
 }
 
@@ -63,6 +78,9 @@ impl Photo {
 pub trait Site: Send + Sync {
     // a page of what the search lists, newest first: pages count from 1, and the last one says so
     async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;
+
+    // the same, as many to a page as Dubizzle serves, each listing with its particulars: what a market is read from
+    async fn all_listed(&self, search: &Search, page: u32) -> Result<Found, SiteError>;
 
     // the listing's own page as it stands now, in the section its search found it in, or none once Dubizzle
     // took it down

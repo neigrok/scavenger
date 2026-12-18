@@ -6,7 +6,7 @@ brings what only it knows: how to read an order, how to look through its place, 
 ```rust
 // reads an order: yes with a query, or no with a reason
 trait Judge<Q> {
-    fn brings(&self) -> Wanted;
+    fn brings(&self) -> &'static [Wanted];
     async fn judge(&self, order: &Order) -> Result<Answer<Q>, JudgeError>;
 }
 
@@ -31,8 +31,8 @@ one whose look takes minutes keeps none from being answered.
 
 1. **Offered.** The follower registers, then follows the log. When the broker no longer knows its cursor it registers
    again and takes the offers as they stand: an order it held that is no longer offered has ended.
-2. **Answered.** An order for what the finder never brings, a market or a report where it brings things on offer, is
-   answered no, unread. Any other is read by its judge once. The answer is kept, then sent; a kept answer is sent
+2. **Answered.** An order for what the finder never brings, a market or a report where it brings only things on offer,
+   is answered no, unread. Any other is read by its judge once. The answer is kept, then sent; a kept answer is sent
    again as it was, never read again, since an answer is final. A finder that reads its orders without a model keeps
    none (`NoneKept`): judged again, an order gets the same answer.
 3. **Looked for.** After a yes, the finder's look goes through all its place has. The first time one gets to the end,
@@ -63,6 +63,18 @@ a slot, uploads the parcel's files and makes it ready, once for each name. A loo
 - one made, though the broker's answer was lost, is found made.
 
 A slot whose thing is gone by then stays open, and the broker expires it when the order ends.
+
+## A market
+
+A finder that tells markets ([market-orders.md](../../docs/market-orders.md)) brings `Wanted::Market` beside things on
+offer, and its query says which an order wants. Its look for a market reads the whole segment once, makes a
+`finder_domain::market::Market` of it and delivers `Parcel::market(&market)` under the finder's own name, then looks no
+more (`Again::Never`).
+
+What every finder tells alike lives in `finder_domain::market`: a price in its currency and for its time, a line of at
+most about 200 characters, every line while there are 300 or fewer and else the 100 cheapest and 200 spread evenly over
+the rest, the header, and `market.txt` and `listings.jsonl` (written here, in `courier.rs`). A finder brings only what
+it read: each listing's price, its line's parts, all it has of it in words, and whether its own page was opened.
 
 ## What a look remembers
 

@@ -5,6 +5,7 @@ pub mod cursor;
 pub mod documents;
 pub mod errands;
 pub mod live_messages;
+pub mod markets;
 pub mod messages;
 pub mod showings;
 pub mod steps;
@@ -21,6 +22,7 @@ use crate::batches::BatchStore;
 use crate::cursor::CursorStore;
 use crate::errands::ErrandStore;
 use crate::live_messages::LiveMessageStore;
+use crate::markets::MarketStore;
 use crate::messages::MessageStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
@@ -104,6 +106,10 @@ impl Database {
 
     pub fn live_messages(&self) -> LiveMessageStore {
         LiveMessageStore::new(self.pool.clone())
+    }
+
+    pub fn markets(&self) -> MarketStore {
+        MarketStore::new(self.pool.clone())
     }
 
     pub fn batches(&self) -> BatchStore {

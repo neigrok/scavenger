@@ -1,6 +1,6 @@
 use time::OffsetDateTime;
 
-use crate::candidate::{CandidateNumber, Find, Mark};
+use crate::candidate::{CandidateNumber, Find, FindingPlace, Mark};
 use crate::picks::{Glance, Picks};
 use crate::report::Report;
 use crate::search::{FinderId, OrderId};
@@ -46,6 +46,13 @@ pub enum Fact {
         order: OrderId,
         report: Report,
     },
+    // a finder told the market an order asked for: the finding at this place holds it
+    MarketTold {
+        finder: FinderId,
+        title: String,
+        place: FindingPlace,
+        told_at: OffsetDateTime,
+    },
     OrderEnded(OrderId),
 
     // from the clock
@@ -72,6 +79,8 @@ pub enum Fact {
         showing: Showing,
     },
     Cancelled(OrderId),
+    // the market it was to ask for was told lately, so it is read as it is
+    MarketKnown(OrderId),
     // the step for this was tried as often as it makes sense
     Failed(Work),
 }

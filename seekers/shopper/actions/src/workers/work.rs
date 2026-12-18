@@ -2,9 +2,11 @@ use seeker::port::{Broker, BrokerError};
 use shopper_domain::errand::Errand;
 use shopper_domain::fact::Fact;
 use shopper_domain::step::{Trouble, Work};
+use time::OffsetDateTime;
 
 use crate::chat::{Chat, ChatError};
 use crate::models::{Comparer, ModelError, Sifter};
+use crate::repositories::{MarketRepository, StoreError};
 use crate::workers::answer::Answer;
 use crate::workers::ask::Ask;
 use crate::workers::cancel::Cancel;
@@ -23,22 +25,28 @@ pub struct Worker<'a> {
 impl<'a> Worker<'a> {
     pub fn new(
         broker: &'a dyn Broker,
+        markets: &'a dyn MarketRepository,
         sifter: &'a dyn Sifter,
         comparer: &'a dyn Comparer,
         chat: &'a dyn Chat,
     ) -> Self {
         Self {
-            ask: Ask::new(broker),
+            ask: Ask::new(broker, markets),
             cancel: Cancel::new(broker),
             sift: Sift::new(broker, sifter),
-            compare: Compare::new(broker, comparer),
+            compare: Compare::new(broker, markets, comparer),
             answer: Answer::new(broker, chat),
         }
     }
 
-    pub async fn run(&self, work: Work, errand: &Errand) -> Result<Fact, Trouble> {
+    pub async fn run(
+        &self,
+        work: Work,
+        errand: &Errand,
+        now: OffsetDateTime,
+    ) -> Result<Fact, Trouble> {
         match work {
-            Work::Ask(order) => self.ask.run(errand, order).await,
+            Work::Ask(order) => self.ask.run(errand, order, now).await,
             Work::Cancel(order) => self.cancel.run(order).await,
             Work::Sift { revision, round } => self.sift.run(errand, revision, round).await,
             Work::Compare { revision, round } => self.compare.run(errand, revision, round).await,
@@ -61,6 +69,14 @@ pub fn broker_trouble(error: BrokerError) -> Trouble {
         BrokerError::Refused { .. } | BrokerError::CursorUnknown { .. } => {
             Trouble::Lasting { reason }
         }
+    }
+}
+
+// the store is on the same machine: what keeps it from answering passes
+pub fn store_trouble(error: StoreError) -> Trouble {
+    Trouble::Passing {
+        reason: error.to_string(),
+        wait: None,
     }
 }
 
@@ -93,7 +109,8 @@ mod tests {
     use seeker::orders::OrderState;
     use seeker::port::Connection;
     use seeker::testing::{FakeBroker, FakeFinding};
-    use shopper_domain::goal::{GoalChange, NewInquiry};
+    use shopper_domain::goal::{GoalChange, NewInquiry, WantChange, WantNumber};
+    use shopper_domain::market::Segment;
     use shopper_domain::step::{Lane, StepState};
     use time::macros::datetime;
     use time::{Duration, OffsetDateTime};
@@ -142,12 +159,18 @@ mod tests {
         async fn work(&self, now: OffsetDateTime) {
             let claim_step = ClaimStep::new(&self.errands, &self.errands, &self.errands);
             let finish_step = FinishStep::new(&self.errands, &self.errands);
-            let worker = Worker::new(&self.broker, &self.models, &self.models, &self.chat);
+            let worker = Worker::new(
+                &self.broker,
+                &self.errands,
+                &self.models,
+                &self.models,
+                &self.chat,
+            );
 
             for lane in [Lane::Broker, Lane::Models, Lane::Chat, Lane::Broker] {
                 while let Claim::Claimed { step, errand } = claim_step.run(lane, now).await.unwrap()
                 {
-                    let brought = worker.run(step.work(), &errand).await;
+                    let brought = worker.run(step.work(), &errand, now).await;
                     finish_step.run(step, brought, now).await.unwrap();
                 }
             }
@@ -415,6 +438,89 @@ mod tests {
             [
                 "compared Grey sofa for grey sofa: 900 AED",
                 "compared knowing: It lasts ten years.",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_market_is_asked_for_beside_the_things_and_read_by_whoever_compares_them_all_week() {
+        let shopper = Shopper::new();
+        let cursor = FakeCursor::new();
+        let errands = &shopper.errands;
+        let follow_log = FollowLog::new(&shopper.broker, &cursor, errands, errands, errands);
+        let wake_errands = WakeErrands::new(errands, errands);
+        let start_errand = StartErrand::new(errands, errands);
+        let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
+        let priced = GoalChange {
+            changed: vec![WantChange {
+                number: WantNumber::new(1),
+                name: None,
+                terms: None,
+                segment: Some(sofas.clone()),
+            }],
+            ..GoalChange::default()
+        };
+        let grey = errand(100, 1, &["grey sofa"]);
+        let blue = errand(100, 2, &["blue sofa"]);
+        let found = |errand: &Errand, title: &str| {
+            let order = errand.id().order(&errand.goal().wants()[0]);
+            FakeFinding::new("big-shop", BrokerOrderId::new(order.uuid()), 1, title).with_file(
+                "record.json",
+                "record",
+                "900 AED",
+            )
+        };
+
+        cursor.put(&shopper.broker.log_end().await.unwrap()).await.unwrap();
+        let now = grey.started_at();
+        let goal = grey.goal().changed(&priced).unwrap();
+        start_errand.run(grey.person(), grey.id(), goal, now).await.unwrap();
+        shopper.work(now).await;
+
+        let market = BrokerOrderId::new(grey.id().market_order(sofas.id()).uuid());
+        let told = FakeFinding::new("big-shop", market, 1, "Market: sofas in Dubai, 2 listings")
+            .with_file(
+                "market.txt",
+                "market",
+                "Sofas, in Dubai, on Big Shop.\n\nAED 500 · 1 · Old sofa\nAED 2,000 · 2 · New sofa",
+            )
+            .with_file("listings.jsonl", "listings", "");
+        for finding in [&found(&grey, "Grey sofa"), &told] {
+            shopper.broker.post(finding).await;
+        }
+        follow_log.run(now).await.unwrap();
+        let compared_at = now + Duration::seconds(90);
+        wake_errands.run(compared_at).await.unwrap();
+        shopper.work(compared_at).await;
+
+        // six days on, another errand that names the same segment reads the market as it was told
+        let next_week = now + Duration::days(6);
+        let goal = blue.goal().changed(&priced).unwrap();
+        start_errand.run(blue.person(), blue.id(), goal, next_week).await.unwrap();
+        shopper.work(next_week).await;
+        shopper.broker.post(&found(&blue, "Blue sofa")).await;
+        follow_log.run(next_week).await.unwrap();
+        let compared_again_at = next_week + Duration::seconds(40);
+        wake_errands.run(compared_again_at).await.unwrap();
+        shopper.work(compared_again_at).await;
+
+        assert_eq!(
+            shopper.broker.asked().await,
+            [
+                r#"publish {"want":"grey sofa"}"#,
+                r#"publish {"answer":"market","location":"Dubai","want":"sofa"}"#,
+                r#"cancel {"want":"grey sofa"}"#,
+                r#"publish {"want":"blue sofa"}"#,
+                r#"cancel {"want":"blue sofa"}"#,
+            ]
+        );
+        assert_eq!(
+            shopper.models.read().await,
+            [
+                "compared Grey sofa for grey sofa: 900 AED",
+                "compared pricing grey sofa by: AED 500 · 1 · Old sofa; AED 2,000 · 2 · New sofa",
+                "compared Blue sofa for blue sofa: 900 AED",
+                "compared pricing blue sofa by: AED 500 · 1 · Old sofa; AED 2,000 · 2 · New sofa",
             ]
         );
     }

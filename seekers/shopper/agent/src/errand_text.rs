@@ -74,12 +74,19 @@ impl<'a> ErrandText<'a> {
         let wants = goal.wants().iter().map(|want| {
             let search = self.errand.search_for(want);
             let sources = search.map(|search| self.sources(search)).unwrap_or_default();
+            let segment = want.segment().map(|segment| {
+                format!(
+                    "\n   its price is read against the market of {}",
+                    segment.json()
+                )
+            });
 
             format!(
-                "{}. {}: {}\n   {sources}",
+                "{}. {}: {}\n   {sources}{}",
                 want.number().value(),
                 want.name(),
-                want.terms().json()
+                want.terms().json(),
+                segment.unwrap_or_default()
             )
         });
         let inquiries = goal.inquiries().iter().map(|inquiry| {
@@ -165,7 +172,12 @@ impl<'a> ErrandText<'a> {
         match picks.iter().find(|pick| pick.candidate() == number) {
             Some(pick) => {
                 let price = pick.price().unwrap_or("no price given");
-                format!("#{} \"{}\", {price}{pressed}", number.value(), pick.name())
+                let market = pick.market().map(|market| format!(" ({market})")).unwrap_or_default();
+                format!(
+                    "#{} \"{}\", {price}{market}{pressed}",
+                    number.value(),
+                    pick.name()
+                )
             }
             None => format!(
                 "#{} \"{}\"{pressed}",

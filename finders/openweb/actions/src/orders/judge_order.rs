@@ -22,8 +22,8 @@ pub struct JudgeOrder;
 
 #[async_trait]
 impl Judge<Inquiry> for JudgeOrder {
-    fn brings(&self) -> Wanted {
-        Wanted::Report
+    fn brings(&self) -> &'static [Wanted] {
+        &[Wanted::Report]
     }
 
     async fn judge(&self, order: &Order) -> Result<Answer<Inquiry>, JudgeError> {

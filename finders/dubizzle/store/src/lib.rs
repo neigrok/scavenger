@@ -149,8 +149,8 @@ mod tests {
         let order = OrderId::new(Uuid::from_u128(1));
 
         let yes = Answer::Yes {
-            query: Query::new(
-                vec![
+            query: Query::Listings {
+                searches: vec![
                     Search::new(
                         Section::Motors,
                         "toyota corolla",
@@ -159,8 +159,8 @@ mod tests {
                     ),
                     Search::new(Section::Classifieds, "corner sofa", None, None),
                 ],
-                datetime!(2026-12-15 10:00 UTC),
-            ),
+                hot_until: datetime!(2026-12-15 10:00 UTC),
+            },
             reason: "Watching Dubizzle for a Toyota Corolla.".to_owned(),
         };
         let no = Answer::No {
@@ -171,5 +171,29 @@ mod tests {
         store.keep(order, &no).await.unwrap();
 
         assert_eq!(store.kept(order).await.unwrap(), Some(yes));
+    }
+
+    #[tokio::test]
+    async fn a_market_is_kept_with_what_it_cant_check() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("dubizzle.db")).await.unwrap();
+        let order = OrderId::new(Uuid::from_u128(2));
+
+        let market = Answer::Yes {
+            query: Query::Market {
+                searches: vec![Search::new(
+                    Section::Motors,
+                    "tesla model 3",
+                    None,
+                    Some(Emirate::Dubai),
+                )],
+                not_checked: vec!["the year".to_owned()],
+            },
+            reason: "Telling the market of a Tesla Model 3.".to_owned(),
+        };
+
+        store.keep(order, &market).await.unwrap();
+
+        assert_eq!(store.kept(order).await.unwrap(), Some(market));
     }
 }

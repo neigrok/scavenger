@@ -50,7 +50,7 @@ won't start a finder whose settings file is missing. On its first start, the Tel
 account's sign-in through its bot ([finders/telegram/README.md](../finders/telegram/README.md) §3).
 
 The Dubizzle finder reads Dubizzle's Algolia index and its listing API directly, so no browser is needed
-([finders/dubizzle/README.md](../finders/dubizzle/README.md) §5).
+([finders/dubizzle/README.md](../finders/dubizzle/README.md) §6).
 
 The Amazon finder reads Amazon's search and product answers over plain HTTP, with a cookie jar for its local
 challenges ([finders/amazon/README.md](../finders/amazon/README.md) §5).

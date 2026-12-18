@@ -3,65 +3,32 @@
 A proposal. What runs today is in [README.md](README.md), and its words and shape are used here; each part of this
 moves there as it is built.
 
-Errands run side by side, end in at most five picks, and know what others say of such things. What they can't do yet is
-know what such things cost, or what is said of one very thing found.
+Errands run side by side, end in at most five picks, know what others say of such things, and what such things cost.
+What they can't do yet is know what is said of the very thing found.
 
 ---
 
-## 1. Two more steps
+## 1. One more step
 
 | Step | Needed when | Brings |
 |---|---|---|
-| **ask** | a want's revision wasn't asked for yet | its orders: things, and now their market too |
 | **inquire** | the sift is done | orders: a report on each kind of thing left that nobody asked about |
 
 Today a report is on what the person named, or on the kind of thing when they named nothing, since it is asked for
 before anything is found. So for "a baby pacifier" the tests tell which to look for, but nobody looks up the very one
 picked. **Inquire** does, for the two or three models the sift leaves. It costs 18 s more, so it is for what was named by
-its kind alone, and it waits until the rest is quicker (§4).
+its kind alone, and it waits until the rest is quicker (§3).
 
 With several wants, each has its own price, so the choice between them is part of the advice: "The Yoyo 3 is 600 AED
 dearer, and what it adds is the newborn set. If you have one, take the Yoyo 2."
 
-## 2. The market
-
-"Cheap" means nothing without a market, and a price alone doesn't say why it is low. So the shopper asks the finders
-for the market of what a person wants, with a market order ([market-orders.md](../../docs/market-orders.md)), and the
-agent and the comparison read it as the finders wrote it: no averages, and no scale of conditions.
-
-- **Segment**: what a market is asked for, as an order's content: what, where, which years, never a price. A want names
-  the segment its thing belongs to.
-- **Market**: what the things in a segment are offered for, as one finder tells it: a line per listing, cheapest first.
-
-**The segment** is the agent's to write, beside a want's terms, or by itself when it only wants to know what something
-costs. It is the market order's content without `answer`, which the shopper adds: the terms hold what one person would
-take, the segment all such things, so it is wider than the terms and names no price. Segments with the same content,
-compared as JSON by meaning, are one, whoever they were written for.
-
-**Asking.** A segment is **due** when it was never asked for, when it was last asked for a week ago, or a day ago if no
-finder told its market then. A due segment is asked for when an errand's want names it or the agent reads its market.
-
-**Keeping.** A finding on a market order that has a file with the role `market` is the segment's market from that
-finder, in place of an older one. The shopper keeps where the finding is, and reads its files from the broker.
-
-**Reading.** The comparison has the lines of its wants' segments in front of it, so a price is read against things like
-it: a running car against running cars, not against the whole segment. The agent moves through a market with two tools:
-
-| Tool | Does |
-|---|---|
-| `read_market` | a segment's market: from each finder that told one its header, and its lines within a price range, a page at a time; how old each is, and whether a newer one was asked for |
-| `read_listing` | one listing, by the finding `read_market` named and its number there: its price, its address and all the finder has of its description |
-
-The agent then speaks of prices from the market, never from memory. The picks show each price beside what such things
-cost.
-
-## 3. Simpler shapes, and why not
+## 2. Simpler shapes, and why not
 
 - **A task in memory for each errand**, running from "ask" to "answer" like a script. The least code. But a restart
   loses it, a change halfway has to be threaded through every wait, and nobody can see where it stands.
 - **A workflow engine.** It would do this well, and be another server to run for a bot that serves a few people.
 
-## 4. In this order
+## 3. In this order
 
 Each is of use by itself, and each waits for its own go-ahead.
 
@@ -70,5 +37,6 @@ Each is of use by itself, and each waits for its own go-ahead.
 3. **Reports**: the order, the `openweb` finder, warnings and checks shown by sources. *Built.*
 4. **Sooner**: pages read side by side on Dubizzle, Amazon and noon, at one pace for each site. *Built.*
 5. **Watching**: 🔔, an errand that goes on looking for a month and speaks only of what makes its picks. *Built.*
-6. **Markets.**
+6. **Markets**: a segment beside each want, its market read beside the search and kept a week for everyone, picks
+   priced against like things, and `read_market` and `read_listing` for the agent. *Built.*
 7. **Inquire**: a report on the very models left.

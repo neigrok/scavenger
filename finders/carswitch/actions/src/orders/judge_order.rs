@@ -22,8 +22,8 @@ impl<'a> JudgeOrder<'a> {
 
 #[async_trait]
 impl Judge<CarQuery> for JudgeOrder<'_> {
-    fn brings(&self) -> Wanted {
-        Wanted::Items
+    fn brings(&self) -> &'static [Wanted] {
+        &[Wanted::Items]
     }
 
     async fn judge(&self, order: &Order) -> Result<Answer<CarQuery>, JudgeError> {

@@ -5,6 +5,7 @@ use shopper_domain::errand::ErrandId;
 use shopper_domain::goal::{
     Check, GoalChange, InquiryNumber, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
 };
+use shopper_domain::market::Segment;
 use shopper_domain::watch::Watch;
 use time::Duration;
 use uuid::Uuid;
@@ -106,11 +107,17 @@ impl ChangeErrandIn {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": { "number": number, "name": name_schema(), "terms": TermsIn::schema() },
+                        "properties": {
+                            "number": number,
+                            "name": name_schema(),
+                            "terms": TermsIn::schema(),
+                            "segment": SegmentIn::schema()
+                        },
                         "required": ["number"],
                         "additionalProperties": false
                     },
-                    "description": "Wants to look for otherwise. Terms are replaced whole, so give all of them."
+                    "description": "Wants to look for otherwise, or to price against another market. Terms and \
+                                    segments are replaced whole, so give all of them."
                 },
                 "drop": {
                     "type": "array",
@@ -147,11 +154,13 @@ impl ChangeErrandIn {
             .iter()
             .map(|change| {
                 let terms = change.terms.as_ref().map(TermsIn::terms).transpose()?;
+                let segment = change.segment.as_ref().map(SegmentIn::segment).transpose()?;
 
                 Ok(WantChange {
                     number: WantNumber::new(change.number),
                     name: change.name.clone(),
                     terms,
+                    segment,
                 })
             })
             .collect::<Result<Vec<_>, serde_json::Error>>()?;
@@ -176,6 +185,7 @@ struct WantChangeIn {
     number: u32,
     name: Option<String>,
     terms: Option<TermsIn>,
+    segment: Option<SegmentIn>,
 }
 
 #[derive(Deserialize)]
@@ -183,20 +193,27 @@ struct WantChangeIn {
 struct WantIn {
     name: String,
     terms: TermsIn,
+    segment: Option<SegmentIn>,
 }
 
 impl WantIn {
     fn schema() -> Value {
         json!({
             "type": "object",
-            "properties": { "name": name_schema(), "terms": TermsIn::schema() },
-            "required": ["name", "terms"],
+            "properties": {
+                "name": name_schema(),
+                "terms": TermsIn::schema(),
+                "segment": { "anyOf": [SegmentIn::schema(), { "type": "null" }] }
+            },
+            "required": ["name", "terms", "segment"],
             "additionalProperties": false
         })
     }
 
     fn want(&self) -> Result<NewWant, serde_json::Error> {
-        Ok(NewWant::new(self.name.trim(), self.terms.terms()?))
+        let segment = self.segment.as_ref().map(SegmentIn::segment).transpose()?;
+
+        Ok(NewWant::new(self.name.trim(), self.terms.terms()?).with_segment(segment))
     }
 }
 
@@ -399,6 +416,96 @@ impl CandidatesIn {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketIn {
+    errand: Uuid,
+    want: u32,
+    from: Option<u64>,
+    to: Option<u64>,
+    page: Option<usize>,
+}
+
+impl MarketIn {
+    pub fn schema() -> Value {
+        let amount = |description: &str| json!({ "type": "integer", "description": description });
+
+        json!({
+            "type": "object",
+            "properties": {
+                "errand": errand_schema(),
+                "want": { "type": "integer", "description": "The number of the want whose market to read." },
+                "from": amount("The lowest price to read, in whole units of the market's currency."),
+                "to": amount("The highest price to read, in whole units of the market's currency."),
+                "page": { "type": "integer", "description": "The page of those lines, from 1, which is the first when left out." }
+            },
+            "required": ["errand", "want"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn id(&self) -> ErrandId {
+        ErrandId::new(self.errand)
+    }
+
+    pub fn want(&self) -> WantNumber {
+        WantNumber::new(self.want)
+    }
+
+    pub fn from(&self) -> Option<u64> {
+        self.from
+    }
+
+    pub fn to(&self) -> Option<u64> {
+        self.to
+    }
+
+    pub fn page(&self) -> usize {
+        self.page.unwrap_or(1).max(1)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListingIn {
+    errand: Uuid,
+    want: u32,
+    source: String,
+    number: u32,
+}
+
+impl ListingIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "errand": errand_schema(),
+                "want": { "type": "integer", "description": "The number of the want whose market it is in." },
+                "source": { "type": "string", "description": "Whose market it is, as read_market names it." },
+                "number": { "type": "integer", "description": "Its number in that market, the second on its line." }
+            },
+            "required": ["errand", "want", "source", "number"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn id(&self) -> ErrandId {
+        ErrandId::new(self.errand)
+    }
+
+    pub fn want(&self) -> WantNumber {
+        WantNumber::new(self.want)
+    }
+
+    pub fn source(&self) -> &str {
+        self.source.trim()
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+}
+
 fn errand_schema() -> Value {
     json!({ "type": "string", "description": "The errand's id, as it was given to you." })
 }
@@ -516,5 +623,44 @@ impl TermsIn {
         let json = serde_json::to_string(self)?;
 
         Ok(Terms::new(&json))
+    }
+}
+
+// a market order's content without its answer (docs/market-orders.md §1): terms with no budget; written again from
+// here, the same segment is the same text, so its market is asked for once for whoever names it
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentIn {
+    want: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    constraints: Vec<ConstraintIn>,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    extra: Map<String, Value>,
+}
+
+impl SegmentIn {
+    pub fn schema() -> Value {
+        let mut schema = TermsIn::schema();
+        if let Some(properties) = schema["properties"].as_object_mut() {
+            properties.remove("budget");
+        }
+        schema["description"] = json!(
+            "All the things like this one, whose market its price is read against: the kind of thing, where, and \
+             what moves its price most, as the model or the years, in the terms' words. Wider than the terms: no \
+             budget, no constraint on price, condition or colour, since what is cheap is to be seen beside the rest. \
+             The same for the same kind of thing, as a market is read once for all who name it."
+        );
+
+        schema
+    }
+
+    pub fn segment(&self) -> Result<Segment, serde_json::Error> {
+        let json = serde_json::to_string(self)?;
+
+        Ok(Segment::new(&json))
     }
 }
