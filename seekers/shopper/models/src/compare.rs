@@ -265,7 +265,7 @@ mod tests {
         let case = Case::new(&goal, vec![grey, either], vec![&sofas[2]])
             .with_reports(vec![&report])
             .with_markets(vec![SegmentMarket::new(
-                goal.wants().iter().collect(),
+                goal.wants().iter().map(|want| want.name()).collect(),
                 market,
             )])
             .with_news(vec![sofas[1].number()]);

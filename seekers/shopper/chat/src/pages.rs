@@ -5,10 +5,11 @@ use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing, Warning};
 use shopper_domain::progress::{
-    InquiryProgress, Look, MarketLook, MarketProgress, Phase, Progress, SourceProgress,
-    WantProgress, WatchProgress,
+    InquiryProgress, Look, MarketLook, MarketProgress, Phase, Progress, ResearchLook,
+    SourceProgress, WantProgress, WatchProgress,
 };
 use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::research::{GuideLine, Research};
 use shopper_domain::watch::Round;
 use telegram_bot::messages::{Button as BotButton, Upload};
 use telegram_bot::pages::{Block, Page, Span, Task};
@@ -72,7 +73,7 @@ pub fn progress_page(progress: &Progress) -> Page {
     };
 
     let over = match progress.phase() {
-        Phase::Searching | Phase::Choosing => None,
+        Phase::Researching | Phase::Searching | Phase::Choosing => None,
         Phase::Picked(0) => Some(format!(
             "{title}: I looked at {found}, and none would do{unread}"
         )),
@@ -91,18 +92,27 @@ pub fn progress_page(progress: &Progress) -> Page {
         (None, _) => {}
     }
 
+    // what to look for is found out first, when they named no thing
+    let research = progress.research().map(|research| match research {
+        ResearchLook::Underway(round) => {
+            Task::new(&format!("Finding out what would do, round {round}…"), false)
+        }
+        ResearchLook::Over => Task::new("Found out what would do", true),
+    });
     // one want is followed source by source; of several, each is a line
-    let mut tasks = match progress.wants() {
+    let mut tasks = research.into_iter().collect::<Vec<_>>();
+    tasks.extend(match progress.wants() {
         [want] => source_tasks(want),
         wants => wants.iter().map(want_task).collect(),
-    };
+    });
     tasks.extend(progress.inquiries().iter().map(inquiry_task));
     let is_one_market = progress.markets().len() == 1;
     tasks.extend(progress.markets().iter().map(|market| market_task(market, is_one_market)));
 
     let choosing = match progress.phase() {
         Phase::Choosing => format!("Choosing among {found}…"),
-        Phase::Searching
+        Phase::Researching
+        | Phase::Searching
         | Phase::Picked(_)
         | Phase::Told
         | Phase::NothingFound
@@ -324,7 +334,12 @@ pub fn ending_page(
         pick_blocks(errand, place, pick, photos).into_iter().fold(page, Page::with_block)
     });
 
-    let folds = [passed_over_block(picks), said_block(&errand.reports())];
+    let guide = errand.research().and_then(Research::guide).unwrap_or_default();
+    let folds = [
+        guide_block(guide),
+        passed_over_block(picks),
+        said_block(&errand.reports()),
+    ];
     let folds = folds.into_iter().flatten().collect::<Vec<_>>();
     let page = match folds.is_empty() {
         true => page,
@@ -426,6 +441,32 @@ fn told_blocks(report: &Report, is_one_of_several: bool) -> Vec<Block> {
     });
 
     about.chain(answers).collect()
+}
+
+// why research chose what was looked for, each line with who says so
+fn guide_block(guide: &[GuideLine]) -> Option<Block> {
+    if guide.is_empty() {
+        return None;
+    }
+
+    let line = |line: &GuideLine| {
+        let mut spans = vec![Span::Plain(format!("• {}", line.says()))];
+        for (place, claim) in line.sources().iter().enumerate() {
+            let between = match place {
+                0 => " ",
+                _ => ", ",
+            };
+            spans.push(Span::Plain(between.to_owned()));
+            spans.push(source_link(claim));
+        }
+
+        Block::Paragraph(spans)
+    };
+
+    Some(Block::Fold {
+        summary: "Why I looked for these".to_owned(),
+        blocks: guide.iter().map(line).collect(),
+    })
 }
 
 // all that was said of such things, for whoever wants to see what the picks rest on
@@ -587,10 +628,11 @@ mod tests {
     use shopper_domain::errand::Stage;
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{
-        Check, Goal, GoalChange, NewInquiry, WantChange, WantNumber, Weight,
+        Check, Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
     };
-    use shopper_domain::market::Segment;
+    use shopper_domain::market::{NamedSegment, Segment};
     use shopper_domain::picks::{Checked, Fit, Glance};
+    use shopper_domain::research::{Conclusion, Lookups, Researched};
     use shopper_domain::search::{FinderId, OrderId};
     use shopper_domain::step::Work;
     use telegram_bot::messages::Action;
@@ -793,7 +835,7 @@ mod tests {
     fn a_question_is_answered_in_short_with_who_says_so_folded_under_it() {
         let sofa = sofa_errand(&["sofa"]);
         let inquiry = NewInquiry::new("Grey sofa", &questions());
-        let goal = Goal::new("Does it last?", &[], &[inquiry], Vec::new(), "").unwrap();
+        let goal = Goal::new("Does it last?", "", &[], &[inquiry], Vec::new(), "").unwrap();
         let errand = Errand::new(sofa.id(), sofa.person(), goal, sofa.started_at());
 
         let (asking, _) = errand.started().into_parts();
@@ -888,6 +930,104 @@ mod tests {
                 "> What owners and tests say: 1",
                 "> *What breaks?*",
                 "> • The legs come off. [A test, Jan 2026 https://example.com/tests/1]",
+                "[🔔 Watch for new ones watch]",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_errand_that_named_no_thing_first_finds_out_what_would_do_and_its_picks_say_why_these() {
+        let sofa = sofa_errand(&["sofa"]);
+        let goal = Goal::new(
+            "A sofa that lasts",
+            "A sofa for a family with a big dog",
+            &[],
+            &[],
+            Vec::new(),
+            "",
+        )
+        .unwrap();
+        let errand = Errand::new(sofa.id(), sofa.person(), goal, sofa.started_at());
+        let (researching, _) = errand.started().into_parts();
+
+        let sofas = Segment::new(r#"{"want":"sofa"}"#);
+        let lookups = Lookups::new(
+            vec![NewInquiry::new("Sofas for dogs", &questions())],
+            vec![NamedSegment::new("Sofa", sofas)],
+        );
+        let looking_up = told(
+            researching.clone(),
+            &[Fact::Researched {
+                revision: 1,
+                round: 1,
+                researched: Researched::More(lookups),
+            }],
+        );
+
+        let leather = NewWant::new("Leather sofa", Terms::new(r#"{"want":"leather sofa"}"#));
+        let conclusion = Conclusion::new(
+            vec![
+                GuideLine::new("Leather takes claws best", vec![legs()]),
+                GuideLine::new("Most cost 2,000 AED on Big shop", Vec::new()),
+            ],
+            vec![leather],
+            Vec::new(),
+            "",
+        );
+        let waited_at = looking_up.started_at() + Research::PATIENCE;
+        let (waited, _) = looking_up.clone().told(&Fact::TimePassed, waited_at).into_parts();
+        let searching = told(
+            waited,
+            &[Fact::Researched {
+                revision: 2,
+                round: 2,
+                researched: Researched::Concluded(conclusion),
+            }],
+        );
+        let pick = Pick::new(CandidateNumber::new(1), "Leather sofa", "It fits");
+        let picks = Picks::new("Take it.", vec![pick], Vec::new());
+        let order = searching.searches().last().unwrap().order();
+        let answered = told(searching.clone(), &[found(order, "Big shop", 1, None)]);
+
+        let [researching, looking_up, searching] = [researching, looking_up, searching]
+            .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
+        let answer = ending_page(&answered, &Ending::Picked(picks), &HashMap::new());
+
+        assert_eq!(
+            researching,
+            [
+                "# A sofa that lasts",
+                "[ ] Finding out what would do, round 1…",
+                "[Stop stop]",
+            ]
+        );
+        assert_eq!(
+            looking_up,
+            [
+                "# A sofa that lasts",
+                "[ ] Finding out what would do, round 1…",
+                "[ ] Reading what people say of Sofas for dogs…",
+                "[ ] Reading the market…",
+                "[Stop stop]",
+            ]
+        );
+        assert_eq!(
+            searching[1..3],
+            ["[x] Found out what would do", "[ ] Asking around…"]
+        );
+        assert_eq!(
+            lines(answer.blocks()),
+            [
+                "# A sofa that lasts",
+                "Take it.",
+                "---",
+                "*1. Leather sofa* · no price given",
+                "+ It fits",
+                "[✅ liked/1] [❌ disliked/1]",
+                "---",
+                "> Why I looked for these",
+                "> • Leather takes claws best [A test, Jan 2026 https://example.com/tests/1]",
+                "> • Most cost 2,000 AED on Big shop",
                 "[🔔 Watch for new ones watch]",
             ]
         );

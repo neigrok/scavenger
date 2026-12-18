@@ -5,6 +5,7 @@ use shopper_domain::errand::{Errand, ErrandId, Stage};
 use shopper_domain::goal::Goal;
 use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Shortlist};
+use shopper_domain::research::Research;
 use shopper_domain::search::Search;
 use shopper_domain::watch::{Round, Watch};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -13,8 +14,8 @@ use uuid::Uuid;
 
 use crate::candidates::CandidateTable;
 use crate::documents::{
-    EndingDocument, GoalDocument, RoundDocument, SearchDocument, ShortlistDocument, WatchDocument,
-    milliseconds, read, time, written,
+    EndingDocument, GoalDocument, ResearchDocument, RoundDocument, SearchDocument,
+    ShortlistDocument, WatchDocument, milliseconds, read, time, written,
 };
 
 pub struct ErrandStore {
@@ -26,8 +27,10 @@ struct ErrandRow {
     id: String,
     person: i64,
     goal: String,
+    research: Option<String>,
     searches: String,
     stage: String,
+    research_round: Option<u32>,
     shortlist: Option<String>,
     ending: Option<String>,
     round: Option<String>,
@@ -42,14 +45,21 @@ impl ErrandRow {
     fn new(errand: &Errand) -> Result<Self, StoreError> {
         let searches = errand.searches().iter().map(SearchDocument::from).collect::<Vec<_>>();
 
-        let (stage, round, shortlist, ending) = match errand.stage() {
-            Stage::Searching { .. } => ("searching", None, None, None),
-            Stage::Sifting(round) => ("sifting", Some(round), None, None),
-            Stage::Comparing(round, shortlist) => ("comparing", Some(round), Some(shortlist), None),
-            Stage::Answering(round, ending) => ("answering", Some(round), None, Some(ending)),
-            Stage::Answered(ending) => ("answered", None, None, Some(ending)),
-            Stage::Stopped => ("stopped", None, None, None),
+        let (stage, research_round, round, shortlist, ending) = match errand.stage() {
+            Stage::Researching(research_round) => {
+                ("researching", Some(*research_round), None, None, None)
+            }
+            Stage::LookingUp { round, .. } => ("looking_up", Some(*round), None, None, None),
+            Stage::Searching { .. } => ("searching", None, None, None, None),
+            Stage::Sifting(round) => ("sifting", None, Some(round), None, None),
+            Stage::Comparing(round, shortlist) => {
+                ("comparing", None, Some(round), Some(shortlist), None)
+            }
+            Stage::Answering(round, ending) => ("answering", None, Some(round), None, Some(ending)),
+            Stage::Answered(ending) => ("answered", None, None, None, Some(ending)),
+            Stage::Stopped => ("stopped", None, None, None, None),
         };
+        let research = errand.research().map(|research| written(&ResearchDocument::from(research)));
         let shortlist = shortlist.map(|shortlist| written(&ShortlistDocument::from(shortlist)));
         let ending = ending.map(|ending| written(&EndingDocument::from(ending)));
         let round = round.and_then(RoundDocument::new).map(|round| written(&round));
@@ -59,8 +69,10 @@ impl ErrandRow {
             id: errand.id().to_string(),
             person: errand.person().value(),
             goal: written(&GoalDocument::from(errand.goal()))?,
+            research: research.transpose()?,
             searches: written(&searches)?,
             stage: stage.to_owned(),
+            research_round,
             shortlist: shortlist.transpose()?,
             ending: ending.transpose()?,
             round: round.transpose()?,
@@ -87,6 +99,8 @@ impl ErrandRow {
             |reason: &str| StoreError::new("read an errand", &format!("{id} {reason}"));
 
         let goal = Goal::from(read::<GoalDocument>(&self.goal)?);
+        let research = self.research.as_deref().map(read::<ResearchDocument>).transpose()?;
+        let research = research.map(Research::from);
         let searches = read::<Vec<SearchDocument>>(&self.searches)?
             .into_iter()
             .map(Search::try_from)
@@ -103,6 +117,17 @@ impl ErrandRow {
         let watch = watch.map(Watch::try_from).transpose()?;
         // only a search wakes at a time of its own: the others' is their watch's
         let stage = match (self.stage.as_str(), self.wakes_at, shortlist, ending) {
+            ("researching", _, None, None) => match self.research_round {
+                Some(round) => Stage::Researching(round),
+                None => return Err(unreadable("is researching, in no round")),
+            },
+            ("looking_up", Some(wakes_at), None, None) => match self.research_round {
+                Some(round) => Stage::LookingUp {
+                    round,
+                    wakes_at: time(wakes_at)?,
+                },
+                None => return Err(unreadable("is looking up, for no round")),
+            },
             ("searching", Some(wakes_at), None, None) => Stage::Searching {
                 wakes_at: time(wakes_at)?,
             },
@@ -121,7 +146,7 @@ impl ErrandRow {
         let person = TelegramId::new(self.person);
         let started = Errand::new(id, person, goal, time(self.started_at)?);
 
-        Ok(started.restored(stage, searches, candidates, watch, self.version))
+        Ok(started.restored(research, stage, searches, candidates, watch, self.version))
     }
 }
 
@@ -138,14 +163,17 @@ impl ErrandStore {
 
         let inserted = sqlx::query(
             "INSERT INTO errands \
-             (id, person, goal, searches, stage, shortlist, ending, round, watch, watching, wakes_at, started_at, \
-             version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+             (id, person, goal, research, searches, stage, research_round, shortlist, ending, round, watch, watching, \
+             wakes_at, started_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (id) DO NOTHING",
         )
         .bind(row.id)
         .bind(row.person)
         .bind(row.goal)
+        .bind(row.research)
         .bind(row.searches)
         .bind(row.stage)
+        .bind(row.research_round)
         .bind(row.shortlist)
         .bind(row.ending)
         .bind(row.round)
@@ -171,12 +199,14 @@ impl ErrandStore {
         let row = ErrandRow::new(errand)?;
 
         let replaced = sqlx::query(
-            "UPDATE errands SET goal = ?, searches = ?, stage = ?, shortlist = ?, ending = ?, round = ?, watch = ?, \
-             watching = ?, wakes_at = ?, version = ? WHERE id = ? AND version = ?",
+            "UPDATE errands SET goal = ?, research = ?, searches = ?, stage = ?, research_round = ?, shortlist = ?, \
+             ending = ?, round = ?, watch = ?, watching = ?, wakes_at = ?, version = ? WHERE id = ? AND version = ?",
         )
         .bind(row.goal)
+        .bind(row.research)
         .bind(row.searches)
         .bind(row.stage)
+        .bind(row.research_round)
         .bind(row.shortlist)
         .bind(row.ending)
         .bind(row.round)

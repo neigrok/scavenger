@@ -194,7 +194,9 @@ impl Check {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GoalError {
-    #[error("nothing is left to look for: a goal has at least one want, or something to find out")]
+    #[error(
+        "nothing is left to look for: a goal has at least one want, something to find out, or a brief to research"
+    )]
     Nothing,
     #[error("it has no want {}: its wants are {}", .number.value(), .wants.join(", "))]
     UnknownWant {
@@ -206,11 +208,13 @@ pub enum GoalError {
 }
 
 // what an errand is after: one want or several, any of which would do, what to find out about such things, what to check
-// of each one found, and the person's taste in plain words. A goal with no wants is a question: all there is to it is to
-// find out
+// of each one found, and the person's taste in plain words. A goal with neither wants nor a brief is a question: all there
+// is to it is to find out
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Goal {
     title: String,
+    // what matters to them when they named no thing, for research to find out what would do; empty when they named it
+    brief: String,
     wants: Vec<Want>,
     inquiries: Vec<Inquiry>,
     checks: Vec<Check>,
@@ -232,6 +236,7 @@ pub struct WantChange {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GoalChange {
     pub title: Option<String>,
+    pub brief: Option<String>,
     pub added: Vec<NewWant>,
     pub changed: Vec<WantChange>,
     pub dropped: Vec<WantNumber>,
@@ -244,12 +249,13 @@ pub struct GoalChange {
 impl Goal {
     pub fn new(
         title: &str,
+        brief: &str,
         wants: &[NewWant],
         inquiries: &[NewInquiry],
         checks: Vec<Check>,
         notes: &str,
     ) -> Result<Self, GoalError> {
-        if wants.is_empty() && inquiries.is_empty() {
+        if brief.is_empty() && wants.is_empty() && inquiries.is_empty() {
             return Err(GoalError::Nothing);
         }
 
@@ -262,12 +268,15 @@ impl Goal {
             .map(|(number, inquiry)| Inquiry::new(InquiryNumber::new(number), inquiry, 1))
             .collect();
 
-        Ok(Self::restored(title, wants, inquiries, checks, notes, 1))
+        Ok(Self::restored(
+            title, brief, wants, inquiries, checks, notes, 1,
+        ))
     }
 
     // a goal as it was kept
     pub fn restored(
         title: &str,
+        brief: &str,
         wants: Vec<Want>,
         inquiries: Vec<Inquiry>,
         checks: Vec<Check>,
@@ -276,6 +285,7 @@ impl Goal {
     ) -> Self {
         Self {
             title: title.to_owned(),
+            brief: brief.to_owned(),
             wants,
             inquiries,
             checks,
@@ -329,12 +339,14 @@ impl Goal {
             inquiries.push(Inquiry::new(InquiryNumber::new(number), added, revision));
         }
 
-        if wants.is_empty() && inquiries.is_empty() {
+        let brief = change.brief.clone().unwrap_or_else(|| self.brief.clone());
+        if brief.is_empty() && wants.is_empty() && inquiries.is_empty() {
             return Err(GoalError::Nothing);
         }
 
         let changed = Self {
             title: change.title.clone().unwrap_or_else(|| self.title.clone()),
+            brief,
             wants,
             inquiries,
             checks: change.checks.clone().unwrap_or_else(|| self.checks.clone()),
@@ -370,11 +382,15 @@ impl Goal {
 
     // nothing is to be bought: they want to know
     pub fn is_question(&self) -> bool {
-        self.wants.is_empty()
+        self.wants.is_empty() && self.brief.is_empty()
     }
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    pub fn brief(&self) -> &str {
+        &self.brief
     }
 
     pub fn wants(&self) -> &[Want] {
@@ -484,7 +500,7 @@ mod tests {
             ),
         ];
 
-        let mut goal = Goal::new("A sofa", &wants, &[], Vec::new(), "").unwrap();
+        let mut goal = Goal::new("A sofa", "", &wants, &[], Vec::new(), "").unwrap();
         let mut lines = Vec::new();
         for (name, change) in &changes {
             goal = goal.changed(change).unwrap();

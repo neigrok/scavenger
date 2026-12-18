@@ -3,6 +3,7 @@ use time::OffsetDateTime;
 use crate::candidate::{CandidateNumber, Find, FindingPlace, Mark};
 use crate::picks::{Glance, Picks};
 use crate::report::Report;
+use crate::research::Researched;
 use crate::search::{FinderId, OrderId};
 use crate::showing::Showing;
 use crate::step::Work;
@@ -62,6 +63,11 @@ pub enum Fact {
     Asked {
         order: OrderId,
         finders: Vec<(FinderId, String)>,
+    },
+    Researched {
+        revision: u32,
+        round: u32,
+        researched: Researched,
     },
     Sifted {
         revision: u32,

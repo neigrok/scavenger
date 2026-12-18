@@ -18,6 +18,7 @@ use shopper_actions::messages::hear::Hear;
 use shopper_actions::steps::release_steps::ReleaseSteps;
 use shopper_actions::workers::work::Worker;
 use shopper_agent::llm_agent::LlmAgent;
+use shopper_agent::research::LlmResearcher;
 use shopper_agent::tools::ShopperTools;
 use shopper_chat::telegram::{TelegramChat, TelegramInbox};
 use shopper_domain::step::Lane;
@@ -43,6 +44,9 @@ use crate::work::Working;
 // the model the shopper talks as, sifts and compares with, and the one asked when it declines
 const MODEL: &str = "claude-sonnet-5-5";
 const FALLBACK: &str = "claude-sonnet-5";
+// research chooses what is looked for at all, so it takes the strongest model and its time
+const RESEARCH_MODEL: &str = "claude-opus-5-5";
+const RESEARCH_FALLBACK: &str = "claude-opus-5";
 // past its most tool calls in a turn, the model answers with what it has
 const MOST_CALLS: usize = 10;
 // past this, a turn is given up and the person asked to write again; a stop waits for it
@@ -103,6 +107,14 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let sifter = LlmSifter::new(Box::new(sifting));
     let comparing = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "medium", 8000));
     let comparer = LlmComparer::new(Box::new(comparing));
+    let researching = Claude::new(Config::new(
+        &llm_key,
+        RESEARCH_MODEL,
+        RESEARCH_FALLBACK,
+        "high",
+        16000,
+    ));
+    let researcher = LlmResearcher::new(Box::new(researching));
 
     let released = ReleaseSteps::new(&steps, &batches).run().await?;
     info!(people = people.all().len(), released, "the shopper listens");
@@ -125,7 +137,7 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let follow_log = FollowLog::new(&broker, &cursor, &steps, &errands, &batches);
     let wake_errands = WakeErrands::new(&errands, &batches);
     let paint_errands = PaintErrands::new(&errands, &live_messages, &chat);
-    let worker = Worker::new(&broker, &markets, &sifter, &comparer, &chat);
+    let worker = Worker::new(&broker, &markets, &researcher, &sifter, &comparer, &chat);
     let lanes = [
         (Lane::Broker, BROKER_WORKERS),
         (Lane::Models, MODEL_WORKERS),

@@ -2,7 +2,6 @@ use seeker::port::Broker;
 use shopper_domain::candidate::Mark;
 use shopper_domain::errand::{Errand, Stage};
 use shopper_domain::fact::Fact;
-use shopper_domain::market::Segment;
 use shopper_domain::step::Trouble;
 
 use crate::findings::Findings;
@@ -65,11 +64,11 @@ impl<'a> Compare<'a> {
             let Some(text) = self.findings.market(market).await.map_err(broker_trouble)? else {
                 continue;
             };
-            let wants = errand.goal().wants().iter();
-            let wants =
-                wants.filter(|want| want.segment().map(Segment::id) == Some(market.segment()));
 
-            segment_markets.push(SegmentMarket::new(wants.collect(), text));
+            segment_markets.push(SegmentMarket::new(
+                errand.segment_names(market.segment()),
+                text,
+            ));
         }
 
         let case = Case::new(errand.goal(), things, turned_down)

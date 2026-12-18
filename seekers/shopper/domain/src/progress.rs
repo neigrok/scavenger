@@ -117,6 +117,14 @@ impl MarketProgress {
     }
 }
 
+// how far finding out what to look for is
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResearchLook {
+    // in this round, which reads what the ones before it brought
+    Underway(u32),
+    Over,
+}
+
 // how its watch is going, as its person is told
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WatchProgress {
@@ -168,6 +176,7 @@ impl WatchProgress {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    Researching,
     Searching,
     Choosing,
     // with this many picks, shown in a message of their own
@@ -183,6 +192,8 @@ pub enum Phase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Progress {
     title: String,
+    // none when its person named what to look for
+    research: Option<ResearchLook>,
     wants: Vec<WantProgress>,
     inquiries: Vec<InquiryProgress>,
     markets: Vec<MarketProgress>,
@@ -196,6 +207,7 @@ impl Progress {
     pub fn new(errand: &Errand) -> Self {
         // while a round of its watch looks at the news, its person has the answer they had
         let phase = match (errand.stage(), errand.ending()) {
+            (Stage::Researching(_) | Stage::LookingUp { .. }, _) => Phase::Researching,
             (Stage::Searching { .. }, _) => Phase::Searching,
             (Stage::Stopped, _) => Phase::Stopped,
             (_, Some(Ending::Picked(picks))) => Phase::Picked(picks.picks().len()),
@@ -210,6 +222,18 @@ impl Progress {
                 None,
             ) => Phase::Choosing,
         };
+
+        let research = errand.research().map(|_| match errand.stage() {
+            Stage::Researching(round) | Stage::LookingUp { round, .. } => {
+                ResearchLook::Underway(*round)
+            }
+            Stage::Searching { .. }
+            | Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answering(..)
+            | Stage::Answered(_)
+            | Stage::Stopped => ResearchLook::Over,
+        });
 
         let look = |search: &Search| match search.state() {
             SearchState::Failed => None,
@@ -269,11 +293,11 @@ impl Progress {
             })
         });
 
-        // a market known lately was asked of nobody
-        let markets = errand.goal().segments().into_iter().filter_map(|segment| {
+        // a market known lately was asked of nobody; one read for research is named as it asked for it
+        let markets = errand.segments().into_iter().filter_map(|segment| {
             let order = errand.id().market_order(segment.id());
             let search = errand.searches().iter().find(|search| search.order() == order)?;
-            let names = errand.goal().wants().iter().filter(|want| want.segment() == Some(segment));
+            let names = errand.segment_names(segment.id());
 
             let is_told = search.sources().is_empty()
                 || search.sources().iter().any(|source| *source.state() == SourceState::Done);
@@ -291,7 +315,7 @@ impl Progress {
             };
 
             Some(MarketProgress {
-                names: names.map(|want| want.name().to_owned()).collect(),
+                names: names.into_iter().map(str::to_owned).collect(),
                 look,
             })
         });
@@ -312,7 +336,9 @@ impl Progress {
             let looking_at = match errand.stage() {
                 Stage::Sifting(round @ Round::News { .. })
                 | Stage::Comparing(round @ Round::News { .. }, _) => Some(round.news().len()),
-                Stage::Searching { .. }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
                 | Stage::Sifting(Round::First)
                 | Stage::Comparing(Round::First, _)
                 | Stage::Answering(..)
@@ -333,6 +359,7 @@ impl Progress {
 
         Self {
             title: errand.goal().title().to_owned(),
+            research,
             wants: wants.collect(),
             inquiries: inquiries.collect(),
             markets: markets.collect(),
@@ -345,6 +372,10 @@ impl Progress {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    pub fn research(&self) -> Option<ResearchLook> {
+        self.research
     }
 
     pub fn wants(&self) -> &[WantProgress] {
@@ -398,7 +429,7 @@ impl Progress {
         }
 
         match self.phase {
-            Phase::Searching | Phase::Choosing => false,
+            Phase::Researching | Phase::Searching | Phase::Choosing => false,
             Phase::Picked(_)
             | Phase::Told
             | Phase::NothingFound

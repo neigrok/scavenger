@@ -166,7 +166,7 @@ mod tests {
         let follow_log = FollowLog::new(&broker, &cursor, &kept, &kept, &batches);
         let wake_errands = WakeErrands::new(&kept, &batches);
         let paint_errands = PaintErrands::new(&kept, &kept, &chat);
-        let worker = Worker::new(&broker, &kept, &models, &models, &chat);
+        let worker = Worker::new(&broker, &kept, &models, &models, &models, &chat);
         let lanes = [Lane::Broker, Lane::Models, Lane::Chat].map(|lane| {
             Working::new(
                 lane,

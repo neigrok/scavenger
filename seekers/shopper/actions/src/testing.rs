@@ -6,12 +6,13 @@ use shopper_domain::answer::{Answer, Delivery};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::{Errand, ErrandId, TurnId};
-use shopper_domain::goal::{Goal, NewWant, Terms};
-use shopper_domain::market::{Market, SegmentId};
+use shopper_domain::goal::{Goal, NewInquiry, NewWant, Terms};
+use shopper_domain::market::{Market, NamedSegment, Segment, SegmentId};
 use shopper_domain::message::{Message, MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Fit, Glance, Pick, Picks};
 use shopper_domain::progress::Progress;
+use shopper_domain::research::{Conclusion, GuideLine, Lookups, Researched};
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId, StepState};
 use shopper_domain::transcript::Line;
@@ -22,7 +23,7 @@ use tokio::sync::Mutex;
 
 use crate::agent::{Agent, AgentError, Briefing};
 use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
-use crate::models::{Case, Comparer, ModelError, Sifter};
+use crate::models::{Case, Comparer, Dossier, ModelError, Researcher, Sifter};
 use crate::repositories::{
     AnswerRepository, Batches, CommitError, CursorRepository, ErrandRepository,
     LiveMessageRepository, MarketRepository, MessageRepository, ShowingRepository, StepRepository,
@@ -44,7 +45,7 @@ pub fn errand(person: i64, nth: u32, wants: &[&str]) -> Errand {
         .iter()
         .map(|want| NewWant::new(want, Terms::new(&format!(r#"{{"want":"{want}"}}"#))))
         .collect::<Vec<_>>();
-    let Ok(goal) = Goal::new(&title, &wants, &[], Vec::new(), "") else {
+    let Ok(goal) = Goal::new(&title, "", &wants, &[], Vec::new(), "") else {
         unreachable!("an errand has a want");
     };
 
@@ -627,7 +628,8 @@ impl CursorRepository for FakeCursor {
     }
 }
 
-// likes and picks everything it is given, in the order it was found, and keeps a line for each thing it read
+// likes and picks everything it is given, in the order it was found, and keeps a line for each thing it read. Research
+// first asks of the goal's title and its market, then looks for what the first report it read is about
 #[derive(Default)]
 pub struct FakeModels {
     read: Mutex<Vec<String>>,
@@ -657,12 +659,59 @@ impl FakeModels {
         }
 
         for market in case.markets() {
-            let wants = market.wants().iter().map(|want| want.name()).collect::<Vec<_>>();
             let lines = market.text().lines().join("; ");
-            let line = format!("{doing} pricing {} by: {lines}", wants.join(" or "));
+            let line = format!(
+                "{doing} pricing {} by: {lines}",
+                market.names().join(" or ")
+            );
 
             self.read.lock().await.push(line);
         }
+    }
+}
+
+#[async_trait]
+impl Researcher for FakeModels {
+    async fn research(&self, dossier: &Dossier<'_>) -> Result<Researched, ModelError> {
+        let goal = dossier.goal();
+        let mut read = vec![format!(
+            "researched round {} for {}",
+            dossier.round(),
+            goal.brief()
+        )];
+        let claims = dossier.reports().iter().flat_map(|report| report.claims());
+        read.extend(claims.map(|claim| format!("researched knowing: {}", claim.says())));
+        for market in dossier.markets() {
+            let lines = market.text().lines().join("; ");
+            read.push(format!(
+                "researched pricing {} by: {lines}",
+                market.names().join(" or ")
+            ));
+        }
+        self.read.lock().await.extend(read);
+
+        let report = dossier.reports().first();
+        if report.is_none() && !dossier.is_last() {
+            let questions = ["What do owners say?".to_owned()];
+            let inquiry = NewInquiry::new(goal.title(), &questions);
+            let segment = Segment::new(&format!(r#"{{"want":"{}"}}"#, goal.title()));
+            let market = NamedSegment::new(goal.title(), segment);
+
+            return Ok(Researched::More(Lookups::new(vec![inquiry], vec![market])));
+        }
+
+        let about = report.map_or(goal.title(), |report| report.about());
+        let want = NewWant::new(about, Terms::new(&format!(r#"{{"want":"{about}"}}"#)));
+        let claims = report.into_iter().flat_map(|report| report.claims());
+        let sources = claims.take(1).cloned().collect();
+        let guide = vec![GuideLine::new(&format!("{about} would do"), sources)];
+
+        Ok(Researched::Concluded(Conclusion::new(
+            guide,
+            vec![want],
+            goal.checks().to_vec(),
+            goal.notes(),
+        )))
     }
 }
 

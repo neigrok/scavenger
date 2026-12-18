@@ -14,7 +14,7 @@ pub fn sofa_goal() -> Goal {
         Check::new("Washable cover", Weight::Nice),
     ];
 
-    Goal::new("A sofa", &wants, &[], checks, "No leather").unwrap()
+    Goal::new("A sofa", "", &wants, &[], checks, "No leather").unwrap()
 }
 
 pub fn sofa(number: u32) -> Candidate {

@@ -8,11 +8,12 @@ use crate::batch::{Batch, Outcome, Write};
 use crate::candidate::{Candidate, CandidateNumber, Find, Mark};
 use crate::fact::Fact;
 use crate::goal::{Goal, GoalChange, GoalError, Inquiry, Want};
-use crate::market::{Market, SegmentId};
+use crate::market::{Market, NamedSegment, Segment, SegmentId};
 use crate::message::MessageId;
 use crate::people::TelegramId;
 use crate::picks::{Ending, Glance, PassedOver, Pick, Picks, Shortlist};
 use crate::report::Report;
+use crate::research::{Research, Researched};
 use crate::search::{OrderId, Search, SearchState, Sought, SourceState};
 use crate::step::{Step, Work};
 use crate::watch::{Round, Watch};
@@ -96,8 +97,17 @@ impl fmt::Display for ErrandId {
 // how far an errand is, with what it goes on from there
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
+    // finding out what to look for: the round reads what the ones before it brought, and asks for more or concludes
+    Researching(u32),
+    // what a round of research asked for is looked up; whatever came by then is read at wakes_at
+    LookingUp {
+        round: u32,
+        wakes_at: OffsetDateTime,
+    },
     // its wants and inquiries are looked for; whatever came by then is looked at again at wakes_at
-    Searching { wakes_at: OffsetDateTime },
+    Searching {
+        wakes_at: OffsetDateTime,
+    },
     Sifting(Round),
     Comparing(Round, Shortlist),
     Answering(Round, Ending),
@@ -120,6 +130,8 @@ pub struct Errand {
     id: ErrandId,
     person: TelegramId,
     goal: Goal,
+    // how it finds out what to look for, when its person said what matters and named no thing
+    research: Option<Research>,
     stage: Stage,
     // one for each revision of each want and of each inquiry, and for each watch; those of no matter by now among them
     searches: Vec<Search>,
@@ -145,13 +157,22 @@ impl Errand {
     const ASKED_FOR: Duration = Duration::minutes(15);
 
     pub fn new(id: ErrandId, person: TelegramId, goal: Goal, started_at: OffsetDateTime) -> Self {
+        let (research, stage) = match goal.brief().is_empty() {
+            true => (
+                None,
+                Stage::Searching {
+                    wakes_at: started_at,
+                },
+            ),
+            false => (Some(Research::new()), Stage::Researching(1)),
+        };
+
         Self {
             id,
             person,
             goal,
-            stage: Stage::Searching {
-                wakes_at: started_at,
-            },
+            research,
+            stage,
             searches: Vec::new(),
             candidates: Vec::new(),
             watch: None,
@@ -163,6 +184,7 @@ impl Errand {
     // an errand as it was kept
     pub fn restored(
         self,
+        research: Option<Research>,
         stage: Stage,
         searches: Vec<Search>,
         candidates: Vec<Candidate>,
@@ -170,6 +192,7 @@ impl Errand {
         version: u32,
     ) -> Self {
         Self {
+            research,
             stage,
             searches,
             candidates,
@@ -221,7 +244,9 @@ impl Errand {
 
         let told = match fact {
             Fact::Stopped => match self.stage {
-                Stage::Searching { .. }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
                 | Stage::Sifting(Round::First)
                 | Stage::Comparing(Round::First, _)
                 | Stage::Answering(Round::First, _) => self.unwatched(now).at(Stage::Stopped),
@@ -261,7 +286,7 @@ impl Errand {
                 search.heard_from(finder, SourceState::Failing { reason })
             }),
             // it chooses among what it had when it began to, by the reports it had
-            Fact::Reported { .. } if !self.is_searching() => self,
+            Fact::Reported { .. } if !self.is_looking() => self,
             Fact::Reported { order, report } => {
                 self.with_search(*order, |search| search.reported(report))
             }
@@ -280,6 +305,40 @@ impl Errand {
                 self.with_search(*order, |search| search.asked(finders))
             }
             Fact::Failed(Work::Ask(order)) => self.with_search(*order, Search::failed),
+            Fact::Researched {
+                revision: researched,
+                round: number,
+                researched: research,
+            } => match self.stage {
+                Stage::Researching(round) if *researched == revision && round == *number => {
+                    self.researched(round, research, now)
+                }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
+                | Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
+                | Stage::Answered(_)
+                | Stage::Stopped => self,
+            },
+            // what can't be found out leaves nothing to look for
+            Fact::Failed(Work::Research {
+                revision: failed,
+                round: number,
+            }) => match self.stage {
+                Stage::Researching(round) if *failed == revision && round == *number => {
+                    self.at(Stage::Answering(Round::First, Ending::Failed))
+                }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
+                | Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
+                | Stage::Answered(_)
+                | Stage::Stopped => self,
+            },
             Fact::Sifted {
                 revision: sifted,
                 round: number,
@@ -289,7 +348,9 @@ impl Errand {
                     let next = self.sifted(round, glances);
                     self.at(next)
                 }
-                Stage::Searching { .. }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
                 | Stage::Sifting(_)
                 | Stage::Comparing(..)
                 | Stage::Answering(..)
@@ -305,7 +366,9 @@ impl Errand {
                     let next = Self::compared(round, shortlist, picks);
                     self.at(next)
                 }
-                Stage::Searching { .. }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
                 | Stage::Sifting(_)
                 | Stage::Comparing(..)
                 | Stage::Answering(..)
@@ -332,7 +395,9 @@ impl Errand {
                     };
                     self.at(next)
                 }
-                Stage::Searching { .. }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
                 | Stage::Sifting(_)
                 | Stage::Comparing(..)
                 | Stage::Answering(..)
@@ -356,7 +421,9 @@ impl Errand {
 
                     Self { watch, ..self }.at(Stage::Answered(ending))
                 }
-                Stage::Searching { .. }
+                Stage::Researching(_)
+                | Stage::LookingUp { .. }
+                | Stage::Searching { .. }
                 | Stage::Sifting(_)
                 | Stage::Comparing(..)
                 | Stage::Answering(..)
@@ -392,7 +459,14 @@ impl Errand {
     pub fn needs(&self) -> Vec<Work> {
         let revision = self.goal.revision();
         let next = match &self.stage {
-            Stage::Searching { .. } | Stage::Answered(_) | Stage::Stopped => None,
+            Stage::Researching(round) => Some(Work::Research {
+                revision,
+                round: *round,
+            }),
+            Stage::LookingUp { .. }
+            | Stage::Searching { .. }
+            | Stage::Answered(_)
+            | Stage::Stopped => None,
             Stage::Sifting(round) => Some(Work::Sift {
                 revision,
                 round: round.number(),
@@ -431,18 +505,47 @@ impl Errand {
                 let mut inquiries = self.goal.inquiries().iter();
                 inquiries.any(|inquiry| search.reports_on(inquiry))
             }
-            Sought::Market(segment) => {
-                self.goal.segments().iter().any(|named| named.id() == *segment)
-            }
+            Sought::Market(segment) => self.segments().iter().any(|named| named.id() == *segment),
         }
     }
 
-    // its own search is open while it searches, and a watch's until the watch is over. A market is let finish unless it
-    // is stopped, since what it tells is kept for every errand
+    // how the things of a segment it reads are called: by the wants that name it, or as its research asked for it
+    pub fn segment_names(&self, segment: SegmentId) -> Vec<&str> {
+        let wants = self.goal.wants().iter();
+        let wants = wants.filter(|want| want.segment().map(Segment::id) == Some(segment));
+        let researched = self.research.iter().flat_map(Research::markets);
+        let researched = researched.filter(|market| market.segment().id() == segment);
+
+        let mut names = Vec::new();
+        for name in wants.map(Want::name).chain(researched.map(NamedSegment::name)) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+
+        names
+    }
+
+    // the segments whose markets it reads: its wants' and its research's, each once
+    pub fn segments(&self) -> Vec<&Segment> {
+        let mut segments = self.goal.segments();
+        let researched = self.research.iter().flat_map(Research::markets);
+
+        for market in researched.map(|market| market.segment()) {
+            if !segments.contains(&market) {
+                segments.push(market);
+            }
+        }
+
+        segments
+    }
+
+    // its own search is open while it looks, and a watch's until the watch is over. A market is let finish unless it is
+    // stopped, since what it tells is kept for every errand
     fn keeps_open(&self, search: &Search) -> bool {
         match (search.sought(), search.watch()) {
             (Sought::Market(_), _) => self.stage != Stage::Stopped,
-            (Sought::Things(_) | Sought::Report { .. }, None) => self.is_searching(),
+            (Sought::Things(_) | Sought::Report { .. }, None) => self.is_looking(),
             (Sought::Things(_) | Sought::Report { .. }, Some(number)) => {
                 self.watch.as_ref().is_some_and(|watch| watch.is_on() && watch.number() == number)
             }
@@ -516,7 +619,9 @@ impl Errand {
             | Stage::Sifting(Round::News { before: ending, .. })
             | Stage::Comparing(Round::News { before: ending, .. }, _)
             | Stage::Answering(Round::News { before: ending, .. }, _) => Some(ending),
-            Stage::Searching { .. }
+            Stage::Researching(_)
+            | Stage::LookingUp { .. }
+            | Stage::Searching { .. }
             | Stage::Sifting(Round::First)
             | Stage::Comparing(Round::First, _)
             | Stage::Answering(Round::First, _)
@@ -527,7 +632,9 @@ impl Errand {
     // it still has something to do for its person before they are answered
     pub fn is_open(&self) -> bool {
         match self.stage {
-            Stage::Searching { .. }
+            Stage::Researching(_)
+            | Stage::LookingUp { .. }
+            | Stage::Searching { .. }
             | Stage::Sifting(Round::First)
             | Stage::Comparing(Round::First, _)
             | Stage::Answering(Round::First, _) => true,
@@ -544,14 +651,28 @@ impl Errand {
         self.watch.as_ref().is_some_and(Watch::is_on)
     }
 
-    // there is something to look out for: a question has nothing to buy
+    // there is something to look out for: a question has nothing to buy, while research finds what to look for
     pub fn can_be_watched(&self) -> bool {
-        self.stage != Stage::Stopped && !self.goal.wants().is_empty()
+        self.stage != Stage::Stopped && !self.goal.is_question()
     }
 
-    fn is_searching(&self) -> bool {
+    // it finds out what to look for
+    pub fn is_researching(&self) -> bool {
         match self.stage {
-            Stage::Searching { .. } => true,
+            Stage::Researching(_) | Stage::LookingUp { .. } => true,
+            Stage::Searching { .. }
+            | Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answering(..)
+            | Stage::Answered(_)
+            | Stage::Stopped => false,
+        }
+    }
+
+    // it takes in what is brought, until it chooses
+    fn is_looking(&self) -> bool {
+        match self.stage {
+            Stage::Researching(_) | Stage::LookingUp { .. } | Stage::Searching { .. } => true,
             Stage::Sifting(_)
             | Stage::Comparing(..)
             | Stage::Answering(..)
@@ -566,20 +687,20 @@ impl Errand {
         let watch = self.watch.as_ref().and_then(|watch| watch.wakes_at(is_answered));
 
         match &self.stage {
-            Stage::Searching { wakes_at } => Some(*wakes_at),
+            Stage::LookingUp { wakes_at, .. } | Stage::Searching { wakes_at } => Some(*wakes_at),
             Stage::Stopped => None,
-            Stage::Sifting(_)
+            Stage::Researching(_)
+            | Stage::Sifting(_)
             | Stage::Comparing(..)
             | Stage::Answering(..)
             | Stage::Answered(_) => watch,
         }
     }
 
-    // each want and inquiry that wasn't looked for as it stands gets a search, and what is there already counts at once;
-    // a want looked for while it is watched is looked for as long as the watch lasts. What its watch had gathered is
-    // chosen from with all the rest
+    // each want, inquiry and market that wasn't looked for as it stands gets a search, and what is there already counts
+    // at once; a want looked for while it is watched is looked for as long as the watch lasts. What its watch had
+    // gathered is chosen from with all the rest. Research goes on: what its round asks for is read by the next
     fn looked_for(self, now: OffsetDateTime) -> Self {
-        let mut searches = self.searches;
         let watching = self.watch.as_ref().filter(|watch| watch.is_on()).map(Watch::number);
 
         let wants = self.goal.wants().iter().map(|want| {
@@ -604,14 +725,16 @@ impl Errand {
                 now,
             )
         });
-        let markets = self.goal.segments().into_iter().map(|segment| {
+        let markets = self.segments().into_iter().map(|segment| {
             let segment = segment.id();
             let order = self.id.market_order(segment);
 
             Search::new(order, Sought::Market(segment), self.goal.revision(), now)
         });
+        let wanted = wants.chain(inquiries).chain(markets).collect::<Vec<_>>();
 
-        for new in wants.chain(inquiries).chain(markets) {
+        let mut searches = self.searches;
+        for new in wanted {
             let is_looked_for = |search: &Search| match new.sought() {
                 Sought::Things(want) => {
                     let want = self.goal.wants().iter().find(|stands| stands.number() == *want);
@@ -625,7 +748,19 @@ impl Errand {
             }
         }
 
-        let stage = Stage::Searching { wakes_at: now };
+        let stage = match self.stage {
+            Stage::Researching(round) => Stage::Researching(round),
+            Stage::LookingUp { round, .. } => Stage::LookingUp {
+                round,
+                wakes_at: now,
+            },
+            Stage::Searching { .. }
+            | Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answering(..)
+            | Stage::Answered(_)
+            | Stage::Stopped => Stage::Searching { wakes_at: now },
+        };
         let watch = self.watch.map(Watch::without_news);
         let searching = Self {
             stage,
@@ -692,7 +827,9 @@ impl Errand {
                 let before = before.clone();
                 unwatched.at(Stage::Answered(before))
             }
-            Stage::Searching { .. }
+            Stage::Researching(_)
+            | Stage::LookingUp { .. }
+            | Stage::Searching { .. }
             | Stage::Sifting(Round::First)
             | Stage::Comparing(Round::First, _)
             | Stage::Answering(Round::First, _)
@@ -706,8 +843,8 @@ impl Errand {
     // watches is of no matter
     fn found(self, find: &Find, now: OffsetDateTime) -> Self {
         let order = find.place().order();
-        let is_searching = self.is_searching();
-        if !is_searching && !self.is_watched() {
+        let is_looking = self.is_looking();
+        if !is_looking && !self.is_watched() {
             return self;
         }
 
@@ -734,7 +871,7 @@ impl Errand {
         };
 
         let is_choice = told.choices().iter().any(|choice| choice.number() == number);
-        if is_searching || !is_news || !is_choice {
+        if is_looking || !is_news || !is_choice {
             return told;
         }
 
@@ -742,14 +879,45 @@ impl Errand {
         Self { watch, ..told }
     }
 
+    // whether what it looks for is all in, or was waited for long enough
+    fn settled(self, now: OffsetDateTime) -> Self {
+        match self.stage {
+            Stage::LookingUp { round, .. } => self.looked_up(round, now),
+            Stage::Searching { .. } => self.searched(now),
+            Stage::Researching(_)
+            | Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answering(..)
+            | Stage::Answered(_)
+            | Stage::Stopped => self,
+        }
+    }
+
+    // what a round of research asked for is read by the next once it is all in, or once it was waited for long enough
+    fn looked_up(self, round: u32, now: OffsetDateTime) -> Self {
+        let searches = self.searches.iter().filter(|search| self.is_current(search));
+        let lookups = searches.filter(|search| match search.sought() {
+            Sought::Report { .. } | Sought::Market(_) => true,
+            Sought::Things(_) => false,
+        });
+        let lookups = lookups.collect::<Vec<_>>();
+
+        let placed_at = lookups.iter().map(|search| search.placed_at()).max().unwrap_or(now);
+        let is_awaited = lookups.iter().any(|search| search.is_awaited());
+        let waited_until = placed_at + Research::PATIENCE;
+
+        if is_awaited && now < waited_until {
+            let wakes_at = waited_until;
+            return self.at(Stage::LookingUp { round, wakes_at });
+        }
+
+        self.at(Stage::Researching(round + 1))
+    }
+
     // whether the search is over: every source is done, or they were waited for long enough, a market's a little longer.
     // One that keeps failing holds up nothing found elsewhere; while there is nothing, what it may yet bring is waited for
     // too, but a market isn't, having nothing to price
-    fn settled(self, now: OffsetDateTime) -> Self {
-        let Stage::Searching { .. } = self.stage else {
-            return self;
-        };
-
+    fn searched(self, now: OffsetDateTime) -> Self {
         let searches = self.searches.iter().filter(|search| self.is_current(search));
         let searches = searches.collect::<Vec<_>>();
         let choices = self.choices().iter().map(|choice| choice.number()).collect::<Vec<_>>();
@@ -839,6 +1007,55 @@ impl Errand {
             ..self
         }
         .at(Stage::Sifting(round))
+    }
+
+    // what a round of research brought: more to look up, which the next round reads, or what to look for, which is then
+    // searched for like any want. Neither can leave a goal with nothing in it
+    fn researched(self, round: u32, researched: &Researched, now: OffsetDateTime) -> Self {
+        let research = self.research.clone().unwrap_or_default();
+
+        let (change, research, stage) = match researched {
+            // the last round has only to conclude, and what isn't concluded leaves nothing to look for
+            Researched::More(_) if Research::is_last(round) => {
+                return self.at(Stage::Answering(Round::First, Ending::Failed));
+            }
+            Researched::More(lookups) => {
+                let change = GoalChange {
+                    inquiries_added: lookups.inquiries().to_vec(),
+                    ..GoalChange::default()
+                };
+                let research = research.reading(lookups.markets());
+
+                (
+                    change,
+                    research,
+                    Stage::LookingUp {
+                        round,
+                        wakes_at: now,
+                    },
+                )
+            }
+            Researched::Concluded(conclusion) => {
+                let research = research.concluded(conclusion.guide());
+
+                (
+                    conclusion.change(),
+                    research,
+                    Stage::Searching { wakes_at: now },
+                )
+            }
+        };
+        let Ok(goal) = self.goal.changed(&change) else {
+            unreachable!("research only adds to a goal, which is left with its brief at least");
+        };
+
+        Self {
+            goal,
+            research: Some(research),
+            ..self
+        }
+        .at(stage)
+        .looked_for(now)
     }
 
     // where a sift leads: in the first round to the shortlist of the best of everything; in a round of its watch, to the
@@ -1026,6 +1243,10 @@ impl Errand {
         &self.goal
     }
 
+    pub fn research(&self) -> Option<&Research> {
+        self.research.as_ref()
+    }
+
     pub fn stage(&self) -> &Stage {
         &self.stage
     }
@@ -1057,10 +1278,11 @@ mod tests {
 
     use super::*;
     use crate::candidate::{Find, FindingPlace, ItemId};
-    use crate::goal::{NewInquiry, NewWant, Terms, WantChange, WantNumber};
-    use crate::market::Segment;
+    use crate::goal::{Check, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight};
     use crate::message::MessageNumber;
     use crate::picks::{Fit, Pick};
+    use crate::report::Claim;
+    use crate::research::{Conclusion, GuideLine, Lookups};
     use crate::search::FinderId;
     use crate::showing::Showing;
 
@@ -1075,7 +1297,7 @@ mod tests {
             .iter()
             .map(|want| NewWant::new(want, Terms::new(&format!(r#"{{"want":"{want}"}}"#))))
             .collect::<Vec<_>>();
-        let goal = Goal::new("A sofa", &wants, &[], Vec::new(), "").unwrap();
+        let goal = Goal::new("A sofa", "", &wants, &[], Vec::new(), "").unwrap();
 
         Errand::new(
             turn.errand(nth),
@@ -1168,6 +1390,11 @@ mod tests {
             round => format!(" round {round}"),
         };
         let stage = match errand.stage() {
+            Stage::Researching(round) => format!("researching round {round}"),
+            Stage::LookingUp { round, wakes_at } => format!(
+                "looking up round {round} until {} s",
+                (*wakes_at - errand.started_at()).whole_seconds()
+            ),
             Stage::Searching { wakes_at } => {
                 format!(
                     "searching until {} s",
@@ -1198,6 +1425,7 @@ mod tests {
         let needs = errand.needs().into_iter().map(|work| match work {
             Work::Ask(order) => format!("ask {}", name(order)),
             Work::Cancel(order) => format!("cancel {}", name(order)),
+            Work::Research { revision, round } => format!("research r{revision} round {round}"),
             Work::Sift { revision, round } => format!("sift r{revision}{}", in_round(round)),
             Work::Compare { revision, round } => format!("compare r{revision}{}", in_round(round)),
             Work::Answer { revision, round } => format!("answer r{revision}{}", in_round(round)),
@@ -1845,7 +2073,7 @@ mod tests {
             "grey sofa",
             Terms::new(r#"{"want":"grey sofa"}"#),
         )];
-        let goal = Goal::new("A sofa", &wants, &[sturdy], Vec::new(), "").unwrap();
+        let goal = Goal::new("A sofa", "", &wants, &[sturdy], Vec::new(), "").unwrap();
         let plain = sofa_errand(1, &["grey sofa"]);
         let errand = Errand::new(plain.id(), plain.person(), goal, plain.started_at());
 
@@ -1902,7 +2130,7 @@ mod tests {
             let terms = Terms::new(&format!(r#"{{"want":"{want}"}}"#));
             NewWant::new(want, terms).with_segment(Some(sofas.clone()))
         });
-        let goal = Goal::new("A sofa", &wants, &[], Vec::new(), "").unwrap();
+        let goal = Goal::new("A sofa", "", &wants, &[], Vec::new(), "").unwrap();
         let plain = sofa_errand(1, &["grey sofa"]);
         let errand = Errand::new(plain.id(), plain.person(), goal, plain.started_at());
 
@@ -1963,7 +2191,7 @@ mod tests {
     fn a_question_is_answered_by_its_reports_as_soon_as_they_are_all_in() {
         let inquiries = ["Grey sofa", "Blue sofa"]
             .map(|about| NewInquiry::new(about, &["What breaks?".to_owned()]));
-        let goal = Goal::new("Which sofa lasts", &[], &inquiries, Vec::new(), "").unwrap();
+        let goal = Goal::new("Which sofa lasts", "", &[], &inquiries, Vec::new(), "").unwrap();
         let plain = sofa_errand(1, &["grey sofa"]);
         let errand = Errand::new(plain.id(), plain.person(), goal, plain.started_at());
 
@@ -2063,5 +2291,151 @@ mod tests {
 
         assert_eq!(first(1, 100, 8).errand(1), names[0]);
         assert_eq!(distinct.len(), names.len());
+    }
+
+    #[test]
+    fn an_errand_that_names_no_thing_finds_out_in_rounds_what_to_look_for_and_then_looks_for_it() {
+        let first = MessageId::new(
+            TelegramId::new(1),
+            TelegramId::new(100),
+            MessageNumber::new(8),
+        );
+        let goal = Goal::new(
+            "A car cheap to own",
+            "A used car in Dubai that costs little to own",
+            &[],
+            &[],
+            vec![Check::new("No accident history", Weight::Must)],
+            "",
+        )
+        .unwrap();
+        let errand = Errand::new(
+            TurnId::new(first).errand(1),
+            TelegramId::new(100),
+            goal,
+            datetime!(2026-01-01 10:00 UTC),
+        );
+        let (errand, _) = errand.started().into_parts();
+
+        let yaris = Segment::new(r#"{"want":"used Toyota Yaris","location":"Dubai"}"#);
+        let questions = ["Which cars cost least to own?".to_owned()];
+        let lookups = Lookups::new(
+            vec![NewInquiry::new("Cheap cars to own in the UAE", &questions)],
+            vec![NamedSegment::new("Toyota Yaris", yaris.clone())],
+        );
+        let more = Fact::Researched {
+            revision: 1,
+            round: 1,
+            researched: Researched::More(lookups),
+        };
+        let looking_up = told(errand.clone(), &[(5, more)]);
+        let report = looking_up.id().report_order(&looking_up.goal().inquiries()[0]);
+        let market = looking_up.id().market_order(yaris.id());
+        let asked = told(
+            looking_up.clone(),
+            &[
+                (6, asked(report, &["web"])),
+                (6, asked(market, &["dubizzle"])),
+                (30, done(report, "web")),
+            ],
+        );
+        let waited = told(asked.clone(), &[(185, Fact::TimePassed)]);
+
+        let claim = Claim::new(
+            "The Yaris is the cheapest to run",
+            "Owners",
+            None,
+            "https://a.test/1",
+        );
+        let yaris_want = NewWant::new(
+            "Toyota Yaris",
+            Terms::new(r#"{"want":"used Toyota Yaris"}"#),
+        )
+        .with_segment(Some(yaris.clone()));
+        let conclusion = Conclusion::new(
+            vec![GuideLine::new(
+                "The Yaris costs least to run",
+                vec![claim.clone()],
+            )],
+            vec![yaris_want],
+            vec![
+                Check::new("No accident history", Weight::Must),
+                Check::new("Serviced CVT", Weight::Must),
+            ],
+            "Cheap to own matters most",
+        );
+        let concluded = Fact::Researched {
+            revision: 2,
+            round: 2,
+            researched: Researched::Concluded(conclusion),
+        };
+        let searching = told(waited.clone(), &[(190, concluded)]);
+        let research = searching.research().unwrap();
+
+        assert_eq!(
+            [&errand, &looking_up, &asked, &waited, &searching].map(words),
+            [
+                "researching round 1: research r1 round 1",
+                "looking up round 1 until 185 s: ask report 1r2, ask market",
+                "looking up round 1 until 185 s",
+                "researching round 2: research r2 round 2",
+                "searching until 230 s: ask 1r3",
+            ]
+        );
+        assert!(errand.can_be_watched());
+        assert_eq!(searching.goal().checks().len(), 2);
+        assert_eq!(searching.goal().notes(), "Cheap to own matters most");
+        assert_eq!(
+            research.guide().unwrap(),
+            [GuideLine::new("The Yaris costs least to run", vec![claim])]
+        );
+        assert_eq!(searching.segments(), [&yaris]);
+    }
+
+    #[test]
+    fn research_that_still_asks_for_more_in_its_last_round_ends_unfinished() {
+        let first = MessageId::new(
+            TelegramId::new(1),
+            TelegramId::new(100),
+            MessageNumber::new(8),
+        );
+        let goal = Goal::new("A sofa", "A sofa for a big dog", &[], &[], Vec::new(), "").unwrap();
+        let errand = Errand::new(
+            TurnId::new(first).errand(1),
+            TelegramId::new(100),
+            goal,
+            datetime!(2026-01-01 10:00 UTC),
+        );
+        let (errand, _) = errand.started().into_parts();
+
+        let mut rounds = vec![words(&errand)];
+        let mut errand = errand;
+        for round in 1..=Research::LAST_ROUND {
+            let questions = [format!("Question {round}")];
+            let lookups = Lookups::new(vec![NewInquiry::new("Sofas", &questions)], Vec::new());
+            let more = Fact::Researched {
+                revision: errand.goal().revision(),
+                round,
+                researched: Researched::More(lookups),
+            };
+            let seconds = i64::from(round) * 200;
+
+            errand = told(
+                errand,
+                &[(seconds, more), (seconds + 190, Fact::TimePassed)],
+            );
+            rounds.push(words(&errand));
+        }
+
+        assert_eq!(
+            rounds,
+            [
+                "researching round 1: research r1 round 1",
+                "researching round 2: ask report 1r2, research r2 round 2",
+                "researching round 3: ask report 1r2, ask report 2r3, research r3 round 3",
+                "researching round 4: ask report 1r2, ask report 2r3, ask report 3r4, research r4 round 4",
+                "answering Failed: answer r4",
+            ]
+        );
     }
 }

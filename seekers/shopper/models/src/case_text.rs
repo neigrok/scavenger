@@ -109,10 +109,9 @@ impl<'a> CaseText<'a> {
         }
 
         let markets = self.case.markets().iter().map(|market| {
-            let wants = market.wants().iter().map(|want| want.name()).collect::<Vec<_>>();
             format!(
                 "The market of {}:\n{}",
-                wants.join(", "),
+                market.names().join(", "),
                 market.text().text()
             )
         });

@@ -33,7 +33,8 @@ impl From<&Step> for StepRow {
     fn from(step: &Step) -> Self {
         let (order, revision, round) = match step.work() {
             Work::Ask(order) | Work::Cancel(order) => (Some(order), None, 0),
-            Work::Sift { revision, round }
+            Work::Research { revision, round }
+            | Work::Sift { revision, round }
             | Work::Compare { revision, round }
             | Work::Answer { revision, round } => (None, Some(revision), round),
         };
@@ -76,6 +77,10 @@ impl TryFrom<StepRow> for Step {
         let work = match (row.work.as_str(), order, row.revision) {
             ("ask", Some(order), None) => Work::Ask(order),
             ("cancel", Some(order), None) => Work::Cancel(order),
+            ("research", None, Some(revision)) => Work::Research {
+                revision,
+                round: row.round,
+            },
             ("sift", None, Some(revision)) => Work::Sift {
                 revision,
                 round: row.round,

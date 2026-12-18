@@ -16,7 +16,7 @@ use crate::repositories::MarketRepository;
 use crate::workers::work::{broker_trouble, store_trouble};
 
 // publishes the order that looks for a want, asks for a report or for a segment's market, and brings whom it was offered
-// to; a market told lately is read as it is
+// to; a market told lately is read as it is. Research asks the same way
 pub struct Ask<'a> {
     broker: &'a dyn Broker,
     markets: &'a dyn MarketRepository,
@@ -68,10 +68,11 @@ impl<'a> Ask<'a> {
                     return Ok(Fact::MarketKnown(order));
                 }
 
-                let segments = errand.goal().segments();
+                let segments = errand.segments();
                 let Some(named) = segments.iter().find(|named| named.id() == *segment) else {
                     return Err(lasting(
-                        "what it was for is gone: no want names its segment".to_owned(),
+                        "what it was for is gone: neither a want nor its research names its segment"
+                            .to_owned(),
                     ));
                 };
                 let mut content = serde_json::from_str::<Map<String, Value>>(named.json())

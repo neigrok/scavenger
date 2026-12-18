@@ -39,4 +39,9 @@ Each is of use by itself, and each waits for its own go-ahead.
 5. **Watching**: 🔔, an errand that goes on looking for a month and speaks only of what makes its picks. *Built.*
 6. **Markets**: a segment beside each want, its market read beside the search and kept a week for everyone, picks
    priced against like things, and `read_market` and `read_listing` for the agent. *Built.*
-7. **Inquire**: a report on the very models left.
+7. **Research**: an errand with a brief finds out in rounds, over the broker, what to look for, and its picks say why
+   these. *Built.*
+8. **Missing sources**: the agent and research say which finder they lacked, so the next one built is the one missed.
+9. **More to read**: the web finder reads whole pages; then shop reviews, authorities, Reddit, Telegram talk and
+   YouTube reviews by their transcripts.
+10. **Inquire**: a report on the very models left.

@@ -101,9 +101,11 @@ mod tests {
         AnswerRepository, ErrandRepository, MessageRepository, StepRepository,
     };
     use shopper_domain::answer::{Answer, Delivery};
+    use shopper_domain::errand::ErrandId;
     use shopper_domain::message::{Message, MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
     use shopper_domain::transcript::Transcript;
+    use uuid::Uuid;
 
     use super::*;
 
@@ -233,5 +235,53 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(database.errands().recent(john, 40).await.unwrap(), []);
         assert_eq!(database.steps().open().await.unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn a_store_from_before_research_keeps_its_errands_with_their_steps_and_what_refers_to_them()
+     {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("shopper.db");
+        let sofa = "00000000-0000-0000-0000-000000000001";
+        let goal = r#"{"title":"A sofa","wants":[{"number":1,"name":"grey sofa","terms":"{}","revision":1}],"checks":[],"notes":"","revision":1}"#;
+
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        sqlx::migrate!("./migrations").run_to(8, &pool).await.unwrap();
+        for old in [
+            "INSERT INTO errands (id, person, goal, searches, stage, wakes_at, started_at, version) \
+             VALUES (?1, 100, ?2, '[]', 'searching', 1767261600000, 1767261600000, 1)",
+            "INSERT INTO steps (id, errand, person, work, order_id, state, tries, due_at, version) \
+             VALUES ('00000000-0000-0000-0000-000000000002', ?1, 100, 'ask', \
+             '00000000-0000-0000-0000-000000000003', 'due', 0, 1767261600000, 1)",
+            "INSERT INTO candidates (errand, number, item, finder, found_order, found_slot, title, orders) \
+             VALUES (?1, 1, '00000000-0000-0000-0000-000000000004', 'big-shop', \
+             '00000000-0000-0000-0000-000000000003', 1, 'Grey sofa', '[]')",
+        ] {
+            let old = match old.contains("?2") {
+                true => sqlx::query(old).bind(sofa).bind(goal),
+                false => sqlx::query(old).bind(sofa),
+            };
+            old.execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let database = Database::open(&path).await.unwrap();
+        let id = ErrandId::new(Uuid::parse_str(sofa).unwrap());
+        let errand = database.errands().find(id).await.unwrap().unwrap();
+        let steps = database.steps().open().await.unwrap();
+        let stray = "INSERT INTO candidates (errand, number, item, finder, found_order, found_slot, title, orders) \
+                     VALUES ('nobody', 1, 'item', 'big-shop', 'order', 1, 'Blue sofa', '[]')";
+        let refused = sqlx::query(stray).execute(&database.pool).await;
+
+        assert_eq!(errand.goal().title(), "A sofa");
+        assert_eq!(errand.goal().brief(), "");
+        assert_eq!(errand.research(), None);
+        assert_eq!(errand.candidates().len(), 1);
+        assert_eq!(
+            steps.iter().map(|step| step.work().name()).collect::<Vec<_>>(),
+            ["ask"]
+        );
+        assert!(refused.is_err());
     }
 }

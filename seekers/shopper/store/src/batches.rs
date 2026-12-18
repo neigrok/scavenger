@@ -63,12 +63,15 @@ mod tests {
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId, Mark};
     use shopper_domain::errand::{Errand, Stage};
     use shopper_domain::fact::Fact;
-    use shopper_domain::goal::{Check, GoalChange, NewInquiry, WantChange, WantNumber, Weight};
-    use shopper_domain::market::{Market, Segment};
+    use shopper_domain::goal::{
+        Check, Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
+    };
+    use shopper_domain::market::{Market, NamedSegment, Segment};
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
     use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing, Warning};
     use shopper_domain::report::{Answered, Claim, Report};
+    use shopper_domain::research::{Conclusion, GuideLine, Lookups, Researched};
     use shopper_domain::search::{FinderId, OrderId};
     use shopper_domain::showing::{LiveMessage, Showing};
     use shopper_domain::step::{Step, StepState, Trouble};
@@ -274,6 +277,119 @@ mod tests {
             database.showings().recent(john, 5).await.unwrap(),
             [Showing::new(message(501), sofa.id(), vec![first])]
         );
+    }
+
+    #[tokio::test]
+    async fn an_errand_that_researches_is_read_back_at_every_round_as_it_was_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("shopper.db");
+        let database = Database::open(&path).await.unwrap();
+        let errands = database.errands();
+        let batches = database.batches();
+
+        let sofa = errand(100, 1, &["grey sofa"]);
+        let goal = Goal::new(
+            "A sofa that lasts",
+            "A sofa for a family with a big dog",
+            &[],
+            &[],
+            vec![Check::new("No sharp edges", Weight::Safety)],
+            "",
+        )
+        .unwrap();
+        let started = Errand::new(sofa.id(), sofa.person(), goal, sofa.started_at());
+        let (sofa, batch) = started.started().into_parts();
+        batches.commit(&batch).await.unwrap();
+        let now = sofa.started_at();
+
+        let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
+        let lookups = Lookups::new(
+            vec![NewInquiry::new(
+                "Sofas for dogs",
+                &["Which last?".to_owned()],
+            )],
+            vec![NamedSegment::new("Sofa", sofas.clone())],
+        );
+        let claim = Claim::new(
+            "Leather lasts with dogs",
+            "Owners",
+            None,
+            "https://a.test/1",
+        );
+        let want = NewWant::new("Leather sofa", Terms::new(r#"{"want":"leather sofa"}"#))
+            .with_segment(Some(sofas));
+        let conclusion = Conclusion::new(
+            vec![GuideLine::new("Leather lasts", vec![claim])],
+            vec![want],
+            vec![Check::new("Scratch-proof", Weight::Must)],
+            "A big dog",
+        );
+        let facts = [
+            (
+                Fact::Researched {
+                    revision: 1,
+                    round: 1,
+                    researched: Researched::More(lookups),
+                },
+                now,
+            ),
+            (Fact::TimePassed, now + Duration::minutes(3)),
+            (
+                Fact::Researched {
+                    revision: 2,
+                    round: 2,
+                    researched: Researched::Concluded(conclusion),
+                },
+                now + Duration::minutes(4),
+            ),
+        ];
+
+        let mut sofa = sofa;
+        let mut read = vec![errands.find(sofa.id()).await.unwrap()];
+        let mut kept = vec![Some(sofa.clone())];
+        let mut stages = vec![sofa.stage().clone()];
+        let mut works = vec![steps_needed(&database).await];
+        for (fact, at) in &facts {
+            let (told, batch) = sofa.told(fact, *at).into_parts();
+            sofa = told;
+            batches.commit(&batch).await.unwrap();
+            read.push(errands.find(sofa.id()).await.unwrap());
+            kept.push(Some(sofa.clone()));
+            stages.push(sofa.stage().clone());
+            works.push(steps_needed(&database).await);
+        }
+
+        assert_eq!(read, kept);
+        assert_eq!(
+            stages,
+            [
+                Stage::Researching(1),
+                Stage::LookingUp {
+                    round: 1,
+                    wakes_at: now + Duration::minutes(3),
+                },
+                Stage::Researching(2),
+                Stage::Searching {
+                    wakes_at: now + Duration::minutes(4) + Duration::seconds(40),
+                },
+            ]
+        );
+        assert_eq!(
+            works,
+            [
+                vec!["research"],
+                vec!["research", "ask", "ask"],
+                vec!["research", "ask", "ask", "research"],
+                vec!["research", "ask", "ask", "research", "ask"],
+            ]
+        );
+    }
+
+    // the work of every step kept, in the order kept
+    async fn steps_needed(database: &Database) -> Vec<&'static str> {
+        let steps = database.steps().open().await.unwrap();
+
+        steps.iter().map(|step| step.work().name()).collect()
     }
 
     #[tokio::test]

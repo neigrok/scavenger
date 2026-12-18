@@ -16,6 +16,8 @@ use uuid::Uuid;
 pub struct StartErrandIn {
     title: String,
     #[serde(default)]
+    brief: String,
+    #[serde(default)]
     wants: Vec<WantIn>,
     #[serde(default)]
     look_up: Vec<InquiryIn>,
@@ -31,6 +33,7 @@ impl StartErrandIn {
             "type": "object",
             "properties": {
                 "title": title_schema(),
+                "brief": { "type": "string", "description": BRIEF },
                 "wants": { "type": "array", "items": WantIn::schema(), "description": WANTS },
                 "look_up": { "type": "array", "items": InquiryIn::schema(), "description": LOOK_UP },
                 "checks": CheckIn::list_schema(),
@@ -43,6 +46,10 @@ impl StartErrandIn {
 
     pub fn title(&self) -> &str {
         self.title.trim()
+    }
+
+    pub fn brief(&self) -> &str {
+        self.brief.trim()
     }
 
     pub fn wants(&self) -> Result<Vec<NewWant>, serde_json::Error> {
@@ -62,8 +69,13 @@ impl StartErrandIn {
     }
 }
 
+const BRIEF: &str = "When they named no thing and choosing well takes knowing the field, what matters to them, for \
+                     research to find out which things would do: who it is for, how it is used, what they fear, what \
+                     they can spend. Research reads owners, tests and the market first, and then searches for what it \
+                     chose. Leave it out when they named the thing.";
+
 const WANTS: &str = "The things any one of which would do, usually one. Each is searched for by its own name, so two \
-                     models to choose between are two wants. None when they only ask a question.";
+                     models to choose between are two wants. None when they only ask a question, or give a brief.";
 
 const LOOK_UP: &str = "What to find out on the web, from owners, tests and recall notices: one for each model they \
                        named, or one for the kind of thing when they named none, three at most. When they only ask \
@@ -168,6 +180,7 @@ impl ChangeErrandIn {
 
         Ok(GoalChange {
             title: self.title.clone(),
+            brief: None,
             added,
             changed,
             dropped: self.drop.iter().copied().map(WantNumber::new).collect(),
@@ -190,14 +203,14 @@ struct WantChangeIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WantIn {
+pub struct WantIn {
     name: String,
     terms: TermsIn,
     segment: Option<SegmentIn>,
 }
 
 impl WantIn {
-    fn schema() -> Value {
+    pub fn schema() -> Value {
         json!({
             "type": "object",
             "properties": {
@@ -210,7 +223,7 @@ impl WantIn {
         })
     }
 
-    fn want(&self) -> Result<NewWant, serde_json::Error> {
+    pub fn want(&self) -> Result<NewWant, serde_json::Error> {
         let segment = self.segment.as_ref().map(SegmentIn::segment).transpose()?;
 
         Ok(NewWant::new(self.name.trim(), self.terms.terms()?).with_segment(segment))
@@ -219,13 +232,13 @@ impl WantIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct InquiryIn {
+pub struct InquiryIn {
     about: String,
     questions: Vec<String>,
 }
 
 impl InquiryIn {
-    fn schema() -> Value {
+    pub fn schema() -> Value {
         json!({
             "type": "object",
             "properties": {
@@ -250,7 +263,7 @@ impl InquiryIn {
         })
     }
 
-    fn inquiry(&self) -> NewInquiry {
+    pub fn inquiry(&self) -> NewInquiry {
         let questions = self.questions.iter().map(|question| question.trim().to_owned());
 
         NewInquiry::new(self.about.trim(), &questions.collect::<Vec<_>>())
@@ -259,7 +272,7 @@ impl InquiryIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CheckIn {
+pub struct CheckIn {
     what: String,
     weight: WeightIn,
 }
@@ -273,7 +286,7 @@ enum WeightIn {
 }
 
 impl CheckIn {
-    fn list_schema() -> Value {
+    pub fn list_schema() -> Value {
         json!({
             "type": "array",
             "items": {
@@ -293,7 +306,7 @@ impl CheckIn {
         })
     }
 
-    fn check(&self) -> Check {
+    pub fn check(&self) -> Check {
         let weight = match self.weight {
             WeightIn::Safety => Weight::Safety,
             WeightIn::Must => Weight::Must,
@@ -525,7 +538,7 @@ fn name_schema() -> Value {
     })
 }
 
-fn notes_schema() -> Value {
+pub fn notes_schema() -> Value {
     json!({
         "type": "string",
         "description": "What else matters to this person, in plain words, for whoever chooses among the things found: \

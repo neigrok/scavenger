@@ -4,11 +4,12 @@ use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::goal::{
     Check, Goal, Inquiry, InquiryNumber, NewInquiry, NewWant, Terms, Want, WantNumber, Weight,
 };
-use shopper_domain::market::{Segment, SegmentId};
+use shopper_domain::market::{NamedSegment, Segment, SegmentId};
 use shopper_domain::picks::{
     Checked, Ending, PassedOver, Pick, Picks, Shortlist, Standing, Warning,
 };
 use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::research::{GuideLine, Research};
 use shopper_domain::search::{FinderId, OrderId, Search, SearchState, Sought, Source, SourceState};
 use shopper_domain::watch::{Round, Watch};
 use time::OffsetDateTime;
@@ -39,6 +40,8 @@ pub fn time(milliseconds: i64) -> Result<OffsetDateTime, StoreError> {
 #[derive(Serialize, Deserialize)]
 pub struct GoalDocument {
     title: String,
+    #[serde(default)]
+    brief: String,
     wants: Vec<WantDocument>,
     #[serde(default)]
     inquiries: Vec<InquiryDocument>,
@@ -105,6 +108,7 @@ impl From<&Goal> for GoalDocument {
 
         Self {
             title: goal.title().to_owned(),
+            brief: goal.brief().to_owned(),
             wants: wants.collect(),
             inquiries: inquiries.collect(),
             checks: checks.collect(),
@@ -136,6 +140,7 @@ impl From<GoalDocument> for Goal {
 
         Goal::restored(
             &document.title,
+            &document.brief,
             wants.collect(),
             inquiries.collect(),
             checks.collect(),
@@ -172,6 +177,63 @@ impl From<ClaimDocument> for Claim {
             document.when.as_deref(),
             &document.url,
         )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ResearchDocument {
+    markets: Vec<NamedSegmentDocument>,
+    guide: Option<Vec<GuideLineDocument>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NamedSegmentDocument {
+    name: String,
+    segment: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct GuideLineDocument {
+    says: String,
+    sources: Vec<ClaimDocument>,
+}
+
+impl From<&Research> for ResearchDocument {
+    fn from(research: &Research) -> Self {
+        let markets = research.markets().iter().map(|market| NamedSegmentDocument {
+            name: market.name().to_owned(),
+            segment: market.segment().json().to_owned(),
+        });
+        let guide = research.guide().map(|guide| {
+            let lines = guide.iter().map(|line| GuideLineDocument {
+                says: line.says().to_owned(),
+                sources: line.sources().iter().map(ClaimDocument::from).collect(),
+            });
+            lines.collect()
+        });
+
+        Self {
+            markets: markets.collect(),
+            guide,
+        }
+    }
+}
+
+impl From<ResearchDocument> for Research {
+    fn from(document: ResearchDocument) -> Self {
+        let markets = document
+            .markets
+            .iter()
+            .map(|market| NamedSegment::new(&market.name, Segment::new(&market.segment)));
+        let guide = document.guide.map(|guide| {
+            let lines = guide.into_iter().map(|line| {
+                let sources = line.sources.into_iter().map(Claim::from);
+                GuideLine::new(&line.says, sources.collect())
+            });
+            lines.collect()
+        });
+
+        Research::restored(markets.collect(), guide)
     }
 }
 

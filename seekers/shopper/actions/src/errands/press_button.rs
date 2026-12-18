@@ -76,7 +76,9 @@ impl<'a> PressButton<'a> {
                     match errand.as_ref().map(Errand::stage) {
                         Some(Stage::Stopped) => Pressed::Stopped(live.errand()),
                         Some(
-                            Stage::Searching { .. }
+                            Stage::Researching(_)
+                            | Stage::LookingUp { .. }
+                            | Stage::Searching { .. }
                             | Stage::Sifting(_)
                             | Stage::Comparing(..)
                             | Stage::Answering(..)

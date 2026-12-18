@@ -27,6 +27,30 @@ impl Segment {
     }
 }
 
+// a segment with how people call its things, "Toyota Yaris", for a market read by itself, with no want to name it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedSegment {
+    name: String,
+    segment: Segment,
+}
+
+impl NamedSegment {
+    pub fn new(name: &str, segment: Segment) -> Self {
+        Self {
+            name: name.to_owned(),
+            segment,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn segment(&self) -> &Segment {
+        &self.segment
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SegmentId(Uuid);
 

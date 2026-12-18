@@ -212,6 +212,7 @@ impl TurnTools<'_> {
                 let start = serde_json::from_str::<StartErrandIn>(input)?;
                 let goal = Goal::new(
                     start.title(),
+                    start.brief(),
                     &start.wants()?,
                     &start.look_up(),
                     start.checks(),
@@ -577,7 +578,8 @@ mod tests {
         assert_eq!(sources, "- Big shop: Sofas in Dubai");
         assert_eq!(
             nothing,
-            "failed: nothing is left to look for: a goal has at least one want, or something to find out"
+            "failed: nothing is left to look for: a goal has at least one want, something to find out, or a brief to \
+             research"
         );
         assert_eq!(started, format!("Started {looked_for}"));
         assert_eq!(

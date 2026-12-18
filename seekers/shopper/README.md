@@ -48,9 +48,12 @@ seekers (broker §1): both live here.
   ([order-content.md](../../docs/order-content.md)). It has a number within its errand.
 - **Inquiry**: something to find out: what about, and the questions, in the person's language. It has a number within its
   errand, and never changes: another takes its place.
-- **Goal**: what the errand is after: wants, any of which would do; inquiries; checks; and notes on taste. Each change to
-  it makes the next **revision**, and a want bears the revision that last changed its terms. A goal without a want is a
-  **question**: there is nothing to choose, only to find out.
+- **Goal**: what the errand is after: wants, any of which would do; inquiries; checks; notes on taste; and a **brief**
+  when the person named no thing, only what matters to them. Each change to it makes the next **revision**, and a want
+  bears the revision that last changed its terms. A goal without a want or a brief is a **question**: there is nothing
+  to choose, only to find out.
+- **Research**: how an errand with a brief finds out what to look for, in rounds: the markets it read, and once it
+  concluded, its **guide**: why these wants, a line each, with the claims it rests on.
 - **Check**: one thing a careful buyer would verify here: "0–3 months". It weighs as *safety*, *must* or *nice*.
 - **Segment**: all the things like a want's, as a market order's content without its answer
   ([market-orders.md](../../docs/market-orders.md)): the kind of thing, where, and what moves its price most, as the
@@ -102,6 +105,7 @@ An errand has no script. After each fact it looks at what it knows and says what
 
 | Step | Needed when | Brings |
 |---|---|---|
+| **research** | it has a brief, and its round is due: at the start, and once what the round before asked for is in, or was waited for 3 minutes | more to look up and markets to read, or the wants it concluded with and why |
 | **ask** | a want, as it stands, an inquiry or a segment wasn't asked for yet; or a watched want has no order that lasts the watch | its order, published, and who was asked; for a segment whose market was told within a week, nothing, as that one is read |
 | **sift** | the search is over, and there are more than ten things to choose from; or a round of its watch is due | a glance at each |
 | **compare** | there is a shortlist | the picks |
@@ -138,7 +142,7 @@ in the shortlist, so forty Yoyo 2s can't hide the one good Yoyo 3.
 ### 3.3 A step is kept before it is done
 
 A step's id is made from its errand and what it is for: an order, for an ask or a cancel; the goal's revision and the
-round, for a sift, a comparison or an answer. So a need worked out twice is one step, by the database's own constraint.
+round, for a round of research, a sift, a comparison or an answer. So a need worked out twice is one step, by the database's own constraint.
 It is *due*, *underway*, *done* or *failed*, and one nobody needs any more is dropped.
 
 A worker claims a due step, does it, and finishes it. The finish writes the step, the errand and the errand's new
@@ -158,7 +162,7 @@ Each lane of steps has workers of its own, so a slow comparison holds up no orde
 | Lane | Steps | At once |
 |---|---|---|
 | broker | ask, cancel | 8 |
-| models | sift, compare | 4 |
+| models | research, sift, compare | 4 |
 | chat | answer | 1 for each person |
 
 When workers are short, the errand with the fewest steps underway goes first. A person has five errands open at once,
@@ -213,6 +217,22 @@ the finders wrote it: no averages, and no scale of conditions.
 A market is told by Dubizzle, and by the Telegram chats from 90 days of their posts; the shops decline such orders, as
 they list new things at one price.
 
+### 3.7 Research
+
+"A car for a family of five that won't break" names no car. What the agent would choose from memory is what it happens
+to know, so such an errand has a **brief** instead of wants, and finds out what to look for before it looks
+(`domain/src/research.rs`). Things that cost a lot are worth a few minutes more.
+
+- **Rounds.** A round is a step of the models' lane: Opus 5.5 at high effort reads the brief, the checks and the notes,
+  every claim so far by its number, and every market read, and either asks for more or concludes. It never reaches the
+  web itself: what it asks for is an inquiry added to the goal and a segment's market, ordered as any other, so the
+  finders answer it. Four rounds at most, and the last can only conclude.
+- **Looking up.** After a round that asks for more, the errand waits until its reports and markets are in, 3 minutes
+  at most, and the next round reads them.
+- **Concluding** adds the wants it chose, each with its segment, and gives the checks and the notes anew. From there it
+  is an errand like any other: searched, sifted, compared and answered, the comparison reading all the research found.
+- **A round that fails**, or a last round that still asks for more, ends the errand as one that couldn't be finished.
+
 ## 4. Choosing
 
 **The sift** is Sonnet 5.5's, at low effort. All that was found is dealt into portions of fifteen, read side by side, so
@@ -253,7 +273,7 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 
 | Tool | Does |
 |---|---|
-| `start_errand` | a goal, with each thing that would do as a want and what to look up as an inquiry, becomes an errand, and its live message appears |
+| `start_errand` | a goal, with each thing that would do as a want and what to look up as an inquiry, or a brief to research, becomes an errand, and its live message appears |
 | `change_errand` | a want added, changed or dropped, an inquiry added or dropped; its title, its checks, its notes. Then it looks or chooses again |
 | `stop_errand` | everything it has underway is dropped |
 | `watch_errand` | an errand goes on looking after its answer for so many days, or stops |
@@ -280,6 +300,9 @@ safe for a newborn.
 It gives a want a segment wherever such things are sold by many, or second hand, and speaks of prices only from a market
 or from the things found, never from memory.
 
+When the person says what matters but names no thing, and choosing well takes knowing the field, it gives the errand a
+brief and no wants: research chooses, and the answer says why. It never chooses models from memory.
+
 It looks things up unasked, wherever a bad choice costs money, health or years: what owners complain of, which years to
 avoid, what was recalled. What people say of a thing it never answers from memory: it starts a question, or reads the
 report an errand already has and names who says so.
@@ -297,6 +320,7 @@ it, so a turn cut off and taken again starts nothing twice.
 | 3 to 5 s | the live message: what was understood, what will be checked, and a **Stop** button |
 | as it happens | its lines tick off, always as things stand now: source by source for one want, want by want for several |
 | 15 to 25 s | the answer to a question, as a new message |
+| 2 to 15 min | with a brief, "Finding out what would do, round 2…" over what each round reads, then the search as usual |
 | 35 to 95 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
 | while watched | the live line counts what was looked at; whatever makes the picks comes as a new message, without a sound between 23:00 and 08:00 |
 
@@ -310,8 +334,8 @@ isn't. After a restart it is drawn again from the same knowledge.
 
 **The picks** are one message: the advice; a ⚠️ line for each warning, with a link to who says so; then each pick with its
 photo, its price and how it stands against like things, what speaks for and against it, what is shown of the checks and
-by whom, what only the seller says and what isn't said, and **Open**, ✅ and ❌. Below, folded, are why not the others,
-the nearest misses first, and all that the reports say. When Telegram refuses a photo, the message goes without photos.
+by whom, what only the seller says and what isn't said, and **Open**, ✅ and ❌. Below, folded, are why research chose what
+was looked for, when it did, why not the others, the nearest misses first, and all that the reports say. When Telegram refuses a photo, the message goes without photos.
 
 **🔔 Watch for new ones** is under every answer with something to look for: under the picks, and under "nothing would
 do", where a watch is worth most. While watched, the live message is a line that edits keep up to date without a sound:
