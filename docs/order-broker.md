@@ -50,6 +50,7 @@ counterparty among the others, `ui`, with no powers of its own: [ui.md](ui.md) i
 | **Counterparty** | Any client of the broker, a bot known by its bearer token. It publishes orders for what it wants and judges the findings they bring; once registered, it takes the orders offered to it: it looks for what they want and delivers findings into slots. |
 | **Owner** | The counterparty that published an order, or made a schedule. |
 | **Order** | What its owner wants. Immutable once published. Active from publishing until `active_until`, unless its owner cancels it earlier. Once closed, nothing about it changes. |
+| **Serving** | An order its owner placed to work on another it took: it names that one in `serves` (§5.3). |
 | **Audience** | The counterparties an order is offered to: those registered when it is published, plus any that register while it is active, never its owner. Exactly the counterparties with an offer on it. |
 | **Offer** | One order offered to one counterparty, and that counterparty's answer: yes or no, given once. |
 | **Slot** | A numbered place on an order that a counterparty reserves, fills with files, then marks ready. |
@@ -120,6 +121,7 @@ counterparty among the others, `ui`, with no powers of its own: [ui.md](ui.md) i
 | `active_until` | time | yes | must be in the future |
 | `content` | object | yes | *content*: what is wanted, in whatever shape the bots agree on |
 | `series` | id | *broker* | the schedule's id, when a schedule published it |
+| `serves` | id | no | the order this one serves: one its owner said yes to (§5.3) |
 | `state` | `active` · `expired` · `cancelled` | *broker* | judged by the clock (§5.2) |
 | `ended_at` | time | *broker* | `active_until` for an expired order, the time of the cancel for a cancelled one |
 
@@ -405,6 +407,21 @@ stateDiagram-v2
 - **Cancel.** `POST /orders/{id}/cancel`, by the order's owner. Cancelling a cancelled order changes nothing
   (`200`). Cancelling an expired one is refused (`409 order_not_active`), even before its end is written.
 
+### 5.3 Serving
+
+A counterparty working on an order it took may need more than its own place has, and places orders of its own
+to get it: each names the order it serves in `serves`. The broker keeps the link and checks three things as it
+publishes one, in the same step as every other write, so one that races the served order's end loses:
+
+- the served order is active, or the order is refused (`409 order_not_active`, with the served order's `state`);
+- its owner said yes to the served order (`409 needs_yes`, with the `answer` it gave, `none` before one);
+- it ends no later than the served order (`422 invalid`).
+
+The broker ends nothing for a served order. The counterparty that placed an order ends it, when the order it
+serves ends: it hears of that end in the log (`order.ended`) like of any order it took, and cancels what it
+placed for it. It does so too as it registers, for the ends it missed while away, so a chain of orders ends link
+by link however deep it runs. A counterparty that is down holds up the end of its own orders until it is back.
+
 ---
 
 ## 6. Scheduler
@@ -533,7 +550,7 @@ counterparty, and a slot only for its holder.
 | Method | Path | Does |
 |---|---|---|
 | `GET` | `/events?after=&types=&log_id=&limit=` | the global log (§7) |
-| `GET` | `/orders?state=&owner=&series=&offset=&limit=` | orders, in publishing order |
+| `GET` | `/orders?state=&owner=&series=&serves=&offset=&limit=` | orders, in publishing order |
 | `GET` | `/orders/{id}` | the order, its offers and its summary (§4.2) |
 | `GET` | `/orders/{id}/slots?state=&holder=&offset=&limit=` | an order's slots, by number |
 | `GET` | `/orders/{id}/slots/{n}` | one slot, with its envelope once ready |
@@ -552,7 +569,7 @@ counterparty, and a slot only for its holder.
   `{"counterparty": …, "active_offers": […], "events_seq": …}`, `{"schedule": …, "events_seq": …}`, and the
   order's shape in §4.2. A file download is its bytes alone.
 - Every list has a fixed order by an immutable key, and only ever grows at its end: nothing is deleted.
-  Paging a list filtered on fields that never change (an order's owner or series; a finding's order,
+  Paging a list filtered on fields that never change (an order's owner, series or served order; a finding's order,
   series, counterparty or ref) never skips or repeats an item. A filter on `state` serves views: an item that
   changes state between two pages can shift the pages.
 - **Newest first** is paging from the end: with the `total` of a first read, the newest page is at
@@ -635,16 +652,16 @@ a slot the slot's `state`, a `not_holder` the slot's `holder`, and a `disk_full`
 | `403` | `not_holder` | a counterparty writing to a slot another counterparty holds |
 | `404` | `not_found` | the path names something unknown, or isn't served with this method; for a file, only on `GET`, where a deleted file is unknown |
 | `409` | `id_conflict` | the id is known: with another body, on another order, or for another client |
-| `409` | `order_not_active` | an answer, `looked`, reservation or cancel on a closed order |
+| `409` | `order_not_active` | an answer, `looked`, reservation or cancel on a closed order; an order serving a closed one |
 | `409` | `answer_final` | an answer that differs from the one already given |
-| `409` | `needs_yes` | a reservation or a `looked` by a counterparty that hasn't answered yes |
+| `409` | `needs_yes` | a reservation or a `looked` by a counterparty that hasn't answered yes; an order serving one its owner hasn't answered yes |
 | `409` | `slot_ready` · `slot_released` · `slot_expired` | a write to a slot that is no longer open |
 | `409` | `slot_not_ready` | a file of a slot that isn't ready yet |
 | `409` | `schedule_ended` | a change to an ended schedule, or a run of one |
 | `409` | `schedule_paused` | a run of a paused schedule |
 | `409` | `cursor_unknown` | an event cursor beyond the end of the log, or another database's `log_id` |
 | `413` | `too_large` | a JSON body over its limit (§9) |
-| `422` | `invalid` | a body that breaks a rule: unknown field, `active_until` in the past, a no without a reason, a bad file name, a ready with no files or with a role naming a missing file, a cron or duration that can't be read; a run whose order can't be published |
+| `422` | `invalid` | a body that breaks a rule: unknown field, `active_until` in the past, a no without a reason, a bad file name, a ready with no files or with a role naming a missing file, a cron or duration that can't be read; a run whose order can't be published; an order serving an unknown order, or ending after the one it serves |
 | `422` | `invalid` | a query parameter out of range, such as `limit` over its maximum |
 | `507` | `disk_full` | an upload that starts below the free-disk floor, or would go below it |
 

@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::State;
 use broker_actions::orders::list_orders::ListOrders;
 use broker_actions::repositories::OrderFilter;
+use broker_domain::order::OrderId;
 use broker_domain::schedule::ScheduleId;
 
 use crate::api_error::ApiError;
@@ -19,6 +20,7 @@ pub async fn get_orders(
         state: query.state.map(Into::into),
         owner: query.owner.map(ClientIdIn::into_client_id),
         series: query.series.map(|series| ScheduleId::new(series.into_uuid())),
+        serves: query.serves.map(|served| OrderId::new(served.into_uuid())),
     };
 
     let orders = ListOrders::new(state.store()).run(&filter, page).await?;

@@ -123,7 +123,7 @@ mod tests {
         let order_id = OrderId::new(Uuid::from_u128(1));
         let content = Content::new("{}".to_string(), "{}".to_string());
         let terms = OrderTerms::new(datetime!(2026-01-01 9:30 UTC), content);
-        PublishOrder::new(&*database).run(&owner, order_id, terms).await.unwrap();
+        PublishOrder::new(&*database).run(&owner, order_id, terms, None).await.unwrap();
 
         let reservation_id = ReservationId::new(Uuid::from_u128(2));
         AnswerOffer::new(&*database).run(&jane, order_id, Answer::Yes, None).await.unwrap();

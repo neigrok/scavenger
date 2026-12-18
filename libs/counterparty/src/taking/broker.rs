@@ -216,6 +216,27 @@ pub enum Event {
     Ended(OrderId),
 }
 
+// an active order the counterparty placed in service of one it took, and that one
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Serving {
+    order: OrderId,
+    serves: OrderId,
+}
+
+impl Serving {
+    pub fn new(order: OrderId, serves: OrderId) -> Self {
+        Self { order, serves }
+    }
+
+    pub fn order(&self) -> OrderId {
+        self.order
+    }
+
+    pub fn serves(&self) -> OrderId {
+        self.serves
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Feed {
     after: Seq,
@@ -475,6 +496,12 @@ pub trait Broker: Send + Sync {
     ) -> Result<(), BrokerError>;
 
     async fn findings_since(&self, since: OffsetDateTime) -> Result<Vec<Finding>, BrokerError>;
+
+    // the active orders the counterparty placed in service of orders it took
+    async fn serving(&self) -> Result<Vec<Serving>, BrokerError>;
+
+    // an order cancelled or over already is left as it is
+    async fn cancel(&self, order: OrderId) -> Result<(), BrokerError>;
 }
 
 #[cfg(test)]

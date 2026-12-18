@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::taking::answers::Answers;
-use crate::taking::broker::{Broker, Event, OrderId};
+use crate::taking::broker::{Broker, BrokerError, Event, OrderId};
 use crate::taking::courier::Courier;
 use crate::taking::follower::{Followed, Follower};
 use crate::taking::judge::Judge;
@@ -19,7 +19,8 @@ use crate::taking::open_orders::{OpenOrder, OpenOrders};
 use crate::taking::orders::answer_order::{AnswerOrder, AnswerOrderError};
 
 // takes every order offered and sees each through on its own, side by side with the rest: it is answered, looked for,
-// and looked for again until it ends. No order waits for another, and one that ends is dropped wherever it stands
+// and looked for again until it ends. No order waits for another, and one that ends is dropped wherever it stands, with
+// the orders the counterparty placed in its service
 pub struct Desk<'a, Q, S> {
     broker: &'a dyn Broker,
     judge: &'a dyn Judge<Q>,
@@ -53,6 +54,7 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
 
     async fn keep(&self, mut inbox: mpsc::Receiver<Followed>) {
         let mut under_way = FuturesUnordered::new();
+        let mut ending = FuturesUnordered::new();
         let mut handles = BTreeMap::<OrderId, AbortHandle>::new();
 
         loop {
@@ -67,12 +69,13 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
 
                     continue;
                 }
+                Some(()) = ending.next() => continue,
             };
 
-            let (offered, ended) = match followed {
+            let (offered, ended, registered) = match followed {
                 None => return,
-                Some(Followed::Event(Event::Published(order))) => (vec![order], Vec::new()),
-                Some(Followed::Event(Event::Ended(order))) => (Vec::new(), vec![order]),
+                Some(Followed::Event(Event::Published(order))) => (vec![order], Vec::new(), false),
+                Some(Followed::Event(Event::Ended(order))) => (Vec::new(), vec![order], false),
                 // the orders no longer offered ended while nobody listened
                 Some(Followed::Registered(registered)) => {
                     let ended = handles
@@ -81,14 +84,16 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
                         .copied()
                         .collect();
 
-                    (registered.offers().to_vec(), ended)
+                    (registered.offers().to_vec(), ended, true)
                 }
             };
 
+            let mut dropped = false;
             for order in ended {
                 if let Some(handle) = handles.remove(&order) {
                     handle.abort();
                     self.orders.end(order);
+                    dropped = true;
 
                     info!(%order, "the order ended");
                 }
@@ -105,6 +110,39 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
                 handles.insert(order, handle);
                 under_way.push(seen_through);
             }
+
+            // once an order is dropped, and at each registration for the ends missed while nobody listened
+            if dropped || registered {
+                ending.push(self.end_serving());
+            }
+        }
+    }
+
+    // ends what the counterparty placed in service of an order it no longer holds: that order is over. Tried until the
+    // broker has it, since nobody else ends it
+    async fn end_serving(&self) {
+        let mut patience = Patience::new();
+
+        loop {
+            let ended = async {
+                let serving = self.broker.serving().await?;
+
+                for placed in serving.iter().filter(|placed| !self.orders.holds(placed.serves())) {
+                    self.broker.cancel(placed.order()).await?;
+
+                    info!(order = %placed.order(), serves = %placed.serves(), "cancelled with the order it serves");
+                }
+
+                Ok::<_, BrokerError>(())
+            }
+            .await;
+
+            let Err(error) = ended else {
+                return;
+            };
+
+            warn!(%error, "what the counterparty placed for an ended order can't be cancelled yet");
+            tokio::time::sleep(patience.next_wait()).await;
         }
     }
 
@@ -237,7 +275,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::taking::broker::{Registered, Seq};
+    use crate::taking::broker::{Registered, Seq, Serving};
     use crate::taking::testing::{FakeAnswers, FakeBroker, FakeJudge, order};
 
     // what each look for each thing comes to, in turn; one with nothing left to come to never ends
@@ -416,5 +454,50 @@ mod tests {
 
         assert_eq!((waiting, answered), (1, 1));
         assert_eq!(open, [lamp]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_was_placed_for_an_order_ends_with_it_and_for_one_ended_while_away_at_registration()
+     {
+        let sofa = OrderId::new(Uuid::from_u128(1));
+        let lamp = OrderId::new(Uuid::from_u128(2));
+        let gone = OrderId::new(Uuid::from_u128(3));
+        let for_the_sofa = OrderId::new(Uuid::from_u128(10));
+        let for_the_lamp = OrderId::new(Uuid::from_u128(11));
+        let for_the_gone = OrderId::new(Uuid::from_u128(12));
+        let broker = broker_with([(1, "a sofa"), (2, "a lamp")]).await;
+        let judge = FakeJudge::new();
+        let answers = FakeAnswers::new();
+        let orders = OpenOrders::new();
+        let look = Scripted::new([("a sofa", Vec::new()), ("a lamp", Vec::new())]);
+        let desk = Desk::new(&broker, &judge, &answers, &look, &orders);
+
+        broker.serving.lock().await.extend([
+            Serving::new(for_the_sofa, sofa),
+            Serving::new(for_the_lamp, lamp),
+            Serving::new(for_the_gone, gone),
+        ]);
+
+        let (followed, inbox) = mpsc::channel(8);
+        let events = async {
+            let registered = Registered::new(Seq::new(7), vec![sofa, lamp]);
+            followed.send(Followed::Registered(registered)).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let cancelled_at_start = broker.cancelled.lock().await.clone();
+
+            followed.send(Followed::Event(Event::Ended(sofa))).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+
+            drop(followed);
+            cancelled_at_start
+        };
+        let ((), cancelled_at_start) = tokio::join!(desk.keep(inbox), events);
+
+        assert_eq!(cancelled_at_start, [for_the_gone]);
+        assert_eq!(*broker.cancelled.lock().await, [for_the_gone, for_the_sofa]);
+        assert_eq!(
+            *broker.serving.lock().await,
+            [Serving::new(for_the_lamp, lamp)]
+        );
     }
 }

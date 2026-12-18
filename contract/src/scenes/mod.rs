@@ -6,3 +6,4 @@ pub mod late_registration;
 pub mod registration;
 pub mod restart_during_upload;
 pub mod schedule_runs;
+pub mod serving;

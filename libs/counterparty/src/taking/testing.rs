@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::taking::answers::{Answers, AnswersError};
 use crate::taking::broker::{
     Broker, BrokerError, Envelope, Feed, File, Finding, Order, OrderId, Registered, ReservationId,
-    Seq, Slot, SlotNumber, SlotState, Verdict, Wanted,
+    Seq, Serving, Slot, SlotNumber, SlotState, Verdict, Wanted,
 };
 use crate::taking::judge::{Judge, JudgeError};
 
@@ -27,6 +27,9 @@ pub struct FakeBroker {
     pub uploads: Mutex<Vec<(OrderId, SlotNumber, File)>>,
     pub readies: Mutex<Vec<(OrderId, SlotNumber, Envelope)>>,
     pub findings: Mutex<Vec<Finding>>,
+    // the active orders the counterparty placed in service of others; a cancelled one leaves them
+    pub serving: Mutex<Vec<Serving>>,
+    pub cancelled: Mutex<Vec<OrderId>>,
     pub refusal: Mutex<Option<BrokerError>>,
     // the next slot made ready is, but the counterparty doesn't hear of it
     pub loses_ready: Mutex<bool>,
@@ -181,6 +184,19 @@ impl Broker for FakeBroker {
         let findings = self.findings.lock().await;
 
         Ok(findings.iter().filter(|finding| finding.closed_at() >= since).cloned().collect())
+    }
+
+    async fn serving(&self) -> Result<Vec<Serving>, BrokerError> {
+        Ok(self.serving.lock().await.clone())
+    }
+
+    async fn cancel(&self, order: OrderId) -> Result<(), BrokerError> {
+        self.refused().await?;
+
+        self.serving.lock().await.retain(|serving| serving.order() != order);
+        self.cancelled.lock().await.push(order);
+
+        Ok(())
     }
 }
 

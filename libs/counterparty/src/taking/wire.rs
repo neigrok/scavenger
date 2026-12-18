@@ -94,6 +94,12 @@ pub struct PublishedOrderIn {
 }
 
 #[derive(Deserialize)]
+pub struct ServingIn {
+    pub id: OrderId,
+    pub serves: Option<OrderId>,
+}
+
+#[derive(Deserialize)]
 pub struct EndedIn {
     pub order_id: OrderId,
 }

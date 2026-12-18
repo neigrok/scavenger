@@ -78,6 +78,8 @@ pub struct OrderIn {
     id: Uuid,
     owner: String,
     series: Option<Uuid>,
+    #[serde(default)]
+    serves: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     published_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -301,7 +303,8 @@ impl TryFrom<OrderIn> for Order {
             order.active_until,
             Content::new(order.content),
             end,
-        ))
+        )
+        .with_serves(order.serves.map(OrderId::new)))
     }
 }
 

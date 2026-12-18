@@ -43,7 +43,10 @@ one whose look takes minutes keeps none from being answered.
    was published.
 4. **Looked for again**, when the look says so: `After` a while, `OnNews` of what the counterparty keeps of its place, or
    `Never`.
-5. **Ended.** Its work is dropped wherever it stands.
+5. **Ended.** Its work is dropped wherever it stands, and what the counterparty placed in its service (`serves`,
+   [order-broker.md](../../docs/order-broker.md) §5.3) is cancelled: every active order of its own whose served order it no
+   longer holds. As it registers it does the same, for the ends it missed while away. A cancel that fails is tried again
+   until the broker has it, since nobody else ends those orders.
 
 What fails is tried again after 5 seconds, 15, a minute, 5 minutes, and then every 10 minutes: an answer, or a look that
 returned a `LookError` because something couldn't be read or delivered. What such a look did find is delivered already.

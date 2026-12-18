@@ -75,6 +75,7 @@ pub struct OrderFilter {
     pub state: Option<OrderState>,
     pub owner: Option<ClientId>,
     pub series: Option<ScheduleId>,
+    pub serves: Option<OrderId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

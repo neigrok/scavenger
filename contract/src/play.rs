@@ -11,7 +11,7 @@ use crate::event_log;
 use crate::ledger::Ledger;
 use crate::scenes::{
     answers, cancel, expiry, findings, late_registration, registration, restart_during_upload,
-    schedule_runs,
+    schedule_runs, serving,
 };
 
 pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
@@ -61,9 +61,19 @@ pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
         started.elapsed().as_secs()
     );
 
+    let served_by = serving::play(broker, &mut ledger, &order)?;
+    println!(
+        "{:>4} s  the counterparty that said yes places an order serving it, and no other can",
+        started.elapsed().as_secs()
+    );
     cancel::play(broker, &mut ledger, &order)?;
     println!(
         "{:>4} s  the order is cancelled by its owner alone",
+        started.elapsed().as_secs()
+    );
+    serving::play_after_its_end(broker, &mut ledger, &order, &served_by)?;
+    println!(
+        "{:>4} s  nothing serves the cancelled order, and what served it is cancelled by its owner",
         started.elapsed().as_secs()
     );
 

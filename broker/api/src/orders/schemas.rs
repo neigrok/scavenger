@@ -24,6 +24,8 @@ pub struct OrderIn {
     id: String,
     active_until: String,
     content: Box<RawValue>,
+    #[serde(default)]
+    serves: Option<String>,
     #[serde(default, rename = "owner")]
     _owner: Option<IgnoredAny>,
     #[serde(default, rename = "published_at")]
@@ -62,6 +64,21 @@ impl OrderIn {
 
         Ok(OrderTerms::new(active_until, content))
     }
+
+    pub fn serves(&self) -> Result<Option<OrderId>, ApiError> {
+        let Some(serves) = &self.serves else {
+            return Ok(None);
+        };
+
+        let Some(served) = parsed_order_id(serves) else {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!("serves must be an order's UUID, not {serves:?}"),
+            ));
+        };
+
+        Ok(Some(served))
+    }
 }
 
 #[derive(Deserialize)]
@@ -88,6 +105,7 @@ pub struct OrdersQueryIn {
     pub state: Option<OrderStateIn>,
     pub owner: Option<ClientIdIn>,
     pub series: Option<IdIn>,
+    pub serves: Option<IdIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }
@@ -141,6 +159,7 @@ pub struct OrderOut {
     active_until: String,
     content: Box<RawValue>,
     series: Option<String>,
+    serves: Option<String>,
     state: &'static str,
     ended_at: Option<String>,
 }
@@ -154,6 +173,7 @@ impl OrderOut {
             active_until: wire_time(order.terms().active_until()),
             content: content_out(order.terms().content()),
             series: order.series().map(|series| series.value().to_string()),
+            serves: order.serves().map(|served| served.value().to_string()),
             state: order.state(at).name(),
             ended_at: order.ended_at(at).map(wire_time),
         }

@@ -280,7 +280,7 @@ mod tests {
         );
 
         PublishOrder::new(database)
-            .run(&owner, OrderId::new(Uuid::from_u128(id)), terms)
+            .run(&owner, OrderId::new(Uuid::from_u128(id)), terms, None)
             .await
             .unwrap();
     }

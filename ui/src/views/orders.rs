@@ -61,6 +61,10 @@ pub fn order_facts(order: &Order) -> Markup {
                 dt { "Series" }
                 dd { a href=(schedule_link(series)) { (series.uuid()) } }
             }
+            @if let Some(served) = order.serves() {
+                dt { "Serves" }
+                dd { a href=(order_link(served)) { (served.uuid()) } }
+            }
             dt { "Published" }
             dd { (readable_time(order.published_at())) }
             dt { "Ends" }

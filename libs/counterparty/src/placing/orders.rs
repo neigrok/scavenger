@@ -8,6 +8,7 @@ pub struct Order {
     id: OrderId,
     owner: ClientId,
     series: Option<ScheduleId>,
+    serves: Option<OrderId>,
     published_at: OffsetDateTime,
     active_until: OffsetDateTime,
     content: Content,
@@ -44,11 +45,16 @@ impl Order {
             id,
             owner,
             series,
+            serves: None,
             published_at,
             active_until,
             content,
             end,
         }
+    }
+
+    pub fn with_serves(self, serves: Option<OrderId>) -> Self {
+        Self { serves, ..self }
     }
 
     pub fn id(&self) -> OrderId {
@@ -73,6 +79,10 @@ impl Order {
 
     pub fn series(&self) -> Option<ScheduleId> {
         self.series
+    }
+
+    pub fn serves(&self) -> Option<OrderId> {
+        self.serves
     }
 
     pub fn end(&self) -> Option<OrderEnd> {

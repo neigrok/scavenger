@@ -40,7 +40,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
     let as_sent = concat!(
                 r#"{"order":{"id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","owner":"john","#,
                 r#""published_at":"2026-01-01T09:00:00.000Z","active_until":"2026-01-01T10:00:00.000Z","#,
-                r#""content":{"want": "Camry",  "price": 1.50e2},"series":null,"state":"active","ended_at":null},"#,
+                r#""content":{"want": "Camry",  "price": 1.50e2},"series":null,"serves":null,"state":"active","ended_at":null},"#,
                 r#""offers":[{"order_id":"a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d","counterparty":"jane","#,
                 r#""answer":"none","reason":null,"offered_at":"2026-01-01T09:00:00.000Z","answered_at":null,"looked_at":null,"missed":null,"#,
                 r#""findings":0,"slots_open":0},"#,
@@ -174,6 +174,7 @@ async fn an_order_is_offered_answered_and_closed_by_the_clock(pool: PgPool) {
         "active_until": "2026-01-01T10:00:00.000Z",
         "content": serde_json::from_str::<Value>(r#"{"want": "Camry",  "price": 1.50e2}"#).unwrap(),
         "series": null,
+        "serves": null,
         "state": "expired",
         "ended_at": "2026-01-01T10:00:00.000Z"
     });
@@ -371,6 +372,132 @@ async fn a_counterparty_that_registers_late_is_offered_each_active_order_once_bu
         (
             StatusCode::OK,
             json!({ "counterparty": registration("zoe", "unregistered"), "active_offers": [first, later], "events_seq": 9 })
+        )
+    );
+}
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn a_counterparty_places_orders_serving_one_it_took_until_that_one_ends(pool: PgPool) {
+    let broker = TestBroker::new(pool).await;
+    let research = "00000000-0000-4000-8000-00000000000a";
+    let tyres = "00000000-0000-4000-8000-00000000000b";
+    let rims = "00000000-0000-4000-8000-00000000000c";
+    let serving = |id: &str| {
+        json!({
+            "id": id,
+            "active_until": "2026-01-01T09:30:00Z",
+            "content": { "want": "Tyres" },
+            "serves": research
+        })
+    };
+
+    for counterparty in ["jane", "zoe"] {
+        let profile = json!({ "title": "Everything in Dubai" });
+        broker
+            .send(
+                Method::PUT,
+                "/counterparties/me",
+                counterparty,
+                Some(profile),
+            )
+            .await;
+    }
+
+    let researched = json!({ "id": research, "active_until": "2026-01-01T10:00:00Z", "content": { "want": "A safe car" } });
+    broker.send(Method::POST, "/orders", "john", Some(researched)).await;
+    let yes = json!({ "answer": "yes" });
+    broker
+        .send(
+            Method::PUT,
+            &format!("/orders/{research}/answer"),
+            "jane",
+            Some(yes),
+        )
+        .await;
+
+    let placed = broker.send(Method::POST, "/orders", "jane", Some(serving(tyres))).await;
+    let by_another = broker.send(Method::POST, "/orders", "zoe", Some(serving(rims))).await;
+    let (_, listed) = broker
+        .send(
+            Method::GET,
+            &format!("/orders?serves={research}"),
+            "john",
+            None,
+        )
+        .await;
+
+    broker
+        .send(
+            Method::POST,
+            &format!("/orders/{research}/cancel"),
+            "john",
+            None,
+        )
+        .await;
+    let after_its_end = broker.send(Method::POST, "/orders", "jane", Some(serving(rims))).await;
+
+    assert_eq!(
+        placed,
+        (
+            StatusCode::CREATED,
+            json!({
+                "order": {
+                    "id": tyres,
+                    "owner": "jane",
+                    "published_at": "2026-01-01T09:00:00.000Z",
+                    "active_until": "2026-01-01T09:30:00.000Z",
+                    "content": { "want": "Tyres" },
+                    "series": Value::Null,
+                    "serves": research,
+                    "state": "active",
+                    "ended_at": Value::Null
+                },
+                "offers": [{
+                    "order_id": tyres,
+                    "counterparty": "zoe",
+                    "answer": "none",
+                    "reason": Value::Null,
+                    "offered_at": "2026-01-01T09:00:00.000Z",
+                    "answered_at": Value::Null,
+                    "looked_at": Value::Null,
+                    "missed": Value::Null,
+                    "findings": 0,
+                    "slots_open": 0
+                }],
+                "summary": { "answers": { "yes": 0, "no": 0, "none": 1 }, "findings": 0, "slots_open": 0 },
+                "events_seq": 5
+            })
+        )
+    );
+    assert_eq!(
+        by_another,
+        (
+            StatusCode::CONFLICT,
+            json!({
+                "error": "needs_yes",
+                "message": format!("order {research} has no yes from zoe, and an order serves only one its owner said yes to"),
+                "answer": "none"
+            })
+        )
+    );
+    assert_eq!(
+        listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|order| order["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [tyres]
+    );
+    assert_eq!(
+        after_its_end,
+        (
+            StatusCode::CONFLICT,
+            json!({
+                "error": "order_not_active",
+                "message": format!("order {research} is cancelled, and nothing serves it any more"),
+                "state": "cancelled"
+            })
         )
     );
 }

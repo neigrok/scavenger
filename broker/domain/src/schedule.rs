@@ -6,7 +6,7 @@ use crate::client::ClientId;
 use crate::counterparty::Counterparty;
 use crate::cron::Cron;
 use crate::event::Event;
-use crate::order::{Content, Order, OrderId, OrderState, OrderTerms};
+use crate::order::{Content, Order, OrderId, OrderState, OrderTerms, Placement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScheduleId(Uuid);
@@ -461,12 +461,11 @@ impl Schedule {
         };
 
         let terms = OrderTerms::new(active_until, self.terms.template.clone());
-        let series = Some(self.id);
         let Ok(published) = Order::publish(
             None,
             order_id,
             self.owner.clone(),
-            series,
+            Placement::Run(self.id),
             terms,
             counterparties,
             now,
@@ -572,7 +571,7 @@ mod tests {
     use crate::client::ClientId;
     use crate::cron::Cron;
     use crate::event::{Event, EventKind};
-    use crate::order::{Content, Order, OrderId, OrderTerms, Publication};
+    use crate::order::{Content, Order, OrderId, OrderTerms, Placement, Publication};
 
     fn terms(cron: &str, active_for: Duration) -> ScheduleTerms {
         ScheduleTerms::new(
@@ -854,7 +853,7 @@ mod tests {
             None,
             run.order_id(),
             john.clone(),
-            None,
+            Placement::OnItsOwn,
             terms,
             &[],
             datetime!(2026-01-01 9:59 UTC),
@@ -1065,10 +1064,17 @@ mod tests {
         let content = Content::new(r#"{"want":"Taken"}"#.to_string(), "{}".to_string());
         let by_hand_terms = OrderTerms::new(datetime!(2026-01-01 12:00 UTC), content);
         let by_hand = OrderId::new(Uuid::from_u128(200));
-        let (by_hand_order, _) =
-            Order::publish(None, by_hand, john.clone(), None, by_hand_terms, &[], now)
-                .unwrap()
-                .into_parts();
+        let (by_hand_order, _) = Order::publish(
+            None,
+            by_hand,
+            john.clone(),
+            Placement::OnItsOwn,
+            by_hand_terms,
+            &[],
+            now,
+        )
+        .unwrap()
+        .into_parts();
         let Publication::New(by_hand_order) = by_hand_order else {
             panic!("a new id publishes");
         };

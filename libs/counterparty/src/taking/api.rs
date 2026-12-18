@@ -11,11 +11,11 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::taking::broker::{
     Broker, BrokerError, Envelope, Event, Feed, File, Finding, Order, OrderId, Registered,
-    ReservationId, Seq, Slot, SlotNumber, Verdict,
+    ReservationId, Seq, Serving, Slot, SlotNumber, Verdict,
 };
 use crate::taking::wire::{
     CounterpartyIn, EndedIn, ErrorIn, EventsIn, FindingIn, NumbersIn, OrderReadIn, PageIn,
-    PublishedIn, SlotIn,
+    PublishedIn, ServingIn, SlotIn,
 };
 
 const PAGE: u64 = 500;
@@ -356,5 +356,44 @@ impl Broker for Api {
         }
 
         Ok(findings)
+    }
+
+    async fn serving(&self) -> Result<Vec<Serving>, BrokerError> {
+        let mut placed = Vec::<ServingIn>::new();
+
+        loop {
+            let path = format!(
+                "/orders?owner={}&state=active&offset={}&limit={PAGE}",
+                self.config.counterparty,
+                placed.len()
+            );
+
+            let page: PageIn<ServingIn> = self.call(Method::GET, &path, Body::Empty).await?;
+            let read = page.items.len();
+            placed.extend(page.items);
+
+            if read == 0 || placed.len() as u64 >= page.total {
+                break;
+            }
+        }
+
+        Ok(placed
+            .into_iter()
+            .filter_map(|order| order.serves.map(|serves| Serving::new(order.id, serves)))
+            .collect())
+    }
+
+    async fn cancel(&self, order: OrderId) -> Result<(), BrokerError> {
+        let path = format!("/orders/{order}/cancel");
+
+        let cancelled = self
+            .call::<Value>(Method::POST, &path, Body::Empty)
+            .await
+            .map_err(|error| error.about(order, None));
+
+        match cancelled {
+            Ok(_) | Err(BrokerError::NotActive { .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }

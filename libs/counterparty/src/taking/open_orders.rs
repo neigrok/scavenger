@@ -63,6 +63,10 @@ impl<Q> OpenOrders<Q> {
         self.orders().remove(&order);
     }
 
+    pub fn holds(&self, order: OrderId) -> bool {
+        self.orders().contains_key(&order)
+    }
+
     pub fn all(&self) -> Vec<Arc<OpenOrder<Q>>> {
         self.orders().values().flatten().cloned().collect()
     }

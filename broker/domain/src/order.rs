@@ -369,11 +369,37 @@ pub enum Publication {
     Repeat(Order),
 }
 
+// how a new order comes to be: placed on its own, as a run of its owner's schedule, or in service of an order its
+// owner took and works on
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placement {
+    OnItsOwn,
+    Run(ScheduleId),
+    Serving(Order),
+}
+
+impl Placement {
+    pub fn series(&self) -> Option<ScheduleId> {
+        match self {
+            Placement::Run(schedule) => Some(*schedule),
+            Placement::OnItsOwn | Placement::Serving(_) => None,
+        }
+    }
+
+    pub fn serves(&self) -> Option<OrderId> {
+        match self {
+            Placement::Serving(served) => Some(served.id),
+            Placement::OnItsOwn | Placement::Run(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
     id: OrderId,
     owner: ClientId,
     series: Option<ScheduleId>,
+    serves: Option<OrderId>,
     published_at: OffsetDateTime,
     terms: OrderTerms,
     end: Option<OrderEnd>,
@@ -395,6 +421,7 @@ impl Order {
             id,
             owner,
             series: None,
+            serves: None,
             published_at,
             terms,
             end,
@@ -407,6 +434,10 @@ impl Order {
         Self { series, ..self }
     }
 
+    pub fn with_serves(self, serves: Option<OrderId>) -> Self {
+        Self { serves, ..self }
+    }
+
     pub fn id(&self) -> OrderId {
         self.id
     }
@@ -417,6 +448,10 @@ impl Order {
 
     pub fn series(&self) -> Option<ScheduleId> {
         self.series
+    }
+
+    pub fn serves(&self) -> Option<OrderId> {
+        self.serves
     }
 
     pub fn published_at(&self) -> OffsetDateTime {
@@ -467,7 +502,7 @@ impl Order {
         existing: Option<Order>,
         id: OrderId,
         owner: ClientId,
-        series: Option<ScheduleId>,
+        placement: Placement,
         terms: OrderTerms,
         counterparties: &[Counterparty],
         now: OffsetDateTime,
@@ -480,7 +515,7 @@ impl Order {
                 });
             }
 
-            if !order.terms.same_as(&terms) {
+            if !order.terms.same_as(&terms) || order.serves != placement.serves() {
                 return Err(PublishError::PublishedWithAnotherBody(id));
             }
 
@@ -494,6 +529,34 @@ impl Order {
             });
         }
 
+        // an order serves one its owner said yes to, while that one is active, and ends with it at the latest
+        if let Placement::Serving(served) = &placement {
+            let state = served.state(now);
+            if state != OrderState::Active {
+                return Err(PublishError::ServedNotActive {
+                    served: served.id,
+                    state,
+                });
+            }
+
+            let answer = served.offer(&owner).and_then(Offer::answered).map(Answered::answer);
+            if answer != Some(Answer::Yes) {
+                return Err(PublishError::ServedWithoutYes {
+                    served: served.id,
+                    owner,
+                    answer,
+                });
+            }
+
+            if terms.active_until > served.terms.active_until {
+                return Err(PublishError::OutlivesServed {
+                    served: served.id,
+                    active_until: terms.active_until,
+                    served_until: served.terms.active_until,
+                });
+            }
+        }
+
         // an order is offered to every registered counterparty but its owner
         let offers = counterparties
             .iter()
@@ -501,8 +564,9 @@ impl Order {
             .filter(|counterparty| counterparty.id() != &owner)
             .map(|counterparty| Offer::new(id, counterparty.id().clone(), now, None))
             .collect();
-        let order =
-            Order::new(id, owner, now, terms, None, SlotNumber::new(1), offers).with_series(series);
+        let order = Order::new(id, owner, now, terms, None, SlotNumber::new(1), offers)
+            .with_series(placement.series())
+            .with_serves(placement.serves());
 
         let mut batch = Batch::new();
         batch.write(Write::NewOrder(order.clone()));
@@ -872,6 +936,27 @@ pub enum PublishError {
         active_until: OffsetDateTime,
         now: OffsetDateTime,
     },
+    #[error("order {} is {}, and nothing serves it any more", .served.value(), .state.name())]
+    ServedNotActive { served: OrderId, state: OrderState },
+    #[error(
+        "order {} has no yes from {}, and an order serves only one its owner said yes to",
+        .served.value(),
+        .owner.as_str()
+    )]
+    ServedWithoutYes {
+        served: OrderId,
+        owner: ClientId,
+        answer: Option<Answer>,
+    },
+    #[error(
+        "active_until {active_until} is after {served_until}, when order {} it serves ends",
+        .served.value()
+    )]
+    OutlivesServed {
+        served: OrderId,
+        active_until: OffsetDateTime,
+        served_until: OffsetDateTime,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -946,8 +1031,8 @@ mod tests {
 
     use super::{
         Answer, AnswerError, Answered, CancelError, Content, Looked, LookedError, Offer, Order,
-        OrderEnd, OrderId, OrderState, OrderTerms, Publication, PublishError, Reason, Reservation,
-        ReservationId, ReserveError, Reserved, SlotNumber, Summary,
+        OrderEnd, OrderId, OrderState, OrderTerms, Placement, Publication, PublishError, Reason,
+        Reservation, ReservationId, ReserveError, Reserved, SlotNumber, Summary,
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
@@ -989,6 +1074,99 @@ mod tests {
     }
 
     #[test]
+    fn an_order_serves_one_its_owner_said_yes_to_while_that_one_is_active_and_never_outlives_it() {
+        let nine_ten = datetime!(2026-01-01 9:10 UTC);
+        let nine_twenty = datetime!(2026-01-01 9:20 UTC);
+        let research = OrderId::new(Uuid::from_u128(2));
+        let counterparties = [
+            counterparty("john", CounterpartyState::Registered),
+            counterparty("jane", CounterpartyState::Registered),
+            counterparty("joe", CounterpartyState::Registered),
+        ];
+        let until = |active_until| {
+            let content = Content::new(
+                r#"{"want":"Tyres"}"#.to_string(),
+                r#"{"want":"Tyres"}"#.to_string(),
+            );
+
+            OrderTerms::new(active_until, content)
+        };
+
+        let (served, _) = camry_order()
+            .answer(&client("jane"), Answer::Yes, None, nine_ten)
+            .unwrap()
+            .into_parts();
+        let serving = |owner: &str, terms, served: &Order| {
+            Order::publish(
+                None,
+                research,
+                client(owner),
+                Placement::Serving(served.clone()),
+                terms,
+                &counterparties,
+                nine_twenty,
+            )
+        };
+
+        let (published, _) =
+            serving("jane", until(datetime!(2026-01-01 9:50 UTC)), &served).unwrap().into_parts();
+        let Publication::New(order) = published else {
+            panic!("a first publish is new");
+        };
+        let alone_again = Order::publish(
+            Some(order.clone()),
+            research,
+            client("jane"),
+            Placement::OnItsOwn,
+            until(datetime!(2026-01-01 9:50 UTC)),
+            &counterparties,
+            nine_twenty,
+        );
+        let (cancelled, _) = served.clone().cancel(&client("john"), nine_ten).unwrap().into_parts();
+
+        assert_eq!(order.serves(), Some(served.id()));
+        assert_eq!(
+            order.offers().iter().map(|offer| offer.counterparty().as_str()).collect::<Vec<_>>(),
+            ["john", "joe"]
+        );
+        assert_eq!(
+            alone_again.err(),
+            Some(PublishError::PublishedWithAnotherBody(research))
+        );
+        assert_eq!(
+            serving("joe", until(datetime!(2026-01-01 9:50 UTC)), &served).err(),
+            Some(PublishError::ServedWithoutYes {
+                served: served.id(),
+                owner: client("joe"),
+                answer: None,
+            })
+        );
+        assert_eq!(
+            serving("john", until(datetime!(2026-01-01 9:50 UTC)), &served).err(),
+            Some(PublishError::ServedWithoutYes {
+                served: served.id(),
+                owner: client("john"),
+                answer: None,
+            })
+        );
+        assert_eq!(
+            serving("jane", until(datetime!(2026-01-01 10:30 UTC)), &served).err(),
+            Some(PublishError::OutlivesServed {
+                served: served.id(),
+                active_until: datetime!(2026-01-01 10:30 UTC),
+                served_until: datetime!(2026-01-01 10:00 UTC),
+            })
+        );
+        assert_eq!(
+            serving("jane", until(datetime!(2026-01-01 9:50 UTC)), &cancelled).err(),
+            Some(PublishError::ServedNotActive {
+                served: served.id(),
+                state: OrderState::Cancelled,
+            })
+        );
+    }
+
+    #[test]
     fn publishing_offers_the_order_to_registered_counterparties_but_its_owner_and_answers_a_repeat_with_it()
      {
         let id = OrderId::new(Uuid::from_u128(1));
@@ -1005,10 +1183,17 @@ mod tests {
         let late = OrderTerms::new(nine, Content::new("{}".to_string(), "{}".to_string()));
         let unseen = OrderId::new(Uuid::from_u128(2));
 
-        let (published, published_batch) =
-            Order::publish(None, id, client("john"), None, sent, &counterparties, nine)
-                .unwrap()
-                .into_parts();
+        let (published, published_batch) = Order::publish(
+            None,
+            id,
+            client("john"),
+            Placement::OnItsOwn,
+            sent,
+            &counterparties,
+            nine,
+        )
+        .unwrap()
+        .into_parts();
         let Publication::New(order) = published else {
             panic!("a first publish is new");
         };
@@ -1016,7 +1201,7 @@ mod tests {
             Some(order.clone()),
             id,
             client("john"),
-            None,
+            Placement::OnItsOwn,
             resent,
             &counterparties,
             datetime!(2026-01-01 11:00 UTC),
@@ -1025,7 +1210,7 @@ mod tests {
             Some(order.clone()),
             id,
             client("john"),
-            None,
+            Placement::OnItsOwn,
             changed.clone(),
             &counterparties,
             nine,
@@ -1034,17 +1219,25 @@ mod tests {
             Some(order.clone()),
             id,
             client("mary"),
-            None,
+            Placement::OnItsOwn,
             changed,
             &counterparties,
             nine,
         );
-        let past = Order::publish(None, id, client("john"), None, late, &counterparties, nine);
+        let past = Order::publish(
+            None,
+            id,
+            client("john"),
+            Placement::OnItsOwn,
+            late,
+            &counterparties,
+            nine,
+        );
         let (unoffered, _) = Order::publish(
             None,
             unseen,
             client("john"),
-            None,
+            Placement::OnItsOwn,
             terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#),
             &[],
             nine,
