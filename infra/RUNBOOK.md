@@ -136,10 +136,13 @@ body. `RUST_LOG` (default `info`) sets the level.
 `contract/` plays the contract of [docs/order-broker.md](../docs/order-broker.md) against the broker
 compose started, over plain HTTP, as the clients `contract-1` to `contract-5`: the first two place orders, the other three
 take them. Add them to `infra/clients.toml` first, as in the example, and restart the
-broker. Then, from the repository root:
+broker. The bots would answer its orders too, and it wants their answers as it gave them, so stop them for the
+run. Then, from the repository root:
 
 ```
+docker compose -f infra/compose.yaml stop ui telegram carswitch dubizzle amazon noon openweb shopper
 cargo run -p contract -- play
+docker compose -f infra/compose.yaml start ui telegram carswitch dubizzle amazon noon openweb shopper
 ```
 
 It sends every write twice, as a client whose answer was lost would, and wants the same answer back. In
@@ -152,7 +155,10 @@ order, it:
 - registers the third counterparty, which is offered the order, says yes and reserves a slot;
 - restarts the broker (`docker compose -f infra/compose.yaml restart broker`) while that counterparty streams a
   file, and finds the earlier file of that name untouched;
-- cancels the order, which only its owner can do;
+- places an order serving that one, by the counterparty that said yes, which the one that said no can't, nor one
+  that outlives it;
+- cancels the order, which only its owner can do; then nothing serves it, and the counterparty cancels what it
+  placed for it;
 - lets an order expire with an open slot, whose file is then gone;
 - runs a schedule every minute for three runs, each cancelling the order before, then ends it;
 - reads the event log from seq 1: no seq is missing, and the run's own events are exactly those it

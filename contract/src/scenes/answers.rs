@@ -78,12 +78,26 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, run_id: Uuid) -> Result<String
     let refusal = second.put(step, &answer, Payload::Json(change))?.refused(409, "answer_final")?;
     ensure_equal(step, Some("no"), refusal["answer"].as_str())?;
 
-    let step = "the owner reads both answers in the order's summary";
+    // the live bots may answer the order too, so the summary is checked against every offer, and the cast's own
+    let step = "the owner reads both answers, and the summary counts every offer's";
     let read = owner.get(step, &format!("/orders/{order}"))?.checked(200)?;
+    let offers = read["offers"].as_array().cloned().unwrap_or_default();
+    let cast_answers: Vec<(&str, &str)> = offers
+        .iter()
+        .filter_map(|offer| Some((offer["counterparty"].as_str()?, offer["answer"].as_str()?)))
+        .filter(|(counterparty, _)| [FIRST_TAKER, SECOND_TAKER].contains(counterparty))
+        .collect();
+    ensure_equal(
+        step,
+        vec![(FIRST_TAKER, "yes"), (SECOND_TAKER, "no")],
+        cast_answers,
+    )?;
+    let counted =
+        |answer: &str| offers.iter().filter(|offer| offer["answer"] == answer).count() as u64;
     let answers = &read["summary"]["answers"];
     ensure_equal(
         step,
-        (Some(1), Some(1)),
+        (Some(counted("yes")), Some(counted("no"))),
         (answers["yes"].as_u64(), answers["no"].as_u64()),
     )?;
 
