@@ -5,6 +5,8 @@ use shopper_domain::errand::ErrandId;
 use shopper_domain::goal::{
     Check, GoalChange, InquiryNumber, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
 };
+use shopper_domain::watch::Watch;
+use time::Duration;
 use uuid::Uuid;
 
 // each call's input beside the schema the model writes it by
@@ -303,6 +305,64 @@ impl ErrandIn {
 
     pub fn id(&self) -> ErrandId {
         ErrandId::new(self.errand)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("a watch lasts 1 to {most} days, not {0}", most = Watch::LONGEST.whole_days())]
+pub struct WatchDaysError(i64);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchErrandIn {
+    errand: Uuid,
+    watch: bool,
+    days: Option<i64>,
+}
+
+impl WatchErrandIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "errand": errand_schema(),
+                "watch": {
+                    "type": "boolean",
+                    "description": "True to watch it, false to stop watching it."
+                },
+                "days": {
+                    "type": "integer",
+                    "description": format!(
+                        "How many days to watch it from now, {} at most; {} when left out.",
+                        Watch::LONGEST.whole_days(),
+                        Watch::USUAL.whole_days()
+                    )
+                }
+            },
+            "required": ["errand", "watch"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn id(&self) -> ErrandId {
+        ErrandId::new(self.errand)
+    }
+
+    // how long from now, or none to stop watching
+    pub fn watch_for(&self) -> Result<Option<Duration>, WatchDaysError> {
+        if !self.watch {
+            return Ok(None);
+        }
+
+        let Some(days) = self.days else {
+            return Ok(Some(Watch::USUAL));
+        };
+        let watch_for = Duration::days(days);
+        if days < 1 || watch_for > Watch::LONGEST {
+            return Err(WatchDaysError(days));
+        }
+
+        Ok(Some(watch_for))
     }
 }
 

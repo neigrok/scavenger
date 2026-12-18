@@ -5,15 +5,16 @@ use time::{Duration, OffsetDateTime};
 use uuid::{Uuid, uuid};
 
 use crate::batch::{Batch, Outcome, Write};
-use crate::candidate::{Candidate, CandidateNumber, Mark};
+use crate::candidate::{Candidate, CandidateNumber, Find, Mark};
 use crate::fact::Fact;
 use crate::goal::{Goal, GoalChange, GoalError, Inquiry, Want};
 use crate::message::MessageNumber;
 use crate::people::TelegramId;
-use crate::picks::{Ending, Glance, PassedOver, Picks, Shortlist};
+use crate::picks::{Ending, Glance, PassedOver, Pick, Picks, Shortlist};
 use crate::report::Report;
 use crate::search::{OrderId, Search, SearchState, Sought, SourceState};
 use crate::step::{Step, Work};
+use crate::watch::{Round, Watch};
 
 // the namespace the shopper's turns are named in
 const TURNS: Uuid = uuid!("6f927864-1f04-4c93-9f83-3b2c260a2804");
@@ -54,6 +55,17 @@ impl ErrandId {
         OrderId::new(Uuid::new_v5(&self.0, name.as_bytes()))
     }
 
+    // the order that looks for a want as it stands, for as long as a watch lasts
+    pub fn watch_order(self, want: &Want, watch: u32) -> OrderId {
+        let name = format!(
+            "watch/{watch}/{}/{}",
+            want.number().value(),
+            want.revision()
+        );
+
+        OrderId::new(Uuid::new_v5(&self.0, name.as_bytes()))
+    }
+
     // the order that asks for a report on an inquiry
     pub fn report_order(self, inquiry: &Inquiry) -> OrderId {
         let name = format!("report/{}/{}", inquiry.number().value(), inquiry.revision());
@@ -73,9 +85,9 @@ impl fmt::Display for ErrandId {
 pub enum Stage {
     // its wants and inquiries are looked for; whatever came by then is looked at again at wakes_at
     Searching { wakes_at: OffsetDateTime },
-    Sifting,
-    Comparing(Shortlist),
-    Answering(Ending),
+    Sifting(Round),
+    Comparing(Round, Shortlist),
+    Answering(Round, Ending),
     Answered(Ending),
     Stopped,
 }
@@ -88,17 +100,20 @@ pub enum ChangeError {
     Goal { errand: ErrandId, reason: GoalError },
 }
 
-// one thing a person is after, from its start to its answer: it is told a fact at a time, and says what it needs next
+// one thing a person is after, from its start to its answer, and on while it is watched: it is told a fact at a time,
+// and says what it needs next
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Errand {
     id: ErrandId,
     person: TelegramId,
     goal: Goal,
     stage: Stage,
-    // one for each revision of each want and of each inquiry, those of no matter by now among them
+    // one for each revision of each want and of each inquiry, and for each watch; those of no matter by now among them
     searches: Vec<Search>,
     // all it was ever brought, numbered as they came
     candidates: Vec<Candidate>,
+    // the latest of its watches, on or ended
+    watch: Option<Watch>,
     started_at: OffsetDateTime,
     // counts its changes, so one made to an older errand is refused
     version: u32,
@@ -111,6 +126,8 @@ impl Errand {
     const PATIENCE: Duration = Duration::seconds(40);
     // how long the last of them are, while there is nothing
     const LONGEST: Duration = Duration::minutes(3);
+    // how long its own orders stay open at the broker if nothing cancels them: the errand is over long before
+    const ASKED_FOR: Duration = Duration::minutes(15);
 
     pub fn new(id: ErrandId, person: TelegramId, goal: Goal, started_at: OffsetDateTime) -> Self {
         Self {
@@ -122,6 +139,7 @@ impl Errand {
             },
             searches: Vec::new(),
             candidates: Vec::new(),
+            watch: None,
             started_at,
             version: 1,
         }
@@ -133,12 +151,14 @@ impl Errand {
         stage: Stage,
         searches: Vec<Search>,
         candidates: Vec<Candidate>,
+        watch: Option<Watch>,
         version: u32,
     ) -> Self {
         Self {
             stage,
             searches,
             candidates,
+            watch,
             version,
             ..self
         }
@@ -177,19 +197,28 @@ impl Errand {
         Ok(changed.since(&before, now))
     }
 
-    // takes a fact: one about an older goal, or an order it doesn't know, changes nothing
+    // takes a fact: one about an older goal or round, or an order it doesn't know, changes nothing
     pub fn told(self, fact: &Fact, now: OffsetDateTime) -> Outcome {
         let before = self.clone();
         let revision = self.goal.revision();
+        let is_underway =
+            |of: u32, round: &Round, number: u32| of == revision && round.number() == number;
 
         let told = match fact {
             Fact::Stopped => match self.stage {
                 Stage::Searching { .. }
-                | Stage::Sifting
-                | Stage::Comparing(_)
-                | Stage::Answering(_) => self.at(Stage::Stopped),
-                Stage::Answered(_) | Stage::Stopped => self,
+                | Stage::Sifting(Round::First)
+                | Stage::Comparing(Round::First, _)
+                | Stage::Answering(Round::First, _) => self.unwatched(now).at(Stage::Stopped),
+                // what it was answered with stays: only its watch stops
+                Stage::Sifting(Round::News { .. })
+                | Stage::Comparing(Round::News { .. }, _)
+                | Stage::Answering(Round::News { .. }, _)
+                | Stage::Answered(_)
+                | Stage::Stopped => self.unwatched(now),
             },
+            Fact::Watched { until } => self.watched(*until, now),
+            Fact::Unwatched => self.unwatched(now),
             Fact::Marked { candidate, mark } => {
                 self.with_candidate(*candidate, |marked| marked.marked(*mark))
             }
@@ -217,26 +246,11 @@ impl Errand {
                 search.heard_from(finder, SourceState::Failing { reason })
             }),
             // it chooses among what it had when it began to, by the reports it had
-            Fact::Found(_) | Fact::Reported { .. } if !self.is_searching() => self,
+            Fact::Reported { .. } if !self.is_searching() => self,
             Fact::Reported { order, report } => {
                 self.with_search(*order, |search| search.reported(report))
             }
-            Fact::Found(find) => {
-                let order = find.place().order();
-                let told = self.with_search(order, |search| search.brought_by(find.finder()));
-                let known = told.candidates.iter().find(|known| known.find().item() == find.item());
-
-                match known.map(Candidate::number) {
-                    Some(known) => told.with_candidate(known, |known| known.found_again(find)),
-                    None => {
-                        let mut candidates = told.candidates;
-                        let number = CandidateNumber::new(candidates.len() as u32 + 1);
-                        candidates.push(Candidate::new(number, find.clone()));
-
-                        Self { candidates, ..told }
-                    }
-                }
-            }
+            Fact::Found(find) => self.found(find, now),
             Fact::OrderEnded(order)
             | Fact::Cancelled(order)
             | Fact::Failed(Work::Cancel(order)) => self.with_search(*order, Search::closed),
@@ -249,73 +263,91 @@ impl Errand {
             Fact::Failed(Work::Ask(order)) => self.with_search(*order, Search::failed),
             Fact::Sifted {
                 revision: sifted,
+                round: number,
                 glances,
             } => match &self.stage {
-                Stage::Sifting if *sifted == revision => {
-                    let shortlist = self.shortlist(glances);
-                    let next = match shortlist.kept().is_empty() {
-                        true => {
-                            let none = Picks::new("", Vec::new(), Vec::new()).after(&shortlist);
-                            Stage::Answering(Ending::Picked(none))
-                        }
-                        false => Stage::Comparing(shortlist),
-                    };
+                Stage::Sifting(round) if is_underway(*sifted, round, *number) => {
+                    let next = self.sifted(round, glances);
                     self.at(next)
                 }
                 Stage::Searching { .. }
-                | Stage::Sifting
-                | Stage::Comparing(_)
-                | Stage::Answering(_)
+                | Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
                 | Stage::Answered(_)
                 | Stage::Stopped => self,
             },
             Fact::Compared {
                 revision: compared,
+                round: number,
                 picks,
             } => match &self.stage {
-                Stage::Comparing(shortlist) if *compared == revision => {
-                    let picks = picks.clone().after(shortlist);
-                    self.at(Stage::Answering(Ending::Picked(picks)))
+                Stage::Comparing(round, shortlist) if is_underway(*compared, round, *number) => {
+                    let next = Self::compared(round, shortlist, picks);
+                    self.at(next)
                 }
                 Stage::Searching { .. }
-                | Stage::Sifting
-                | Stage::Comparing(_)
-                | Stage::Answering(_)
+                | Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
                 | Stage::Answered(_)
                 | Stage::Stopped => self,
             },
-            Fact::Failed(Work::Sift { revision: failed } | Work::Compare { revision: failed }) => {
-                match &self.stage {
-                    Stage::Sifting | Stage::Comparing(_) if *failed == revision => {
-                        self.at(Stage::Answering(Ending::Failed))
-                    }
-                    Stage::Searching { .. }
-                    | Stage::Sifting
-                    | Stage::Comparing(_)
-                    | Stage::Answering(_)
-                    | Stage::Answered(_)
-                    | Stage::Stopped => self,
+            // a round of a watch that couldn't be done leaves its person with what they had, and nothing to read
+            Fact::Failed(
+                Work::Sift {
+                    revision: failed,
+                    round: number,
                 }
-            }
-            // an answer its chat refuses for good is as good as given: there is no one to give it to
-            Fact::Answered {
-                revision: answered, ..
-            }
-            | Fact::Failed(Work::Answer { revision: answered }) => match &self.stage {
-                Stage::Answering(ending) if *answered == revision => {
-                    let ending = ending.clone();
-                    self.at(Stage::Answered(ending))
+                | Work::Compare {
+                    revision: failed,
+                    round: number,
+                },
+            ) => match &self.stage {
+                Stage::Sifting(round) | Stage::Comparing(round, _)
+                    if is_underway(*failed, round, *number) =>
+                {
+                    let next = match round {
+                        Round::First => Stage::Answering(Round::First, Ending::Failed),
+                        Round::News { before, .. } => Stage::Answered(before.clone()),
+                    };
+                    self.at(next)
                 }
                 Stage::Searching { .. }
-                | Stage::Sifting
-                | Stage::Comparing(_)
-                | Stage::Answering(_)
+                | Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
+                | Stage::Answered(_)
+                | Stage::Stopped => self,
+            },
+            // an answer its chat refuses for good is as good as given: there is no one to give it to
+            Fact::Answered {
+                revision: answered,
+                round: number,
+                ..
+            }
+            | Fact::Failed(Work::Answer {
+                revision: answered,
+                round: number,
+            }) => match &self.stage {
+                Stage::Answering(round, ending) if is_underway(*answered, round, *number) => {
+                    let told_of = ending.picks().map_or(0, |picks| round.newcomers(picks).len());
+                    let watch = self.watch.clone().map(|watch| watch.told_of(told_of));
+                    let ending = ending.clone();
+
+                    Self { watch, ..self }.at(Stage::Answered(ending))
+                }
+                Stage::Searching { .. }
+                | Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
                 | Stage::Answered(_)
                 | Stage::Stopped => self,
             },
         };
 
-        let (errand, mut batch) = told.settled(now).since(&before, now).into_parts();
+        let (errand, mut batch) =
+            told.settled(now).kept_watching(now).since(&before, now).into_parts();
         if let Fact::Answered { showing, .. } = fact {
             batch.write(Write::Showing(showing.clone()));
         }
@@ -326,16 +358,25 @@ impl Errand {
     // what is missing now, worked out from what it knows and from nothing else
     pub fn needs(&self) -> Vec<Work> {
         let revision = self.goal.revision();
-        let next = match self.stage {
+        let next = match &self.stage {
             Stage::Searching { .. } | Stage::Answered(_) | Stage::Stopped => None,
-            Stage::Sifting => Some(Work::Sift { revision }),
-            Stage::Comparing(_) => Some(Work::Compare { revision }),
-            Stage::Answering(_) => Some(Work::Answer { revision }),
+            Stage::Sifting(round) => Some(Work::Sift {
+                revision,
+                round: round.number(),
+            }),
+            Stage::Comparing(round, _) => Some(Work::Compare {
+                revision,
+                round: round.number(),
+            }),
+            Stage::Answering(round, _) => Some(Work::Answer {
+                revision,
+                round: round.number(),
+            }),
         };
 
-        // once it chooses, nothing more is looked for
+        // once it chooses, nothing more is looked for, but what its watch goes on looking for
         let orders = self.searches.iter().filter_map(|search| {
-            let is_wanted = self.is_searching() && self.is_current(search);
+            let is_wanted = self.is_current(search) && self.keeps_open(search);
 
             match (search.state(), is_wanted) {
                 (SearchState::Due, true) => Some(Work::Ask(search.order())),
@@ -349,16 +390,39 @@ impl Errand {
         orders.chain(next).collect()
     }
 
-    // a search for a want or an inquiry as it stands now
+    // a search for a want or an inquiry as it stands now, its watches' among them
     pub fn is_current(&self, search: &Search) -> bool {
-        let order = search.order();
-
         match search.sought() {
-            Sought::Things(_) => self.goal.wants().iter().any(|want| self.id.order(want) == order),
+            Sought::Things(_) => self.goal.wants().iter().any(|want| search.looks_for(want)),
             Sought::Report { .. } => {
                 let mut inquiries = self.goal.inquiries().iter();
-                inquiries.any(|inquiry| self.id.report_order(inquiry) == order)
+                inquiries.any(|inquiry| search.reports_on(inquiry))
             }
+        }
+    }
+
+    // its own search is open while it searches, and a watch's until the watch is over
+    fn keeps_open(&self, search: &Search) -> bool {
+        match search.watch() {
+            None => self.is_searching(),
+            Some(number) => {
+                self.watch.as_ref().is_some_and(|watch| watch.is_on() && watch.number() == number)
+            }
+        }
+    }
+
+    // the latest search for a want as it stands
+    pub fn search_for(&self, want: &Want) -> Option<&Search> {
+        self.searches.iter().rev().find(|search| search.looks_for(want))
+    }
+
+    // until when its order at the broker is to stay open
+    pub fn open_until(&self, search: &Search) -> OffsetDateTime {
+        let watch = self.watch.as_ref().filter(|watch| Some(watch.number()) == search.watch());
+
+        match watch {
+            Some(watch) => watch.until(),
+            None => search.placed_at() + Self::ASKED_FOR,
         }
     }
 
@@ -371,9 +435,12 @@ impl Errand {
 
     // the wants a candidate was found for, as they stand now
     pub fn wants_met(&self, candidate: &Candidate) -> Vec<&Want> {
-        let wants = self.goal.wants().iter();
+        let is_found_for = |want: &Want| {
+            let mut searches = self.searches.iter().filter(|search| search.looks_for(want));
+            searches.any(|search| candidate.orders().contains(&search.order()))
+        };
 
-        wants.filter(|want| candidate.orders().contains(&self.id.order(want))).collect()
+        self.goal.wants().iter().filter(|want| is_found_for(want)).collect()
     }
 
     // what there is to choose from: found for a want as it stands, and not turned down by its person
@@ -385,51 +452,110 @@ impl Errand {
             .collect()
     }
 
+    // what the sift reads: everything there is to choose from, or in a round of its watch the news, beside the picks it
+    // has to beat
+    pub fn to_sift(&self) -> Vec<&Candidate> {
+        let Stage::Sifting(Round::News { news, .. }) = &self.stage else {
+            return self.choices();
+        };
+        let picks = self.ending().and_then(Ending::picks).map(Picks::picks).unwrap_or_default();
+        let picked = picks.iter().map(Pick::candidate).collect::<Vec<_>>();
+
+        let choices = self.choices().into_iter();
+        choices
+            .filter(|choice| picked.contains(&choice.number()) || news.contains(&choice.number()))
+            .collect()
+    }
+
     pub fn candidate(&self, number: CandidateNumber) -> Option<&Candidate> {
         self.candidates.iter().find(|candidate| candidate.number() == number)
     }
 
-    // it still has something to do for its person
-    pub fn is_open(&self) -> bool {
-        match self.stage {
+    // what its person was answered with last: the picks they have while a round of its watch looks at the news
+    pub fn ending(&self) -> Option<&Ending> {
+        match &self.stage {
+            Stage::Answered(ending)
+            | Stage::Sifting(Round::News { before: ending, .. })
+            | Stage::Comparing(Round::News { before: ending, .. }, _)
+            | Stage::Answering(Round::News { before: ending, .. }, _) => Some(ending),
             Stage::Searching { .. }
-            | Stage::Sifting
-            | Stage::Comparing(_)
-            | Stage::Answering(_) => true,
-            Stage::Answered(_) | Stage::Stopped => false,
+            | Stage::Sifting(Round::First)
+            | Stage::Comparing(Round::First, _)
+            | Stage::Answering(Round::First, _)
+            | Stage::Stopped => None,
         }
     }
 
-    fn is_searching(&self) -> bool {
+    // it still has something to do for its person before they are answered
+    pub fn is_open(&self) -> bool {
         match self.stage {
-            Stage::Searching { .. } => true,
-            Stage::Sifting
-            | Stage::Comparing(_)
-            | Stage::Answering(_)
+            Stage::Searching { .. }
+            | Stage::Sifting(Round::First)
+            | Stage::Comparing(Round::First, _)
+            | Stage::Answering(Round::First, _) => true,
+            Stage::Sifting(Round::News { .. })
+            | Stage::Comparing(Round::News { .. }, _)
+            | Stage::Answering(Round::News { .. }, _)
             | Stage::Answered(_)
             | Stage::Stopped => false,
         }
     }
 
-    // when time alone may change what it needs
-    pub fn wakes_at(&self) -> Option<OffsetDateTime> {
+    // it goes on looking for its person
+    pub fn is_watched(&self) -> bool {
+        self.watch.as_ref().is_some_and(Watch::is_on)
+    }
+
+    // there is something to look out for: a question has nothing to buy
+    pub fn can_be_watched(&self) -> bool {
+        self.stage != Stage::Stopped && !self.goal.wants().is_empty()
+    }
+
+    fn is_searching(&self) -> bool {
         match self.stage {
-            Stage::Searching { wakes_at } => Some(wakes_at),
-            Stage::Sifting
-            | Stage::Comparing(_)
-            | Stage::Answering(_)
+            Stage::Searching { .. } => true,
+            Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answering(..)
             | Stage::Answered(_)
-            | Stage::Stopped => None,
+            | Stage::Stopped => false,
         }
     }
 
-    // each want and inquiry that wasn't looked for as it stands gets a search, and what is there already counts at once
+    // when time alone may change what it needs; the day of a watch waits for a search to be over, minutes at most
+    pub fn wakes_at(&self) -> Option<OffsetDateTime> {
+        let is_answered = matches!(self.stage, Stage::Answered(_));
+        let watch = self.watch.as_ref().and_then(|watch| watch.wakes_at(is_answered));
+
+        match &self.stage {
+            Stage::Searching { wakes_at } => Some(*wakes_at),
+            Stage::Stopped => None,
+            Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answering(..)
+            | Stage::Answered(_) => watch,
+        }
+    }
+
+    // each want and inquiry that wasn't looked for as it stands gets a search, and what is there already counts at once;
+    // a want looked for while it is watched is looked for as long as the watch lasts. What its watch had gathered is
+    // chosen from with all the rest
     fn looked_for(self, now: OffsetDateTime) -> Self {
         let mut searches = self.searches;
+        let watching = self.watch.as_ref().filter(|watch| watch.is_on()).map(Watch::number);
 
         let wants = self.goal.wants().iter().map(|want| {
             let things = Sought::Things(want.number());
-            Search::new(self.id.order(want), things, want.revision(), now)
+            match watching {
+                Some(watch) => Search::new(
+                    self.id.watch_order(want, watch),
+                    things,
+                    want.revision(),
+                    now,
+                )
+                .for_watch(watch),
+                None => Search::new(self.id.order(want), things, want.revision(), now),
+            }
         });
         let inquiries = self.goal.inquiries().iter().map(|inquiry| {
             let report = Sought::report(inquiry.number());
@@ -442,27 +568,142 @@ impl Errand {
         });
 
         for new in wants.chain(inquiries) {
-            if searches.iter().all(|search| search.order() != new.order()) {
+            let is_looked_for = |search: &Search| match new.sought() {
+                Sought::Things(want) => {
+                    let want = self.goal.wants().iter().find(|stands| stands.number() == *want);
+                    want.is_some_and(|want| search.looks_for(want))
+                }
+                Sought::Report { .. } => search.order() == new.order(),
+            };
+
+            if !searches.iter().any(is_looked_for) {
                 searches.push(new);
             }
         }
 
         let stage = Stage::Searching { wakes_at: now };
+        let watch = self.watch.map(Watch::without_news);
         let searching = Self {
             stage,
             searches,
+            watch,
             ..self
         };
 
         searching.settled(now)
     }
 
+    // watched until then from now, or for longer if it is already; each want as it stands is looked for in an order of
+    // the watch's own
+    fn watched(self, until: OffsetDateTime, now: OffsetDateTime) -> Self {
+        if !self.can_be_watched() {
+            return self;
+        }
+
+        // an order can't be made to last longer, so a watch made longer asks anew
+        let watch = match self.watch {
+            Some(watch) if watch.is_on() && until <= watch.until() => {
+                return Self {
+                    watch: Some(watch),
+                    ..self
+                };
+            }
+            Some(watch) if watch.is_on() => watch.renewed(until),
+            Some(watch) => watch.again(now, until),
+            None => Watch::new(now, until),
+        };
+        let number = watch.number();
+
+        let mut searches = self.searches;
+        for want in self.goal.wants() {
+            let order = self.id.watch_order(want, number);
+
+            if searches.iter().all(|search| search.order() != order) {
+                let things = Sought::Things(want.number());
+                searches.push(Search::new(order, things, want.revision(), now).for_watch(number));
+            }
+        }
+
+        Self {
+            watch: Some(watch),
+            searches,
+            ..self
+        }
+    }
+
+    // a round of its watch underway is let go, and its person keeps what they have
+    fn unwatched(self, now: OffsetDateTime) -> Self {
+        let Some(watch) = self.watch.clone().filter(Watch::is_on) else {
+            return self;
+        };
+
+        let unwatched = Self {
+            watch: Some(watch.ended(now)),
+            ..self
+        };
+        match &unwatched.stage {
+            Stage::Sifting(Round::News { before, .. })
+            | Stage::Comparing(Round::News { before, .. }, _)
+            | Stage::Answering(Round::News { before, .. }, _) => {
+                let before = before.clone();
+                unwatched.at(Stage::Answered(before))
+            }
+            Stage::Searching { .. }
+            | Stage::Sifting(Round::First)
+            | Stage::Comparing(Round::First, _)
+            | Stage::Answering(Round::First, _)
+            | Stage::Answered(_)
+            | Stage::Stopped => unwatched,
+        }
+    }
+
+    // what is found while it searches is one more thing to choose from. Once it chooses, what its watch brings is news,
+    // as is what it knew if it comes back changed, its price say, unless it is a pick already; what comes when nothing
+    // watches is of no matter
+    fn found(self, find: &Find, now: OffsetDateTime) -> Self {
+        let order = find.place().order();
+        let is_searching = self.is_searching();
+        if !is_searching && !self.is_watched() {
+            return self;
+        }
+
+        let told = self.with_search(order, |search| search.brought_by(find.finder()));
+        let known = told.candidates.iter().find(|known| known.find().item() == find.item());
+        let known = known.map(|known| (known.number(), known.find().title() != find.title()));
+
+        let (told, number, is_news) = match known {
+            Some((number, is_changed)) => {
+                let picks = told.ending().and_then(Ending::picks).map(Picks::picks);
+                let is_picked =
+                    picks.unwrap_or_default().iter().any(|pick| pick.candidate() == number);
+
+                let told = told.with_candidate(number, |known| known.found_again(find));
+                (told, number, is_changed && !is_picked)
+            }
+            None => {
+                let mut candidates = told.candidates;
+                let number = CandidateNumber::new(candidates.len() as u32 + 1);
+                candidates.push(Candidate::new(number, find.clone()));
+
+                (Self { candidates, ..told }, number, true)
+            }
+        };
+
+        let is_choice = told.choices().iter().any(|choice| choice.number() == number);
+        if is_searching || !is_news || !is_choice {
+            return told;
+        }
+
+        let watch = told.watch.clone().map(|watch| watch.with_news(number, now));
+        Self { watch, ..told }
+    }
+
     // whether the search is over: every source is done, or they were waited for long enough. One that keeps failing holds
     // up nothing found elsewhere; while there is nothing, what it may yet bring is waited for too
     fn settled(self, now: OffsetDateTime) -> Self {
-        if self.wakes_at().is_none() {
+        let Stage::Searching { .. } = self.stage else {
             return self;
-        }
+        };
 
         let searches = self.searches.iter().filter(|search| self.is_current(search));
         let searches = searches.collect::<Vec<_>>();
@@ -499,17 +740,112 @@ impl Errand {
                 true => Ending::Failed,
                 false => Ending::NothingFound,
             };
-            return self.at(Stage::Answering(ending));
+            return self.at(Stage::Answering(Round::First, ending));
         }
 
         if is_question {
-            return self.at(Stage::Answering(Ending::Told));
+            return self.at(Stage::Answering(Round::First, Ending::Told));
         }
         if choices.len() <= Shortlist::MOST {
-            return self.at(Stage::Comparing(Shortlist::new(choices, Vec::new())));
+            let shortlist = Shortlist::new(choices, Vec::new());
+            return self.at(Stage::Comparing(Round::First, shortlist));
         }
 
-        self.at(Stage::Sifting)
+        self.at(Stage::Sifting(Round::First))
+    }
+
+    // a watch past its day is over; the news it gathered is looked at once it has waited long enough, while its person
+    // has an answer to weigh it against
+    fn kept_watching(self, now: OffsetDateTime) -> Self {
+        let Some(watch) = self.watch.clone().filter(Watch::is_on) else {
+            return self;
+        };
+
+        let until = watch.until();
+        if now >= until {
+            return Self {
+                watch: Some(watch.ended(until)),
+                ..self
+            };
+        }
+
+        let Stage::Answered(ending) = &self.stage else {
+            return self;
+        };
+        if !watch.is_round_due(now) {
+            return self;
+        }
+
+        let (watch, round) = watch.round(ending.clone());
+        Self {
+            watch: Some(watch),
+            ..self
+        }
+        .at(Stage::Sifting(round))
+    }
+
+    // where a sift leads: in the first round to the shortlist of the best of everything; in a round of its watch, to the
+    // news that looks as good as the picks it has to beat, or back to them when none does
+    fn sifted(&self, round: &Round, glances: &[Glance]) -> Stage {
+        let Round::News { news, before, .. } = round else {
+            let shortlist = self.shortlist(glances);
+
+            return match shortlist.kept().is_empty() {
+                true => {
+                    let none = Picks::new("", Vec::new(), Vec::new()).after(&shortlist);
+                    Stage::Answering(Round::First, Ending::Picked(none))
+                }
+                false => Stage::Comparing(Round::First, shortlist),
+            };
+        };
+
+        // a pick turned down since has nothing to defend
+        let choices = self.choices().iter().map(|choice| choice.number()).collect::<Vec<_>>();
+        let picked =
+            before.picks().map(Picks::picks).unwrap_or_default().iter().map(Pick::candidate);
+        let picked = picked.filter(|pick| choices.contains(pick)).collect::<Vec<_>>();
+        let fit = |candidate: &CandidateNumber| {
+            let glance = glances.iter().find(|glance| glance.candidate() == *candidate);
+            glance.map(Glance::fit)
+        };
+
+        // with all its places taken, the news has to look as good as the last of them; with some free, to do at all
+        let bar = match picked.len() >= Picks::MOST {
+            true => picked.iter().filter_map(fit).min(),
+            false => None,
+        };
+        let mut passed = news
+            .iter()
+            .filter_map(|candidate| Some((*candidate, fit(candidate)?)))
+            .filter(|(_, fit)| fit.would_do() && bar.is_none_or(|bar| *fit >= bar))
+            .collect::<Vec<_>>();
+        passed.sort_by_key(|(_, fit)| Reverse(*fit));
+
+        if passed.is_empty() {
+            return Stage::Answered(before.clone());
+        }
+
+        let kept = picked.into_iter().chain(passed.into_iter().map(|(candidate, _)| candidate));
+        Stage::Comparing(round.clone(), Shortlist::new(kept.collect(), Vec::new()))
+    }
+
+    // where a comparison leads: to an answer with the picks; in a round of its watch, only when some news made them
+    fn compared(round: &Round, shortlist: &Shortlist, picks: &Picks) -> Stage {
+        let Round::News { news, before, .. } = round else {
+            let picks = picks.clone().after(shortlist);
+            return Stage::Answering(Round::First, Ending::Picked(picks));
+        };
+
+        let is_beaten = picks.picks().iter().any(|pick| news.contains(&pick.candidate()));
+        if !is_beaten {
+            return Stage::Answered(before.clone());
+        }
+
+        let picks = match before.picks() {
+            Some(before) => picks.clone().after_round(before),
+            None => picks.clone(),
+        };
+        Stage::Answering(round.clone(), Ending::Picked(picks))
     }
 
     // the best of what would do, each want in its turn, so that all of them have their best compared; then why not the
@@ -645,6 +981,10 @@ impl Errand {
         &self.candidates
     }
 
+    pub fn watch(&self) -> Option<&Watch> {
+        self.watch.as_ref()
+    }
+
     pub fn started_at(&self) -> OffsetDateTime {
         self.started_at
     }
@@ -731,6 +1071,7 @@ mod tests {
     fn answered(errand: &Errand) -> Fact {
         Fact::Answered {
             revision: errand.goal().revision(),
+            round: 0,
             showing: Showing::new(
                 errand.person(),
                 MessageNumber::new(501),
@@ -755,10 +1096,16 @@ mod tests {
             let search = errand.searches().iter().find(|search| search.order() == order).unwrap();
             let revision = search.revision();
 
+            let watch = search.watch().map(|watch| format!(" watch {watch}")).unwrap_or_default();
+
             match search.sought() {
-                Sought::Things(want) => format!("{}r{revision}", want.value()),
+                Sought::Things(want) => format!("{}r{revision}{watch}", want.value()),
                 Sought::Report { inquiry, .. } => format!("report {}r{revision}", inquiry.value()),
             }
+        };
+        let in_round = |round: u32| match round {
+            0 => String::new(),
+            round => format!(" round {round}"),
         };
         let stage = match errand.stage() {
             Stage::Searching { wakes_at } => {
@@ -767,21 +1114,33 @@ mod tests {
                     (*wakes_at - errand.started_at()).whole_seconds()
                 )
             }
-            Stage::Sifting => "sifting".to_owned(),
-            Stage::Comparing(shortlist) => format!("comparing {}", shortlist.kept().len()),
-            Stage::Answering(Ending::Picked(picks)) => {
-                format!("answering with {}", picks.picks().len())
+            Stage::Sifting(round) => format!("sifting{}", in_round(round.number())),
+            Stage::Comparing(round, shortlist) => {
+                format!(
+                    "comparing {}{}",
+                    shortlist.kept().len(),
+                    in_round(round.number())
+                )
             }
-            Stage::Answering(ending) => format!("answering {ending:?}"),
+            Stage::Answering(round, Ending::Picked(picks)) => {
+                format!(
+                    "answering with {}{}",
+                    picks.picks().len(),
+                    in_round(round.number())
+                )
+            }
+            Stage::Answering(round, ending) => {
+                format!("answering {ending:?}{}", in_round(round.number()))
+            }
             Stage::Answered(_) => "answered".to_owned(),
             Stage::Stopped => "stopped".to_owned(),
         };
         let needs = errand.needs().into_iter().map(|work| match work {
             Work::Ask(order) => format!("ask {}", name(order)),
             Work::Cancel(order) => format!("cancel {}", name(order)),
-            Work::Sift { revision } => format!("sift r{revision}"),
-            Work::Compare { revision } => format!("compare r{revision}"),
-            Work::Answer { revision } => format!("answer r{revision}"),
+            Work::Sift { revision, round } => format!("sift r{revision}{}", in_round(round)),
+            Work::Compare { revision, round } => format!("compare r{revision}{}", in_round(round)),
+            Work::Answer { revision, round } => format!("answer r{revision}{}", in_round(round)),
         });
         let needs = needs.collect::<Vec<_>>();
 
@@ -807,6 +1166,7 @@ mod tests {
         };
         let sifted = Fact::Sifted {
             revision: 1,
+            round: 0,
             glances: vec![
                 glance(1, 2, "Too big"),
                 glance(3, 6, "Dear"),
@@ -815,6 +1175,7 @@ mod tests {
         };
         let compared = Fact::Compared {
             revision: 1,
+            round: 0,
             picks: Picks::new(
                 "I'd take the first",
                 vec![Pick::new(
@@ -894,6 +1255,7 @@ mod tests {
         });
         let sifted = Fact::Sifted {
             revision: 1,
+            round: 0,
             glances: glances.collect(),
         };
         let sifting = told(
@@ -902,7 +1264,7 @@ mod tests {
         );
         let comparing = told(sifting, &[(9, sifted)]);
 
-        let Stage::Comparing(shortlist) = comparing.stage() else {
+        let Stage::Comparing(_, shortlist) = comparing.stage() else {
             unreachable!("there is something to compare");
         };
         let numbers = |candidates: &[CandidateNumber]| {
@@ -1059,6 +1421,7 @@ mod tests {
         );
         let compared = Fact::Compared {
             revision: 1,
+            round: 0,
             picks: Picks::new("Either", Vec::new(), Vec::new()),
         };
 
@@ -1114,7 +1477,14 @@ mod tests {
                 (2, found(grey, "big-shop", "100")),
                 (2, found(grey, "big-shop", "200")),
                 (3, done(grey, "big-shop")),
-                (4, Fact::Compared { revision: 1, picks }),
+                (
+                    4,
+                    Fact::Compared {
+                        revision: 1,
+                        round: 0,
+                        picks,
+                    },
+                ),
                 (5, answered(&errand)),
                 (6, Fact::Cancelled(grey)),
                 (7, disliked),
@@ -1132,6 +1502,238 @@ mod tests {
         assert_eq!(words(&answered), "answered");
         assert_eq!(words(&again), "comparing 1: compare r2");
         assert_eq!(unchanged, Outcome::new(again, Batch::new()));
+    }
+
+    #[test]
+    fn a_watched_errand_looks_on_after_its_answer_and_tells_only_of_what_makes_its_picks() {
+        let (errand, _) = sofa_errand(1, &["grey sofa"]).started().into_parts();
+        let grey = order(&errand, 1);
+        let first_picks = Picks::new(
+            "Take it",
+            vec![Pick::new(CandidateNumber::new(1), "Grey sofa", "It fits")],
+            Vec::new(),
+        );
+        let answered = told(
+            errand.clone(),
+            &[
+                (1, asked(grey, &["big-shop"])),
+                (2, found(grey, "big-shop", "1")),
+                (2, found(grey, "big-shop", "2")),
+                (3, done(grey, "big-shop")),
+                (
+                    4,
+                    Fact::Compared {
+                        revision: 1,
+                        round: 0,
+                        picks: first_picks,
+                    },
+                ),
+                (5, answered(&errand)),
+                (6, Fact::Cancelled(grey)),
+            ],
+        );
+
+        let until = errand.started_at() + Duration::days(30);
+        let watched = told(answered.clone(), &[(10, Fact::Watched { until })]);
+        let watching = watched.id().watch_order(&watched.goal().wants()[0], 1);
+        let cheaper = {
+            let finder = FinderId::new("big-shop");
+            let place = FindingPlace::new(watching, 9);
+            let item = ItemId::found(&finder, Some("2"), place);
+            Fact::Found(Find::new(item, finder, place, "Sofa 2, now 400 AED", None))
+        };
+        // the pick and a thing found again as it was are no news; a new thing and a cheaper one are
+        let gathering = told(
+            watched.clone(),
+            &[
+                (11, asked(watching, &["big-shop"])),
+                (20, found(watching, "big-shop", "1")),
+                (20, found(watching, "big-shop", "2")),
+                (20, found(watching, "big-shop", "3")),
+                (21, cheaper),
+            ],
+        );
+        let waiting = told(gathering.clone(), &[(300, Fact::TimePassed)]);
+        let sifting = told(waiting.clone(), &[(320, Fact::TimePassed)]);
+        let glance =
+            |number: u32, fit: u8| Glance::new(CandidateNumber::new(number), Fit::new(fit), "");
+        let comparing = told(
+            sifting.clone(),
+            &[(
+                330,
+                Fact::Sifted {
+                    revision: 1,
+                    round: 1,
+                    glances: vec![glance(1, 7), glance(2, 3), glance(3, 8)],
+                },
+            )],
+        );
+        let new_picks = Picks::new(
+            "Take the new one",
+            vec![
+                Pick::new(CandidateNumber::new(3), "Grey sofa, new", "Cheaper"),
+                Pick::new(CandidateNumber::new(1), "Grey sofa", "It fits"),
+            ],
+            Vec::new(),
+        );
+        let telling = told(
+            comparing.clone(),
+            &[(
+                360,
+                Fact::Compared {
+                    revision: 1,
+                    round: 1,
+                    picks: new_picks,
+                },
+            )],
+        );
+        let told_of = told(
+            telling.clone(),
+            &[(
+                370,
+                Fact::Answered {
+                    revision: 1,
+                    round: 1,
+                    showing: Showing::new(
+                        errand.person(),
+                        MessageNumber::new(502),
+                        errand.id(),
+                        vec![CandidateNumber::new(3)],
+                    ),
+                },
+            )],
+        );
+
+        // what looks worse than what it has ends its round at the sift
+        let worse = told(
+            told_of.clone(),
+            &[
+                (400, found(watching, "big-shop", "4")),
+                (700, Fact::TimePassed),
+                (
+                    710,
+                    Fact::Sifted {
+                        revision: 1,
+                        round: 2,
+                        glances: vec![glance(1, 7), glance(3, 8), glance(4, 2)],
+                    },
+                ),
+            ],
+        );
+        let unwatched = told(worse.clone(), &[(800, Fact::Unwatched)]);
+
+        let to_sift = sifting
+            .to_sift()
+            .iter()
+            .map(|candidate| candidate.number().value())
+            .collect::<Vec<_>>();
+        let watch = worse.watch().unwrap();
+        let Some(Ending::Picked(picks)) = worse.ending() else {
+            unreachable!("it was answered with picks");
+        };
+        assert_eq!(
+            [
+                &answered, &watched, &gathering, &waiting, &sifting, &comparing, &telling,
+                &told_of, &worse, &unwatched
+            ]
+            .map(words),
+            [
+                "answered",
+                "answered: ask 1r1 watch 1",
+                "answered",
+                "answered",
+                "sifting round 1: sift r1 round 1",
+                "comparing 2 round 1: compare r1 round 1",
+                "answering with 2 round 1: answer r1 round 1",
+                "answered",
+                "answered",
+                "answered: cancel 1r1 watch 1",
+            ]
+        );
+        assert_eq!(
+            gathering.watch().unwrap().news(),
+            [CandidateNumber::new(3), CandidateNumber::new(2)]
+        );
+        assert_eq!(to_sift, [1, 2, 3]);
+        assert_eq!([watch.looked_at(), watch.told()], [3, 1]);
+        assert_eq!(picks.advice(), "Take the new one");
+        assert_eq!(
+            gathering.wakes_at(),
+            Some(errand.started_at() + Duration::seconds(320))
+        );
+    }
+
+    #[test]
+    fn a_change_under_a_watch_is_looked_for_as_long_as_it_lasts_and_its_day_ends_it() {
+        let (errand, _) = sofa_errand(1, &["grey sofa"]).started().into_parts();
+        let grey = order(&errand, 1);
+        let answered = told(
+            errand.clone(),
+            &[
+                (1, asked(grey, &["big-shop"])),
+                (2, found(grey, "big-shop", "1")),
+                (3, done(grey, "big-shop")),
+                (
+                    4,
+                    Fact::Compared {
+                        revision: 1,
+                        round: 0,
+                        picks: Picks::new("", Vec::new(), Vec::new()),
+                    },
+                ),
+                (5, answered(&errand)),
+                (6, Fact::Cancelled(grey)),
+            ],
+        );
+        let until = errand.started_at() + Duration::days(1);
+        let first_watch = errand.id().watch_order(&errand.goal().wants()[0], 1);
+        let watched = told(
+            answered,
+            &[
+                (10, Fact::Watched { until }),
+                (11, asked(first_watch, &["big-shop"])),
+            ],
+        );
+
+        let cheaper = GoalChange {
+            changed: vec![WantChange {
+                number: WantNumber::new(1),
+                name: None,
+                terms: Some(Terms::new(r#"{"want":"grey sofa under 500"}"#)),
+            }],
+            ..GoalChange::default()
+        };
+        let at = errand.started_at() + Duration::seconds(20);
+        let (changed, _) = watched.clone().changed(&cheaper, at).unwrap().into_parts();
+        let watching = changed.id().watch_order(&changed.goal().wants()[0], 1);
+        let comparing = told(
+            changed.clone(),
+            &[
+                (21, asked(watching, &["big-shop"])),
+                (22, found(watching, "big-shop", "1")),
+                (23, done(watching, "big-shop")),
+            ],
+        );
+        let ended = told(comparing.clone(), &[(86_400, Fact::TimePassed)]);
+        let longer = errand.started_at() + Duration::days(2);
+        let renewed = told(comparing.clone(), &[(30, Fact::Watched { until: longer })]);
+
+        assert_eq!(
+            [&watched, &changed, &comparing, &ended, &renewed].map(words),
+            [
+                "answered",
+                "searching until 60 s: cancel 1r1 watch 1, ask 1r2 watch 1",
+                "comparing 1: cancel 1r1 watch 1, compare r2",
+                "comparing 1: cancel 1r1 watch 1, cancel 1r2 watch 1, compare r2",
+                "comparing 1: cancel 1r1 watch 1, cancel 1r2 watch 1, ask 1r2 watch 2, compare r2",
+            ]
+        );
+        assert_eq!(comparing.wakes_at(), Some(until));
+        assert_eq!(
+            comparing.open_until(comparing.search_for(&comparing.goal().wants()[0]).unwrap()),
+            until
+        );
+        assert_eq!(ended.wakes_at(), None);
     }
 
     #[test]
@@ -1290,7 +1892,13 @@ mod tests {
                 (1, asked(grey, &["big-shop"])),
                 (2, found(grey, "big-shop", "100")),
                 (3, done(grey, "big-shop")),
-                (60, Fact::Failed(Work::Compare { revision: 1 })),
+                (
+                    60,
+                    Fact::Failed(Work::Compare {
+                        revision: 1,
+                        round: 0,
+                    }),
+                ),
             ],
         );
 

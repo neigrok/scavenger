@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn a_case_is_written_as_the_goal_and_each_thing_with_what_it_was_found_for() {
+    fn a_case_is_written_as_the_goal_and_each_thing_with_what_it_was_found_for_and_if_it_is_new() {
         let goal = sofa_goal();
         let sofas = [sofa(11), sofa(12), sofa(13)];
         let grey = Thing::new(
@@ -252,8 +252,9 @@ mod tests {
             "900 AED".to_owned(),
         );
         let report = sofa_report();
-        let case =
-            Case::new(&goal, vec![grey, either], vec![&sofas[2]]).with_reports(vec![&report]);
+        let case = Case::new(&goal, vec![grey, either], vec![&sofas[2]])
+            .with_reports(vec![&report])
+            .with_news(vec![sofas[1].number()]);
 
         let prompt = LlmComparer::prompt(&case);
 
@@ -281,7 +282,7 @@ mod tests {
              Nothing was found on it.\n\n\
              2 things:\n\n\
              #1 Sofa 11\nfound for: grey sofa\n1.9 m, 400 AED\n\n\
-             #2 Sofa 12\nfound for: grey sofa, blue sofa\n900 AED\n\n\
+             #2 Sofa 12\nfound for: grey sofa, blue sofa\nnew: found after they were given the others\n900 AED\n\n\
              That was all of them. Write in the language of \"A sofa\" and of what to check, whatever language the \
              texts are in."
         );

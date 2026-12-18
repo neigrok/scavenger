@@ -10,7 +10,6 @@ use shopper_domain::fact::Fact;
 use shopper_domain::goal::GoalError;
 use shopper_domain::search::{FinderId, OrderId, Sought};
 use shopper_domain::step::Trouble;
-use time::Duration;
 
 use crate::workers::work::broker_trouble;
 
@@ -20,9 +19,6 @@ pub struct Ask<'a> {
 }
 
 impl<'a> Ask<'a> {
-    // an errand is over long before: it cancels its orders itself, and this ends the ones it couldn't
-    const ACTIVE_FOR: Duration = Duration::minutes(15);
-
     pub fn new(broker: &'a dyn Broker) -> Self {
         Self { broker }
     }
@@ -61,7 +57,7 @@ impl<'a> Ask<'a> {
             .map_err(|error| lasting(format!("its terms can't be sent: {error}")))?;
 
         // the same order however often it is sent, so asking twice is asking once
-        let active_until = search.placed_at() + Self::ACTIVE_FOR;
+        let active_until = errand.open_until(search);
         let published = self
             .broker
             .publish(&NewOrder::new(

@@ -185,6 +185,12 @@ mod tests {
                 StepState::Failed
             ]
         );
-        assert_eq!(works[1..], [Work::Answer { revision: 1 }]);
+        assert_eq!(
+            works[1..],
+            [Work::Answer {
+                revision: 1,
+                round: 0
+            }]
+        );
     }
 }

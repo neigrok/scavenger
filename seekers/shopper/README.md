@@ -4,7 +4,8 @@ A seeker for a few people, over Telegram. Each of them tells it in a private cha
 finders look, has the web read for what owners, tests and recall notices say, and sends back the few things worth
 choosing between, five at most, with what to know before buying and what speaks for and against each. A question about a
 thing is answered the same way, with its sources. Any number of these go on side by side, each with a live message of its
-own.
+own. An answered one can be watched: it goes on looking for a month, and speaks only when something new would make its
+picks.
 
 ```
  person ◄──► AGENT ── starts, changes, stops, reads ──┐
@@ -20,8 +21,8 @@ own.
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `shopper`,
 with the role seeker.
 
-**Not built yet:** markets, so no price is called good or bad, only compared with the others found; and watching, so an
-errand looks once. They are designed in [DESIGN.md](DESIGN.md).
+**Not built yet:** markets, so no price is called good or bad, only compared with the others found. They are designed in
+[DESIGN.md](DESIGN.md).
 
 ---
 
@@ -63,6 +64,10 @@ seekers (broker §1): both live here.
   says it, when and where ([report-orders.md](../../docs/report-orders.md)).
 - **Picks**: five candidates at most, best first, with what speaks for and against each, advice on choosing, and
   **warnings**: what a buyer has to know before paying, each with the claim it rests on.
+- **Watch**: an errand going on after its answer, until a day: where it looks, and how much it looked at and told.
+- **News**: what a watch finds that its errand didn't know, or a thing found again under another title.
+- **Round**: one look at the news beside the picks: a sift, a comparison if something passed it, and a message if
+  something made the picks. The first choosing is round 0.
 - **Fact**: something that happened, which an errand is told: a stop, a press, a find, a source done, a step done, a
   time passed. It can't be refused, only be of no matter by now.
 - **Step**: work an errand needs done outside itself.
@@ -89,11 +94,11 @@ An errand has no script. After each fact it looks at what it knows and says what
 
 | Step | Needed when | Brings |
 |---|---|---|
-| **ask** | a want, as it stands, or an inquiry wasn't asked for yet | its order, published, and who was asked |
-| **sift** | the search is over, and there are more than ten things to choose from | a glance at each |
+| **ask** | a want, as it stands, or an inquiry wasn't asked for yet; or a watched want has no order that lasts the watch | its order, published, and who was asked |
+| **sift** | the search is over, and there are more than ten things to choose from; or a round of its watch is due | a glance at each |
 | **compare** | there is a shortlist | the picks |
 | **answer** | there are picks, or it is sure there will be none, or a question has its reports | a message in the chat |
-| **cancel** | an order is open that isn't needed: its want has changed, the choosing began, or the errand was stopped | nothing |
+| **cancel** | an order is open that isn't needed: its want has changed, the choosing began and it isn't watched, the watch ended, or the errand was stopped | nothing |
 
 **The search is over** when every source of every want and inquiry is done, or 40 s after the last order was placed if
 something was found, or 3 minutes after it if nothing was. A source that keeps failing isn't waited for once something
@@ -124,9 +129,9 @@ in the shortlist, so forty Yoyo 2s can't hide the one good Yoyo 3.
 
 ### 3.3 A step is kept before it is done
 
-A step's id is made from its errand and what it is for: an order, for an ask or a cancel; the goal's revision, for a
-sift, a comparison or an answer. So a need worked out twice is one step, by the database's own constraint. It is
-*due*, *underway*, *done* or *failed*, and one nobody needs any more is dropped.
+A step's id is made from its errand and what it is for: an order, for an ask or a cancel; the goal's revision and the
+round, for a sift, a comparison or an answer. So a need worked out twice is one step, by the database's own constraint.
+It is *due*, *underway*, *done* or *failed*, and one nobody needs any more is dropped.
 
 A worker claims a due step, does it, and finishes it. The finish writes the step, the errand and the errand's new
 steps in one transaction, which compares versions. When another fact got in first, the errand is read again and told
@@ -149,7 +154,36 @@ Each lane of steps has workers of its own, so a slow comparison holds up no orde
 | chat | answer | 1 for each person |
 
 When workers are short, the errand with the fewest steps underway goes first. A person has five errands open at once,
-at most.
+at most, besides those that are watched.
+
+### 3.5 Watched
+
+An errand answered once tells nothing of the FJ posted tomorrow. A **watched** one goes on looking, and speaks only
+when something new would make its picks.
+
+**At the broker, a watch is an order left open.** Every finder already looks again for an order while it is open:
+CarSwitch and the Telegram chats as soon as they have something new, Dubizzle every 10 minutes, Amazon and noon every
+hour. Each delivers only what the order doesn't hold yet, and a shop names a thing with its price, so a price cut comes
+as a find too. So a watched want is an order open until the watch's day, 30 days on unless the agent was asked for
+another, 90 at most; neither the broker nor a finder knows of watches.
+
+**In the errand, a watch is more of the same errand** (`domain/src/watch.rs`), decided in `errand.rs` like the rest:
+
+- 🔔, or the agent, makes it watched until a day. Each want as it stands is then asked for anew, in an order that lasts
+  the watch. Its first look brings mostly what is known already, and a thing is known by its item, so that is no news.
+- An order placed while it is watched lasts the watch, and the choosing doesn't cancel it. So "only automatic", said a
+  week on, places one order that serves the search and the watch, and is answered as any change is.
+- After the answer, a find is **news** when its thing wasn't known, or when a thing that isn't a pick comes again under
+  another title, as when its price was cut. The first news wakes the errand 5 minutes on, so that what one look brings
+  is judged together.
+- A **round** sifts the news beside the picks. News that glances worse than the last of five picks is kept, and not
+  told; with fewer picks, whatever would do goes on. The comparison then reads the picks and the news that passed,
+  knowing which is new, and says how the best new one stands against what the person has. Most rounds end at the sift.
+- It **tells** only when a new thing made the picks: one message a round.
+- Unwatched, by its button or the agent, its orders are cancelled, and it stays answered with its picks. Its day ends
+  it the same way.
+
+Rounds are numbered, so a round's sift, comparison and message are once-only steps like the first ones.
 
 ## 4. Choosing
 
@@ -189,6 +223,7 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 | `start_errand` | a goal, with each thing that would do as a want and what to look up as an inquiry, becomes an errand, and its live message appears |
 | `change_errand` | a want added, changed or dropped, an inquiry added or dropped; its title, its checks, its notes. Then it looks or chooses again |
 | `stop_errand` | everything it has underway is dropped |
+| `watch_errand` | an errand goes on looking after its answer for so many days, or stops |
 | `list_errands` | the person's latest errands, open and ended, a line each |
 | `read_errand` | one errand whole: its goal, each want with its sources, each report with its claims, everything found, the picks and why not the others |
 | `read_candidate` | all there is of one thing on offer, as its seller wrote it |
@@ -196,7 +231,8 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 | `list_sources` | who can be asked, and what they cover |
 
 **What it is given unasked** is what a person would have in mind: the chat's last 40 messages, each that replies to
-something naming it; the errands open now, a line each; and the last three things shown, with what was pressed. An
+something naming it; the errands open now and those watched, a line each; and the last three things shown, with what was
+pressed. An
 errand that has ended is not there. It is one call away, and the agent calls when the person's words point to it. It
 never brings up an old wish.
 
@@ -224,6 +260,7 @@ it, so a turn cut off and taken again starts nothing twice.
 | as it happens | its lines tick off, always as things stand now: source by source for one want, want by want for several |
 | 15 to 25 s | the answer to a question, as a new message |
 | 35 to 70 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
+| while watched | the live line counts what was looked at; whatever makes the picks comes as a new message, without a sound between 23:00 and 08:00 |
 
 About half of that is the places being read, and a slow or failing one is waited for 40 s at most; the rest is the choosing.
 Each step logs its errand and how long it took.
@@ -237,6 +274,16 @@ photo, its price, what speaks for and against it, what is shown of the checks an
 what isn't said, and **Open**, ✅ and ❌. Below, folded, are why not the others, the nearest misses first, and all that the
 reports say. When Telegram refuses a photo, the message goes without photos.
 
+**🔔 Watch for new ones** is under every answer with something to look for: under the picks, and under "nothing would
+do", where a watch is worth most. While watched, the live message is a line that edits keep up to date without a sound:
+`Toyota FJ: 🔔 watching Dubizzle, CarSwitch and @baraholkadubae · 41 new since 3 Dec, none better · until 17 Jan`, with
+**Stop watching**. Once the watch is over, the line says until when it watched and what came of it, with **🔔 Watch
+again**.
+
+**News** is a message like the picks, with only what is new among them: the advice, which says where a new one comes
+and what it beats; any warning not given before; each new pick as a pick is shown, numbered by its place; and, folded,
+the picks as they now are and which dropped out.
+
 **The answer to a question** is one message too: each question with its answer in short, and folded under it who says so,
 claim by claim, with links.
 
@@ -248,9 +295,9 @@ is sent as it is written.
 
 ## 7. Keeps
 
-Its own SQLite file, `data/shopper.db`: errands, with their goals, searches and stage; candidates; steps; what was shown
-and the live messages; messages and answers; and its cursor in the broker's log with the log's `log_id`. Findings and
-files are read from the broker, never copied, so a text the broker no longer has can't be read again.
+Its own SQLite file, `data/shopper.db`: errands, with their goals, searches, stage and watch; candidates; steps; what
+was shown and the live messages; messages and answers; and its cursor in the broker's log with the log's `log_id`.
+Findings and files are read from the broker, never copied, so a text the broker no longer has can't be read again.
 
 Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and number. An answer is kept
 once for the newest message it read, which is how the shopper tells what waits: whatever a person wrote after their last
@@ -278,7 +325,7 @@ why. Each log line carries its errand, so one errand reads from start to end.
 
 ```
 seekers/shopper/
-  domain/    errand, goal, facts, steps, searches, candidates, reports, picks, progress: pure
+  domain/    errand, goal, facts, steps, searches, candidates, reports, picks, watches, progress: pure
   actions/   one file per action: start, change, stop, take a fact, claim and finish a step, paint, hear, answer;
              workers/, one file for each kind of step
   agent/     what the agent is told, its tools, and how an errand reads in words
@@ -302,7 +349,8 @@ It shares, with the other bots:
   instructions and reference, how things stand as a system message, and a turn whose calls a toolbox answers until
   the model replies without one, at most a cap of them;
 - `libs/telegram-bot`: the Bot API, which `libs/operator` stands on too: updates, read and confirmed by their id;
-  texts, Markdown, photos and albums; pages of headings, checklists, photos, buttons and folds, sent and edited;
+  texts, Markdown, photos and albums; pages of headings, checklists, photos, buttons and folds, sent, with a sound or
+  without, and edited;
   reactions, answered presses, and leaving a chat.
 
 ## 10. Left out
@@ -310,3 +358,5 @@ It shares, with the other bots:
 - A router, or Telegram's topics: the agent is what tells topics apart.
 - Groups, and an errand shared by several people.
 - Photos for the models, and voice messages.
+- Telling that a pick was sold: a finder delivers what it finds, and never says that a thing is gone.
+- Telling that a pick got cheaper: Amazon and noon put no price in a title, so a pick found again is no news.

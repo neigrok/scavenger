@@ -6,3 +6,4 @@ pub mod start_errand;
 pub mod stop_errand;
 pub mod take_fact;
 pub mod wake_errands;
+pub mod watch_errand;

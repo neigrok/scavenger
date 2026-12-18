@@ -1,3 +1,5 @@
+use time::OffsetDateTime;
+
 use crate::candidate::{CandidateNumber, Find, Mark};
 use crate::picks::{Glance, Picks};
 use crate::report::Report;
@@ -10,6 +12,11 @@ use crate::step::Work;
 pub enum Fact {
     // from its person
     Stopped,
+    // to go on looking after its answer until then, and be told only of what beats its picks
+    Watched {
+        until: OffsetDateTime,
+    },
+    Unwatched,
     Marked {
         candidate: CandidateNumber,
         mark: Mark,
@@ -51,14 +58,17 @@ pub enum Fact {
     },
     Sifted {
         revision: u32,
+        round: u32,
         glances: Vec<Glance>,
     },
     Compared {
         revision: u32,
+        round: u32,
         picks: Picks,
     },
     Answered {
         revision: u32,
+        round: u32,
         showing: Showing,
     },
     Cancelled(OrderId),

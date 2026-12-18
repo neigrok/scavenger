@@ -1,7 +1,7 @@
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::{Errand, Stage};
 use shopper_domain::goal::Weight;
-use shopper_domain::picks::{Ending, Pick, Standing};
+use shopper_domain::picks::{Ending, Picks, Standing};
 use shopper_domain::report::{Claim, Report};
 use shopper_domain::search::{Search, SearchState, Source, SourceState};
 
@@ -25,22 +25,45 @@ impl<'a> ErrandText<'a> {
     fn standing(&self) -> String {
         let choices = self.errand.choices().len();
 
-        match self.errand.stage() {
-            Stage::Searching { .. } if self.errand.goal().is_question() => {
+        // while a round of its watch looks at what is new, its person has the answer they had
+        let standing = match (self.errand.stage(), self.errand.ending()) {
+            (Stage::Searching { .. }, _) if self.errand.goal().is_question() => {
                 "being looked up".to_owned()
             }
-            Stage::Searching { .. } => format!("being looked for, {choices} found so far"),
-            Stage::Sifting | Stage::Comparing(_) | Stage::Answering(_) => {
-                format!("choosing among the {choices} found")
-            }
-            Stage::Answered(Ending::Picked(picks)) => match picks.picks().len() {
+            (Stage::Searching { .. }, _) => format!("being looked for, {choices} found so far"),
+            (Stage::Stopped, _) => "stopped".to_owned(),
+            (_, Some(Ending::Picked(picks))) => match picks.picks().len() {
                 0 => "answered: nothing found would do".to_owned(),
                 count => format!("answered with {count} picks"),
             },
-            Stage::Answered(Ending::Told) => "answered with what was found out".to_owned(),
-            Stage::Answered(Ending::NothingFound) => "answered: nothing was found".to_owned(),
-            Stage::Answered(Ending::Failed) => "couldn't be finished".to_owned(),
-            Stage::Stopped => "stopped".to_owned(),
+            (_, Some(Ending::Told)) => "answered with what was found out".to_owned(),
+            (_, Some(Ending::NothingFound)) => "answered: nothing was found".to_owned(),
+            (_, Some(Ending::Failed)) => "couldn't be finished".to_owned(),
+            (
+                Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
+                | Stage::Answered(_),
+                None,
+            ) => {
+                format!("choosing among the {choices} found")
+            }
+        };
+
+        // a stopped errand watches nothing, whatever it watched before
+        let watch = self.errand.watch().filter(|_| *self.errand.stage() != Stage::Stopped);
+        let Some(watch) = watch else {
+            return standing;
+        };
+        let looked_at = watch.looked_at();
+        let told = watch.told();
+        match watch.ended_at() {
+            None => format!(
+                "{standing}; watched until {}: {looked_at} new things looked at since {}, {told} of them made the picks",
+                watch.until().date(),
+                watch.since().date()
+            ),
+            Some(ended_at) => format!("{standing}; it was watched until {}", ended_at.date()),
         }
     }
 
@@ -49,8 +72,7 @@ impl<'a> ErrandText<'a> {
         let goal = self.errand.goal();
 
         let wants = goal.wants().iter().map(|want| {
-            let order = self.errand.id().order(want);
-            let search = self.errand.searches().iter().find(|search| search.order() == order);
+            let search = self.errand.search_for(want);
             let sources = search.map(|search| self.sources(search)).unwrap_or_default();
 
             format!(
@@ -139,7 +161,8 @@ impl<'a> ErrandText<'a> {
             None => "",
         };
 
-        match self.picks().iter().find(|pick| pick.candidate() == number) {
+        let picks = self.picks().map_or(&[][..], Picks::picks);
+        match picks.iter().find(|pick| pick.candidate() == number) {
             Some(pick) => {
                 let price = pick.price().unwrap_or("no price given");
                 format!("#{} \"{}\", {price}{pressed}", number.value(), pick.name())
@@ -174,33 +197,23 @@ impl<'a> ErrandText<'a> {
         )
     }
 
-    fn picks(&self) -> &[Pick] {
-        match self.errand.stage() {
-            Stage::Answering(Ending::Picked(picks)) | Stage::Answered(Ending::Picked(picks)) => {
-                picks.picks()
-            }
-            Stage::Answering(Ending::Told | Ending::NothingFound | Ending::Failed)
-            | Stage::Answered(Ending::Told | Ending::NothingFound | Ending::Failed)
-            | Stage::Searching { .. }
-            | Stage::Sifting
-            | Stage::Comparing(_)
-            | Stage::Stopped => &[],
-        }
+    // what its person was answered with, or is about to be
+    fn picks(&self) -> Option<&'a Picks> {
+        let ending = match self.errand.stage() {
+            Stage::Answering(_, ending) => Some(ending),
+            Stage::Searching { .. }
+            | Stage::Sifting(_)
+            | Stage::Comparing(..)
+            | Stage::Answered(_)
+            | Stage::Stopped => self.errand.ending(),
+        };
+
+        ending.and_then(Ending::picks)
     }
 
     // the advice, each pick with what was said of it, and why the others weren't chosen
     fn choice(&self) -> Option<String> {
-        let picks = match self.errand.stage() {
-            Stage::Answering(Ending::Picked(picks)) | Stage::Answered(Ending::Picked(picks)) => {
-                picks
-            }
-            Stage::Answering(Ending::Told | Ending::NothingFound | Ending::Failed)
-            | Stage::Answered(Ending::Told | Ending::NothingFound | Ending::Failed)
-            | Stage::Searching { .. }
-            | Stage::Sifting
-            | Stage::Comparing(_)
-            | Stage::Stopped => return None,
-        };
+        let picks = self.picks()?;
 
         let picked = picks.picks().iter().map(|pick| {
             let against = pick.speaks_against();

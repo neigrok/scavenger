@@ -109,7 +109,7 @@ impl<'a> CaseText<'a> {
         claims.nth(number.checked_sub(1)?)
     }
 
-    // each thing with its text as far as it fits; several wants are told apart
+    // each thing with its text as far as it fits; several wants are told apart, and so is what a watch found since
     pub fn things(&self, longest: usize) -> String {
         let has_several_wants = self.case.goal().wants().len() > 1;
 
@@ -122,8 +122,12 @@ impl<'a> CaseText<'a> {
                 true => format!("\nfound for: {}", wants.join(", ")),
                 false => String::new(),
             };
+            let is_new = match self.case.news().contains(&thing.candidate().number()) {
+                true => "\nnew: found after they were given the others",
+                false => "",
+            };
 
-            format!("#{place} {title}{found_for}\n{text}")
+            format!("#{place} {title}{found_for}{is_new}\n{text}")
         });
         let things = things.collect::<Vec<_>>().join("\n\n");
 

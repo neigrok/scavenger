@@ -40,9 +40,9 @@ impl<'a> Worker<'a> {
         match work {
             Work::Ask(order) => self.ask.run(errand, order).await,
             Work::Cancel(order) => self.cancel.run(order).await,
-            Work::Sift { revision } => self.sift.run(errand, revision).await,
-            Work::Compare { revision } => self.compare.run(errand, revision).await,
-            Work::Answer { revision } => self.answer.run(errand, revision).await,
+            Work::Sift { revision, round } => self.sift.run(errand, revision, round).await,
+            Work::Compare { revision, round } => self.compare.run(errand, revision, round).await,
+            Work::Answer { revision, round } => self.answer.run(errand, revision, round).await,
         }
     }
 }
@@ -90,6 +90,7 @@ mod tests {
     use seeker::finders::{Finder, FinderState};
     use seeker::ids::{ClientId, OrderId as BrokerOrderId};
     use seeker::log::EventKind;
+    use seeker::orders::OrderState;
     use seeker::port::Connection;
     use seeker::testing::{FakeBroker, FakeFinding};
     use shopper_domain::goal::{GoalChange, NewInquiry};
@@ -100,6 +101,7 @@ mod tests {
     use super::*;
     use crate::errands::start_errand::StartErrand;
     use crate::errands::wake_errands::WakeErrands;
+    use crate::errands::watch_errand::WatchErrand;
     use crate::log::follow_log::FollowLog;
     use crate::repositories::{CursorRepository, ErrandRepository, StepRepository};
     use crate::steps::claim_step::{Claim, ClaimStep};
@@ -250,6 +252,97 @@ mod tests {
         assert_eq!(
             ErrandRepository::open(errands, sofa.person()).await.unwrap(),
             []
+        );
+    }
+
+    #[tokio::test]
+    async fn a_watched_errand_asks_again_for_as_long_as_it_lasts_and_tells_only_what_beats_its_picks()
+     {
+        let shopper = Shopper::new();
+        let cursor = FakeCursor::new();
+        let errands = &shopper.errands;
+        let follow_log = FollowLog::new(&shopper.broker, &cursor, errands, errands, errands);
+        let wake_errands = WakeErrands::new(errands, errands);
+        let watch_errand = WatchErrand::new(errands, errands);
+        let bike = errand(200, 1, &["bike"]);
+        let want = &bike.goal().wants()[0];
+        let now = bike.started_at();
+        let found =
+            |order: BrokerOrderId, slot: u64, reference: &str, title: &str| {
+                FakeFinding::new("big-shop", order, slot, title)
+                    .with_reference(reference)
+                    .with_file("record.json", "record", "A bike")
+            };
+
+        cursor.put(&shopper.broker.log_end().await.unwrap()).await.unwrap();
+        StartErrand::new(errands, errands)
+            .run(bike.person(), bike.id(), bike.goal().clone(), now)
+            .await
+            .unwrap();
+        shopper.work(now).await;
+
+        let asked = BrokerOrderId::new(bike.id().order(want).uuid());
+        shopper.broker.post(&found(asked, 1, "red", "Red bike")).await;
+        follow_log.run(now).await.unwrap();
+        let answered_at = now + Duration::seconds(40);
+        wake_errands.run(answered_at).await.unwrap();
+        shopper.work(answered_at).await;
+
+        let watched_at = now + Duration::minutes(1);
+        let month = Duration::days(30);
+        watch_errand.run(bike.person(), bike.id(), Some(month), watched_at).await.unwrap();
+        shopper.work(watched_at).await;
+
+        // the red bike comes again as it was, and is no news
+        let watching = BrokerOrderId::new(bike.id().watch_order(want, 1).uuid());
+        shopper.broker.post(&found(watching, 1, "red", "Red bike")).await;
+        shopper.broker.post(&found(watching, 2, "blue", "Blue bike")).await;
+        let news_at = now + Duration::minutes(2);
+        follow_log.run(news_at).await.unwrap();
+        shopper.work(news_at).await;
+        let gathering = shopper.chat.done().await;
+
+        let round_at = news_at + Duration::minutes(5);
+        wake_errands.run(round_at).await.unwrap();
+        shopper.work(round_at).await;
+        let open = shopper.broker.order(watching).await.unwrap();
+
+        let unwatched_at = round_at + Duration::minutes(1);
+        watch_errand.run(bike.person(), bike.id(), None, unwatched_at).await.unwrap();
+        shopper.work(unwatched_at).await;
+        let cancelled = shopper.broker.order(watching).await.unwrap();
+
+        assert_eq!(gathering, ["to 200: bike ends in Red bike (no photo)"]);
+        assert_eq!(
+            shopper.chat.done().await,
+            [
+                "to 200: bike ends in Red bike (no photo)",
+                "to 200: bike has news: Blue bike (no photo)",
+            ]
+        );
+        assert_eq!(
+            shopper.models.read().await,
+            [
+                "compared Red bike for bike: A bike",
+                "sifted Red bike for bike: A bike",
+                "sifted Blue bike for bike: A bike",
+                "compared Red bike for bike: A bike",
+                "compared Blue bike for bike: A bike",
+            ]
+        );
+        assert_eq!(
+            shopper.broker.asked().await,
+            [
+                r#"publish {"want":"bike"}"#,
+                r#"cancel {"want":"bike"}"#,
+                r#"publish {"want":"bike"}"#,
+                r#"cancel {"want":"bike"}"#,
+            ]
+        );
+        assert_eq!(open.order().active_until(), watched_at + month);
+        assert_eq!(
+            [open.order().state(), cancelled.order().state()],
+            [OrderState::Active, OrderState::Cancelled]
         );
     }
 

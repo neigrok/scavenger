@@ -197,7 +197,14 @@ mod tests {
         let late = sofa.started_at() + Duration::minutes(3);
         take_fact.run(sofa.id(), &Fact::TimePassed, late).await.unwrap();
         let nothing = take_fact
-            .run(sofa.id(), &Fact::Failed(Work::Answer { revision: 1 }), late)
+            .run(
+                sofa.id(),
+                &Fact::Failed(Work::Answer {
+                    revision: 1,
+                    round: 0,
+                }),
+                late,
+            )
             .await
             .unwrap()
             .unwrap();

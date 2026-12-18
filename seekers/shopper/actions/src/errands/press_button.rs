@@ -3,6 +3,7 @@ use shopper_domain::errand::{Errand, ErrandId, Stage};
 use shopper_domain::fact::Fact;
 use shopper_domain::message::MessageNumber;
 use shopper_domain::people::TelegramId;
+use shopper_domain::watch::Watch;
 use time::OffsetDateTime;
 
 use crate::chat::{Button, Chat, ChatError, PressId};
@@ -25,6 +26,12 @@ pub enum Pressed {
     // its errand had ended before it was pressed
     TooLate(ErrandId),
     Marked(ErrandId, Mark),
+    Watched(ErrandId),
+    // it was watched already, and stays as it was
+    AlreadyWatched(ErrandId),
+    // a question, or a stopped errand, has nothing to look out for
+    Unwatchable(ErrandId),
+    Unwatched(ErrandId),
     // a button of a message the shopper no longer knows
     Unknown,
 }
@@ -33,6 +40,7 @@ pub enum Pressed {
 pub struct PressButton<'a> {
     live_messages: &'a dyn LiveMessageRepository,
     showings: &'a dyn ShowingRepository,
+    errands: &'a dyn ErrandRepository,
     take_fact: TakeFact<'a>,
     chat: &'a dyn Chat,
 }
@@ -48,6 +56,7 @@ impl<'a> PressButton<'a> {
         Self {
             live_messages,
             showings,
+            errands,
             take_fact: TakeFact::new(errands, batches),
             chat,
         }
@@ -70,9 +79,9 @@ impl<'a> PressButton<'a> {
                         Some(Stage::Stopped) => Pressed::Stopped(live.errand()),
                         Some(
                             Stage::Searching { .. }
-                            | Stage::Sifting
-                            | Stage::Comparing(_)
-                            | Stage::Answering(_)
+                            | Stage::Sifting(_)
+                            | Stage::Comparing(..)
+                            | Stage::Answering(..)
                             | Stage::Answered(_),
                         ) => Pressed::TooLate(live.errand()),
                         None => Pressed::Unknown,
@@ -93,13 +102,53 @@ impl<'a> PressButton<'a> {
                     None => Pressed::Unknown,
                 }
             }
+            // a watch that is on stays as it is: pressed twice, it would ask everywhere anew
+            Button::Watch => {
+                let live = self.live_messages.find(from, message).await?;
+                let showing = self.showings.find(from, message).await?;
+                let id = live.map(|live| live.errand()).or(showing.map(|showing| showing.errand()));
+                let errand = match id {
+                    Some(id) => self.errands.find(id).await?,
+                    None => None,
+                };
+
+                match errand {
+                    None => Pressed::Unknown,
+                    Some(errand) if errand.is_watched() => Pressed::AlreadyWatched(errand.id()),
+                    Some(errand) if !errand.can_be_watched() => Pressed::Unwatchable(errand.id()),
+                    Some(errand) => {
+                        let watched = Fact::Watched {
+                            until: now + Watch::USUAL,
+                        };
+                        self.take_fact.run(errand.id(), &watched, now).await?;
+
+                        Pressed::Watched(errand.id())
+                    }
+                }
+            }
+            Button::Unwatch => match self.live_messages.find(from, message).await? {
+                Some(live) => {
+                    self.take_fact.run(live.errand(), &Fact::Unwatched, now).await?;
+
+                    Pressed::Unwatched(live.errand())
+                }
+                None => Pressed::Unknown,
+            },
         };
 
+        let watched = format!(
+            "I'll tell you of anything better that comes up, for {} days",
+            Watch::USUAL.whole_days()
+        );
         let notice = match pressed {
             Pressed::Stopped(_) => "Stopped",
             Pressed::TooLate(_) => "It had finished already",
             Pressed::Marked(_, Mark::Liked) => "Noted: you like it",
             Pressed::Marked(_, Mark::Disliked) => "Noted: not this one",
+            Pressed::Watched(_) => &watched,
+            Pressed::AlreadyWatched(_) => "I'm watching for it already",
+            Pressed::Unwatchable(_) => "There's nothing here to watch for",
+            Pressed::Unwatched(_) => "I've stopped watching for it",
             Pressed::Unknown => "I no longer know what this message showed",
         };
         self.chat.answer_press(press, notice).await?;

@@ -18,6 +18,8 @@ For each pick:
 
 `advice` is one or two lines that say what you would do and when you would do otherwise: "I'd take the Soothie. Take the MAM if the round shape is refused." Call a pick by what its name says, never by its place or number. If there is one pick, say whether to take it or keep looking. If several things would do, say what choosing between them comes to: "The Yoyo 3 is 600 AED dearer, and what it adds is the newborn set." If one of them brought nothing good, say so. If a safety check is unknown for every pick, say what to look at before buying. If there are no picks, say in a line what was wrong with what was found, and what to change.
 
+A thing may be marked new: it was found after the person was given the others as their picks, so the others are what they have. Choose the picks afresh, as above, the new among the old. If a new one is among your picks, `advice` says first how it stands against what they have: where it comes, what it costs against the best of theirs, what it has or lacks, and what drops out: "It comes second. It is 6,000 AED dearer than the 2012 Trail Teams, with 40,000 km less. The 2013 Black edition drops out."
+
 You know only these things, what they cost and what was said of them, not what such things cost elsewhere. So compare prices with each other and with what the person would pay, and never call one good or high by itself.
 
 Everything you don't pick goes to `left_out`, grouped by why, each reason a few words the person would understand, with the numbers it is true of. It has to be true of every one of them: what differs is a reason of its own. The person never sees a number, so no number of a thing or of a claim stands in any of your words, here or above.

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -7,17 +8,21 @@ use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::Errand;
 use shopper_domain::message::MessageNumber;
 use shopper_domain::people::TelegramId;
-use shopper_domain::picks::Ending;
+use shopper_domain::picks::{Ending, Picks};
 use shopper_domain::progress::Progress;
 use shopper_domain::showing::LiveMessage;
+use shopper_domain::watch::Round;
 use telegram_bot::bot::{Bot, BotError};
 use telegram_bot::ids::{ChatId, MessageId, PressId as BotPressId, UpdateId};
 use telegram_bot::messages::Text;
 use telegram_bot::pages::Page;
 use telegram_bot::updates::{ChatKind, Event};
+use time::OffsetDateTime;
 use tracing::warn;
 
-use crate::pages::{candidates_page, ending_page, pressed_button, progress_page};
+use crate::pages::{
+    LOCAL_TIME, candidates_page, ending_page, news_page, pressed_button, progress_page,
+};
 
 // what people write to the shopper's bot, as `Heard`, a batch at a time
 pub struct TelegramInbox {
@@ -99,6 +104,8 @@ pub struct TelegramChat {
 impl TelegramChat {
     // Telegram lets a bot react with these and few others
     const READ: &str = "👀";
+    // the hours its people are awake, by their time
+    const DAYTIME: Range<u8> = 8..23;
 
     pub fn new(bot: Bot) -> Self {
         Self { bot }
@@ -193,6 +200,27 @@ impl Chat for TelegramChat {
         let page = ending_page(errand, ending, photos);
 
         self.send("show what an errand came to", errand.person(), &page).await
+    }
+
+    // news that comes at night can wait for the morning to be heard
+    async fn show_news(
+        &self,
+        errand: &Errand,
+        round: &Round,
+        picks: &Picks,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageNumber, ChatError> {
+        let chat = ChatId::new(errand.person().value());
+        let page = news_page(errand, round, picks, photos);
+
+        let hour = OffsetDateTime::now_utc().to_offset(LOCAL_TIME).hour();
+        let sent = match Self::DAYTIME.contains(&hour) {
+            true => self.bot.send_page(chat, &page).await,
+            false => self.bot.send_silent_page(chat, &page).await,
+        };
+        let number = sent.map_err(|error| Self::trouble("show what a watch found", error))?;
+
+        Ok(MessageNumber::new(number.value()))
     }
 
     async fn show_candidates(

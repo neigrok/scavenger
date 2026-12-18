@@ -59,6 +59,18 @@ pub async fn listen(
                 Ok(Reaction::Pressed(Pressed::Marked(errand, mark))) => {
                     info!(%errand, ?mark, "a person marked what an errand found")
                 }
+                Ok(Reaction::Pressed(Pressed::Watched(errand))) => {
+                    info!(%errand, "a person had an errand watched")
+                }
+                Ok(Reaction::Pressed(Pressed::AlreadyWatched(errand))) => {
+                    info!(%errand, "a person had an errand watched that was watched already")
+                }
+                Ok(Reaction::Pressed(Pressed::Unwatchable(errand))) => {
+                    info!(%errand, "a person asked to watch an errand that has nothing to watch for")
+                }
+                Ok(Reaction::Pressed(Pressed::Unwatched(errand))) => {
+                    info!(%errand, "a person stopped watching an errand")
+                }
                 Ok(Reaction::Pressed(Pressed::Unknown)) => {
                     warn!("a person pressed a button of a message that isn't kept")
                 }

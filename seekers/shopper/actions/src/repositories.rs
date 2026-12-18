@@ -52,7 +52,7 @@ pub trait AnswerRepository: Send + Sync {
 pub trait ErrandRepository: Send + Sync {
     async fn find(&self, id: ErrandId) -> Result<Option<Errand>, StoreError>;
 
-    // a person's errands that still have something to do for them, oldest first
+    // a person's errands that still have something to do for them: not answered yet, or watched; oldest first
     async fn open(&self, person: TelegramId) -> Result<Vec<Errand>, StoreError>;
 
     // a person's newest errands, at most `most`, oldest first

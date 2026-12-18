@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::goal::{InquiryNumber, WantNumber};
+use crate::goal::{Inquiry, InquiryNumber, Want, WantNumber};
 use crate::report::Report;
 
 // an order at the broker, which is named by the step that asks for it
@@ -128,6 +128,8 @@ pub struct Search {
     order: OrderId,
     sought: Sought,
     revision: u32,
+    // the errand's watch it goes on for, open until the watch's day; none for one that is over once the choosing begins
+    watch: Option<u32>,
     state: SearchState,
     sources: Vec<Source>,
     placed_at: OffsetDateTime,
@@ -139,9 +141,17 @@ impl Search {
             order,
             sought,
             revision,
+            watch: None,
             state: SearchState::Due,
             sources: Vec::new(),
             placed_at,
+        }
+    }
+
+    pub fn for_watch(self, watch: u32) -> Self {
+        Self {
+            watch: Some(watch),
+            ..self
         }
     }
 
@@ -265,6 +275,24 @@ impl Search {
         }
     }
 
+    // it looks for this want as it stands
+    pub fn looks_for(&self, want: &Want) -> bool {
+        match self.sought {
+            Sought::Things(number) => number == want.number() && self.revision == want.revision(),
+            Sought::Report { .. } => false,
+        }
+    }
+
+    // it asks for a report on this inquiry as it stands
+    pub fn reports_on(&self, inquiry: &Inquiry) -> bool {
+        match &self.sought {
+            Sought::Report {
+                inquiry: number, ..
+            } => *number == inquiry.number() && self.revision == inquiry.revision(),
+            Sought::Things(_) => false,
+        }
+    }
+
     pub fn order(&self) -> OrderId {
         self.order
     }
@@ -275,6 +303,10 @@ impl Search {
 
     pub fn revision(&self) -> u32 {
         self.revision
+    }
+
+    pub fn watch(&self) -> Option<u32> {
+        self.watch
     }
 
     pub fn state(&self) -> SearchState {

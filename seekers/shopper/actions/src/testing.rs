@@ -14,6 +14,7 @@ use shopper_domain::progress::Progress;
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId, StepState};
 use shopper_domain::transcript::Line;
+use shopper_domain::watch::Round;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio::sync::Mutex;
@@ -177,7 +178,9 @@ impl ErrandRepository for FakeErrands {
         let kept = self.kept.lock().await;
         let open = kept.errands.iter().filter(|errand| errand.person() == person);
 
-        Ok(open.filter(|errand| errand.is_open()).cloned().collect())
+        let open = open.filter(|errand| errand.is_open() || errand.is_watched());
+
+        Ok(open.cloned().collect())
     }
 
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Errand>, StoreError> {
@@ -471,6 +474,23 @@ impl Chat for FakeChat {
         let picked = picked.collect::<Vec<_>>().join(", ");
 
         self.send(format!("to {to}: {title} ends in {picked}")).await
+    }
+
+    async fn show_news(
+        &self,
+        errand: &Errand,
+        round: &Round,
+        picks: &Picks,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageNumber, ChatError> {
+        let to = errand.person();
+        let title = errand.goal().title();
+        let news = round.newcomers(picks).into_iter();
+        let news = news.filter_map(|pick| errand.candidate(pick.candidate()));
+        let news = news.map(|candidate| Self::candidate(candidate, photos));
+        let news = news.collect::<Vec<_>>().join(", ");
+
+        self.send(format!("to {to}: {title} has news: {news}")).await
     }
 
     async fn show_candidates(

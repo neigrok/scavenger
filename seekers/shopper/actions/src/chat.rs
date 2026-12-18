@@ -6,9 +6,10 @@ use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::message::MessageNumber;
 use shopper_domain::people::TelegramId;
-use shopper_domain::picks::Ending;
+use shopper_domain::picks::{Ending, Picks};
 use shopper_domain::progress::Progress;
 use shopper_domain::showing::LiveMessage;
+use shopper_domain::watch::Round;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ChatError {
@@ -55,6 +56,10 @@ impl PressId {
 pub enum Button {
     // under an errand's live message
     Stop,
+    // under what an errand came to, and under its live message once a watch is over
+    Watch,
+    // under its live message while it is watched
+    Unwatch,
     // beside a candidate shown
     Mark {
         candidate: CandidateNumber,
@@ -137,6 +142,15 @@ pub trait Chat: Send + Sync {
         &self,
         errand: &Errand,
         ending: &Ending,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageNumber, ChatError>;
+
+    // what a round of an errand's watch found that beats what its person had
+    async fn show_news(
+        &self,
+        errand: &Errand,
+        round: &Round,
+        picks: &Picks,
         photos: &HashMap<CandidateNumber, Photo>,
     ) -> Result<MessageNumber, ChatError>;
 

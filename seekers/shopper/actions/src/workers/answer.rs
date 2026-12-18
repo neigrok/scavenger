@@ -4,12 +4,14 @@ use seeker::port::Broker;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::{Errand, Stage};
 use shopper_domain::fact::Fact;
+use shopper_domain::message::MessageNumber;
 use shopper_domain::picks::{Ending, Pick};
 use shopper_domain::showing::Showing;
 use shopper_domain::step::Trouble;
+use shopper_domain::watch::Round;
 use tracing::warn;
 
-use crate::chat::{Chat, ChatError};
+use crate::chat::{Chat, ChatError, Photo};
 use crate::findings::Findings;
 use crate::workers::work::{broker_trouble, chat_trouble};
 
@@ -27,26 +29,32 @@ impl<'a> Answer<'a> {
         }
     }
 
-    pub async fn run(&self, errand: &Errand, revision: u32) -> Result<Fact, Trouble> {
-        let Stage::Answering(ending) = errand.stage() else {
+    pub async fn run(&self, errand: &Errand, revision: u32, round: u32) -> Result<Fact, Trouble> {
+        let Stage::Answering(answering, ending) = errand.stage() else {
             return Err(Trouble::Lasting {
                 reason: "its errand has nothing to answer".to_owned(),
             });
         };
-        let picked = match ending {
-            Ending::Picked(picks) => picks.picks().iter().map(Pick::candidate).collect(),
-            Ending::Told | Ending::NothingFound | Ending::Failed => Vec::<CandidateNumber>::new(),
+        // a round of its watch shows only what is new among the picks
+        let shown = match (answering, ending) {
+            (Round::News { .. }, Ending::Picked(picks)) => answering.newcomers(picks),
+            (Round::First, Ending::Picked(picks)) => picks.picks().iter().collect(),
+            (
+                Round::First | Round::News { .. },
+                Ending::Told | Ending::NothingFound | Ending::Failed,
+            ) => Vec::new(),
         };
+        let shown = shown.into_iter().map(Pick::candidate).collect::<Vec<CandidateNumber>>();
 
-        let candidates = picked.iter().filter_map(|number| errand.candidate(*number));
+        let candidates = shown.iter().filter_map(|number| errand.candidate(*number));
         let candidates = candidates.collect::<Vec<_>>();
         let photos = self.findings.photos(&candidates).await.map_err(broker_trouble)?;
 
-        let message = match self.chat.show_ending(errand, ending, &photos).await {
+        let message = match self.show(errand, answering, ending, &photos).await {
             // one photo Telegram won't take would keep the whole answer back
             Err(ChatError::Refused { reason, .. }) if !photos.is_empty() => {
                 warn!(errand = %errand.id(), reason, "the picks go out without their photos");
-                self.chat.show_ending(errand, ending, &HashMap::new()).await
+                self.show(errand, answering, ending, &HashMap::new()).await
             }
             shown => shown,
         };
@@ -54,7 +62,25 @@ impl<'a> Answer<'a> {
 
         Ok(Fact::Answered {
             revision,
-            showing: Showing::new(errand.person(), message, errand.id(), picked),
+            round,
+            showing: Showing::new(errand.person(), message, errand.id(), shown),
         })
+    }
+
+    // the first answer whole, or what a round of its watch found
+    async fn show(
+        &self,
+        errand: &Errand,
+        answering: &Round,
+        ending: &Ending,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageNumber, ChatError> {
+        match (answering, ending) {
+            (Round::News { .. }, Ending::Picked(picks)) => {
+                self.chat.show_news(errand, answering, picks, photos).await
+            }
+            (Round::News { .. }, Ending::Told | Ending::NothingFound | Ending::Failed)
+            | (Round::First, _) => self.chat.show_ending(errand, ending, photos).await,
+        }
     }
 }

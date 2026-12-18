@@ -13,3 +13,4 @@ pub mod search;
 pub mod showing;
 pub mod step;
 pub mod transcript;
+pub mod watch;

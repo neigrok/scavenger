@@ -264,6 +264,27 @@ impl Picks {
         }
     }
 
+    // after a round of a watch: what was passed over before stays so, unless it is picked now
+    pub fn after_round(self, before: &Picks) -> Self {
+        let picked = self.picks.iter().map(Pick::candidate).collect::<Vec<_>>();
+
+        let mut passed_over = self.passed_over;
+        for earlier in &before.passed_over {
+            let candidates =
+                earlier.candidates.iter().filter(|candidate| !picked.contains(candidate));
+            let candidates = candidates.copied().collect::<Vec<_>>();
+
+            if !candidates.is_empty() {
+                passed_over.push(PassedOver::new(&earlier.why, candidates));
+            }
+        }
+
+        Self {
+            passed_over,
+            ..self
+        }
+    }
+
     pub fn advice(&self) -> &str {
         &self.advice
     }
@@ -290,4 +311,13 @@ pub enum Ending {
     NothingFound,
     // a step it couldn't do without failed for good
     Failed,
+}
+
+impl Ending {
+    pub fn picks(&self) -> Option<&Picks> {
+        match self {
+            Ending::Picked(picks) => Some(picks),
+            Ending::Told | Ending::NothingFound | Ending::Failed => None,
+        }
+    }
 }

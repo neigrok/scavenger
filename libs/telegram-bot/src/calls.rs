@@ -100,6 +100,13 @@ impl Call {
         Self::new("sendRichMessage", json!({"chat_id": chat.value()})).with_page(page)
     }
 
+    // it comes without a sound, as nothing that can wait should wake anyone
+    pub fn send_silent_rich_message(chat: ChatId, page: &Page) -> Self {
+        let parameters = json!({"chat_id": chat.value(), "disable_notification": true});
+
+        Self::new("sendRichMessage", parameters).with_page(page)
+    }
+
     // words as a model writes them, in the Markdown of GitHub
     pub fn send_markdown(chat: ChatId, markdown: &str) -> Self {
         let parameters = json!({
@@ -442,7 +449,8 @@ mod tests {
     }
 
     #[test]
-    fn a_page_names_each_of_its_photos_wherever_it_stands_and_edits_as_it_was_sent() {
+    fn a_page_names_each_of_its_photos_wherever_it_stands_and_is_edited_or_sent_silent_as_it_was_sent()
+     {
         let chat = ChatId::new(100);
         let photo = Upload::new("photo.jpg", "image/jpeg", vec![1]);
         let page = Page::new()
@@ -476,6 +484,7 @@ mod tests {
         let calls = [
             Call::send_rich_message(chat, &page),
             Call::edit_message_text(chat, MessageId::new(9), &stopped),
+            Call::send_silent_rich_message(chat, &stopped),
             Call::set_message_reaction(chat, MessageId::new(8), "👀"),
         ];
 
@@ -516,6 +525,13 @@ mod tests {
                 (
                     "editMessageText",
                     json!({"chat_id": 100, "message_id": 9, "rich_message": {"blocks": [
+                        {"type": "paragraph", "text": ["Stopped"]},
+                    ]}}),
+                    vec![]
+                ),
+                (
+                    "sendRichMessage",
+                    json!({"chat_id": 100, "disable_notification": true, "rich_message": {"blocks": [
                         {"type": "paragraph", "text": ["Stopped"]},
                     ]}}),
                     vec![]

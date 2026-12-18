@@ -4,7 +4,7 @@ A proposal. What runs today is in [README.md](README.md), and its words and shap
 moves there as it is built.
 
 Errands run side by side, end in at most five picks, and know what others say of such things. What they can't do yet is
-know what such things cost, or what is said of one very thing found. And each looks only once.
+know what such things cost, or what is said of one very thing found.
 
 ---
 
@@ -55,19 +55,13 @@ it: a running car against running cars, not against the whole segment. The agent
 The agent then speaks of prices from the market, never from memory. The picks show each price beside what such things
 cost.
 
-## 3. Watching
-
-An errand runs once. 🔔 under the picks, or the agent when asked (`watch_errand`), makes it **watched**: a schedule at
-the broker, every day, for each want. It then speaks only when something new would make the five, and says what it
-would replace.
-
-## 4. Simpler shapes, and why not
+## 3. Simpler shapes, and why not
 
 - **A task in memory for each errand**, running from "ask" to "answer" like a script. The least code. But a restart
   loses it, a change halfway has to be threaded through every wait, and nobody can see where it stands.
 - **A workflow engine.** It would do this well, and be another server to run for a bot that serves a few people.
 
-## 5. In this order
+## 4. In this order
 
 Each is of use by itself, and each waits for its own go-ahead.
 
@@ -75,6 +69,6 @@ Each is of use by itself, and each waits for its own go-ahead.
 2. **Errands**: facts, needs and steps; the agent's tools; the live message; five picks; a stop that stops. *Built.*
 3. **Reports**: the order, the `openweb` finder, warnings and checks shown by sources. *Built.*
 4. **Sooner**: pages read side by side on Dubizzle, Amazon and noon, at one pace for each site. *Built.*
-5. **Markets.**
-6. **Inquire**: a report on the very models left.
-7. **Watching**: 🔔.
+5. **Watching**: 🔔, an errand that goes on looking for a month and speaks only of what makes its picks. *Built.*
+6. **Markets.**
+7. **Inquire**: a report on the very models left.

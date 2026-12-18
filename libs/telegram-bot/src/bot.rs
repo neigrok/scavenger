@@ -140,6 +140,12 @@ impl Bot {
         Ok(sent.message_id)
     }
 
+    pub async fn send_silent_page(&self, chat: ChatId, page: &Page) -> Result<MessageId, BotError> {
+        let sent: SentIn = self.call(Call::send_silent_rich_message(chat, page)).await?;
+
+        Ok(sent.message_id)
+    }
+
     // a page already as asked is left as it is
     pub async fn edit_page(
         &self,

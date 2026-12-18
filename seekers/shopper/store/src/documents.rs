@@ -9,6 +9,7 @@ use shopper_domain::picks::{
 };
 use shopper_domain::report::{Answered, Claim, Report};
 use shopper_domain::search::{FinderId, OrderId, Search, SearchState, Sought, Source, SourceState};
+use shopper_domain::watch::{Round, Watch};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -221,6 +222,9 @@ pub struct SearchDocument {
     #[serde(default)]
     reports: Vec<ReportDocument>,
     revision: u32,
+    // the watch it goes on for
+    #[serde(default)]
+    watch: Option<u32>,
     state: SearchStateDocument,
     sources: Vec<SourceDocument>,
     placed_at: i64,
@@ -281,6 +285,7 @@ impl From<&Search> for SearchDocument {
             inquiry,
             reports: search.reports().iter().map(ReportDocument::from).collect(),
             revision: search.revision(),
+            watch: search.watch(),
             state: match search.state() {
                 SearchState::Due => SearchStateDocument::Due,
                 SearchState::Open => SearchStateDocument::Open,
@@ -332,6 +337,10 @@ impl TryFrom<SearchDocument> for Search {
             document.revision,
             time(document.placed_at)?,
         );
+        let placed = match document.watch {
+            Some(watch) => placed.for_watch(watch),
+            None => placed,
+        };
 
         Ok(placed.restored(state, sources.collect()))
     }
@@ -522,5 +531,98 @@ impl From<PickDocument> for Pick {
         .with_price(document.price.as_deref())
         .with_speaks_against(document.speaks_against.as_deref())
         .with_checks(checks.collect())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct WatchDocument {
+    number: u32,
+    since: i64,
+    until: i64,
+    ended_at: Option<i64>,
+    news: Vec<u32>,
+    news_since: Option<i64>,
+    rounds: u32,
+    looked_at: u32,
+    told: u32,
+}
+
+impl From<&Watch> for WatchDocument {
+    fn from(watch: &Watch) -> Self {
+        Self {
+            number: watch.number(),
+            since: milliseconds(watch.since()),
+            until: milliseconds(watch.until()),
+            ended_at: watch.ended_at().map(milliseconds),
+            news: watch.news().iter().map(|candidate| candidate.value()).collect(),
+            news_since: watch.news_since().map(milliseconds),
+            rounds: watch.rounds(),
+            looked_at: watch.looked_at(),
+            told: watch.told(),
+        }
+    }
+}
+
+impl TryFrom<WatchDocument> for Watch {
+    type Error = StoreError;
+
+    // what it gathered is given to it again, as it came
+    fn try_from(document: WatchDocument) -> Result<Self, StoreError> {
+        let ended_at = document.ended_at.map(time).transpose()?;
+        let watch = Watch::new(time(document.since)?, time(document.until)?).restored(
+            document.number,
+            ended_at,
+            document.rounds,
+            document.looked_at,
+            document.told,
+        );
+
+        let has_news = !document.news.is_empty();
+        let news = document.news.into_iter().map(CandidateNumber::new);
+        match document.news_since.map(time).transpose()? {
+            Some(since) => {
+                Ok(news.fold(watch, |watch, candidate| watch.with_news(candidate, since)))
+            }
+            None if !has_news => Ok(watch),
+            None => Err(StoreError::new(
+                "read a watch",
+                "it has news, but not since when",
+            )),
+        }
+    }
+}
+
+// a round of a watch; the first round of choosing has none
+#[derive(Serialize, Deserialize)]
+pub struct RoundDocument {
+    number: u32,
+    news: Vec<u32>,
+    before: EndingDocument,
+}
+
+impl RoundDocument {
+    pub fn new(round: &Round) -> Option<Self> {
+        match round {
+            Round::First => None,
+            Round::News {
+                number,
+                news,
+                before,
+            } => Some(Self {
+                number: *number,
+                news: news.iter().map(|candidate| candidate.value()).collect(),
+                before: EndingDocument::from(before),
+            }),
+        }
+    }
+}
+
+impl From<RoundDocument> for Round {
+    fn from(document: RoundDocument) -> Self {
+        Round::News {
+            number: document.number,
+            news: document.news.into_iter().map(CandidateNumber::new).collect(),
+            before: Ending::from(document.before),
+        }
     }
 }

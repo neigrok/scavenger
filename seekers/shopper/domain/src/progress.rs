@@ -1,7 +1,10 @@
+use time::OffsetDateTime;
+
 use crate::errand::{Errand, Stage};
 use crate::goal::Check;
 use crate::picks::Ending;
 use crate::search::{Search, SearchState, Source, SourceState};
+use crate::watch::Round;
 
 // how far the looking is, for a want or in one place
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +90,55 @@ impl InquiryProgress {
     }
 }
 
+// how its watch is going, as its person is told
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchProgress {
+    // where it looks, each once
+    places: Vec<String>,
+    since: OffsetDateTime,
+    until: OffsetDateTime,
+    ended_at: Option<OffsetDateTime>,
+    // how many new things it looked at, and how many of them made the picks
+    looked_at: u32,
+    told: u32,
+    // how many it looks at just now
+    looking_at: Option<usize>,
+}
+
+impl WatchProgress {
+    pub fn places(&self) -> Vec<&str> {
+        self.places.iter().map(String::as_str).collect()
+    }
+
+    pub fn since(&self) -> OffsetDateTime {
+        self.since
+    }
+
+    pub fn until(&self) -> OffsetDateTime {
+        self.until
+    }
+
+    pub fn ended_at(&self) -> Option<OffsetDateTime> {
+        self.ended_at
+    }
+
+    pub fn looked_at(&self) -> u32 {
+        self.looked_at
+    }
+
+    pub fn told(&self) -> u32 {
+        self.told
+    }
+
+    pub fn looking_at(&self) -> Option<usize> {
+        self.looking_at
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.ended_at.is_none()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Searching,
@@ -109,18 +161,26 @@ pub struct Progress {
     checks: Vec<Check>,
     found: usize,
     phase: Phase,
+    watch: Option<WatchProgress>,
 }
 
 impl Progress {
     pub fn new(errand: &Errand) -> Self {
-        let phase = match errand.stage() {
-            Stage::Searching { .. } => Phase::Searching,
-            Stage::Sifting | Stage::Comparing(_) | Stage::Answering(_) => Phase::Choosing,
-            Stage::Answered(Ending::Picked(picks)) => Phase::Picked(picks.picks().len()),
-            Stage::Answered(Ending::Told) => Phase::Told,
-            Stage::Answered(Ending::NothingFound) => Phase::NothingFound,
-            Stage::Answered(Ending::Failed) => Phase::Failed,
-            Stage::Stopped => Phase::Stopped,
+        // while a round of its watch looks at the news, its person has the answer they had
+        let phase = match (errand.stage(), errand.ending()) {
+            (Stage::Searching { .. }, _) => Phase::Searching,
+            (Stage::Stopped, _) => Phase::Stopped,
+            (_, Some(Ending::Picked(picks))) => Phase::Picked(picks.picks().len()),
+            (_, Some(Ending::Told)) => Phase::Told,
+            (_, Some(Ending::NothingFound)) => Phase::NothingFound,
+            (_, Some(Ending::Failed)) => Phase::Failed,
+            (
+                Stage::Sifting(_)
+                | Stage::Comparing(..)
+                | Stage::Answering(..)
+                | Stage::Answered(_),
+                None,
+            ) => Phase::Choosing,
         };
 
         let look = |search: &Search| match search.state() {
@@ -138,9 +198,9 @@ impl Progress {
 
         let candidates = errand.candidates();
         let wants = errand.goal().wants().iter().filter_map(|want| {
-            let order = errand.id().order(want);
-            let search = errand.searches().iter().find(|search| search.order() == order)?;
-            let found = candidates.iter().filter(|candidate| candidate.orders().contains(&order));
+            let search = errand.search_for(want)?;
+            let found =
+                candidates.iter().filter(|candidate| errand.wants_met(candidate).contains(&want));
             let found = found.collect::<Vec<_>>();
 
             let source = |source: &Source| {
@@ -181,6 +241,41 @@ impl Progress {
             })
         });
 
+        // a stopped errand watches nothing, whatever it watched before
+        let watch = errand.watch().filter(|_| *errand.stage() != Stage::Stopped);
+        let watch = watch.map(|watch| {
+            let searches =
+                errand.searches().iter().filter(|search| search.watch() == Some(watch.number()));
+            let mut places = Vec::new();
+            for source in searches.flat_map(Search::sources) {
+                let is_for_this = !matches!(source.state(), SourceState::NotForThis { .. });
+
+                if is_for_this && !places.iter().any(|place| place == source.title()) {
+                    places.push(source.title().to_owned());
+                }
+            }
+            let looking_at = match errand.stage() {
+                Stage::Sifting(round @ Round::News { .. })
+                | Stage::Comparing(round @ Round::News { .. }, _) => Some(round.news().len()),
+                Stage::Searching { .. }
+                | Stage::Sifting(Round::First)
+                | Stage::Comparing(Round::First, _)
+                | Stage::Answering(..)
+                | Stage::Answered(_)
+                | Stage::Stopped => None,
+            };
+
+            WatchProgress {
+                places,
+                since: watch.since(),
+                until: watch.until(),
+                ended_at: watch.ended_at(),
+                looked_at: watch.looked_at(),
+                told: watch.told(),
+                looking_at,
+            }
+        });
+
         Self {
             title: errand.goal().title().to_owned(),
             wants: wants.collect(),
@@ -188,6 +283,7 @@ impl Progress {
             checks: errand.goal().checks().to_vec(),
             found: errand.choices().len(),
             phase,
+            watch,
         }
     }
 
@@ -231,8 +327,16 @@ impl Progress {
         self.phase
     }
 
+    pub fn watch(&self) -> Option<&WatchProgress> {
+        self.watch.as_ref()
+    }
+
     // there is nothing left to tell of
     pub fn is_over(&self) -> bool {
+        if self.watch.as_ref().is_some_and(WatchProgress::is_on) {
+            return false;
+        }
+
         match self.phase {
             Phase::Searching | Phase::Choosing => false,
             Phase::Picked(_)

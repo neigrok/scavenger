@@ -58,7 +58,7 @@ mod tests {
     };
     use shopper_actions::testing::errand;
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId, Mark};
-    use shopper_domain::errand::Errand;
+    use shopper_domain::errand::{Errand, Stage};
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{Check, GoalChange, NewInquiry, Weight};
     use shopper_domain::message::MessageNumber;
@@ -179,6 +179,7 @@ mod tests {
                 Fact::OrderEnded(blue_report),
                 Fact::Sifted {
                     revision: 2,
+                    round: 0,
                     glances: vec![
                         Glance::new(first, Fit::new(8), "Fits"),
                         Glance::new(CandidateNumber::new(2), Fit::new(0), "Sold"),
@@ -186,10 +187,12 @@ mod tests {
                 },
                 Fact::Compared {
                     revision: 2,
+                    round: 0,
                     picks: Picks::new("Take it", vec![pick], sold()).with_warnings(warnings),
                 },
                 Fact::Answered {
                     revision: 2,
+                    round: 0,
                     showing: Showing::new(john, MessageNumber::new(501), sofa.id(), vec![first]),
                 },
             ],
@@ -205,8 +208,33 @@ mod tests {
             kept.push(Some(sofa.clone()));
         }
 
+        // watched, it finds a new sofa, and a round looks at it beside the picks
+        let watching = sofa.id().watch_order(&sofa.goal().wants()[0], 1);
+        let watched = [
+            (
+                Fact::Watched {
+                    until: now + Duration::days(30),
+                },
+                now + Duration::minutes(1),
+            ),
+            (found(watching, 12), now + Duration::minutes(2)),
+            (Fact::TimePassed, now + Duration::minutes(8)),
+        ];
+        for (fact, at) in &watched {
+            let (told, batch) = sofa.told(fact, *at).into_parts();
+            sofa = told;
+            batches.commit(&batch).await.unwrap();
+            read.push(errands.find(sofa.id()).await.unwrap());
+            kept.push(Some(sofa.clone()));
+        }
+
+        let Stage::Sifting(round) = sofa.stage() else {
+            panic!("the watch has no round underway");
+        };
+        assert_eq!(round.number(), 1);
+        assert_eq!(round.news(), [CandidateNumber::new(12)]);
         assert_eq!(read, kept);
-        assert_eq!(errands.open(john).await.unwrap(), []);
+        assert_eq!(errands.open(john).await.unwrap(), [sofa.clone()]);
         assert_eq!(errands.recent(john, 5).await.unwrap(), [sofa.clone()]);
         assert_eq!(
             database.showings().recent(john, 5).await.unwrap(),

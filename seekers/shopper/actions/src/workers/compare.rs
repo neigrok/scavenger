@@ -22,8 +22,8 @@ impl<'a> Compare<'a> {
         }
     }
 
-    pub async fn run(&self, errand: &Errand, revision: u32) -> Result<Fact, Trouble> {
-        let Stage::Comparing(shortlist) = errand.stage() else {
+    pub async fn run(&self, errand: &Errand, revision: u32, round: u32) -> Result<Fact, Trouble> {
+        let Stage::Comparing(comparing, shortlist) = errand.stage() else {
             return Err(Trouble::Lasting {
                 reason: "its errand has nothing to compare".to_owned(),
             });
@@ -48,9 +48,15 @@ impl<'a> Compare<'a> {
             .filter(|candidate| candidate.mark() == Some(Mark::Disliked))
             .collect();
 
-        let case = Case::new(errand.goal(), things, turned_down).with_reports(errand.reports());
+        let case = Case::new(errand.goal(), things, turned_down)
+            .with_reports(errand.reports())
+            .with_news(comparing.news().to_vec());
         let picks = self.comparer.compare(&case).await.map_err(model_trouble)?;
 
-        Ok(Fact::Compared { revision, picks })
+        Ok(Fact::Compared {
+            revision,
+            round,
+            picks,
+        })
     }
 }

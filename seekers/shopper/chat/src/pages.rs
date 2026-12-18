@@ -3,16 +3,24 @@ use std::collections::HashMap;
 use shopper_actions::chat::{Button, Photo};
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
-use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing};
+use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing, Warning};
 use shopper_domain::progress::{
-    InquiryProgress, Look, Phase, Progress, SourceProgress, WantProgress,
+    InquiryProgress, Look, Phase, Progress, SourceProgress, WantProgress, WatchProgress,
 };
 use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::watch::Round;
 use telegram_bot::messages::{Button as BotButton, Upload};
 use telegram_bot::pages::{Block, Page, Span, Task};
+use time::macros::offset;
+use time::{OffsetDateTime, UtcOffset};
+
+// the shopper's people live where its shops are, and the Emirates keep one time all year
+pub const LOCAL_TIME: UtcOffset = offset!(+4);
 
 // what a press carries back: which button it is, and beside a candidate its number
 const STOP: &str = "stop";
+const WATCH: &str = "watch";
+const UNWATCH: &str = "unwatch";
 const LIKED: &str = "liked";
 const DISLIKED: &str = "disliked";
 
@@ -22,6 +30,8 @@ const REASONS: usize = 8;
 pub fn button_data(button: Button) -> String {
     match button {
         Button::Stop => STOP.to_owned(),
+        Button::Watch => WATCH.to_owned(),
+        Button::Unwatch => UNWATCH.to_owned(),
         Button::Mark { candidate, mark } => {
             let mark = match mark {
                 Mark::Liked => LIKED,
@@ -33,19 +43,22 @@ pub fn button_data(button: Button) -> String {
 }
 
 pub fn pressed_button(data: &str) -> Option<Button> {
-    if data == STOP {
-        return Some(Button::Stop);
+    match data {
+        STOP => Some(Button::Stop),
+        WATCH => Some(Button::Watch),
+        UNWATCH => Some(Button::Unwatch),
+        marked => {
+            let (mark, candidate) = marked.split_once('/')?;
+            let mark = match mark {
+                LIKED => Mark::Liked,
+                DISLIKED => Mark::Disliked,
+                _ => return None,
+            };
+            let candidate = CandidateNumber::new(candidate.parse().ok()?);
+
+            Some(Button::Mark { candidate, mark })
+        }
     }
-
-    let (mark, candidate) = data.split_once('/')?;
-    let mark = match mark {
-        LIKED => Mark::Liked,
-        DISLIKED => Mark::Disliked,
-        _ => return None,
-    };
-    let candidate = CandidateNumber::new(candidate.parse().ok()?);
-
-    Some(Button::Mark { candidate, mark })
 }
 
 // an errand under way as a checklist that ticks off; one that is over is a line, since its answer has its own message
@@ -70,8 +83,11 @@ pub fn progress_page(progress: &Progress) -> Page {
         Phase::Failed => Some(format!("{title}: I couldn't finish")),
         Phase::Stopped => Some(format!("{title}: stopped")),
     };
-    if let Some(over) = over {
-        return Page::new().with_block(Block::plain(&over));
+    // once its errand is answered, a watch is all there is to tell of
+    match (over, progress.watch()) {
+        (Some(_), Some(watch)) => return watch_page(title, watch),
+        (Some(over), None) => return Page::new().with_block(Block::plain(&over)),
+        (None, _) => {}
     }
 
     // one want is followed source by source; of several, each is a line
@@ -111,6 +127,51 @@ pub fn progress_page(progress: &Progress) -> Page {
     let stop = BotButton::press("Stop", &button_data(Button::Stop));
 
     page.with_block(Block::Buttons(vec![stop]))
+}
+
+// a watch as a line, which an edit keeps up to date without a sound: where it looks, what it looked at, and till when
+fn watch_page(title: &str, watch: &WatchProgress) -> Page {
+    let since = day(watch.since());
+    let looked_at = watch.looked_at();
+    let news = match (watch.looking_at(), looked_at, watch.told()) {
+        (Some(news), _, _) => format!("looking at {news} new…"),
+        (None, 0, _) => "nothing new yet".to_owned(),
+        (None, _, 0) => format!("{looked_at} new since {since}, none better"),
+        (None, _, told) => format!("{looked_at} new since {since}, {told} better"),
+    };
+
+    let Some(ended_at) = watch.ended_at() else {
+        let watching = match watch.places().as_slice() {
+            [] => "🔔 watching".to_owned(),
+            [place] => format!("🔔 watching {place}"),
+            [places @ .., last] => format!("🔔 watching {} and {last}", places.join(", ")),
+        };
+        let until = day(watch.until());
+        let stop = BotButton::press("Stop watching", &button_data(Button::Unwatch));
+
+        return Page::new()
+            .with_block(Block::plain(&format!(
+                "{title}: {watching} · {news} · until {until}"
+            )))
+            .with_block(Block::Buttons(vec![stop]));
+    };
+
+    let ended = day(ended_at);
+    let again = BotButton::press("🔔 Watch again", &button_data(Button::Watch));
+
+    Page::new()
+        .with_block(Block::plain(&format!(
+            "{title}: watched until {ended} · {news}"
+        )))
+        .with_block(Block::Buttons(vec![again]))
+}
+
+// a day as its people's calendar has it
+fn day(at: OffsetDateTime) -> String {
+    let date = at.to_offset(LOCAL_TIME).date();
+    let month = date.month().to_string();
+
+    format!("{} {}", date.day(), &month[..3])
 }
 
 fn source_tasks(want: &WantProgress) -> Vec<Task> {
@@ -224,9 +285,11 @@ pub fn ending_page(
                     format!("I found nothing on {looked}, and couldn't read {unread}.")
                 }
             };
-            return page.with_block(Block::plain(&told)).with_block(Block::plain(
+            let page = page.with_block(Block::plain(&told)).with_block(Block::plain(
                 "Tell me what could be different, and I'll look again.",
             ));
+
+            return watch_block(errand).into_iter().fold(page, Page::with_block);
         }
         Ending::Failed => {
             return page.with_block(Block::plain(
@@ -239,23 +302,90 @@ pub fn ending_page(
         ("", _) => page.with_block(Block::plain("Of all I found, nothing would do.")),
         (advice, _) => page.with_block(Block::plain(advice)),
     };
-    let page = picks.warnings().iter().fold(page, |page, warning| {
-        page.with_block(Block::Paragraph(vec![
-            Span::Plain(format!("⚠️ {} ", warning.text())),
-            source_link(warning.source()),
-        ]))
-    });
+    let page = picks.warnings().iter().map(warning_block).fold(page, Page::with_block);
     let page = (1..).zip(picks.picks()).fold(page, |page, (place, pick)| {
         pick_blocks(errand, place, pick, photos).into_iter().fold(page, Page::with_block)
     });
 
     let folds = [passed_over_block(picks), said_block(&errand.reports())];
     let folds = folds.into_iter().flatten().collect::<Vec<_>>();
-    if folds.is_empty() {
-        return page;
+    let page = match folds.is_empty() {
+        true => page,
+        false => folds.into_iter().fold(page.with_block(Block::Divider), Page::with_block),
+    };
+
+    watch_block(errand).into_iter().fold(page, Page::with_block)
+}
+
+// what a round of an errand's watch found that beats what its person had: each new pick as picks are shown, at the
+// place it took, with what is new to know, and the picks as they now are a press away
+pub fn news_page(
+    errand: &Errand,
+    round: &Round,
+    picks: &Picks,
+    photos: &HashMap<CandidateNumber, Photo>,
+) -> Page {
+    let title = errand.goal().title();
+    let heading = match round.newcomers(picks).len() {
+        1 => format!("🔔 {title}: a new one"),
+        news => format!("🔔 {title}: {news} new ones"),
+    };
+    let page = Page::new().with_block(Block::Heading(heading));
+    let page = match picks.advice() {
+        "" => page,
+        advice => page.with_block(Block::plain(advice)),
+    };
+
+    let warned = round.picks_before().map_or(&[][..], Picks::warnings);
+    let warnings = picks.warnings().iter();
+    let warnings =
+        warnings.filter(|warning| warned.iter().all(|before| before.text() != warning.text()));
+    let page = warnings.map(warning_block).fold(page, Page::with_block);
+
+    let news =
+        (1..).zip(picks.picks()).filter(|(_, pick)| round.news().contains(&pick.candidate()));
+    let page = news.fold(page, |page, (place, pick)| {
+        pick_blocks(errand, place, pick, photos).into_iter().fold(page, Page::with_block)
+    });
+
+    let picked = (1..).zip(picks.picks()).map(|(place, pick)| {
+        let price = pick.price().unwrap_or("no price given");
+        Block::plain(&format!("{place}. {} · {price}", pick.name()))
+    });
+    let is_picked =
+        |pick: &&Pick| picks.picks().iter().any(|now| now.candidate() == pick.candidate());
+    let before = round.picks_before().map_or(&[][..], Picks::picks);
+    let dropped = before.iter().filter(|pick| !is_picked(pick)).map(Pick::name).collect::<Vec<_>>();
+    let dropped = match dropped.is_empty() {
+        true => None,
+        false => Some(Block::plain(&format!(
+            "No longer picked: {}",
+            dropped.join("; ")
+        ))),
+    };
+
+    page.with_block(Block::Divider).with_block(Block::Fold {
+        summary: format!("Your picks now: {}", picks.picks().len()),
+        blocks: picked.chain(dropped).collect(),
+    })
+}
+
+fn warning_block(warning: &Warning) -> Block {
+    Block::Paragraph(vec![
+        Span::Plain(format!("⚠️ {} ", warning.text())),
+        source_link(warning.source()),
+    ])
+}
+
+// under what an errand came to, to go on looking; there is nothing to look out for in a question
+fn watch_block(errand: &Errand) -> Option<Block> {
+    if errand.is_watched() || !errand.can_be_watched() {
+        return None;
     }
 
-    folds.into_iter().fold(page.with_block(Block::Divider), Page::with_block)
+    let watch = BotButton::press("🔔 Watch for new ones", &button_data(Button::Watch));
+
+    Some(Block::Buttons(vec![watch]))
 }
 
 // a question answered: each thing asked in short, with who says so a press away
@@ -433,12 +563,14 @@ fn candidate_buttons(candidate: &Candidate) -> Block {
 mod tests {
     use shopper_actions::testing::errand;
     use shopper_domain::candidate::{Find, FindingPlace, ItemId};
+    use shopper_domain::errand::Stage;
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{Check, Goal, GoalChange, NewInquiry, Weight};
-    use shopper_domain::picks::{Checked, Warning};
+    use shopper_domain::picks::{Checked, Fit, Glance};
     use shopper_domain::search::{FinderId, OrderId};
     use shopper_domain::step::Work;
     use telegram_bot::messages::Action;
+    use time::Duration;
 
     use super::*;
 
@@ -550,10 +682,12 @@ mod tests {
             &[
                 Fact::Compared {
                     revision: choosing.goal().revision(),
+                    round: 0,
                     picks: Picks::new("", Vec::new(), Vec::new()),
                 },
                 Fact::Failed(Work::Answer {
                     revision: choosing.goal().revision(),
+                    round: 0,
                 }),
             ],
         );
@@ -730,6 +864,7 @@ mod tests {
                 "> What owners and tests say: 1",
                 "> *What breaks?*",
                 "> • The legs come off. [A test, Jan 2026 https://example.com/tests/1]",
+                "[🔔 Watch for new ones watch]",
             ]
         );
     }
@@ -817,6 +952,7 @@ mod tests {
                 "---",
                 "> Why not the other 2",
                 "> Too wide: 2",
+                "[🔔 Watch for new ones watch]",
             ]
         );
         assert_eq!(
@@ -835,6 +971,156 @@ mod tests {
                 "> Costs 9,000 AED: 1",
                 "> Costs 10,000 AED: 1",
                 "> Further off: 2",
+                "[🔔 Watch for new ones watch]",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_watched_errand_is_a_line_of_what_it_looked_at_and_its_news_shows_what_it_beats() {
+        let errand = sofa_errand(&["sofa"]);
+        let order = errand.searches()[0].order();
+        let watching = errand.id().watch_order(&errand.goal().wants()[0], 1);
+        let revision = errand.goal().revision();
+        let started_at = errand.started_at();
+        let tell = |errand: Errand, facts: Vec<(i64, Fact)>| {
+            facts.into_iter().fold(errand, |errand, (seconds, fact)| {
+                errand.told(&fact, started_at + Duration::seconds(seconds)).into_parts().0
+            })
+        };
+        let number = CandidateNumber::new;
+        let grey = Pick::new(number(1), "Grey sofa", "It fits").with_price(Some("900 AED"));
+        let blue =
+            Pick::new(number(2), "Blue sofa", "It fits for less").with_price(Some("800 AED"));
+        let day = 86_400;
+
+        let answered = tell(
+            errand,
+            vec![
+                (
+                    1,
+                    Fact::Asked {
+                        order,
+                        finders: finders(&["Big shop"]),
+                    },
+                ),
+                (2, found(order, "Big shop", 1, None)),
+                (3, Fact::OrderEnded(order)),
+                (
+                    4,
+                    Fact::Compared {
+                        revision,
+                        round: 0,
+                        picks: Picks::new("Take it.", vec![grey.clone()], Vec::new()),
+                    },
+                ),
+                (5, Fact::Failed(Work::Answer { revision, round: 0 })),
+            ],
+        );
+        let watched = tell(
+            answered,
+            vec![
+                (
+                    3600,
+                    Fact::Watched {
+                        until: started_at + Duration::days(30),
+                    },
+                ),
+                (
+                    3601,
+                    Fact::Asked {
+                        order: watching,
+                        finders: finders(&["Big shop", "Small shop", "Old shop"]),
+                    },
+                ),
+            ],
+        );
+        let looking = tell(
+            watched.clone(),
+            vec![
+                (2 * day, found(watching, "Small shop", 2, None)),
+                (2 * day + 300, Fact::TimePassed),
+            ],
+        );
+        let answering = tell(
+            looking.clone(),
+            vec![
+                (
+                    2 * day + 310,
+                    Fact::Sifted {
+                        revision,
+                        round: 1,
+                        glances: vec![
+                            Glance::new(number(1), Fit::new(7), ""),
+                            Glance::new(number(2), Fit::new(8), ""),
+                        ],
+                    },
+                ),
+                (
+                    2 * day + 320,
+                    Fact::Compared {
+                        revision,
+                        round: 1,
+                        picks: Picks::new(
+                            "The blue one is the same for 100 AED less.",
+                            vec![blue],
+                            Vec::new(),
+                        ),
+                    },
+                ),
+            ],
+        );
+        let told = tell(
+            answering.clone(),
+            vec![(
+                2 * day + 330,
+                Fact::Failed(Work::Answer { revision, round: 1 }),
+            )],
+        );
+        let unwatched = tell(told.clone(), vec![(3 * day, Fact::Unwatched)]);
+
+        let Stage::Answering(round, Ending::Picked(picks)) = answering.stage() else {
+            panic!("the round has nothing to tell");
+        };
+        let news = news_page(&answering, round, picks, &HashMap::new());
+        let [watched, looking, told, unwatched] = [watched, looking, told, unwatched]
+            .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
+
+        assert_eq!(
+            watched,
+            [
+                "sofa: 🔔 watching Big shop, Small shop and Old shop · nothing new yet · until 31 Jan",
+                "[Stop watching unwatch]",
+            ]
+        );
+        assert_eq!(
+            looking[0],
+            "sofa: 🔔 watching Big shop, Small shop and Old shop · looking at 1 new… · until 31 Jan"
+        );
+        assert_eq!(
+            lines(news.blocks()),
+            [
+                "# 🔔 sofa: a new one",
+                "The blue one is the same for 100 AED less.",
+                "---",
+                "*1. Blue sofa* · 800 AED",
+                "+ It fits for less",
+                "[✅ liked/2] [❌ disliked/2]",
+                "---",
+                "> Your picks now: 1",
+                "> 1. Blue sofa · 800 AED",
+                "> No longer picked: Grey sofa",
+            ]
+        );
+        assert_eq!(
+            told[0],
+            "sofa: 🔔 watching Big shop, Small shop and Old shop · 1 new since 1 Jan, 1 better · until 31 Jan"
+        );
+        assert_eq!(
+            unwatched,
+            [
+                "sofa: watched until 4 Jan · 1 new since 1 Jan, 1 better",
+                "[🔔 Watch again watch]"
             ]
         );
     }
@@ -858,6 +1144,7 @@ mod tests {
                 "# grey sofa or blue sofa",
                 "I found nothing on Big shop, and couldn't read Shut shop.",
                 "Tell me what could be different, and I'll look again.",
+                "[🔔 Watch for new ones watch]",
             ]
         );
     }

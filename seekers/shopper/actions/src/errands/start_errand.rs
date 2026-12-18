@@ -40,8 +40,9 @@ impl<'a> StartErrand<'a> {
         goal: Goal,
         now: OffsetDateTime,
     ) -> Result<Start, StartErrandError> {
+        // what is watched has its answer, and waits for nothing
         let open = self.errands.open(person).await?;
-        let others = open.iter().filter(|errand| errand.id() != id).count();
+        let others = open.iter().filter(|errand| errand.is_open() && errand.id() != id).count();
         if others >= Errand::MOST_OPEN {
             return Err(StartErrandError::TooMany { open: others });
         }

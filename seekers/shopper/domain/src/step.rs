@@ -5,14 +5,15 @@ use crate::errand::ErrandId;
 use crate::people::TelegramId;
 use crate::search::OrderId;
 
-// what an errand needs done outside itself, and for which of its orders or which revision of its goal
+// what an errand needs done outside itself: for which of its orders, or for which round of choosing at which revision of
+// its goal
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Work {
     Ask(OrderId),
     Cancel(OrderId),
-    Sift { revision: u32 },
-    Compare { revision: u32 },
-    Answer { revision: u32 },
+    Sift { revision: u32, round: u32 },
+    Compare { revision: u32, round: u32 },
+    Answer { revision: u32, round: u32 },
 }
 
 // work that waits on the same thing, and has workers of its own
@@ -49,12 +50,17 @@ pub struct StepId(Uuid);
 
 impl StepId {
     pub fn new(errand: ErrandId, work: Work) -> Self {
+        // the first round's steps keep the names they had before there were rounds
+        let in_round = |round: u32| match round {
+            0 => String::new(),
+            round => format!("/{round}"),
+        };
         let name = match work {
             Work::Ask(order) => return Self::asking(order),
             Work::Cancel(order) => format!("cancel/{}", order.uuid()),
-            Work::Sift { revision } => format!("sift/{revision}"),
-            Work::Compare { revision } => format!("compare/{revision}"),
-            Work::Answer { revision } => format!("answer/{revision}"),
+            Work::Sift { revision, round } => format!("sift/{revision}{}", in_round(round)),
+            Work::Compare { revision, round } => format!("compare/{revision}{}", in_round(round)),
+            Work::Answer { revision, round } => format!("answer/{revision}{}", in_round(round)),
         };
 
         Self(Uuid::new_v5(&errand.uuid(), name.as_bytes()))
@@ -319,8 +325,24 @@ mod tests {
             reason: "it makes no sense".to_owned(),
         };
 
-        let sift = Step::new(errand, john, Work::Sift { revision: 1 }, start);
-        let answer = Step::new(errand, john, Work::Answer { revision: 1 }, start);
+        let sift = Step::new(
+            errand,
+            john,
+            Work::Sift {
+                revision: 1,
+                round: 0,
+            },
+            start,
+        );
+        let answer = Step::new(
+            errand,
+            john,
+            Work::Answer {
+                revision: 1,
+                round: 0,
+            },
+            start,
+        );
         let tried = |step: &Step, troubles: &[&Trouble]| {
             let troubled = troubles.iter().fold(step.clone(), |step, trouble| {
                 step.claimed(start).troubled(trouble, start)
@@ -371,9 +393,34 @@ mod tests {
             step(large, john, Work::Ask(order(1)), 0).claimed(start),
             step(large, john, Work::Ask(order(2)), 0),
             step(small, john, Work::Ask(order(3)), 1),
-            step(large, john, Work::Answer { revision: 1 }, 0).claimed(start),
-            step(small, john, Work::Answer { revision: 1 }, 0),
-            step(small, jane, Work::Answer { revision: 2 }, 2),
+            step(
+                large,
+                john,
+                Work::Answer {
+                    revision: 1,
+                    round: 0,
+                },
+                0,
+            )
+            .claimed(start),
+            step(
+                small,
+                john,
+                Work::Answer {
+                    revision: 1,
+                    round: 0,
+                },
+                0,
+            ),
+            step(
+                small,
+                jane,
+                Work::Answer {
+                    revision: 2,
+                    round: 0,
+                },
+                2,
+            ),
         ]);
         let next = |lane, seconds| {
             queue.next(lane, start + Duration::seconds(seconds)).map(|step| step.work())
@@ -382,7 +429,13 @@ mod tests {
         assert_eq!(next(Lane::Broker, 0), Some(Work::Ask(order(2))));
         assert_eq!(next(Lane::Broker, 1), Some(Work::Ask(order(3))));
         assert_eq!(next(Lane::Chat, 1), None);
-        assert_eq!(next(Lane::Chat, 2), Some(Work::Answer { revision: 2 }));
+        assert_eq!(
+            next(Lane::Chat, 2),
+            Some(Work::Answer {
+                revision: 2,
+                round: 0
+            })
+        );
         assert_eq!(
             queue.next_at(Lane::Chat),
             Some(start + Duration::seconds(2))

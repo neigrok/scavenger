@@ -21,6 +21,7 @@ struct StepRow {
     work: String,
     order_id: Option<String>,
     revision: Option<u32>,
+    round: u32,
     state: String,
     tries: u32,
     due_at: i64,
@@ -30,11 +31,11 @@ struct StepRow {
 
 impl From<&Step> for StepRow {
     fn from(step: &Step) -> Self {
-        let (order, revision) = match step.work() {
-            Work::Ask(order) | Work::Cancel(order) => (Some(order), None),
-            Work::Sift { revision } | Work::Compare { revision } | Work::Answer { revision } => {
-                (None, Some(revision))
-            }
+        let (order, revision, round) = match step.work() {
+            Work::Ask(order) | Work::Cancel(order) => (Some(order), None, 0),
+            Work::Sift { revision, round }
+            | Work::Compare { revision, round }
+            | Work::Answer { revision, round } => (None, Some(revision), round),
         };
         let state = match step.state() {
             StepState::Due => "due",
@@ -50,6 +51,7 @@ impl From<&Step> for StepRow {
             work: step.work().name().to_owned(),
             order_id: order.map(|order| order.uuid().to_string()),
             revision,
+            round,
             state: state.to_owned(),
             tries: step.tries(),
             due_at: milliseconds(step.due_at()),
@@ -74,9 +76,18 @@ impl TryFrom<StepRow> for Step {
         let work = match (row.work.as_str(), order, row.revision) {
             ("ask", Some(order), None) => Work::Ask(order),
             ("cancel", Some(order), None) => Work::Cancel(order),
-            ("sift", None, Some(revision)) => Work::Sift { revision },
-            ("compare", None, Some(revision)) => Work::Compare { revision },
-            ("answer", None, Some(revision)) => Work::Answer { revision },
+            ("sift", None, Some(revision)) => Work::Sift {
+                revision,
+                round: row.round,
+            },
+            ("compare", None, Some(revision)) => Work::Compare {
+                revision,
+                round: row.round,
+            },
+            ("answer", None, Some(revision)) => Work::Answer {
+                revision,
+                round: row.round,
+            },
             (other, _, _) => return Err(unreadable(format!("has work called \"{other}\""))),
         };
         let state = match row.state.as_str() {
@@ -109,8 +120,8 @@ impl StepStore {
 
         sqlx::query(
             "INSERT INTO steps \
-             (id, errand, person, work, order_id, revision, state, tries, due_at, trouble, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+             (id, errand, person, work, order_id, revision, round, state, tries, due_at, trouble, version) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
         )
         .bind(row.id)
         .bind(row.errand)
@@ -118,6 +129,7 @@ impl StepStore {
         .bind(row.work)
         .bind(row.order_id)
         .bind(row.revision)
+        .bind(row.round)
         .bind(row.state)
         .bind(row.tries)
         .bind(row.due_at)

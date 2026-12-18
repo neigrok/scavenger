@@ -11,6 +11,7 @@ use shopper_actions::errands::change_errand::{ChangeErrand, ChangeErrandError};
 use shopper_actions::errands::show_candidates::{ShowCandidates, ShowCandidatesError};
 use shopper_actions::errands::start_errand::{Start, StartErrand, StartErrandError};
 use shopper_actions::errands::stop_errand::{StopErrand, StopErrandError};
+use shopper_actions::errands::watch_errand::{WatchErrand, WatchErrandError};
 use shopper_actions::findings::Findings;
 use shopper_actions::repositories::{Batches, ErrandRepository, ShowingRepository, StoreError};
 use shopper_domain::candidate::CandidateNumber;
@@ -21,7 +22,9 @@ use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::errand_text::ErrandText;
-use crate::wire::{CandidatesIn, ChangeErrandIn, ErrandIn, StartErrandIn};
+use crate::wire::{
+    CandidatesIn, ChangeErrandIn, ErrandIn, StartErrandIn, WatchDaysError, WatchErrandIn,
+};
 
 // how many of a person's newest errands are listed
 const LISTED: usize = 20;
@@ -68,6 +71,13 @@ impl<'a> ShopperTools<'a> {
                 "stop_errand",
                 "Stops an errand for good, with everything being looked for in it.",
                 ErrandIn::schema(),
+            ),
+            Tool::new(
+                "watch_errand",
+                "Has an errand go on looking after its answer for so many days, and tell this person whenever \
+                 something new would make its picks; or stops that, and it keeps the picks it has. Its message in the \
+                 chat shows where it looks and what it looked at.",
+                WatchErrandIn::schema(),
             ),
             Tool::new(
                 "list_errands",
@@ -154,6 +164,10 @@ enum ToolError {
     #[error(transparent)]
     Stop(#[from] StopErrandError),
     #[error(transparent)]
+    WatchDays(#[from] WatchDaysError),
+    #[error(transparent)]
+    Watch(#[from] WatchErrandError),
+    #[error(transparent)]
     Show(#[from] ShowCandidatesError),
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -206,6 +220,14 @@ impl TurnTools<'_> {
                     .await?;
 
                 Ok(format!("Now {}", ErrandText::new(&stopped).line()))
+            }
+            "watch_errand" => {
+                let watch = serde_json::from_str::<WatchErrandIn>(input)?;
+                let watched = WatchErrand::new(shopper.errands, shopper.batches)
+                    .run(self.person, watch.id(), watch.watch_for()?, now)
+                    .await?;
+
+                Ok(format!("Now {}", ErrandText::new(&watched).line()))
             }
             "list_errands" => {
                 let errands = shopper.errands.recent(self.person, LISTED).await?;
@@ -315,6 +337,8 @@ impl Toolbox for TurnTools<'_> {
                     | ToolError::Count(_)
                     | ToolError::Start(_)
                     | ToolError::Stop(_)
+                    | ToolError::WatchDays(_)
+                    | ToolError::Watch(_)
                     | ToolError::Show(_)
                     | ToolError::Store(_)
                     | ToolError::Broker(_) => {
@@ -345,6 +369,7 @@ mod tests {
     use shopper_domain::report::{Answered, Claim, Report};
     use shopper_domain::search::FinderId;
     use shopper_domain::showing::Showing;
+    use time::Duration;
     use time::macros::datetime;
 
     use super::*;
@@ -416,6 +441,12 @@ mod tests {
         let only_id = format!(r#"{{"errand": "{id}"}}"#);
         let changed = outcome(&johns, "change_errand", &change).await;
         let read = outcome(&johns, "read_errand", &only_id).await;
+        let watch_for =
+            |days: u32| format!(r#"{{"errand": "{id}", "watch": true, "days": {days}}}"#);
+        let too_long = outcome(&johns, "watch_errand", &watch_for(200)).await;
+        let watched = outcome(&johns, "watch_errand", &watch_for(10)).await;
+        let watched_errand = ErrandRepository::find(&errands, id).await.unwrap().unwrap();
+        let watch = watched_errand.watch().cloned().unwrap();
         let not_hers = outcome(&janes, "stop_errand", &only_id).await;
         let hers = outcome(&janes, "list_errands", "{}").await;
         let stopped = outcome(&johns, "stop_errand", &only_id).await;
@@ -449,6 +480,16 @@ mod tests {
                  Notes: No leather"
             )
         );
+        assert_eq!(too_long, "failed: a watch lasts 1 to 90 days, not 200");
+        assert_eq!(
+            watched,
+            format!(
+                "Now {looked_for}; watched until {}: 0 new things looked at since {}, 0 of them made the picks",
+                watch.until().date(),
+                watch.since().date()
+            )
+        );
+        assert_eq!(watch.until() - watch.since(), Duration::days(10));
         assert_eq!(not_hers, format!("failed: they have no errand {id}"));
         assert_eq!(hers, "They have had no errands yet.");
         assert_eq!(stopped, format!("Now errand {id} \"A sofa\": stopped"));
@@ -582,6 +623,7 @@ mod tests {
             },
             Fact::Compared {
                 revision: 1,
+                round: 0,
                 picks: Picks::new(
                     "Take it",
                     vec![pick],
@@ -590,6 +632,7 @@ mod tests {
             },
             Fact::Answered {
                 revision: 1,
+                round: 0,
                 showing: Showing::new(
                     john.telegram(),
                     MessageNumber::new(501),
