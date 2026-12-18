@@ -104,6 +104,7 @@ mod tests {
     use shopper_domain::errand::ErrandId;
     use shopper_domain::message::{Message, MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
+    use shopper_domain::search::SourceState;
     use shopper_domain::transcript::Transcript;
     use uuid::Uuid;
 
@@ -283,5 +284,68 @@ mod tests {
             ["ask"]
         );
         assert!(refused.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_store_from_before_counterparties_reads_each_search_with_the_counterparties_it_asked()
+    {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("shopper.db");
+        let sofa = "00000000-0000-0000-0000-000000000001";
+        let goal = r#"{"title":"A sofa","wants":[{"number":1,"name":"grey sofa","terms":"{}","revision":1}],"checks":[],"notes":"","revision":1}"#;
+        let searches = r#"[{"order":"00000000-0000-0000-0000-000000000002","want":1,"revision":1,"state":"open","sources":[{"finder":"big-shop","title":"Big shop","state":"done"},{"finder":"small-shop","title":"Small shop","state":{"failing":{"reason":"a \"finder\": key in its words"}}}],"placed_at":1767261600000},{"order":"00000000-0000-0000-0000-000000000003","want":1,"revision":1,"state":"due","sources":[],"placed_at":1767261600000}]"#;
+
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        sqlx::migrate!("./migrations").run_to(10, &pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO errands (id, person, goal, searches, stage, wakes_at, started_at, version) \
+             VALUES (?1, 100, ?2, ?3, 'searching', 1767261600000, 1767261600000, 1)",
+        )
+        .bind(sofa)
+        .bind(goal)
+        .bind(searches)
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let database = Database::open(&path).await.unwrap();
+        let id = ErrandId::new(Uuid::parse_str(sofa).unwrap());
+        let errand = database.errands().find(id).await.unwrap().unwrap();
+
+        let sources = errand
+            .searches()
+            .iter()
+            .map(|search| {
+                search
+                    .sources()
+                    .iter()
+                    .map(|source| {
+                        (
+                            source.counterparty().as_str(),
+                            source.title(),
+                            source.state().clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sources,
+            [
+                vec![
+                    ("big-shop", "Big shop", SourceState::Done),
+                    (
+                        "small-shop",
+                        "Small shop",
+                        SourceState::Failing {
+                            reason: "a \"finder\": key in its words".to_string()
+                        }
+                    ),
+                ],
+                vec![],
+            ]
+        );
     }
 }
