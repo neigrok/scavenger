@@ -25,6 +25,7 @@ counterparties/       one folder per counterparty, named after the source it sea
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
   openweb/              reports from the open web: what owners, tests and authorities say about a thing
+  researcher/           finds out what would do for what matters to someone, in rounds, by orders of its own
   shopper/              a personal shopper over Telegram: places orders for people, and sends back the few things
                         worth choosing between
   telegram/             flea-market chats on Telegram, mirrored and read
@@ -34,6 +35,7 @@ libs/                 what every bot shares
                         runs, findings and their files, who takes orders), and taking them (every order answered
                         and looked for on its own)
   counterparty-domain/  pure: the answer a counterparty gives an order, and the market it writes
+  order-content/        an order content's terms and segment as a model writes them, read the same way by all
   telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
                         presses
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins

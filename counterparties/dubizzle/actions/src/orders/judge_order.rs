@@ -30,7 +30,7 @@ impl Judge<Query> for JudgeOrder<'_> {
             Wanted::Items => {}
             // a market order names no budget: whatever it costs, a listing is in the market
             Wanted::Market => return Ok(self.reader.read(order).await?.market()),
-            Wanted::Report | Wanted::Unknown => {
+            Wanted::Report | Wanted::Research | Wanted::Unknown => {
                 unreachable!(
                     "the desk answers no, unread, an order for what the counterparty doesn't bring"
                 )

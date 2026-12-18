@@ -41,6 +41,10 @@ members = [
     "counterparties/telegram/reader",
     "counterparties/telegram/account",
     "counterparties/telegram/app",
+    "counterparties/researcher/domain",
+    "counterparties/researcher/actions",
+    "counterparties/researcher/model",
+    "counterparties/researcher/app",
     "counterparties/shopper/domain",
     "counterparties/shopper/models",
     "counterparties/shopper/actions",
@@ -53,6 +57,7 @@ members = [
     "libs/counterparty-domain",
     "libs/llm",
     "libs/operator",
+    "libs/order-content",
     "libs/telegram-bot",
     "libs/web",
     "contract",
@@ -100,6 +105,9 @@ telegram-domain = { path = "counterparties/telegram/domain" }
 telegram-reader = { path = "counterparties/telegram/reader" }
 telegram-store = { path = "counterparties/telegram/store" }
 shopper-domain = { path = "counterparties/shopper/domain" }
+researcher-actions = { path = "counterparties/researcher/actions" }
+researcher-domain = { path = "counterparties/researcher/domain" }
+researcher-model = { path = "counterparties/researcher/model" }
 shopper-actions = { path = "counterparties/shopper/actions" }
 shopper-agent = { path = "counterparties/shopper/agent" }
 shopper-store = { path = "counterparties/shopper/store" }
@@ -111,6 +119,7 @@ clients = { path = "libs/clients" }
 counterparty = { path = "libs/counterparty" }
 counterparty-domain = { path = "libs/counterparty-domain" }
 llm = { path = "libs/llm" }
+order-content = { path = "libs/order-content" }
 operator = { path = "libs/operator" }
 telegram-bot = { path = "libs/telegram-bot" }
 web = { path = "libs/web" }

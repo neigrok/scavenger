@@ -3,6 +3,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::watch;
 
+use crate::placing::port::BrokerError as PlacingError;
 use crate::taking::broker::BrokerError;
 use crate::taking::courier::Courier;
 use crate::taking::open_orders::OpenOrder;
@@ -28,10 +29,20 @@ impl From<BrokerError> for LookError {
     }
 }
 
+// a counterparty that places orders of its own while it looks, as for the order it looks for
+impl From<PlacingError> for LookError {
+    fn from(error: PlacingError) -> Self {
+        LookError::new(&error.to_string())
+    }
+}
+
 // when an order looked for is worth looking for again
 #[derive(Clone, Debug)]
 pub enum Again {
     After(Duration),
+    // the look isn't through yet, as research between its rounds: it goes on after this, and only a look that is through
+    // tells the owner it looked
+    Underway(Duration),
     // once what the counterparty keeps of its place has changed. Listened to before it is read, so that no change is missed
     OnNews(watch::Receiver<()>),
     Never,

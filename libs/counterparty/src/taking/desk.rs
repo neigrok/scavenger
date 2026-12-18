@@ -169,8 +169,12 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
         loop {
             let looked = async {
                 let again = self.look.look(&open, &mut seen, &courier).await?;
+                let is_through = match again {
+                    Again::Underway(_) => false,
+                    Again::After(_) | Again::OnNews(_) | Again::Never => true,
+                };
 
-                if !has_looked {
+                if is_through && !has_looked {
                     self.broker.looked(order, None).await?;
                     has_looked = true;
 
@@ -204,7 +208,7 @@ impl<'a, Q: Send + Sync, S: Default + Send> Desk<'a, Q, S> {
             };
 
             match again {
-                Again::After(wait) => tokio::time::sleep(wait).await,
+                Again::After(wait) | Again::Underway(wait) => tokio::time::sleep(wait).await,
                 Again::OnNews(mut news) => {
                     if news.changed().await.is_err() {
                         std::future::pending::<()>().await;
@@ -339,9 +343,13 @@ mod tests {
         let answers = FakeAnswers::new();
         let orders = OpenOrders::new();
 
-        // the sofa is looked for without an end, while the lamp is looked for again and again
+        // the sofa's look is underway until it ends, so it is never looked through; the lamp is looked for again and again
         let hourly = || Ok(Again::After(Duration::from_secs(3600)));
-        let look = Scripted::new([("a lamp", vec![hourly(), hourly()])]);
+        let underway = Ok(Again::Underway(Duration::from_secs(60)));
+        let look = Scripted::new([
+            ("a sofa", vec![underway]),
+            ("a lamp", vec![hourly(), hourly()]),
+        ]);
         let desk = Desk::new(&broker, &judge, &answers, &look, &orders);
 
         let (followed, inbox) = mpsc::channel(8);
@@ -366,6 +374,7 @@ mod tests {
             [
                 ("a sofa".to_owned(), 0),
                 ("a lamp".to_owned(), 0),
+                ("a sofa".to_owned(), 60),
                 ("a lamp".to_owned(), 3600),
             ]
         );

@@ -120,8 +120,7 @@ impl MarketProgress {
 // how far finding out what to look for is
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResearchLook {
-    // in this round, which reads what the ones before it brought
-    Underway(u32),
+    Underway,
     Over,
 }
 
@@ -207,7 +206,7 @@ impl Progress {
     pub fn new(errand: &Errand) -> Self {
         // while a round of its watch looks at the news, its person has the answer they had
         let phase = match (errand.stage(), errand.ending()) {
-            (Stage::Researching(_) | Stage::LookingUp { .. }, _) => Phase::Researching,
+            (Stage::Researching, _) => Phase::Researching,
             (Stage::Searching { .. }, _) => Phase::Searching,
             (Stage::Stopped, _) => Phase::Stopped,
             (_, Some(Ending::Picked(picks))) => Phase::Picked(picks.picks().len()),
@@ -224,9 +223,7 @@ impl Progress {
         };
 
         let research = errand.research().map(|_| match errand.stage() {
-            Stage::Researching(round) | Stage::LookingUp { round, .. } => {
-                ResearchLook::Underway(*round)
-            }
+            Stage::Researching => ResearchLook::Underway,
             Stage::Searching { .. }
             | Stage::Sifting(_)
             | Stage::Comparing(..)
@@ -294,7 +291,7 @@ impl Progress {
             })
         });
 
-        // a market known lately was asked of nobody; one read for research is named as it asked for it
+        // a market known lately was asked of nobody
         let markets = errand.segments().into_iter().filter_map(|segment| {
             let order = errand.id().market_order(segment.id());
             let search = errand.searches().iter().find(|search| search.order() == order)?;
@@ -337,8 +334,7 @@ impl Progress {
             let looking_at = match errand.stage() {
                 Stage::Sifting(round @ Round::News { .. })
                 | Stage::Comparing(round @ Round::News { .. }, _) => Some(round.news().len()),
-                Stage::Researching(_)
-                | Stage::LookingUp { .. }
+                Stage::Researching
                 | Stage::Searching { .. }
                 | Stage::Sifting(Round::First)
                 | Stage::Comparing(Round::First, _)

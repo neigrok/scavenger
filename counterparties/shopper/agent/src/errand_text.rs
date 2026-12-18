@@ -28,10 +28,7 @@ impl<'a> ErrandText<'a> {
 
         // while a round of its watch looks at what is new, its person has the answer they had
         let standing = match (self.errand.stage(), self.errand.ending()) {
-            (Stage::Researching(round) | Stage::LookingUp { round, .. }, _) => format!(
-                "being researched for what would do, round {round} of {}",
-                Research::LAST_ROUND
-            ),
+            (Stage::Researching, _) => "being researched for what would do".to_owned(),
             (Stage::Searching { .. }, _) if self.errand.goal().is_question() => {
                 "being looked up".to_owned()
             }
@@ -232,8 +229,7 @@ impl<'a> ErrandText<'a> {
     fn picks(&self) -> Option<&'a Picks> {
         let ending = match self.errand.stage() {
             Stage::Answering(_, ending) => Some(ending),
-            Stage::Researching(_)
-            | Stage::LookingUp { .. }
+            Stage::Researching
             | Stage::Searching { .. }
             | Stage::Sifting(_)
             | Stage::Comparing(..)

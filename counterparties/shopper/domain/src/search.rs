@@ -114,6 +114,8 @@ pub enum Sought {
     },
     // what the things of a segment are offered for, which is kept apart for every errand that names it
     Market(SegmentId),
+    // what would do for what matters to its person, concluded by the counterparty that takes the order
+    Research,
 }
 
 impl Sought {
@@ -224,7 +226,7 @@ impl Search {
             Sought::Report { reports, .. } if !reports.contains(report) => {
                 reports.push(report.clone());
             }
-            Sought::Things(_) | Sought::Report { .. } | Sought::Market(_) => {}
+            Sought::Things(_) | Sought::Report { .. } | Sought::Market(_) | Sought::Research => {}
         }
 
         self
@@ -232,7 +234,7 @@ impl Search {
 
     pub fn reports(&self) -> &[Report] {
         match &self.sought {
-            Sought::Things(_) | Sought::Market(_) => &[],
+            Sought::Things(_) | Sought::Market(_) | Sought::Research => &[],
             Sought::Report { reports, .. } => reports,
         }
     }
@@ -286,7 +288,7 @@ impl Search {
     pub fn looks_for(&self, want: &Want) -> bool {
         match self.sought {
             Sought::Things(number) => number == want.number() && self.revision == want.revision(),
-            Sought::Report { .. } | Sought::Market(_) => false,
+            Sought::Report { .. } | Sought::Market(_) | Sought::Research => false,
         }
     }
 
@@ -296,7 +298,7 @@ impl Search {
             Sought::Report {
                 inquiry: number, ..
             } => *number == inquiry.number() && self.revision == inquiry.revision(),
-            Sought::Things(_) | Sought::Market(_) => false,
+            Sought::Things(_) | Sought::Market(_) | Sought::Research => false,
         }
     }
 

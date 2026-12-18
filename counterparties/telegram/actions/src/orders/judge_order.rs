@@ -37,7 +37,7 @@ impl Judge<Asked> for JudgeOrder<'_> {
 
                 return Ok(reading.market(&chats));
             }
-            Wanted::Report | Wanted::Unknown => {
+            Wanted::Report | Wanted::Research | Wanted::Unknown => {
                 unreachable!(
                     "the desk answers no, unread, an order for what the counterparty doesn't bring"
                 )

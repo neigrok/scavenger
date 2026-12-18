@@ -186,6 +186,13 @@ impl FindingFilter {
         }
     }
 
+    pub fn by_order(order: OrderId) -> Self {
+        Self {
+            order: Some(order),
+            ..Self::default()
+        }
+    }
+
     pub fn by_counterparty(counterparty: ClientId) -> Self {
         Self {
             counterparty: Some(counterparty),

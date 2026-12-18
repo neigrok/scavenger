@@ -66,12 +66,12 @@ mod tests {
     use shopper_domain::goal::{
         Check, Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
     };
-    use shopper_domain::market::{Market, NamedSegment, Segment};
+    use shopper_domain::market::{Market, Segment};
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
     use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing, Warning};
     use shopper_domain::report::{Answered, Claim, Report};
-    use shopper_domain::research::{Conclusion, GuideLine, Lookups, Researched};
+    use shopper_domain::research::{Conclusion, GuideLine};
     use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::showing::{LiveMessage, Showing};
     use shopper_domain::step::{Step, StepState, Trouble};
@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_errand_that_researches_is_read_back_at_every_round_as_it_was_kept() {
+    async fn an_errand_that_researches_is_read_back_as_it_was_kept_until_it_concluded() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
         let database = Database::open(&path).await.unwrap();
@@ -303,13 +303,6 @@ mod tests {
         let now = sofa.started_at();
 
         let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
-        let lookups = Lookups::new(
-            vec![NewInquiry::new(
-                "Sofas for dogs",
-                &["Which last?".to_owned()],
-            )],
-            vec![NamedSegment::new("Sofa", sofas.clone())],
-        );
         let claim = Claim::new(
             "Leather lasts with dogs",
             "Owners",
@@ -324,23 +317,25 @@ mod tests {
             vec![Check::new("Scratch-proof", Weight::Must)],
             "A big dog",
         );
+        let research = sofa.id().research_order();
+        let researcher = (
+            CounterpartyId::new("researcher"),
+            "The researcher".to_owned(),
+        );
         let facts = [
             (
-                Fact::Researched {
-                    revision: 1,
-                    round: 1,
-                    researched: Researched::More(lookups),
+                Fact::Asked {
+                    order: research,
+                    counterparties: vec![researcher],
                 },
                 now,
             ),
-            (Fact::TimePassed, now + Duration::minutes(3)),
             (
                 Fact::Researched {
-                    revision: 2,
-                    round: 2,
-                    researched: Researched::Concluded(conclusion),
+                    order: research,
+                    conclusion,
                 },
-                now + Duration::minutes(4),
+                now + Duration::minutes(10),
             ),
         ];
 
@@ -363,24 +358,19 @@ mod tests {
         assert_eq!(
             stages,
             [
-                Stage::Researching(1),
-                Stage::LookingUp {
-                    round: 1,
-                    wakes_at: now + Duration::minutes(3),
-                },
-                Stage::Researching(2),
+                Stage::Researching,
+                Stage::Researching,
                 Stage::Searching {
-                    wakes_at: now + Duration::minutes(4) + Duration::seconds(40),
+                    wakes_at: now + Duration::minutes(10) + Duration::seconds(40),
                 },
             ]
         );
         assert_eq!(
             works,
             [
-                vec!["research"],
-                vec!["research", "ask", "ask"],
-                vec!["research", "ask", "ask", "research"],
-                vec!["research", "ask", "ask", "research", "ask"],
+                vec!["ask"],
+                vec!["ask"],
+                vec!["ask", "cancel", "ask", "ask"],
             ]
         );
     }

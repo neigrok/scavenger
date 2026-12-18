@@ -52,8 +52,8 @@ owners (broker §1): both live here.
   when the person named no thing, only what matters to them. Each change to it makes the next **revision**, and a want
   bears the revision that last changed its terms. A goal without a want or a brief is a **question**: there is nothing
   to choose, only to find out.
-- **Research**: how an errand with a brief finds out what to look for, in rounds: the markets it read, and once it
-  concluded, its **guide**: why these wants, a line each, with the claims it rests on.
+- **Research**: how an errand with a brief finds out what to look for: one research order, and once it concluded, its
+  **guide**: why these wants, a line each, with the claims it rests on.
 - **Check**: one thing a careful buyer would verify here: "0–3 months". It weighs as *safety*, *must* or *nice*.
 - **Segment**: all the things like a want's, as a market order's content without its answer
   ([market-orders.md](../../docs/market-orders.md)): the kind of thing, where, and what moves its price most, as the
@@ -61,8 +61,8 @@ owners (broker §1): both live here.
   segment, whoever wrote it.
 - **Market**: what the things of a segment are offered for, as one counterparty told it last: a line per listing, cheapest
   first, with why the cheapest are cheap.
-- **Search**: one want looked for at one of its revisions, one inquiry, or one segment's market: one order at the broker,
-  with its sources.
+- **Search**: one want looked for at one of its revisions, one inquiry, one segment's market, or its research: one order
+  at the broker, with its sources.
 - **Source**: a counterparty as one search sees it: asked, looking, done, failing while it tries again, or not for this, with
   its reason.
 - **Item**: one thing on offer as one counterparty knows it, by that counterparty and its `ref`. The same thing from two counterparties
@@ -105,8 +105,7 @@ An errand has no script. After each fact it looks at what it knows and says what
 
 | Step | Needed when | Brings |
 |---|---|---|
-| **research** | it has a brief, and its round is due: at the start, and once what the round before asked for is in, or was waited for 3 minutes | more to look up and markets to read, or the wants it concluded with and why |
-| **ask** | a want, as it stands, an inquiry or a segment wasn't asked for yet; or a watched want has no order that lasts the watch | its order, published, and who was asked; for a segment whose market was told within a week, nothing, as that one is read |
+| **ask** | a want, as it stands, an inquiry or a segment wasn't asked for yet; it is researching, and its research wasn't asked for; or a watched want has no order that lasts the watch | its order, published, and who was asked; for a segment whose market was told within a week, nothing, as that one is read |
 | **sift** | the search is over, and there are more than ten things to choose from; or a round of its watch is due | a glance at each |
 | **compare** | there is a shortlist | the picks |
 | **answer** | there are picks, or it is sure there will be none, or a question has its reports | a message in the chat |
@@ -142,7 +141,7 @@ in the shortlist, so forty Yoyo 2s can't hide the one good Yoyo 3.
 ### 3.3 A step is kept before it is done
 
 A step's id is made from its errand and what it is for: an order, for an ask or a cancel; the goal's revision and the
-round, for a round of research, a sift, a comparison or an answer. So a need worked out twice is one step, by the database's own constraint.
+round, for a sift, a comparison or an answer. So a need worked out twice is one step, by the database's own constraint.
 It is *due*, *underway*, *done* or *failed*, and one nobody needs any more is dropped.
 
 A worker claims a due step, does it, and finishes it. The finish writes the step, the errand and the errand's new
@@ -162,7 +161,7 @@ Each lane of steps has workers of its own, so a slow comparison holds up no orde
 | Lane | Steps | At once |
 |---|---|---|
 | broker | ask, cancel | 8 |
-| models | research, sift, compare | 4 |
+| models | sift, compare | 4 |
 | chat | answer | 1 for each person |
 
 When workers are short, the errand with the fewest steps underway goes first. A person has five errands open at once,
@@ -220,18 +219,17 @@ they list new things at one price.
 ### 3.7 Research
 
 "A car for a family of five that won't break" names no car. What the agent would choose from memory is what it happens
-to know, so such an errand has a **brief** instead of wants, and finds out what to look for before it looks
-(`domain/src/research.rs`). Things that cost a lot are worth a few minutes more.
+to know, so such an errand has a **brief** instead of wants, and finds out what to look for before it looks. Things that
+cost a lot are worth a few minutes more.
 
-- **Rounds.** A round is a step of the models' lane: Opus 5.5 at high effort reads the brief, the checks and the notes,
-  every claim so far by its number, and every market read, and either asks for more or concludes. It never reaches the
-  web itself: what it asks for is an inquiry added to the goal and a segment's market, ordered as any other, so the
-  counterparties answer it. Four rounds at most, and the last can only conclude.
-- **Looking up.** After a round that asks for more, the errand waits until its reports and markets are in, 3 minutes
-  at most, and the next round reads them.
-- **Concluding** adds the wants it chose, each with its segment, and gives the checks and the notes anew. From there it
-  is an errand like any other: searched, sifted, compared and answered, the comparison reading all the research found.
-- **A round that fails**, or a last round that still asks for more, ends the errand as one that couldn't be finished.
+- **One order.** The errand places a research order ([research-orders.md](../../docs/research-orders.md)) with its
+  brief, checks and notes, open for 30 minutes. Whoever takes it does the research: today
+  [the researcher](../researcher/README.md), in rounds, by report and market orders of its own.
+- **Concluding** is its `research.json`: the wants it chose, each with its segment, the checks and the notes anew, and
+  the guide. From there it is an errand like any other: searched, sifted, compared and answered. Its research order is
+  cancelled, and with it whatever the researcher still had open for it.
+- **Research that doesn't conclude**, because nobody took the order or it ended first, ends the errand as one that
+  couldn't be finished.
 
 ## 4. Choosing
 

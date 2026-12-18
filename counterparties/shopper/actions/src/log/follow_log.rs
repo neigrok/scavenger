@@ -38,6 +38,7 @@ enum News {
     Fact(Fact),
     // what it says is in its file
     Reported(Finding),
+    Researched(Finding),
 }
 
 // reads the next page of the broker's log, waiting there for one, and tells each errand what happened to its orders
@@ -115,6 +116,12 @@ impl<'a> FollowLog<'a> {
                         None => continue,
                     }
                 }
+                News::Researched(finding) => {
+                    match Findings::new(self.broker).research(&finding).await? {
+                        Some(conclusion) => Fact::Researched { order, conclusion },
+                        None => continue,
+                    }
+                }
             };
 
             self.take_fact.run(step.errand(), &fact, now).await?;
@@ -180,6 +187,9 @@ impl<'a> FollowLog<'a> {
 
                 if Findings::is_report(&finding) {
                     return Some((order, News::Reported(finding)));
+                }
+                if Findings::is_research(&finding) {
+                    return Some((order, News::Researched(finding)));
                 }
 
                 let counterparty = CounterpartyId::new(finding.holder().as_str());

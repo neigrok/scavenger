@@ -5,20 +5,18 @@ use shopper_domain::step::{Trouble, Work};
 use time::OffsetDateTime;
 
 use crate::chat::{Chat, ChatError};
-use crate::models::{Comparer, ModelError, Researcher, Sifter};
+use crate::models::{Comparer, ModelError, Sifter};
 use crate::repositories::{MarketRepository, StoreError};
 use crate::workers::answer::Answer;
 use crate::workers::ask::Ask;
 use crate::workers::cancel::Cancel;
 use crate::workers::compare::Compare;
-use crate::workers::research::Research;
 use crate::workers::sift::Sift;
 
 // does one step, slow as it may be, and brings back a fact: it knows nothing of what its errand does with it
 pub struct Worker<'a> {
     ask: Ask<'a>,
     cancel: Cancel<'a>,
-    research: Research<'a>,
     sift: Sift<'a>,
     compare: Compare<'a>,
     answer: Answer<'a>,
@@ -28,7 +26,6 @@ impl<'a> Worker<'a> {
     pub fn new(
         broker: &'a dyn Broker,
         markets: &'a dyn MarketRepository,
-        researcher: &'a dyn Researcher,
         sifter: &'a dyn Sifter,
         comparer: &'a dyn Comparer,
         chat: &'a dyn Chat,
@@ -36,7 +33,6 @@ impl<'a> Worker<'a> {
         Self {
             ask: Ask::new(broker, markets),
             cancel: Cancel::new(broker),
-            research: Research::new(broker, markets, researcher),
             sift: Sift::new(broker, sifter),
             compare: Compare::new(broker, markets, comparer),
             answer: Answer::new(broker, chat),
@@ -52,7 +48,6 @@ impl<'a> Worker<'a> {
         match work {
             Work::Ask(order) => self.ask.run(errand, order, now).await,
             Work::Cancel(order) => self.cancel.run(order).await,
-            Work::Research { revision, round } => self.research.run(errand, revision, round).await,
             Work::Sift { revision, round } => self.sift.run(errand, revision, round).await,
             Work::Compare { revision, round } => self.compare.run(errand, revision, round).await,
             Work::Answer { revision, round } => self.answer.run(errand, revision, round).await,
@@ -114,8 +109,11 @@ mod tests {
     use counterparty::placing::orders::OrderState;
     use counterparty::placing::port::Connection;
     use counterparty::placing::testing::{FakeBroker, FakeFinding};
-    use shopper_domain::goal::{Goal, GoalChange, NewInquiry, WantChange, WantNumber};
+    use shopper_domain::goal::{
+        Check, Goal, GoalChange, NewInquiry, WantChange, WantNumber, Weight,
+    };
     use shopper_domain::market::Segment;
+    use shopper_domain::research::Research;
     use shopper_domain::step::{Lane, StepState};
     use time::macros::datetime;
     use time::{Duration, OffsetDateTime};
@@ -173,7 +171,6 @@ mod tests {
             let worker = Worker::new(
                 &self.broker,
                 &self.errands,
-                &self.models,
                 &self.models,
                 &self.models,
                 &self.chat,
@@ -455,7 +452,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_errand_that_names_no_thing_is_researched_over_the_broker_and_then_looked_for() {
+    async fn an_errand_that_names_no_thing_is_researched_by_another_counterparty_and_then_looked_for()
+     {
         let shopper = Shopper::new();
         let cursor = FakeCursor::new();
         let errands = &shopper.errands;
@@ -468,7 +466,7 @@ mod tests {
             "A sofa for a family with a big dog",
             &[],
             &[],
-            Vec::new(),
+            vec![Check::new("No sharp edges", Weight::Safety)],
             "",
         )
         .unwrap();
@@ -478,40 +476,26 @@ mod tests {
         start_errand.run(sofa.person(), sofa.id(), goal, now).await.unwrap();
         shopper.work(now).await;
 
-        let started = ErrandRepository::find(errands, sofa.id()).await.unwrap().unwrap();
-        let report =
-            BrokerOrderId::new(started.id().report_order(&started.goal().inquiries()[0]).uuid());
-        let sofas = Segment::new(r#"{"want":"A sofa that lasts"}"#);
-        let market = BrokerOrderId::new(started.id().market_order(sofas.id()).uuid());
-        let reported = FakeFinding::new("big-shop", report, 1, "Report: Grey sofa").with_file(
-            "report.json",
-            "report",
-            r#"{
-                "about": "Grey sofa",
-                "answers": [{
-                    "question": "What do owners say?",
-                    "in_short": "It lasts.",
-                    "claims": [{
-                        "says": "It lasts ten years.", "who": "A test", "when": null,
-                        "url": "https://example.com/tests/1"
-                    }]
-                }]
-            }"#,
-        );
-        let told = FakeFinding::new("big-shop", market, 1, "Market: sofas, 2 listings")
+        let research = BrokerOrderId::new(sofa.id().research_order().uuid());
+        let researched = FakeFinding::new("researcher", research, 1, "Research: A sofa that lasts")
             .with_file(
-                "market.txt",
-                "market",
-                "Sofas, on Big Shop.\n\nAED 500 · 1 · Old sofa\nAED 2,000 · 2 · New sofa",
-            )
-            .with_file("listings.jsonl", "listings", "");
-        for finding in [&reported, &told] {
-            shopper.broker.post(finding).await;
-        }
-        follow_log.run(now).await.unwrap();
-        let read_at = now + Duration::minutes(3);
-        wake_errands.run(read_at).await.unwrap();
-        shopper.work(read_at).await;
+                "research.json",
+                "research",
+                r#"{
+                    "about": "A sofa that lasts",
+                    "guide": [{
+                        "says": "Grey sofas take claws best",
+                        "claims": [{"says": "It lasts ten years.", "who": "A test", "when": null, "url": "https://example.com/tests/1"}]
+                    }],
+                    "wants": [{"name": "Grey sofa", "terms": {"want": "Grey sofa"}, "segment": null}],
+                    "checks": [{"what": "No sharp edges", "weight": "safety"}],
+                    "notes": "A big dog"
+                }"#,
+            );
+        shopper.broker.post(&researched).await;
+        let concluded_at = now + Duration::minutes(10);
+        follow_log.run(concluded_at).await.unwrap();
+        shopper.work(concluded_at).await;
 
         let concluded = ErrandRepository::find(errands, sofa.id()).await.unwrap().unwrap();
         let things = BrokerOrderId::new(concluded.id().order(&concluded.goal().wants()[0]).uuid());
@@ -521,31 +505,26 @@ mod tests {
             "900 AED",
         );
         shopper.broker.post(&found).await;
-        follow_log.run(read_at).await.unwrap();
-        let compared_at = read_at + Duration::seconds(40);
+        follow_log.run(concluded_at).await.unwrap();
+        let compared_at = concluded_at + Duration::seconds(40);
         wake_errands.run(compared_at).await.unwrap();
         shopper.work(compared_at).await;
 
+        let guide = concluded.research().and_then(Research::guide).unwrap();
         assert_eq!(
             shopper.broker.asked().await,
             [
-                r#"publish {"answer":"report","extra":{"questions":["What do owners say?"]},"want":"A sofa that lasts"}"#,
-                r#"publish {"answer":"market","want":"A sofa that lasts"}"#,
+                r#"publish {"answer":"research","extra":{"brief":"A sofa for a family with a big dog","checks":[{"weight":"safety","what":"No sharp edges"}],"notes":""},"want":"A sofa that lasts"}"#,
+                r#"cancel {"answer":"research","extra":{"brief":"A sofa for a family with a big dog","checks":[{"weight":"safety","what":"No sharp edges"}],"notes":""},"want":"A sofa that lasts"}"#,
                 r#"publish {"want":"Grey sofa"}"#,
-                r#"cancel {"answer":"report","extra":{"questions":["What do owners say?"]},"want":"A sofa that lasts"}"#,
                 r#"cancel {"want":"Grey sofa"}"#,
             ]
         );
+        assert_eq!(guide[0].says(), "Grey sofas take claws best");
+        assert_eq!(concluded.goal().notes(), "A big dog");
         assert_eq!(
             shopper.models.read().await,
-            [
-                "researched round 1 for A sofa for a family with a big dog",
-                "researched round 2 for A sofa for a family with a big dog",
-                "researched knowing: It lasts ten years.",
-                "researched pricing A sofa that lasts by: AED 500 · 1 · Old sofa; AED 2,000 · 2 · New sofa",
-                "compared Grey sofa for Grey sofa: 900 AED",
-                "compared knowing: It lasts ten years.",
-            ]
+            ["compared Grey sofa for Grey sofa: 900 AED"]
         );
         assert_eq!(
             shopper.chat.done().await,

@@ -94,9 +94,7 @@ pub fn progress_page(progress: &Progress) -> Page {
 
     // what to look for is found out first, when they named no thing
     let research = progress.research().map(|research| match research {
-        ResearchLook::Underway(round) => {
-            Task::new(&format!("Finding out what would do, round {round}…"), false)
-        }
+        ResearchLook::Underway => Task::new("Finding out what would do…", false),
         ResearchLook::Over => Task::new("Found out what would do", true),
     });
     // one want is followed source by source; of several, each is a line
@@ -630,9 +628,9 @@ mod tests {
     use shopper_domain::goal::{
         Check, Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
     };
-    use shopper_domain::market::{NamedSegment, Segment};
+    use shopper_domain::market::Segment;
     use shopper_domain::picks::{Checked, Fit, Glance};
-    use shopper_domain::research::{Conclusion, Lookups, Researched};
+    use shopper_domain::research::Conclusion;
     use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::step::Work;
     use telegram_bot::messages::Action;
@@ -956,20 +954,6 @@ mod tests {
         let errand = Errand::new(sofa.id(), sofa.person(), goal, sofa.started_at());
         let (researching, _) = errand.started().into_parts();
 
-        let sofas = Segment::new(r#"{"want":"sofa"}"#);
-        let lookups = Lookups::new(
-            vec![NewInquiry::new("Sofas for dogs", &questions())],
-            vec![NamedSegment::new("Sofa", sofas)],
-        );
-        let looking_up = told(
-            researching.clone(),
-            &[Fact::Researched {
-                revision: 1,
-                round: 1,
-                researched: Researched::More(lookups),
-            }],
-        );
-
         let leather = NewWant::new("Leather sofa", Terms::new(r#"{"want":"leather sofa"}"#));
         let conclusion = Conclusion::new(
             vec![
@@ -980,14 +964,11 @@ mod tests {
             Vec::new(),
             "",
         );
-        let waited_at = looking_up.started_at() + Research::PATIENCE;
-        let (waited, _) = looking_up.clone().told(&Fact::TimePassed, waited_at).into_parts();
         let searching = told(
-            waited,
+            researching.clone(),
             &[Fact::Researched {
-                revision: 2,
-                round: 2,
-                researched: Researched::Concluded(conclusion),
+                order: researching.id().research_order(),
+                conclusion,
             }],
         );
         let pick = Pick::new(CandidateNumber::new(1), "Leather sofa", "It fits");
@@ -995,7 +976,7 @@ mod tests {
         let order = searching.searches().last().unwrap().order();
         let answered = told(searching.clone(), &[found(order, "Big shop", 1, None)]);
 
-        let [researching, looking_up, searching] = [researching, looking_up, searching]
+        let [researching, searching] = [researching, searching]
             .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
         let answer = ending_page(&answered, &Ending::Picked(picks), &HashMap::new());
 
@@ -1003,17 +984,7 @@ mod tests {
             researching,
             [
                 "# A sofa that lasts",
-                "[ ] Finding out what would do, round 1…",
-                "[Stop stop]",
-            ]
-        );
-        assert_eq!(
-            looking_up,
-            [
-                "# A sofa that lasts",
-                "[ ] Finding out what would do, round 1…",
-                "[ ] Reading what people say of Sofas for dogs…",
-                "[ ] Reading the market…",
+                "[ ] Finding out what would do…",
                 "[Stop stop]",
             ]
         );

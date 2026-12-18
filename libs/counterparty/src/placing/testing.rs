@@ -244,12 +244,38 @@ impl Broker for FakeBroker {
         Ok(Listed::new(page, total, Seq::new(500)))
     }
 
-    async fn findings(&self, _: &FindingFilter, _: Window) -> Result<Listed<Finding>, BrokerError> {
-        unreachable!("this broker's findings are read one by one")
+    async fn findings(
+        &self,
+        filter: &FindingFilter,
+        window: Window,
+    ) -> Result<Listed<Finding>, BrokerError> {
+        let findings = self.findings.lock().await;
+        let posted = findings.iter().map(FakeFinding::posted);
+        let admitted = posted.filter(|posted| filter.admits(posted)).collect::<Vec<_>>();
+        let page = admitted.iter().skip(window.offset() as usize).take(window.limit() as usize);
+        let page = page.map(|posted| posted.finding(Seq::new(0)));
+
+        Ok(Listed::new(
+            page.collect(),
+            admitted.len() as u64,
+            Seq::new(0),
+        ))
     }
 
-    async fn orders(&self, _: &OrderFilter, _: Window) -> Result<Listed<Order>, BrokerError> {
-        unreachable!("this broker's orders are read one by one")
+    async fn orders(
+        &self,
+        filter: &OrderFilter,
+        window: Window,
+    ) -> Result<Listed<Order>, BrokerError> {
+        let orders = self.orders.lock().await;
+        let listed = orders.iter().filter(|order| filter.lists(order));
+        let page = listed.clone().skip(window.offset() as usize).take(window.limit() as usize);
+
+        Ok(Listed::new(
+            page.cloned().collect(),
+            listed.count() as u64,
+            Seq::new(0),
+        ))
     }
 
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError> {
@@ -369,7 +395,7 @@ impl Broker for FakeBroker {
                 }
             }
             None => {
-                orders.push(Order::new(
+                let published = Order::new(
                     order.id(),
                     self.connection.client().clone(),
                     None,
@@ -377,7 +403,8 @@ impl Broker for FakeBroker {
                     order.active_until(),
                     order.content().clone(),
                     None,
-                ));
+                );
+                orders.push(published.with_serves(order.serves()));
                 let published = EventKind::OrderPublished {
                     order: order.id(),
                     owner: self.connection.client().clone(),
@@ -403,7 +430,7 @@ impl Broker for FakeBroker {
         self.asked.lock().await.push(format!("cancel {content}"));
         match stored.state() {
             OrderState::Active => {
-                *stored = Order::new(
+                let cancelled = Order::new(
                     order,
                     stored.owner().clone(),
                     None,
@@ -412,6 +439,7 @@ impl Broker for FakeBroker {
                     stored.content().clone(),
                     Some(OrderEnd::Cancelled { at: NOW }),
                 );
+                *stored = cancelled.with_serves(stored.serves());
                 let state = OrderState::Cancelled;
                 self.happen(EventKind::OrderEnded { order, state }).await;
             }

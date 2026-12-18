@@ -90,7 +90,10 @@ impl Order {
     }
 
     pub fn is_published_from(&self, order: &NewOrder, owner: &ClientId) -> bool {
-        self.id == order.id() && &self.owner == owner && self.content.same_as(order.content())
+        self.id == order.id()
+            && &self.owner == owner
+            && self.serves == order.serves()
+            && self.content.same_as(order.content())
     }
 
     pub fn is_cancellable_by(&self, client: &ClientId) -> bool {
@@ -204,6 +207,7 @@ pub struct NewOrder {
     id: OrderId,
     active_until: OffsetDateTime,
     content: Content,
+    serves: Option<OrderId>,
 }
 
 impl NewOrder {
@@ -212,6 +216,14 @@ impl NewOrder {
             id,
             active_until,
             content,
+            serves: None,
+        }
+    }
+
+    pub fn serving(self, served: OrderId) -> Self {
+        Self {
+            serves: Some(served),
+            ..self
         }
     }
 
@@ -225,6 +237,10 @@ impl NewOrder {
 
     pub fn content(&self) -> &Content {
         &self.content
+    }
+
+    pub fn serves(&self) -> Option<OrderId> {
+        self.serves
     }
 }
 
@@ -308,6 +324,13 @@ impl Offer {
 
     pub fn looked(&self) -> Option<&Looked> {
         self.looked.as_ref()
+    }
+
+    // the counterparty is through with the order: it said no, or looked for it once at least
+    pub fn is_through(&self) -> bool {
+        let answer = self.answered.as_ref().map(Answered::answer);
+
+        answer == Some(Answer::No) || self.looked.is_some()
     }
 
     pub fn findings(&self) -> u64 {
@@ -416,6 +439,11 @@ impl OrderRead {
         self.summary
     }
 
+    // all that will come of it is in: every counterparty it was offered to is through with it, or it ended
+    pub fn is_in(&self) -> bool {
+        self.order.state() != OrderState::Active || self.offers.iter().all(Offer::is_through)
+    }
+
     pub fn events_seq(&self) -> Seq {
         self.events_seq
     }
@@ -426,6 +454,7 @@ pub struct OrderFilter {
     state: Option<OrderState>,
     owner: Option<ClientId>,
     series: Option<ScheduleId>,
+    serves: Option<OrderId>,
 }
 
 impl OrderFilter {
@@ -438,6 +467,7 @@ impl OrderFilter {
             state,
             owner,
             series,
+            serves: None,
         }
     }
 
@@ -455,12 +485,30 @@ impl OrderFilter {
         }
     }
 
+    pub fn serving(owner: ClientId, served: OrderId) -> Self {
+        Self {
+            owner: Some(owner),
+            serves: Some(served),
+            ..Self::default()
+        }
+    }
+
     pub fn state(&self) -> Option<OrderState> {
         self.state
     }
 
     pub fn is_empty(&self) -> bool {
         self.pairs().is_empty()
+    }
+
+    // whether the broker lists this order under the filter
+    pub fn lists(&self, order: &Order) -> bool {
+        let is_in_state = self.state.is_none_or(|state| state == order.state());
+        let is_owned = self.owner.as_ref().is_none_or(|owner| owner == order.owner());
+        let is_in_series = self.series.is_none_or(|series| Some(series) == order.series());
+        let is_serving = self.serves.is_none_or(|served| Some(served) == order.serves());
+
+        is_in_state && is_owned && is_in_series && is_serving
     }
 
     pub fn pairs(&self) -> Vec<(&'static str, String)> {
@@ -473,6 +521,10 @@ impl OrderFilter {
             (
                 "series",
                 self.series.map(|series| series.uuid().to_string()),
+            ),
+            (
+                "serves",
+                self.serves.map(|served| served.uuid().to_string()),
             ),
         ]
         .into_iter()

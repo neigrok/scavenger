@@ -5,13 +5,12 @@ use crate::errand::ErrandId;
 use crate::people::TelegramId;
 use crate::search::OrderId;
 
-// what an errand needs done outside itself: for which of its orders, or for which round of research or of choosing at which
-// revision of its goal
+// what an errand needs done outside itself: for which of its orders, or for which round of choosing at which revision of
+// its goal
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Work {
     Ask(OrderId),
     Cancel(OrderId),
-    Research { revision: u32, round: u32 },
     Sift { revision: u32, round: u32 },
     Compare { revision: u32, round: u32 },
     Answer { revision: u32, round: u32 },
@@ -30,7 +29,6 @@ impl Work {
         match self {
             Work::Ask(_) => "ask",
             Work::Cancel(_) => "cancel",
-            Work::Research { .. } => "research",
             Work::Sift { .. } => "sift",
             Work::Compare { .. } => "compare",
             Work::Answer { .. } => "answer",
@@ -40,7 +38,7 @@ impl Work {
     pub fn lane(self) -> Lane {
         match self {
             Work::Ask(_) | Work::Cancel(_) => Lane::Broker,
-            Work::Research { .. } | Work::Sift { .. } | Work::Compare { .. } => Lane::Models,
+            Work::Sift { .. } | Work::Compare { .. } => Lane::Models,
             Work::Answer { .. } => Lane::Chat,
         }
     }
@@ -60,7 +58,6 @@ impl StepId {
         let name = match work {
             Work::Ask(order) => return Self::asking(order),
             Work::Cancel(order) => format!("cancel/{}", order.uuid()),
-            Work::Research { revision, round } => format!("research/{revision}/{round}"),
             Work::Sift { revision, round } => format!("sift/{revision}{}", in_round(round)),
             Work::Compare { revision, round } => format!("compare/{revision}{}", in_round(round)),
             Work::Answer { revision, round } => format!("answer/{revision}{}", in_round(round)),

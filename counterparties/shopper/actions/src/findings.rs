@@ -4,10 +4,13 @@ use counterparty::placing::findings::Finding;
 use counterparty::placing::ids::OrderId;
 use counterparty::placing::port::{Broker, BrokerError};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use order_content::terms::{SegmentIn, TermsIn};
 use serde::Deserialize;
 use shopper_domain::candidate::{Candidate, CandidateNumber, FindingPlace};
-use shopper_domain::market::{Market, MarketText};
+use shopper_domain::goal::{Check, NewWant, Terms, Weight};
+use shopper_domain::market::{Market, MarketText, Segment};
 use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::research::{Conclusion, GuideLine};
 use tracing::warn;
 
 use crate::chat::Photo;
@@ -59,6 +62,81 @@ impl From<ReportIn> for Report {
     }
 }
 
+// research.json (docs/research-orders.md §3)
+#[derive(Deserialize)]
+struct ResearchIn {
+    guide: Vec<GuideLineIn>,
+    wants: Vec<WantIn>,
+    checks: Vec<CheckIn>,
+    notes: String,
+}
+
+#[derive(Deserialize)]
+struct GuideLineIn {
+    says: String,
+    claims: Vec<ClaimIn>,
+}
+
+#[derive(Deserialize)]
+struct WantIn {
+    name: String,
+    terms: TermsIn,
+    segment: Option<SegmentIn>,
+}
+
+#[derive(Deserialize)]
+struct CheckIn {
+    what: String,
+    weight: WeightIn,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WeightIn {
+    Safety,
+    Must,
+    Nice,
+}
+
+impl ResearchIn {
+    // the terms and segments are written again as the shopper writes them, so the same segment is the same market
+    fn conclusion(&self) -> Result<Conclusion, serde_json::Error> {
+        let guide = self.guide.iter().map(|line| {
+            let claims = line.claims.iter().filter(|claim| {
+                claim.url.starts_with("https://") || claim.url.starts_with("http://")
+            });
+            let claims = claims.map(|claim| {
+                Claim::new(&claim.says, &claim.who, claim.when.as_deref(), &claim.url)
+            });
+
+            GuideLine::new(&line.says, claims.collect())
+        });
+        let wants = self.wants.iter().map(|want| {
+            let terms = Terms::new(&want.terms.json()?);
+            let segment = want.segment.as_ref().map(SegmentIn::json).transpose()?;
+
+            Ok(NewWant::new(want.name.trim(), terms)
+                .with_segment(segment.as_deref().map(Segment::new)))
+        });
+        let checks = self.checks.iter().map(|check| {
+            let weight = match check.weight {
+                WeightIn::Safety => Weight::Safety,
+                WeightIn::Must => Weight::Must,
+                WeightIn::Nice => Weight::Nice,
+            };
+
+            Check::new(check.what.trim(), weight)
+        });
+
+        Ok(Conclusion::new(
+            guide.collect(),
+            wants.collect::<Result<_, serde_json::Error>>()?,
+            checks.collect(),
+            self.notes.trim(),
+        ))
+    }
+}
+
 // a market's listing as its counterparty keeps it in full (docs/market-orders.md §3.2)
 #[derive(Deserialize)]
 struct ListedIn {
@@ -84,8 +162,9 @@ impl<'a> Findings<'a> {
     // a text file past this is no listing, and Telegram takes no photo past ten megabytes
     const LARGEST_TEXT: u64 = 1_000_000;
     const LARGEST_PHOTO: u64 = 10_000_000;
-    // the roles of a report's file, and of a market's two
+    // the roles of a report's file, of research's, and of a market's two
     const REPORT: &str = "report";
+    const RESEARCH: &str = "research";
     const MARKET: &str = "market";
     const LISTINGS: &str = "listings";
     // how many candidates are read at once
@@ -97,6 +176,10 @@ impl<'a> Findings<'a> {
 
     pub fn is_report(finding: &Finding) -> bool {
         finding.files().iter().any(|file| file.role() == Some(Self::REPORT))
+    }
+
+    pub fn is_research(finding: &Finding) -> bool {
+        finding.files().iter().any(|file| file.role() == Some(Self::RESEARCH))
     }
 
     pub fn is_market(finding: &Finding) -> bool {
@@ -160,6 +243,42 @@ impl<'a> Findings<'a> {
             Err(error) => {
                 let counterparty = finding.holder().as_str();
                 warn!(order = %finding.order_id().uuid(), counterparty, %error, "a report doesn't read");
+
+                Ok(None)
+            }
+        }
+    }
+
+    // what the research a finding is concluded, if it reads: research that concludes with nothing to look for didn't
+    pub async fn research(&self, finding: &Finding) -> Result<Option<Conclusion>, BrokerError> {
+        let file = finding
+            .files()
+            .iter()
+            .find(|file| file.role() == Some(Self::RESEARCH) && file.size() <= Self::LARGEST_TEXT);
+        let Some(file) = file else {
+            return Ok(None);
+        };
+
+        let download = match self.broker.file(finding.order_id(), finding.n(), file.name()).await {
+            Ok(download) => download,
+            Err(error) if error.is_refused_as("not_found") => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let bytes = download.read_whole().await?;
+
+        let counterparty = finding.holder().as_str();
+        let order = finding.order_id().uuid();
+        let research = serde_json::from_slice::<ResearchIn>(&bytes);
+        let conclusion = research.and_then(|research| research.conclusion());
+        match conclusion {
+            Ok(conclusion) if !conclusion.wants().is_empty() => Ok(Some(conclusion)),
+            Ok(_) => {
+                warn!(%order, counterparty, "research concluded with nothing to look for");
+
+                Ok(None)
+            }
+            Err(error) => {
+                warn!(%order, counterparty, %error, "research doesn't read");
 
                 Ok(None)
             }

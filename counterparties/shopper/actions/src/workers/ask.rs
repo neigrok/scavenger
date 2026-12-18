@@ -15,8 +15,8 @@ use time::OffsetDateTime;
 use crate::repositories::MarketRepository;
 use crate::workers::work::{broker_trouble, store_trouble};
 
-// publishes the order that looks for a want, asks for a report or for a segment's market, and brings whom it was offered
-// to; a market told lately is read as it is. Research asks the same way
+// publishes the order that looks for a want, asks for a report, for a segment's market or for research on what would do,
+// and brings whom it was offered to; a market told lately is read as it is
 pub struct Ask<'a> {
     broker: &'a dyn Broker,
     markets: &'a dyn MarketRepository,
@@ -71,8 +71,7 @@ impl<'a> Ask<'a> {
                 let segments = errand.segments();
                 let Some(named) = segments.iter().find(|named| named.id() == *segment) else {
                     return Err(lasting(
-                        "what it was for is gone: neither a want nor its research names its segment"
-                            .to_owned(),
+                        "what it was for is gone: no want names its segment".to_owned(),
                     ));
                 };
                 let mut content = serde_json::from_str::<Map<String, Value>>(named.json())
@@ -80,6 +79,25 @@ impl<'a> Ask<'a> {
                 content.insert("answer".to_owned(), json!("market"));
 
                 Value::Object(content).to_string()
+            }
+            // docs/research-orders.md §1
+            Sought::Research => {
+                let goal = errand.goal();
+                let checks = goal
+                    .checks()
+                    .iter()
+                    .map(|check| json!({ "what": check.what(), "weight": check.weight().name() }));
+
+                json!({
+                    "answer": "research",
+                    "want": goal.title(),
+                    "extra": {
+                        "brief": goal.brief(),
+                        "checks": checks.collect::<Vec<_>>(),
+                        "notes": goal.notes(),
+                    },
+                })
+                .to_string()
             }
         };
         let content = Content::typed(content)

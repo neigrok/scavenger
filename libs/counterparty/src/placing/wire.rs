@@ -31,6 +31,8 @@ pub struct NewOrderOut<'a> {
     #[serde(with = "time::serde::rfc3339")]
     active_until: OffsetDateTime,
     content: &'a RawValue,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    serves: Option<Uuid>,
 }
 
 impl<'a> From<&'a NewOrder> for NewOrderOut<'a> {
@@ -39,6 +41,7 @@ impl<'a> From<&'a NewOrder> for NewOrderOut<'a> {
             id: order.id().uuid(),
             active_until: order.active_until(),
             content: order.content().json(),
+            serves: order.serves().map(OrderId::uuid),
         }
     }
 }

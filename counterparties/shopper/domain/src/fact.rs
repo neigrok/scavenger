@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use crate::candidate::{CandidateNumber, Find, FindingPlace, Mark};
 use crate::picks::{Glance, Picks};
 use crate::report::Report;
-use crate::research::Researched;
+use crate::research::Conclusion;
 use crate::search::{CounterpartyId, OrderId};
 use crate::showing::Showing;
 use crate::step::Work;
@@ -54,6 +54,11 @@ pub enum Fact {
         place: FindingPlace,
         told_at: OffsetDateTime,
     },
+    // the counterparty that took a research order concluded it
+    Researched {
+        order: OrderId,
+        conclusion: Conclusion,
+    },
     OrderEnded(OrderId),
 
     // from the clock
@@ -63,11 +68,6 @@ pub enum Fact {
     Asked {
         order: OrderId,
         counterparties: Vec<(CounterpartyId, String)>,
-    },
-    Researched {
-        revision: u32,
-        round: u32,
-        researched: Researched,
     },
     Sifted {
         revision: u32,

@@ -9,6 +9,7 @@ publish.workspace = true
 async-trait.workspace = true
 llm.workspace = true
 counterparty.workspace = true
+order-content.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 shopper-actions.workspace = true

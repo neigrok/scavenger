@@ -49,6 +49,12 @@ rules='{
     "openweb-researcher": ["openweb-domain", "openweb-actions"],
     "openweb": ["openweb-domain", "openweb-actions", "openweb-researcher"]
   },
+  "counterparties/researcher": {
+    "researcher-domain": [],
+    "researcher-actions": ["researcher-domain"],
+    "researcher-model": ["researcher-domain", "researcher-actions"],
+    "researcher": ["researcher-domain", "researcher-actions", "researcher-model"]
+  },
   "counterparties/telegram": {
     "telegram-domain": [],
     "telegram-actions": ["telegram-domain"],
@@ -66,7 +72,7 @@ rules='{
     "shopper-models": ["shopper-domain", "shopper-actions"],
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent", "shopper-models"]
   },
-  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "telegram-domain", "shopper-domain"],
+  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain"],
   "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

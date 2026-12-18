@@ -40,9 +40,10 @@ one whose look takes minutes keeps none from being answered.
    none (`NoneKept`): judged again, an order gets the same answer.
 3. **Looked for.** After a yes, the counterparty's look goes through all its place has. The first time one gets to the end,
    the counterparty says so (`POST /orders/{id}/looked`), and the log has `looked through` with the seconds since the order
-   was published.
-4. **Looked for again**, when the look says so: `After` a while, `OnNews` of what the counterparty keeps of its place, or
-   `Never`.
+   was published. A look that goes on in parts, as research does in rounds, says `Underway` until its last: none of
+   them is through, so the owner isn't told it looked until the work is done.
+4. **Looked for again**, when the look says so: `After` a while, `Underway` after a while, `OnNews` of what the
+   counterparty keeps of its place, or `Never`.
 5. **Ended.** Its work is dropped wherever it stands, and what the counterparty placed in its service (`serves`,
    [order-broker.md](../../docs/order-broker.md) §5.3) is cancelled: every active order of its own whose served order it no
    longer holds. As it registers it does the same, for the ends it missed while away. A cancel that fails is tried again

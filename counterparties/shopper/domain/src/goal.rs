@@ -168,6 +168,16 @@ pub enum Weight {
     Nice,
 }
 
+impl Weight {
+    pub fn name(self) -> &'static str {
+        match self {
+            Weight::Safety => "safety",
+            Weight::Must => "must",
+            Weight::Nice => "nice",
+        }
+    }
+}
+
 // one thing a careful buyer would verify here, and why
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {

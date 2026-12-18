@@ -105,12 +105,14 @@ impl Budget {
 }
 
 // what an order wants to be answered with: a finding for each thing that fits, the market of such things
-// (docs/market-orders.md), or a report on them (docs/report-orders.md)
+// (docs/market-orders.md), a report on them (docs/report-orders.md), or research on which would do
+// (docs/research-orders.md)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Items,
     Market,
     Report,
+    Research,
     // a kind newer than this counterparty
     Unknown,
 }
@@ -121,6 +123,7 @@ impl Wanted {
             Wanted::Items => "things on offer",
             Wanted::Market => "a market",
             Wanted::Report => "a report",
+            Wanted::Research => "research",
             Wanted::Unknown => "an answer of a kind unknown here",
         }
     }

@@ -55,6 +55,7 @@ impl From<OrderIn> for Order {
             None | Some(Some("items")) => Wanted::Items,
             Some(Some("market")) => Wanted::Market,
             Some(Some("report")) => Wanted::Report,
+            Some(Some("research")) => Wanted::Research,
             Some(Some(_) | None) => Wanted::Unknown,
         };
 
