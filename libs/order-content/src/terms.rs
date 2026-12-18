@@ -48,6 +48,8 @@ pub enum OpIn {
 }
 
 impl TermsIn {
+    // the terms as a model writes them, held to the schema whole: each value has its types and no object takes keys of
+    // its own, so `extra`, which is anything else, is left to the code that writes an order
     pub fn schema() -> Value {
         json!({
             "type": "object",
@@ -72,14 +74,21 @@ impl TermsIn {
                         "properties": {
                             "key": { "type": "string" },
                             "op": { "enum": ["eq", "in", "gte", "lte", "between", "contains", "near"] },
-                            "value": {},
+                            "value": {
+                                "anyOf": [
+                                    { "type": "string" },
+                                    { "type": "number" },
+                                    { "type": "boolean" },
+                                    { "type": "array", "items": { "type": "string" } },
+                                    { "type": "array", "items": { "type": "number" } }
+                                ]
+                            },
                             "hard": { "type": "boolean" }
                         },
                         "required": ["key", "op", "value"],
                         "additionalProperties": false
                     }
-                },
-                "extra": { "type": "object" }
+                }
             },
             "required": ["want"],
             "additionalProperties": false
@@ -131,5 +140,47 @@ impl SegmentIn {
     // the segment as the text a market order holds, without its answer: the same segment is always the same text
     pub fn json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    #[test]
+    fn the_terms_and_the_segment_hold_a_model_to_typed_values_and_closed_objects() {
+        let mut open = Vec::new();
+        let mut schemas = vec![
+            ("terms".to_owned(), TermsIn::schema()),
+            ("segment".to_owned(), SegmentIn::schema()),
+        ];
+
+        while let Some((path, schema)) = schemas.pop() {
+            let Value::Object(schema) = schema else {
+                continue;
+            };
+            let is_typed = ["type", "anyOf", "enum"].iter().any(|key| schema.contains_key(*key));
+            let is_open_object = schema.get("type") == Some(&Value::from("object"))
+                && schema.get("additionalProperties") != Some(&Value::Bool(false));
+            if !is_typed || is_open_object {
+                open.push(path.clone());
+            }
+
+            let properties = schema.get("properties").and_then(Value::as_object);
+            for (name, property) in properties.into_iter().flatten() {
+                schemas.push((format!("{path}.{name}"), property.clone()));
+            }
+            let variants = schema.get("anyOf").and_then(Value::as_array);
+            for (number, variant) in variants.into_iter().flatten().enumerate() {
+                schemas.push((format!("{path}|{number}"), variant.clone()));
+            }
+            if let Some(items) = schema.get("items") {
+                schemas.push((format!("{path}[]"), items.clone()));
+            }
+        }
+
+        assert_eq!(open, Vec::<String>::new());
     }
 }
