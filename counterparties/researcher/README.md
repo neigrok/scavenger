@@ -31,15 +31,17 @@ things on offer, a market or a report is a no, unread.
 
 A round is one call to Opus 5.5 at high effort, with [its instructions](model/src/research.md) and the order content
 reference. It reads the brief, the checks and the notes, what was asked so far, every claim of every report by its
-number, and every market's text, and either asks for more or concludes (`domain/src/rounds.rs`):
+number, and every market's text. A round before the last only asks, and the last only concludes
+(`domain/src/rounds.rs`): each is held to its own schema, since the two in one are more than the API compiles.
 
 - **Asking for more** is questions for the web and segments whose market to read. Each becomes an order of its own: a
   report order or a market order that serves the research order (`serves`), open as long as it. Its id is made from the
   research order and what it asks, so nothing is asked twice, not even across a restart.
 - **The next round** comes once all it asked is in, or 3 minutes after it asked, whichever is first. It reads what
   the broker holds for its orders then, so a restart loses nothing but the count of rounds.
-- **Four rounds at most**, and the last can only conclude. A round is the last too when the order would end before
-  another could be waited for: 4 minutes before its end are kept for concluding.
+- **Asking for nothing new** says it is ready, and the next round comes at once, as the last.
+- **Four rounds at most**. A round is the last too when the order would end before another could be waited for: 4
+  minutes before its end are kept for concluding.
 - **Concluding** delivers `research.json` and looks no more. Only then does it tell the broker it looked, so the order's
   owner knows the research is done by its finding.
 - **A round that fails** is tried again, after 5 s, 15 s, a minute and on, until the order ends.

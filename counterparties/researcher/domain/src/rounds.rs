@@ -44,10 +44,12 @@ pub enum Next {
 }
 
 // how far research went: each round reads what the rounds before it asked for, once it is all in or was waited for long
-// enough, and the last concludes while its order is there to take the conclusion
+// enough, and the last concludes while its order is there to take the conclusion. A round that asks for nothing new is
+// ready, and the next concludes at once
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rounds {
     done: u32,
+    is_ready: bool,
 }
 
 impl Rounds {
@@ -78,7 +80,7 @@ impl Rounds {
 
         Next::Round(Round::new(
             number,
-            number >= Self::LAST || !has_time_for_more,
+            self.is_ready || number >= Self::LAST || !has_time_for_more,
         ))
     }
 
@@ -86,6 +88,15 @@ impl Rounds {
     pub fn asked(self) -> Self {
         Self {
             done: self.done + 1,
+            ..self
+        }
+    }
+
+    // a round asked for nothing it hadn't asked before: there is nothing more to wait for
+    pub fn ready(self) -> Self {
+        Self {
+            done: self.done + 1,
+            is_ready: true,
         }
     }
 }
@@ -120,17 +131,22 @@ mod tests {
     }
 
     #[test]
-    fn the_last_round_is_the_fourth_or_the_one_with_no_time_left_for_more() {
+    fn the_last_round_is_the_fourth_the_one_after_a_round_ready_or_the_one_with_no_time_left_for_more()
+     {
         let now = datetime!(2026-01-01 10:00 UTC);
         let coming = Asked::new(datetime!(2026-01-01 9:59 UTC), false);
         let fourth = Rounds::new().asked().asked().asked();
+        let after_ready = Rounds::new().asked().ready();
 
         let by_count = fourth.next(&[], now, datetime!(2026-01-01 11:00 UTC));
+        let by_ready = after_ready.next(&[], now, datetime!(2026-01-01 11:00 UTC));
         let by_time = Rounds::new().next(&[], now, datetime!(2026-01-01 10:07 UTC));
         let cut_short = Rounds::new().asked().next(&[coming], now, datetime!(2026-01-01 10:04 UTC));
 
         let fourth_round = Round::new(4, true);
         assert_eq!(by_count, Next::Round(fourth_round));
+        let third_round = Round::new(3, true);
+        assert_eq!(by_ready, Next::Round(third_round));
         let first_round = Round::new(1, true);
         assert_eq!(by_time, Next::Round(first_round));
         let second_round = Round::new(2, true);

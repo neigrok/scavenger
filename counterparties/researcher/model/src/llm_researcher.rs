@@ -77,12 +77,12 @@ impl<'a> DossierText<'a> {
             matters => format!("What matters to them: {matters}"),
         };
         let rounds = match round.is_last() {
-            true => format!(
-                "This is round {} of {}, the last: conclude.",
+            true => format!("This is round {}, the last: conclude.", round.number()),
+            false => format!(
+                "This is round {} of {} at most: ask, or ask for nothing to conclude next.",
                 round.number(),
                 Rounds::LAST
             ),
-            false => format!("This is round {} of {}.", round.number(), Rounds::LAST),
         };
 
         let asked = self.dossier.asked();
@@ -148,7 +148,7 @@ impl<'a> DossierText<'a> {
     }
 }
 
-// a round's answer: more to find out, or what would do and why
+// a round's answer: more to find out, or, in the last, what would do and why
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResearchedIn {
@@ -213,7 +213,8 @@ enum WeightIn {
 }
 
 impl ResearchedIn {
-    // the last round can only conclude
+    // a round before the last can only ask, and the last only conclude: the two in one schema are more than its grammar
+    // holds
     fn schema(is_last: bool) -> Value {
         let conclusion = json!({
             "type": "object",
@@ -335,13 +336,8 @@ impl ResearchedIn {
                     "items": market,
                     "description": "The markets to read in the next round."
                 },
-                "conclusion": {
-                    "anyOf": [conclusion, { "type": "null" }],
-                    "description": "What would do and why, once you can stand behind it; null while there is more \
-                                    to find out."
-                }
             },
-            "required": ["look_up", "markets", "conclusion"],
+            "required": ["look_up", "markets"],
             "additionalProperties": false
         })
     }
@@ -386,7 +382,7 @@ impl ResearchedIn {
         }
 
         if is_last {
-            return Err("it asks for more in the last round, which can only conclude".to_owned());
+            return Err("it concludes with nothing in the last round".to_owned());
         }
 
         let markets = self.markets.iter().map(|market| {
@@ -398,12 +394,7 @@ impl ResearchedIn {
             markets.map_err(|error| format!("a market it asks for doesn't read: {error}"))?;
         let inquiries =
             self.look_up.iter().map(|inquiry| Inquiry::new(&inquiry.about, &inquiry.questions));
-        let lookups = Lookups::new(inquiries.collect(), markets);
-        if lookups.is_empty() {
-            return Err("it neither concludes nor asks for anything".to_owned());
-        }
-
-        Ok(Researched::More(lookups))
+        Ok(Researched::More(Lookups::new(inquiries.collect(), markets)))
     }
 }
 
@@ -489,7 +480,7 @@ mod tests {
              The checks set so far:\n\
              - No sharp edges (safety)\n\n\
              No notes are kept yet.\n\n\
-             This is round 2 of 4.\n\n\
+             This is round 2 of 4 at most: ask, or ask for nothing to conclude next.\n\n\
              Asked of the web so far:\n\
              - Sofas for dogs:\n  \
              - Which last?\n\n\
@@ -520,12 +511,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_round_short_of_the_last_asks_for_more_and_the_last_can_only_conclude() {
+    async fn a_round_short_of_the_last_can_only_ask_and_the_last_can_only_conclude() {
         let model = ScriptedModel::new(
             r#"{
                 "look_up": [{"about": "Leather sofa", "questions": ["What breaks?"]}],
-                "markets": [{"name": "Leather sofa", "segment": {"want": "leather sofa"}}],
-                "conclusion": null
+                "markets": [{"name": "Leather sofa", "segment": {"want": "leather sofa"}}]
             }"#,
         );
         let asked = model.asked.clone();
@@ -557,14 +547,11 @@ mod tests {
         );
         assert_eq!(
             refused.unwrap_err().to_string(),
-            "a round of research went wrong: it asks for more in the last round, which can only conclude"
+            "a round of research went wrong: it concludes with nothing in the last round"
         );
         assert_eq!(
             required.collect::<Vec<_>>(),
-            [
-                json!(["look_up", "markets", "conclusion"]),
-                json!(["conclusion"])
-            ]
+            [json!(["look_up", "markets"]), json!(["conclusion"])]
         );
     }
 }

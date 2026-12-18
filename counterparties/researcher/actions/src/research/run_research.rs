@@ -107,8 +107,11 @@ impl Look<Brief, Rounds> for RunResearch<'_> {
                 let orders = orders.map_err(unwritable)?;
 
                 // the round is taken as soon as it is answered: a round that couldn't place all it asked for is read
-                // by the next with what it did place
-                *rounds = rounds.asked();
+                // by the next with what it did place, and one that asks for nothing new is ready to conclude
+                *rounds = match lookups.is_empty() {
+                    true => rounds.ready(),
+                    false => rounds.asked(),
+                };
                 for (id, content) in orders {
                     let content = Content::typed(content)
                         .map_err(|error| LookError::new(&error.to_string()))?;
