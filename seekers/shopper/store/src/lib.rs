@@ -13,7 +13,6 @@ pub mod steps;
 use std::path::Path;
 
 use shopper_actions::repositories::StoreError;
-use shopper_domain::people::TelegramId;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
@@ -27,13 +26,13 @@ use crate::messages::MessageStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
 
-// the shopper's own SQLite file, kept for the chats of one bot
+// the shopper's own SQLite file, with the chats of every bot it talked through
 pub struct Database {
     pool: SqlitePool,
 }
 
 impl Database {
-    pub async fn open(path: &Path, bot: TelegramId) -> Result<Self, StoreError> {
+    pub async fn open(path: &Path) -> Result<Self, StoreError> {
         let doing = format!("open {}", path.display());
         let failed = |error: &dyn std::error::Error| StoreError::new(&doing, &error.to_string());
 
@@ -55,31 +54,6 @@ impl Database {
             .map_err(|error| failed(&error))?;
 
         sqlx::migrate!("./migrations").run(&pool).await.map_err(|error| failed(&error))?;
-
-        let kept_for: Option<i64> = sqlx::query_scalar("SELECT id FROM bot")
-            .fetch_optional(&pool)
-            .await
-            .map_err(|error| failed(&error))?;
-
-        match kept_for {
-            None => {
-                sqlx::query("INSERT INTO bot (id) VALUES (?)")
-                    .bind(bot.value())
-                    .execute(&pool)
-                    .await
-                    .map_err(|error| failed(&error))?;
-            }
-            Some(kept_for) if kept_for == bot.value() => {}
-            Some(kept_for) => {
-                return Err(StoreError::new(
-                    &doing,
-                    &format!(
-                        "it keeps the chats of bot {kept_for}, and bot {bot} numbers its messages anew: give \
-                         each bot a store of its own"
-                    ),
-                ));
-            }
-        }
 
         Ok(Self { pool })
     }
@@ -127,29 +101,58 @@ mod tests {
         AnswerRepository, ErrandRepository, MessageRepository, StepRepository,
     };
     use shopper_domain::answer::{Answer, Delivery};
-    use shopper_domain::message::MessageNumber;
+    use shopper_domain::message::{Message, MessageId, MessageNumber};
+    use shopper_domain::people::TelegramId;
     use shopper_domain::transcript::Transcript;
 
     use super::*;
 
     #[tokio::test]
-    async fn a_store_kept_for_one_bot_opens_for_it_alone() {
+    async fn a_store_kept_for_one_bot_keeps_its_chats_as_that_bots_and_goes_on_with_another() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
+        let john = TelegramId::new(100);
+        let message =
+            |bot, number| MessageId::new(TelegramId::new(bot), john, MessageNumber::new(number));
 
-        Database::open(&path, TelegramId::new(111)).await.unwrap();
-        let reopened = Database::open(&path, TelegramId::new(111)).await;
-        let refused = Database::open(&path, TelegramId::new(222)).await;
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        sqlx::migrate!("./migrations").run_to(7, &pool).await.unwrap();
+        for old in [
+            "INSERT INTO bot (id) VALUES (111)",
+            "INSERT INTO messages (person, number, text) VALUES (100, 3, 'Grey'), (100, 1, 'A sofa')",
+            "INSERT INTO answers (person, answering, text, delivery, sent_as) VALUES \
+             (100, 1, 'Which colour?', 'sent', 2)",
+        ] {
+            sqlx::query(old).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
 
-        assert!(reopened.is_ok());
-        assert_eq!(
-            refused.err().map(|error| error.to_string()),
-            Some(format!(
-                "the store can't open {}: it keeps the chats of bot 111, and bot 222 numbers its messages anew: \
-                 give each bot a store of its own",
-                path.display()
-            ))
+        // the shopper talks through another bot now, which numbers John's chat from 1 again
+        let database = Database::open(&path).await.unwrap();
+        database.messages().add(&Message::new(message(222, 1), "Or beige")).await.unwrap();
+        let transcript = Transcript::new(
+            database.messages().recent(john, 40).await.unwrap(),
+            database.answers().recent(john, 40).await.unwrap(),
         );
+
+        let messages = database.messages().recent(john, 40).await.unwrap();
+        let messages =
+            messages.iter().map(|message| (message.id(), message.text())).collect::<Vec<_>>();
+        let waiting = transcript.waiting().iter().map(|message| message.text()).collect::<Vec<_>>();
+        assert_eq!(
+            messages,
+            [
+                (message(111, 1), "A sofa"),
+                (message(111, 3), "Grey"),
+                (message(222, 1), "Or beige")
+            ]
+        );
+        assert_eq!(
+            database.answers().recent(john, 40).await.unwrap(),
+            [Answer::new(message(111, 1), "Which colour?").sent(message(111, 2))]
+        );
+        assert_eq!(waiting, ["Grey", "Or beige"]);
     }
 
     #[tokio::test]
@@ -163,17 +166,17 @@ mod tests {
         let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
         let pool = SqlitePool::connect_with(options).await.unwrap();
         sqlx::migrate!("./migrations").run_to(1, &pool).await.unwrap();
-        sqlx::query(
+        for old in [
+            "INSERT INTO bot (id) VALUES (111)",
             "INSERT INTO messages (person, number, text, state) VALUES \
              (100, 1, 'A sofa', 'answered'), (100, 2, 'Grey', 'answered'), \
              (100, 3, 'Under 500 AED', 'waiting'), (200, 1, 'A bike', 'waiting')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        ] {
+            sqlx::query(old).execute(&pool).await.unwrap();
+        }
         pool.close().await;
 
-        let database = Database::open(&path, TelegramId::new(111)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let johns_answers = database.answers().recent(john, 40).await.unwrap();
         let johns = Transcript::new(
             database.messages().recent(john, 40).await.unwrap(),
@@ -189,8 +192,7 @@ mod tests {
         assert_eq!(
             johns_answers,
             [Answer::new(
-                john,
-                MessageNumber::new(2),
+                MessageId::new(TelegramId::new(111), john, MessageNumber::new(2)),
                 "Hi! I'm the shopper, and I'm only starting: soon you'll tell me what you want, and I'll \
                  look for it."
             )
@@ -210,6 +212,7 @@ mod tests {
         let pool = SqlitePool::connect_with(options).await.unwrap();
         sqlx::migrate!("./migrations").run_to(4, &pool).await.unwrap();
         for old in [
+            "INSERT INTO bot (id) VALUES (111)",
             "INSERT INTO messages (person, number, text) VALUES (100, 1, 'A sofa')",
             "INSERT INTO answers (person, answering, text, delivery) VALUES (100, 1, 'Which colour?', 'sent')",
             "INSERT INTO requests (id, person, terms, notes, state, revision, runs, latest_change, version) \
@@ -219,7 +222,7 @@ mod tests {
         }
         pool.close().await;
 
-        let database = Database::open(&path, TelegramId::new(111)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
 
         let answers = database.answers().recent(john, 40).await.unwrap();
         let messages = database.messages().recent(john, 40).await.unwrap();

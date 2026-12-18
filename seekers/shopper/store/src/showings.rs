@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use shopper_actions::repositories::{ShowingRepository, StoreError};
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::ErrandId;
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::showing::Showing;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -16,6 +16,7 @@ pub struct ShowingStore {
 
 #[derive(sqlx::FromRow)]
 struct ShowingRow {
+    bot: i64,
     person: i64,
     message: i64,
     errand: String,
@@ -32,9 +33,14 @@ impl TryFrom<ShowingRow> for Showing {
         })?;
         let candidates = read::<Vec<u32>>(&row.candidates)?.into_iter().map(CandidateNumber::new);
 
-        Ok(Showing::new(
+        let message = MessageId::new(
+            TelegramId::new(row.bot),
             TelegramId::new(row.person),
             MessageNumber::new(row.message),
+        );
+
+        Ok(Showing::new(
+            message,
             ErrandId::new(errand),
             candidates.collect(),
         ))
@@ -50,13 +56,15 @@ impl ShowingStore {
         connection: &mut SqliteConnection,
         showing: &Showing,
     ) -> Result<(), StoreError> {
+        let message = showing.message();
         let candidates = showing.candidates().iter().map(|number| number.value());
 
         sqlx::query(
-            "INSERT INTO showings (person, message, errand, candidates) VALUES (?, ?, ?, ?)",
+            "INSERT INTO showings (bot, person, message, errand, candidates) VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(showing.person().value())
-        .bind(showing.message().value())
+        .bind(message.bot().value())
+        .bind(message.person().value())
+        .bind(message.number().value())
         .bind(showing.errand().to_string())
         .bind(written(&candidates.collect::<Vec<_>>())?)
         .execute(connection)
@@ -69,16 +77,13 @@ impl ShowingStore {
 
 #[async_trait]
 impl ShowingRepository for ShowingStore {
-    async fn find(
-        &self,
-        person: TelegramId,
-        message: MessageNumber,
-    ) -> Result<Option<Showing>, StoreError> {
+    async fn find(&self, message: MessageId) -> Result<Option<Showing>, StoreError> {
         let row = sqlx::query_as::<_, ShowingRow>(
-            "SELECT * FROM showings WHERE person = ? AND message = ?",
+            "SELECT * FROM showings WHERE bot = ? AND person = ? AND message = ?",
         )
-        .bind(person.value())
-        .bind(message.value())
+        .bind(message.bot().value())
+        .bind(message.person().value())
+        .bind(message.number().value())
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| StoreError::new("find a showing", &error.to_string()))?;
@@ -88,8 +93,8 @@ impl ShowingRepository for ShowingStore {
 
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Showing>, StoreError> {
         let rows = sqlx::query_as::<_, ShowingRow>(
-            "SELECT * FROM (SELECT * FROM showings WHERE person = ? ORDER BY message DESC LIMIT ?) \
-             ORDER BY message",
+            "SELECT * FROM (SELECT * FROM showings WHERE person = ? ORDER BY kept DESC LIMIT ?) \
+             ORDER BY kept",
         )
         .bind(person.value())
         .bind(most as i64)

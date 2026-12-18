@@ -9,7 +9,7 @@ use crate::candidate::{Candidate, CandidateNumber, Find, Mark};
 use crate::fact::Fact;
 use crate::goal::{Goal, GoalChange, GoalError, Inquiry, Want};
 use crate::market::{Market, SegmentId};
-use crate::message::MessageNumber;
+use crate::message::MessageId;
 use crate::people::TelegramId;
 use crate::picks::{Ending, Glance, PassedOver, Pick, Picks, Shortlist};
 use crate::report::Report;
@@ -25,8 +25,13 @@ const TURNS: Uuid = uuid!("6f927864-1f04-4c93-9f83-3b2c260a2804");
 pub struct TurnId(Uuid);
 
 impl TurnId {
-    pub fn new(bot: TelegramId, person: TelegramId, first: MessageNumber) -> Self {
-        let name = format!("{bot}/{person}/{}", first.value());
+    pub fn new(first: MessageId) -> Self {
+        let name = format!(
+            "{}/{}/{}",
+            first.bot(),
+            first.person(),
+            first.number().value()
+        );
 
         Self(Uuid::new_v5(&TURNS, name.as_bytes()))
     }
@@ -1054,16 +1059,18 @@ mod tests {
     use crate::candidate::{Find, FindingPlace, ItemId};
     use crate::goal::{NewInquiry, NewWant, Terms, WantChange, WantNumber};
     use crate::market::Segment;
+    use crate::message::MessageNumber;
     use crate::picks::{Fit, Pick};
     use crate::search::FinderId;
     use crate::showing::Showing;
 
     fn sofa_errand(nth: u32, wants: &[&str]) -> Errand {
-        let turn = TurnId::new(
+        let first = MessageId::new(
             TelegramId::new(1),
             TelegramId::new(100),
             MessageNumber::new(8),
         );
+        let turn = TurnId::new(first);
         let wants = wants
             .iter()
             .map(|want| NewWant::new(want, Terms::new(&format!(r#"{{"want":"{want}"}}"#))))
@@ -1126,8 +1133,7 @@ mod tests {
             revision: errand.goal().revision(),
             round: 0,
             showing: Showing::new(
-                errand.person(),
-                MessageNumber::new(501),
+                MessageId::new(TelegramId::new(1), errand.person(), MessageNumber::new(501)),
                 errand.id(),
                 Vec::new(),
             ),
@@ -1650,8 +1656,11 @@ mod tests {
                     revision: 1,
                     round: 1,
                     showing: Showing::new(
-                        errand.person(),
-                        MessageNumber::new(502),
+                        MessageId::new(
+                            TelegramId::new(1),
+                            errand.person(),
+                            MessageNumber::new(502),
+                        ),
                         errand.id(),
                         vec![CandidateNumber::new(3)],
                     ),
@@ -2034,23 +2043,25 @@ mod tests {
 
     #[test]
     fn a_turn_taken_again_names_its_errands_as_before_and_no_other_turn_does() {
-        let bot = TelegramId::new(1);
-        let john = TelegramId::new(100);
-        let turn = TurnId::new(bot, john, MessageNumber::new(8));
+        let first = |bot, person, number| {
+            TurnId::new(MessageId::new(
+                TelegramId::new(bot),
+                TelegramId::new(person),
+                MessageNumber::new(number),
+            ))
+        };
+        let turn = first(1, 100, 8);
 
         let names = [
             turn.errand(1),
             turn.errand(2),
-            TurnId::new(bot, john, MessageNumber::new(9)).errand(1),
-            TurnId::new(bot, TelegramId::new(200), MessageNumber::new(8)).errand(1),
-            TurnId::new(TelegramId::new(2), john, MessageNumber::new(8)).errand(1),
+            first(1, 100, 9).errand(1),
+            first(1, 200, 8).errand(1),
+            first(2, 100, 8).errand(1),
         ];
         let distinct = names.iter().collect::<std::collections::HashSet<_>>();
 
-        assert_eq!(
-            TurnId::new(bot, john, MessageNumber::new(8)).errand(1),
-            names[0]
-        );
+        assert_eq!(first(1, 100, 8).errand(1), names[0]);
         assert_eq!(distinct.len(), names.len());
     }
 }

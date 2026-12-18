@@ -4,7 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::MessageId;
 use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Picks};
 use shopper_domain::progress::Progress;
@@ -72,16 +72,14 @@ pub enum Button {
 pub enum Heard {
     // someone wrote in their own chat with the bot; a sticker, or a photo without a caption, has no words
     Message {
-        from: TelegramId,
-        number: MessageNumber,
+        message: MessageId,
         words: Option<String>,
-        replying_to: Option<MessageNumber>,
+        replying_to: Option<MessageId>,
     },
     // someone pressed a button in a message of their chat
     Press {
         id: PressId,
-        from: TelegramId,
-        message: MessageNumber,
+        message: MessageId,
         button: Button,
     },
     // a group or a channel the bot was added to, or was written to in
@@ -120,16 +118,19 @@ impl Photo {
 // the bot, as the shopper talks through it; what it sends is known by its message after
 #[async_trait]
 pub trait Chat: Send + Sync {
-    async fn say(&self, to: TelegramId, text: &str) -> Result<MessageNumber, ChatError>;
+    // its own account, whose chats hold what it sends: a message of another bot's chat it can't change
+    fn bot(&self) -> TelegramId;
+
+    async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError>;
 
     // shows on a person's message that it is read
-    async fn notice(&self, from: TelegramId, message: MessageNumber) -> Result<(), ChatError>;
+    async fn notice(&self, message: MessageId) -> Result<(), ChatError>;
 
     async fn show_progress(
         &self,
         to: TelegramId,
         progress: &Progress,
-    ) -> Result<MessageNumber, ChatError>;
+    ) -> Result<MessageId, ChatError>;
 
     async fn redraw_progress(
         &self,
@@ -143,7 +144,7 @@ pub trait Chat: Send + Sync {
         errand: &Errand,
         ending: &Ending,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError>;
+    ) -> Result<MessageId, ChatError>;
 
     // what a round of an errand's watch found that beats what its person had
     async fn show_news(
@@ -152,7 +153,7 @@ pub trait Chat: Send + Sync {
         round: &Round,
         picks: &Picks,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError>;
+    ) -> Result<MessageId, ChatError>;
 
     // things on offer as they are, with no judgement on them
     async fn show_candidates(
@@ -160,7 +161,7 @@ pub trait Chat: Send + Sync {
         to: TelegramId,
         candidates: &[&Candidate],
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError>;
+    ) -> Result<MessageId, ChatError>;
 
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError>;
 

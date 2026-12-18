@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{AnswerRepository, StoreError};
 use shopper_domain::answer::{Answer, Delivery};
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use sqlx::SqlitePool;
 
@@ -18,26 +18,31 @@ impl AnswerStore {
 #[derive(sqlx::FromRow)]
 struct AnswerRow {
     person: i64,
+    answering_bot: i64,
     answering: i64,
     text: String,
     delivery: String,
+    sent_by: Option<i64>,
     sent_as: Option<i64>,
 }
 
 impl From<&Answer> for AnswerRow {
     fn from(answer: &Answer) -> Self {
-        let (delivery, sent_as) = match answer.delivery() {
+        let answering = answer.answering();
+        let (delivery, sent) = match answer.delivery() {
             Delivery::Unsent => ("unsent", None),
             Delivery::Sent(message) => ("sent", message),
             Delivery::Refused => ("refused", None),
         };
 
         Self {
-            person: answer.person().value(),
-            answering: answer.answering().value(),
+            person: answering.person().value(),
+            answering_bot: answering.bot().value(),
+            answering: answering.number().value(),
             text: answer.text().to_owned(),
             delivery: delivery.to_owned(),
-            sent_as: sent_as.map(MessageNumber::value),
+            sent_by: sent.map(|sent| sent.bot().value()),
+            sent_as: sent.map(|sent| sent.number().value()),
         }
     }
 }
@@ -46,9 +51,15 @@ impl TryFrom<AnswerRow> for Answer {
     type Error = StoreError;
 
     fn try_from(row: AnswerRow) -> Result<Self, StoreError> {
+        let person = TelegramId::new(row.person);
+        // the store checks that an answer is sent by a bot as one of its messages, or not at all
+        let sent = row.sent_by.zip(row.sent_as).map(|(bot, number)| {
+            MessageId::new(TelegramId::new(bot), person, MessageNumber::new(number))
+        });
+
         let delivery = match row.delivery.as_str() {
             "unsent" => Delivery::Unsent,
-            "sent" => Delivery::Sent(row.sent_as.map(MessageNumber::new)),
+            "sent" => Delivery::Sent(sent),
             "refused" => Delivery::Refused,
             other => {
                 return Err(StoreError::new(
@@ -61,13 +72,13 @@ impl TryFrom<AnswerRow> for Answer {
             }
         };
 
-        let answer = Answer::new(
-            TelegramId::new(row.person),
+        let answering = MessageId::new(
+            TelegramId::new(row.answering_bot),
+            person,
             MessageNumber::new(row.answering),
-            &row.text,
         );
 
-        Ok(answer.with_delivery(delivery))
+        Ok(Answer::new(answering, &row.text).with_delivery(delivery))
     }
 }
 
@@ -76,22 +87,25 @@ impl AnswerRepository for AnswerStore {
     async fn add(&self, answer: &Answer) -> Result<(), StoreError> {
         let row = AnswerRow::from(answer);
 
-        sqlx::query("INSERT INTO answers (person, answering, text, delivery) VALUES (?, ?, ?, ?)")
-            .bind(row.person)
-            .bind(row.answering)
-            .bind(row.text)
-            .bind(row.delivery)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| StoreError::new("keep an answer", &error.to_string()))?;
+        sqlx::query(
+            "INSERT INTO answers (person, answering_bot, answering, text, delivery) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(row.person)
+        .bind(row.answering_bot)
+        .bind(row.answering)
+        .bind(row.text)
+        .bind(row.delivery)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("keep an answer", &error.to_string()))?;
 
         Ok(())
     }
 
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Answer>, StoreError> {
         let rows = sqlx::query_as::<_, AnswerRow>(
-            "SELECT * FROM (SELECT * FROM answers WHERE person = ? ORDER BY answering DESC LIMIT ?) \
-             ORDER BY answering",
+            "SELECT * FROM (SELECT * FROM answers WHERE person = ? ORDER BY kept DESC LIMIT ?) \
+             ORDER BY kept",
         )
         .bind(person.value())
         .bind(most as i64)
@@ -104,7 +118,7 @@ impl AnswerRepository for AnswerStore {
 
     async fn unsent(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError> {
         let rows = sqlx::query_as::<_, AnswerRow>(
-            "SELECT * FROM answers WHERE person = ? AND delivery = 'unsent' ORDER BY answering",
+            "SELECT * FROM answers WHERE person = ? AND delivery = 'unsent' ORDER BY kept",
         )
         .bind(person.value())
         .fetch_all(&self.pool)
@@ -118,14 +132,18 @@ impl AnswerRepository for AnswerStore {
         let row = AnswerRow::from(answer);
 
         sqlx::query(
-            "INSERT INTO answers (person, answering, text, delivery, sent_as) VALUES (?, ?, ?, ?, ?) \
-             ON CONFLICT (person, answering) DO UPDATE SET \
-             text = excluded.text, delivery = excluded.delivery, sent_as = excluded.sent_as",
+            "INSERT INTO answers (person, answering_bot, answering, text, delivery, sent_by, sent_as) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT (answering_bot, person, answering) DO UPDATE SET \
+             text = excluded.text, delivery = excluded.delivery, sent_by = excluded.sent_by, \
+             sent_as = excluded.sent_as",
         )
         .bind(row.person)
+        .bind(row.answering_bot)
         .bind(row.answering)
         .bind(row.text)
         .bind(row.delivery)
+        .bind(row.sent_by)
         .bind(row.sent_as)
         .execute(&self.pool)
         .await
@@ -141,23 +159,28 @@ mod tests {
     use crate::Database;
 
     #[tokio::test]
-    async fn an_answer_is_kept_once_per_message_it_read_and_waits_unsent_until_it_is_put_sent() {
+    async fn an_answer_is_kept_once_per_message_it_read_and_waits_unsent_until_it_is_put_sent_by_any_bot()
+     {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
         let john = TelegramId::new(100);
         let jane = TelegramId::new(200);
+        let message = |bot, person, number| {
+            MessageId::new(TelegramId::new(bot), person, MessageNumber::new(number))
+        };
 
-        let database = Database::open(&path, TelegramId::new(111)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let answers = database.answers();
-        let colour = Answer::new(john, MessageNumber::new(2), "Which colour?");
+        let colour = Answer::new(message(111, john, 2), "Which colour?");
 
         answers.add(&colour).await.unwrap();
-        answers.add(&Answer::new(john, MessageNumber::new(4), "Grey it is")).await.unwrap();
-        answers.add(&Answer::new(jane, MessageNumber::new(1), "Which bike?")).await.unwrap();
-        let twice = answers.add(&Answer::new(john, MessageNumber::new(2), "Again")).await;
+        answers.add(&Answer::new(message(111, john, 4), "Grey it is")).await.unwrap();
+        answers.add(&Answer::new(message(111, jane, 1), "Which bike?")).await.unwrap();
+        let twice = answers.add(&Answer::new(message(111, john, 2), "Again")).await;
 
-        answers.put(&colour.sent(MessageNumber::new(3))).await.unwrap();
-        let blank = Answer::new(john, MessageNumber::new(3), " ");
+        // the shopper changed bots before it sent its answer, which goes out through the new one
+        answers.put(&colour.sent(message(222, john, 1))).await.unwrap();
+        let blank = Answer::new(message(222, john, 2), " ");
         answers.add(&blank).await.unwrap();
         answers.put(&blank.refused()).await.unwrap();
         let unsent = answers.unsent(john).await.unwrap();
@@ -166,21 +189,29 @@ mod tests {
         let unsent = unsent.iter().map(Answer::text).collect::<Vec<_>>();
         let recent = recent
             .iter()
-            .map(|answer| format!("{} {:?}", answer.text(), answer.delivery()))
+            .map(|answer| match answer.delivery() {
+                Delivery::Sent(Some(sent)) => {
+                    let number = sent.number().value();
+                    format!("{}: sent as {number} of bot {}", answer.text(), sent.bot())
+                }
+                delivery @ (Delivery::Unsent | Delivery::Sent(None) | Delivery::Refused) => {
+                    format!("{}: {delivery:?}", answer.text())
+                }
+            })
             .collect::<Vec<_>>();
         assert_eq!(
             twice.map_err(|error| error.to_string()),
-            Err("the store can't keep an answer: error returned from database: (code: 1555) UNIQUE \
-                 constraint failed: answers.person, answers.answering"
+            Err("the store can't keep an answer: error returned from database: (code: 2067) UNIQUE \
+                 constraint failed: answers.answering_bot, answers.person, answers.answering"
                 .to_owned())
         );
         assert_eq!(unsent, ["Grey it is"]);
         assert_eq!(
             recent,
             [
-                "Which colour? Sent(Some(MessageNumber(3)))",
-                "  Refused",
-                "Grey it is Unsent"
+                "Which colour?: sent as 1 of bot 222",
+                "Grey it is: Unsent",
+                " : Refused"
             ]
         );
     }

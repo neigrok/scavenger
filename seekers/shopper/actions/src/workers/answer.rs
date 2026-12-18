@@ -4,7 +4,7 @@ use seeker::port::Broker;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::{Errand, Stage};
 use shopper_domain::fact::Fact;
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::MessageId;
 use shopper_domain::picks::{Ending, Pick};
 use shopper_domain::showing::Showing;
 use shopper_domain::step::Trouble;
@@ -63,7 +63,7 @@ impl<'a> Answer<'a> {
         Ok(Fact::Answered {
             revision,
             round,
-            showing: Showing::new(errand.person(), message, errand.id(), shown),
+            showing: Showing::new(message, errand.id(), shown),
         })
     }
 
@@ -74,7 +74,7 @@ impl<'a> Answer<'a> {
         answering: &Round,
         ending: &Ending,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError> {
+    ) -> Result<MessageId, ChatError> {
         match (answering, ending) {
             (Round::News { .. }, Ending::Picked(picks)) => {
                 self.chat.show_news(errand, answering, picks, photos).await

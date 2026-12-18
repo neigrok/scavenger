@@ -1,8 +1,7 @@
 use shopper_domain::candidate::Mark;
 use shopper_domain::errand::{Errand, ErrandId, Stage};
 use shopper_domain::fact::Fact;
-use shopper_domain::message::MessageNumber;
-use shopper_domain::people::TelegramId;
+use shopper_domain::message::MessageId;
 use shopper_domain::watch::Watch;
 use time::OffsetDateTime;
 
@@ -65,13 +64,12 @@ impl<'a> PressButton<'a> {
     pub async fn run(
         &self,
         press: &PressId,
-        from: TelegramId,
-        message: MessageNumber,
+        message: MessageId,
         button: Button,
         now: OffsetDateTime,
     ) -> Result<Pressed, PressButtonError> {
         let pressed = match button {
-            Button::Stop => match self.live_messages.find(from, message).await? {
+            Button::Stop => match self.live_messages.find(message).await? {
                 Some(live) => {
                     let errand = self.take_fact.run(live.errand(), &Fact::Stopped, now).await?;
 
@@ -90,7 +88,7 @@ impl<'a> PressButton<'a> {
                 None => Pressed::Unknown,
             },
             Button::Mark { candidate, mark } => {
-                let showing = self.showings.find(from, message).await?;
+                let showing = self.showings.find(message).await?;
 
                 match showing.filter(|showing| showing.candidates().contains(&candidate)) {
                     Some(showing) => {
@@ -104,8 +102,8 @@ impl<'a> PressButton<'a> {
             }
             // a watch that is on stays as it is: pressed twice, it would ask everywhere anew
             Button::Watch => {
-                let live = self.live_messages.find(from, message).await?;
-                let showing = self.showings.find(from, message).await?;
+                let live = self.live_messages.find(message).await?;
+                let showing = self.showings.find(message).await?;
                 let id = live.map(|live| live.errand()).or(showing.map(|showing| showing.errand()));
                 let errand = match id {
                     Some(id) => self.errands.find(id).await?,
@@ -126,7 +124,7 @@ impl<'a> PressButton<'a> {
                     }
                 }
             }
-            Button::Unwatch => match self.live_messages.find(from, message).await? {
+            Button::Unwatch => match self.live_messages.find(message).await? {
                 Some(live) => {
                     self.take_fact.run(live.errand(), &Fact::Unwatched, now).await?;
 
@@ -161,6 +159,8 @@ impl<'a> PressButton<'a> {
 mod tests {
     use shopper_domain::batch::Write;
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId};
+    use shopper_domain::message::MessageNumber;
+    use shopper_domain::people::TelegramId;
     use shopper_domain::search::FinderId;
     use shopper_domain::showing::{LiveMessage, Showing};
 
@@ -173,22 +173,24 @@ mod tests {
         let chat = FakeChat::new();
         let sofa = errand(100, 1, &["sofa"]);
         let now = sofa.started_at();
+        let bot = TelegramId::new(1);
         let john = sofa.person();
         let jane = TelegramId::new(200);
-        let live = MessageNumber::new(501);
-        let picks = MessageNumber::new(502);
+        let message = |person, number| MessageId::new(bot, person, MessageNumber::new(number));
+        let live = message(john, 501);
+        let picks = message(john, 502);
         let first = CandidateNumber::new(1);
 
         let id = sofa.id();
         let (sofa, batch) = sofa.started().into_parts();
         errands.commit(&batch).await.unwrap();
-        errands.put(&LiveMessage::new(id, john, live)).await.unwrap();
+        errands.put(&LiveMessage::new(id, live)).await.unwrap();
         let shop = FinderId::new("big-shop");
         let place = FindingPlace::new(sofa.searches()[0].order(), 1);
         let item = ItemId::found(&shop, None, place);
         let found = Fact::Found(Find::new(item, shop, place, "Grey sofa", None));
         let mut batch = sofa.told(&found, now).batch().clone();
-        batch.write(Write::Showing(Showing::new(john, picks, id, vec![first])));
+        batch.write(Write::Showing(Showing::new(picks, id, vec![first])));
         errands.commit(&batch).await.unwrap();
 
         let press_button = PressButton::new(&errands, &errands, &errands, &errands, &chat);
@@ -196,20 +198,24 @@ mod tests {
             candidate,
             mark: Mark::Disliked,
         };
-        for (press, from, message, button) in [
-            ("jane stops", jane, live, Button::Stop),
-            ("john dislikes", john, picks, dislike(first)),
+        for (press, message, button) in [
+            ("jane stops", message(jane, 501), Button::Stop),
+            (
+                "john stops in another bot",
+                MessageId::new(TelegramId::new(2), john, MessageNumber::new(501)),
+                Button::Stop,
+            ),
+            ("john dislikes", picks, dislike(first)),
             (
                 "john dislikes another",
-                john,
                 picks,
                 dislike(CandidateNumber::new(2)),
             ),
-            ("john stops", john, live, Button::Stop),
-            ("john stops again", john, live, Button::Stop),
+            ("john stops", live, Button::Stop),
+            ("john stops again", live, Button::Stop),
         ] {
             let press = PressId::new(press);
-            press_button.run(&press, from, message, button, now).await.unwrap();
+            press_button.run(&press, message, button, now).await.unwrap();
         }
 
         let open = ErrandRepository::recent(&errands, john, 10).await.unwrap();
@@ -222,6 +228,7 @@ mod tests {
             chat.done().await,
             [
                 "jane stops: I no longer know what this message showed",
+                "john stops in another bot: I no longer know what this message showed",
                 "john dislikes: Noted: not this one",
                 "john dislikes another: I no longer know what this message showed",
                 "john stops: Stopped",

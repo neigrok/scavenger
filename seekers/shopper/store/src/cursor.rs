@@ -44,7 +44,6 @@ impl CursorRepository for CursorStore {
 
 #[cfg(test)]
 mod tests {
-    use shopper_domain::people::TelegramId;
 
     use super::*;
     use crate::Database;
@@ -53,14 +52,14 @@ mod tests {
     async fn the_log_is_read_on_from_where_it_was_left_and_anew_once_it_is_another() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
-        let database = Database::open(&path, TelegramId::new(111)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let cursor = database.cursor();
         let far = Cursor::new(Seq::new(500), LogId::new("big-log".to_owned()));
         let anew = Cursor::new(Seq::new(0), LogId::new("small-log".to_owned()));
 
         let never_read = cursor.find().await.unwrap();
         cursor.put(&far).await.unwrap();
-        let reopened = Database::open(&path, TelegramId::new(111)).await.unwrap();
+        let reopened = Database::open(&path).await.unwrap();
         let left = reopened.cursor().find().await.unwrap();
         cursor.put(&anew).await.unwrap();
 

@@ -1,37 +1,25 @@
 use crate::candidate::CandidateNumber;
 use crate::errand::ErrandId;
-use crate::message::MessageNumber;
-use crate::people::TelegramId;
+use crate::message::MessageId;
 
 // a message in which a person was shown some of an errand's candidates: a press in it or a reply to it is about them
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Showing {
-    person: TelegramId,
-    message: MessageNumber,
+    message: MessageId,
     errand: ErrandId,
     candidates: Vec<CandidateNumber>,
 }
 
 impl Showing {
-    pub fn new(
-        person: TelegramId,
-        message: MessageNumber,
-        errand: ErrandId,
-        candidates: Vec<CandidateNumber>,
-    ) -> Self {
+    pub fn new(message: MessageId, errand: ErrandId, candidates: Vec<CandidateNumber>) -> Self {
         Self {
-            person,
             message,
             errand,
             candidates,
         }
     }
 
-    pub fn person(&self) -> TelegramId {
-        self.person
-    }
-
-    pub fn message(&self) -> MessageNumber {
+    pub fn message(&self) -> MessageId {
         self.message
     }
 
@@ -44,21 +32,19 @@ impl Showing {
     }
 }
 
-// the one message that shows how an errand is going, edited as it goes
+// the one message that shows how an errand is going, edited as it goes: only the bot that sent it can
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LiveMessage {
     errand: ErrandId,
-    person: TelegramId,
-    message: MessageNumber,
+    message: MessageId,
     // drawn for the last time: its errand goes nowhere from there, unless its goal changes
     is_settled: bool,
 }
 
 impl LiveMessage {
-    pub fn new(errand: ErrandId, person: TelegramId, message: MessageNumber) -> Self {
+    pub fn new(errand: ErrandId, message: MessageId) -> Self {
         Self {
             errand,
-            person,
             message,
             is_settled: false,
         }
@@ -72,11 +58,7 @@ impl LiveMessage {
         self.errand
     }
 
-    pub fn person(&self) -> TelegramId {
-        self.person
-    }
-
-    pub fn message(&self) -> MessageNumber {
+    pub fn message(&self) -> MessageId {
         self.message
     }
 

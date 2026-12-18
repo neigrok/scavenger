@@ -62,7 +62,7 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let connection = Connection::new(settings.broker()?, ClientId::new(settings.client()));
     let broker_token = Token::new(settings.broker_token()?);
 
-    let database = Database::open(&settings.database(), account).await?;
+    let database = Database::open(&settings.database()).await?;
     let messages = database.messages();
     let answers = database.answers();
     let errands = database.errands();
@@ -91,14 +91,12 @@ pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result
     let batches = RingingBatches::new(&kept_batches, &bell);
 
     let broker = HttpBroker::new(connection, broker_token).map_err(Error::Broker)?;
-    let inbox = TelegramInbox::new(Bot::new(&token));
-    let chat = TelegramChat::new(Bot::new(&token));
+    let inbox = TelegramInbox::new(Bot::new(&token), account);
+    let chat = TelegramChat::new(Bot::new(&token), account);
     let talker = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "low", 8000));
     let agent = LlmAgent::new(
         Talk::new(Box::new(talker), MOST_CALLS),
-        ShopperTools::new(
-            account, &errands, &showings, &markets, &batches, &broker, &chat,
-        ),
+        ShopperTools::new(&errands, &showings, &markets, &batches, &broker, &chat),
         MOST_TIME,
     );
     let sifting = Claude::new(Config::new(&llm_key, MODEL, FALLBACK, "low", 8000));

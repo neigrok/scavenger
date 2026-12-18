@@ -84,7 +84,7 @@ mod tests {
     use shopper_actions::agent::AgentError;
     use shopper_actions::repositories::MessageRepository;
     use shopper_actions::testing::{FakeAgent, FakeAnswers, FakeChat, FakeErrands, FakeMessages};
-    use shopper_domain::message::{Message, MessageNumber};
+    use shopper_domain::message::{Message, MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
     use tokio_util::sync::CancellationToken;
 
@@ -115,7 +115,11 @@ mod tests {
 
         let writing = async {
             for number in 1..=4 {
-                let sofa = Message::new(john.telegram(), MessageNumber::new(number), "A sofa");
+                let number = MessageNumber::new(number);
+                let sofa = Message::new(
+                    MessageId::new(TelegramId::new(1), john.telegram(), number),
+                    "A sofa",
+                );
                 messages.add(&sofa).await.unwrap();
                 wake.notify_one();
                 tokio::time::sleep(Duration::from_secs(1)).await;

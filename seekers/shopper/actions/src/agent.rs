@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::Errand;
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::MessageId;
 use shopper_domain::people::Person;
 use shopper_domain::transcript::Line;
 
@@ -22,13 +22,13 @@ impl AgentError {
 // a message that told of an errand: what it showed of it, or nothing for its live message
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
-    message: MessageNumber,
+    message: MessageId,
     errand: Errand,
     candidates: Vec<CandidateNumber>,
 }
 
 impl Shown {
-    pub fn new(message: MessageNumber, errand: Errand, candidates: Vec<CandidateNumber>) -> Self {
+    pub fn new(message: MessageId, errand: Errand, candidates: Vec<CandidateNumber>) -> Self {
         Self {
             message,
             errand,
@@ -36,7 +36,7 @@ impl Shown {
         }
     }
 
-    pub fn message(&self) -> MessageNumber {
+    pub fn message(&self) -> MessageId {
         self.message
     }
 
@@ -55,7 +55,7 @@ pub struct Briefing<'a> {
     person: &'a Person,
     lines: Vec<Line<'a>>,
     // the first message the turn answers, by which the turn is told from every other
-    first: MessageNumber,
+    first: MessageId,
     open: &'a [Errand],
     shown: &'a [Shown],
 }
@@ -64,7 +64,7 @@ impl<'a> Briefing<'a> {
     pub fn new(
         person: &'a Person,
         lines: Vec<Line<'a>>,
-        first: MessageNumber,
+        first: MessageId,
         open: &'a [Errand],
         shown: &'a [Shown],
     ) -> Self {
@@ -85,7 +85,7 @@ impl<'a> Briefing<'a> {
         &self.lines
     }
 
-    pub fn first(&self) -> MessageNumber {
+    pub fn first(&self) -> MessageId {
         self.first
     }
 

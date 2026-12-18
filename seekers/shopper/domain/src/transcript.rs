@@ -1,5 +1,5 @@
 use crate::answer::Answer;
-use crate::message::{Message, MessageNumber};
+use crate::message::Message;
 
 // a line of a person's chat with the shopper, as the agent reads it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,7 +8,8 @@ pub enum Line<'a> {
     Answered(&'a Answer),
 }
 
-// a person's chat with the shopper as kept: what they wrote and what it answered, in the order of the talk
+// a person's talk with the shopper as kept: what they wrote and what it answered, each in the order kept, which is the
+// order of the talk over every bot it went through
 pub struct Transcript {
     messages: Vec<Message>,
     answers: Vec<Answer>,
@@ -22,34 +23,30 @@ impl Transcript {
         Self { messages, answers }
     }
 
-    // what the person wrote after the newest message an answer read
+    // what the person wrote after the message the newest answer read: all of it, when that message is older than any
+    // kept here
     pub fn waiting(&self) -> Vec<&Message> {
-        let answered = self.answers.iter().map(Answer::answering).max();
+        let read = self.answers.last().map(Answer::answering);
+        let read = self.messages.iter().rposition(|message| Some(message.id()) == read);
+        let unread = read.map_or(0, |read| read + 1);
 
-        match answered {
-            Some(answered) => {
-                self.messages.iter().filter(|message| message.number() > answered).collect()
-            }
-            None => self.messages.iter().collect(),
-        }
+        self.messages[unread..].iter().collect()
     }
 
-    // the messages its person replied to
-    pub fn replied_to(&self) -> Vec<MessageNumber> {
-        self.messages.iter().filter_map(Message::replying_to).collect()
-    }
-
-    // its newest lines in the order of the talk
+    // its newest lines in the order of the talk: an answer right after the newest message it read, and one whose
+    // message is older than any kept here first
     pub fn lines(&self) -> Vec<Line<'_>> {
-        let wrote = self.messages.iter().map(Line::Wrote);
-        let answered = self.answers.iter().map(Line::Answered);
-        let mut lines = wrote.chain(answered).collect::<Vec<_>>();
-
-        // a message falls by its number, and an answer right after the newest message it read
-        lines.sort_by_key(|line| match line {
-            Line::Wrote(message) => (message.number(), 0),
-            Line::Answered(answer) => (answer.answering(), 1),
+        let older = self.answers.iter().filter(|answer| {
+            self.messages.iter().all(|message| message.id() != answer.answering())
         });
+
+        let mut lines = older.map(Line::Answered).collect::<Vec<_>>();
+        for message in &self.messages {
+            lines.push(Line::Wrote(message));
+
+            let answers = self.answers.iter().filter(|answer| answer.answering() == message.id());
+            lines.extend(answers.map(Line::Answered));
+        }
 
         let skipped = lines.len().saturating_sub(Self::SHOWN);
         lines.into_iter().skip(skipped).collect()
@@ -59,19 +56,26 @@ impl Transcript {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::message::MessageNumber;
+    use crate::message::{MessageId, MessageNumber};
     use crate::people::TelegramId;
 
     #[test]
-    fn a_transcript_reads_in_the_order_of_the_talk_and_waits_on_what_came_after_the_last_answer() {
+    fn a_transcript_reads_in_the_order_kept_over_both_bots_and_waits_on_what_came_after_the_last_answer()
+     {
         let john = TelegramId::new(100);
+        let old_bot = |number| MessageId::new(TelegramId::new(1), john, MessageNumber::new(number));
+        let new_bot = |number| MessageId::new(TelegramId::new(2), john, MessageNumber::new(number));
         let transcript = Transcript::new(
             vec![
-                Message::new(john, MessageNumber::new(4), "Grey, please"),
-                Message::new(john, MessageNumber::new(1), "A sofa"),
-                Message::new(john, MessageNumber::new(2), "Under 500 AED"),
+                Message::new(old_bot(7), "A sofa"),
+                Message::new(old_bot(8), "Under 500 AED"),
+                Message::new(new_bot(1), "Grey, please"),
+                Message::new(new_bot(3), "Or beige"),
             ],
-            vec![Answer::new(john, MessageNumber::new(2), "Which colour?")],
+            vec![
+                Answer::new(old_bot(5), "Hi!"),
+                Answer::new(old_bot(8), "Which colour?"),
+            ],
         );
 
         let lines = transcript
@@ -87,12 +91,14 @@ mod tests {
         assert_eq!(
             lines,
             [
+                "shopper: Hi!",
                 "John: A sofa",
                 "John: Under 500 AED",
                 "shopper: Which colour?",
-                "John: Grey, please"
+                "John: Grey, please",
+                "John: Or beige"
             ]
         );
-        assert_eq!(waiting, ["Grey, please"]);
+        assert_eq!(waiting, ["Grey, please", "Or beige"]);
     }
 }

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use llm::conversation::{Block, Conversation, Ending, Message, Reply, Talk};
 use shopper_actions::agent::{Agent, AgentError, Briefing};
 use shopper_domain::answer::Delivery;
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::MessageId;
 use shopper_domain::transcript::Line;
 use tracing::info;
 
@@ -32,7 +32,7 @@ impl<'a> LlmAgent<'a> {
     }
 
     // what a message replies to, by what was in it
-    fn replied_to(briefing: &Briefing<'_>, replied: MessageNumber) -> String {
+    fn replied_to(briefing: &Briefing<'_>, replied: MessageId) -> String {
         let shown = briefing.shown().iter().find(|shown| shown.message() == replied);
         if let Some(shown) = shown {
             let errand = ErrandText::new(shown.errand());
@@ -171,7 +171,7 @@ mod tests {
     use shopper_domain::answer::Answer;
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId};
     use shopper_domain::fact::Fact;
-    use shopper_domain::message::Message as Written;
+    use shopper_domain::message::{Message as Written, MessageNumber};
     use shopper_domain::people::{Person, TelegramId};
     use shopper_domain::search::FinderId;
 
@@ -207,14 +207,19 @@ mod tests {
     async fn a_turn_reads_the_chat_then_what_was_shown_and_the_open_errands_and_answers_once_its_tools_are_done()
      {
         let john = Person::new("John Doe", TelegramId::new(100));
-        let written = |number: i64, text: &str, replying_to: Option<i64>| {
-            Written::new(john.telegram(), MessageNumber::new(number), text)
-                .with_replying_to(replying_to.map(MessageNumber::new))
+        let message = |number| {
+            MessageId::new(
+                TelegramId::new(1),
+                john.telegram(),
+                MessageNumber::new(number),
+            )
         };
-        let greeting = Answer::new(john.telegram(), MessageNumber::new(1), "Hi!");
+        let written = |number: i64, text: &str, replying_to: Option<i64>| {
+            Written::new(message(number), text).with_replying_to(replying_to.map(message))
+        };
+        let greeting = Answer::new(message(1), "Hi!");
         let sofa = written(2, "A sofa", None);
-        let colour = Answer::new(john.telegram(), MessageNumber::new(2), "Which colour?")
-            .sent(MessageNumber::new(3));
+        let colour = Answer::new(message(2), "Which colour?").sent(message(3));
         let grey = written(4, "Grey", Some(3));
         let there = written(7, "Is the second one still there?", Some(6));
         let stop = written(8, "And this can stop", Some(5));
@@ -244,8 +249,8 @@ mod tests {
         let bike_errand = errand(100, 2, &["bike"]);
         let both = vec![CandidateNumber::new(1), CandidateNumber::new(2)];
         let shown = [
-            Shown::new(MessageNumber::new(5), bike_errand.clone(), Vec::new()),
-            Shown::new(MessageNumber::new(6), sofa_errand.clone(), both),
+            Shown::new(message(5), bike_errand.clone(), Vec::new()),
+            Shown::new(message(6), sofa_errand.clone(), both),
         ];
 
         let sources_call = ToolCall::new(
@@ -269,15 +274,14 @@ mod tests {
         let broker = FakeBroker::new(connection, Vec::new());
         let errands = FakeErrands::new();
         let chat = FakeChat::new();
-        let bot = TelegramId::new(1);
         let agent = LlmAgent::new(
             Talk::new(Box::new(model), 10),
-            ShopperTools::new(bot, &errands, &errands, &errands, &errands, &broker, &chat),
+            ShopperTools::new(&errands, &errands, &errands, &errands, &broker, &chat),
             Duration::from_secs(120),
         );
 
         let open = [bike_errand.clone()];
-        let briefing = Briefing::new(&john, lines, MessageNumber::new(4), &open, &shown);
+        let briefing = Briefing::new(&john, lines, message(4), &open, &shown);
         let said = agent.take_turn(&briefing).await;
 
         let bike_line = format!(

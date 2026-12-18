@@ -64,11 +64,11 @@ impl<'a> TakeTurn<'a> {
 
         let open = self.errands.open(person.telegram()).await?;
         let shown = self.shown(person, &waiting).await?;
-        let briefing = Briefing::new(person, transcript.lines(), first.number(), &open, &shown);
+        let briefing = Briefing::new(person, transcript.lines(), first.id(), &open, &shown);
 
         match self.agent.take_turn(&briefing).await {
             Ok(said) => {
-                let answer = Answer::new(person.telegram(), newest.number(), &said);
+                let answer = Answer::new(newest.id(), &said);
                 self.answers.add(&answer).await?;
 
                 Ok(Turn::Answered(answer))
@@ -76,7 +76,7 @@ impl<'a> TakeTurn<'a> {
             Err(error) => {
                 let excuse =
                     "Sorry, I can't answer just now. Please write again in a little while.";
-                let answer = Answer::new(person.telegram(), newest.number(), excuse);
+                let answer = Answer::new(newest.id(), excuse);
                 self.answers.add(&answer).await?;
 
                 Ok(Turn::Excused(answer, error))
@@ -84,28 +84,24 @@ impl<'a> TakeTurn<'a> {
         }
     }
 
-    // what the person was shown lately, and whatever older they reply to now, in the order it was sent
+    // whatever older they reply to now, in the order replied, then what they were shown lately, oldest first
     async fn shown(&self, person: &Person, waiting: &[&Message]) -> Result<Vec<Shown>, StoreError> {
-        let mut showings = self.showings.recent(person.telegram(), Self::SHOWN).await?;
+        let recent = self.showings.recent(person.telegram(), Self::SHOWN).await?;
 
+        let mut showings: Vec<Showing> = Vec::new();
         for replied in waiting.iter().filter_map(|message| message.replying_to()) {
-            if showings.iter().any(|showing| showing.message() == replied) {
+            if recent.iter().chain(&showings).any(|showing| showing.message() == replied) {
                 continue;
             }
-            if let Some(showing) = self.showings.find(person.telegram(), replied).await? {
+            if let Some(showing) = self.showings.find(replied).await? {
                 showings.push(showing);
                 continue;
             }
-            if let Some(live) = self.live_messages.find(person.telegram(), replied).await? {
-                showings.push(Showing::new(
-                    live.person(),
-                    live.message(),
-                    live.errand(),
-                    Vec::new(),
-                ));
+            if let Some(live) = self.live_messages.find(replied).await? {
+                showings.push(Showing::new(live.message(), live.errand(), Vec::new()));
             }
         }
-        showings.sort_by_key(Showing::message);
+        showings.extend(recent);
 
         let mut shown = Vec::new();
         for showing in showings {
@@ -123,7 +119,7 @@ impl<'a> TakeTurn<'a> {
 mod tests {
     use shopper_domain::batch::{Batch, Write};
     use shopper_domain::candidate::CandidateNumber;
-    use shopper_domain::message::MessageNumber;
+    use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
     use shopper_domain::showing::LiveMessage;
 
@@ -145,8 +141,15 @@ mod tests {
         ]);
         let take_turn = TakeTurn::new(&messages, &answers, &errands, &errands, &errands, &agent);
 
-        let sofa = Message::new(john.telegram(), MessageNumber::new(1), "A sofa");
-        let budget = Message::new(john.telegram(), MessageNumber::new(2), "Under 500 AED");
+        let message = |number| {
+            MessageId::new(
+                TelegramId::new(1),
+                john.telegram(),
+                MessageNumber::new(number),
+            )
+        };
+        let sofa = Message::new(message(1), "A sofa");
+        let budget = Message::new(message(2), "Under 500 AED");
         messages.add(&sofa).await.unwrap();
         messages.add(&budget).await.unwrap();
         let first = take_turn.run(&john).await.unwrap();
@@ -163,7 +166,7 @@ mod tests {
             .await
             .unwrap();
 
-        let colour = Message::new(john.telegram(), MessageNumber::new(4), "Grey");
+        let colour = Message::new(message(4), "Grey");
         messages.add(&colour).await.unwrap();
         let second = take_turn.run(&john).await.unwrap();
         let third = take_turn.run(&john).await.unwrap();
@@ -216,12 +219,19 @@ mod tests {
         let errands = FakeErrands::new();
         let agent = FakeAgent::new(vec![Ok("Noted".to_owned())]);
 
+        let message = |number| {
+            MessageId::new(
+                TelegramId::new(1),
+                john.telegram(),
+                MessageNumber::new(number),
+            )
+        };
+
         // five messages with picks, and before them all the live message of the first errand
         for number in 1..=5_u32 {
             let errand = errand(100, number, &[&format!("sofa {number}")]);
-            let message = MessageNumber::new(10 + i64::from(number));
             let shown = vec![CandidateNumber::new(1)];
-            let showing = Showing::new(john.telegram(), message, errand.id(), shown);
+            let showing = Showing::new(message(10 + i64::from(number)), errand.id(), shown);
 
             let mut batch = Batch::new();
             batch.write(Write::NewErrand(errand.clone()));
@@ -229,13 +239,13 @@ mod tests {
             errands.commit(&batch).await.unwrap();
 
             if number == 1 {
-                let live = LiveMessage::new(errand.id(), john.telegram(), MessageNumber::new(9));
+                let live = LiveMessage::new(errand.id(), message(9));
                 errands.put(&live).await.unwrap();
             }
         }
         for (number, replying_to) in [(30, 9), (31, 12), (32, 14)] {
-            let why = Message::new(john.telegram(), MessageNumber::new(number), "Too wide")
-                .with_replying_to(Some(MessageNumber::new(replying_to)));
+            let why = Message::new(message(number), "Too wide")
+                .with_replying_to(Some(message(replying_to)));
             messages.add(&why).await.unwrap();
         }
 

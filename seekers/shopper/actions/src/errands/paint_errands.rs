@@ -98,7 +98,7 @@ impl<'a> PaintErrands<'a> {
         let live = self.live_messages.by_errand(errand.id()).await?;
 
         let live = match live.filter(|live| !live.is_settled()) {
-            Some(live) => {
+            Some(live) if live.message().bot() == self.chat.bot() => {
                 match self.chat.redraw_progress(&live, progress).await {
                     Ok(()) => {}
                     // its person deleted it: the errand goes on, and its answer still comes
@@ -110,11 +110,17 @@ impl<'a> PaintErrands<'a> {
 
                 live
             }
+            // only the bot that sent a message can change it: one the shopper no longer talks through leaves it as it
+            // was, and an errand that ended there tells its end in its answer
+            Some(live) if progress.is_over() => {
+                self.live_messages.put(&live.with_settled(true)).await?;
+                return Ok(false);
+            }
             None if progress.is_over() => return Ok(false),
-            None => {
+            Some(_) | None => {
                 let message = self.chat.show_progress(errand.person(), progress).await?;
 
-                LiveMessage::new(errand.id(), errand.person(), message)
+                LiveMessage::new(errand.id(), message)
             }
         };
         self.live_messages.put(&live.with_settled(progress.is_over())).await?;
@@ -127,6 +133,7 @@ impl<'a> PaintErrands<'a> {
 mod tests {
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{GoalChange, NewWant, Terms};
+    use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::search::FinderId;
     use shopper_domain::step::Work;
     use time::Duration;
@@ -221,7 +228,7 @@ mod tests {
         while paint.run(john, &mut drawn).await.unwrap() {}
 
         let live = errands.live_messages().await;
-        let live = live.iter().map(|live| (live.message().value(), live.is_settled()));
+        let live = live.iter().map(|live| (live.message().number().value(), live.is_settled()));
         assert_eq!(live.collect::<Vec<_>>(), [(502, false)]);
         assert_eq!(
             chat.done().await,
@@ -231,5 +238,39 @@ mod tests {
                 "to 100: sofa, Searching, 0 found",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_errand_drawn_by_a_bot_no_longer_talked_through_is_drawn_anew_unless_it_ended() {
+        let errands = FakeErrands::new();
+        let chat = FakeChat::new();
+        let paint = PaintErrands::new(&errands, &errands, &chat);
+        let john = TelegramId::new(100);
+        let sofa = errand(100, 1, &["sofa"]);
+        let bike = errand(100, 2, &["bike"]);
+        for errand in [&sofa, &bike] {
+            errands.commit(errand.clone().started().batch()).await.unwrap();
+        }
+
+        let old_bot = |number| MessageId::new(TelegramId::new(2), john, MessageNumber::new(number));
+        errands.put(&LiveMessage::new(sofa.id(), old_bot(40))).await.unwrap();
+        errands.put(&LiveMessage::new(bike.id(), old_bot(41))).await.unwrap();
+        let take_fact = TakeFact::new(&errands, &errands);
+        take_fact.run(bike.id(), &Fact::Stopped, bike.started_at()).await.unwrap();
+
+        let mut drawn = Drawn::new();
+        while paint.run(john, &mut drawn).await.unwrap() {}
+
+        let live = errands.live_messages().await;
+        let live = live.iter().map(|live| {
+            let message = live.message();
+            (
+                message.bot().value(),
+                message.number().value(),
+                live.is_settled(),
+            )
+        });
+        assert_eq!(live.collect::<Vec<_>>(), [(1, 501, false), (2, 41, true)]);
+        assert_eq!(chat.done().await, ["to 100: sofa, Searching, 0 found"]);
     }
 }

@@ -53,7 +53,7 @@ impl<'a> SendAnswers<'a> {
 
 #[cfg(test)]
 mod tests {
-    use shopper_domain::message::MessageNumber;
+    use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
 
     use super::*;
@@ -76,24 +76,16 @@ mod tests {
         .await;
         let send = SendAnswers::new(&answers, &chat);
 
-        let blank = Answer::new(john.telegram(), MessageNumber::new(1), " ");
-        answers.add(&blank).await.unwrap();
-        answers
-            .add(&Answer::new(
+        let message = |number| {
+            MessageId::new(
+                TelegramId::new(1),
                 john.telegram(),
-                MessageNumber::new(2),
-                "Which colour?",
-            ))
-            .await
-            .unwrap();
-        answers
-            .add(&Answer::new(
-                john.telegram(),
-                MessageNumber::new(4),
-                "Grey it is",
-            ))
-            .await
-            .unwrap();
+                MessageNumber::new(number),
+            )
+        };
+        answers.add(&Answer::new(message(1), " ")).await.unwrap();
+        answers.add(&Answer::new(message(2), "Which colour?")).await.unwrap();
+        answers.add(&Answer::new(message(4), "Grey it is")).await.unwrap();
 
         let away = send.run(&john).await.map_err(|error| error.to_string());
         let sent = send.run(&john).await.unwrap();

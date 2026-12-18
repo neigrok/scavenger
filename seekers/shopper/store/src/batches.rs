@@ -65,7 +65,7 @@ mod tests {
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{Check, GoalChange, NewInquiry, WantChange, WantNumber, Weight};
     use shopper_domain::market::{Market, Segment};
-    use shopper_domain::message::MessageNumber;
+    use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
     use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing, Warning};
     use shopper_domain::report::{Answered, Claim, Report};
@@ -96,7 +96,7 @@ mod tests {
     async fn an_errand_is_read_back_at_every_stage_as_it_was_kept() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
-        let database = Database::open(&path, TelegramId::new(1)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let errands = database.errands();
         let batches = database.batches();
 
@@ -106,6 +106,7 @@ mod tests {
         let grey = sofa.searches()[0].order();
         let blue = sofa.searches()[1].order();
         let john = sofa.person();
+        let message = |number| MessageId::new(TelegramId::new(1), john, MessageNumber::new(number));
 
         let sofas = Segment::new(r#"{"want":"sofa","location":"Dubai"}"#);
         let checks = GoalChange {
@@ -216,7 +217,7 @@ mod tests {
                 Fact::Answered {
                     revision: 2,
                     round: 0,
-                    showing: Showing::new(john, MessageNumber::new(501), sofa.id(), vec![first]),
+                    showing: Showing::new(message(501), sofa.id(), vec![first]),
                 },
             ],
         ]
@@ -271,12 +272,7 @@ mod tests {
         assert_eq!(errands.recent(john, 5).await.unwrap(), [sofa.clone()]);
         assert_eq!(
             database.showings().recent(john, 5).await.unwrap(),
-            [Showing::new(
-                john,
-                MessageNumber::new(501),
-                sofa.id(),
-                vec![first]
-            )]
+            [Showing::new(message(501), sofa.id(), vec![first])]
         );
     }
 
@@ -284,7 +280,7 @@ mod tests {
     async fn a_batch_made_of_what_has_changed_since_is_refused_whole() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
-        let database = Database::open(&path, TelegramId::new(1)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let batches = database.batches();
         let steps = database.steps();
 
@@ -325,7 +321,7 @@ mod tests {
     {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
-        let database = Database::open(&path, TelegramId::new(1)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let errands = database.errands();
         let batches = database.batches();
         let steps = database.steps();
@@ -373,17 +369,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_errand_has_one_live_message_at_a_time_found_by_its_number_in_its_chat() {
+    async fn an_errand_has_one_live_message_at_a_time_found_by_its_bot_chat_and_number() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
-        let database = Database::open(&path, TelegramId::new(1)).await.unwrap();
+        let database = Database::open(&path).await.unwrap();
         let live_messages = database.live_messages();
 
         let (sofa, started) = errand(100, 1, &["sofa"]).started().into_parts();
         database.batches().commit(&started).await.unwrap();
         let john = sofa.person();
-        let first = LiveMessage::new(sofa.id(), john, MessageNumber::new(501));
-        let second = LiveMessage::new(sofa.id(), john, MessageNumber::new(510));
+        let message =
+            |bot, number| MessageId::new(TelegramId::new(bot), john, MessageNumber::new(number));
+        let first = LiveMessage::new(sofa.id(), message(1, 501));
+        // the shopper changed bots, which can't edit the first, so the errand goes on in a message of the new one
+        let second = LiveMessage::new(sofa.id(), message(2, 510));
 
         live_messages.put(&first).await.unwrap();
         live_messages.put(&first.with_settled(true)).await.unwrap();
@@ -396,16 +395,10 @@ mod tests {
             live_messages.by_errand(sofa.id()).await.unwrap(),
             Some(second)
         );
+        assert_eq!(live_messages.find(first.message()).await.unwrap(), None);
+        assert_eq!(live_messages.find(message(1, 510)).await.unwrap(), None);
         assert_eq!(
-            live_messages.find(john, first.message()).await.unwrap(),
-            None
-        );
-        assert_eq!(
-            live_messages.find(TelegramId::new(200), second.message()).await.unwrap(),
-            None
-        );
-        assert_eq!(
-            live_messages.find(john, second.message()).await.unwrap(),
+            live_messages.find(second.message()).await.unwrap(),
             Some(second)
         );
     }

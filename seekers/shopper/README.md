@@ -339,9 +339,15 @@ was shown and the live messages; markets, each segment's newest from each finder
 in the broker's log with the log's `log_id`.
 Findings and files are read from the broker, never copied, so a text the broker no longer has can't be read again.
 
-Telegram sends again what the bot didn't confirm, so a message is taken once by its chat and number. An answer is kept
-once for the newest message it read, which is how the shopper tells what waits: whatever a person wrote after their last
-answer.
+Telegram sends again what the bot didn't confirm, so a message is taken once by its bot, chat and number: each bot
+numbers its chats from 1, so the store keeps the chats of every bot the shopper talked through, and the talk goes in the
+order kept. An answer is kept once for the newest message it read, which is how the shopper tells what waits: whatever a
+person wrote after it.
+
+The shopper can change bots: put the new bot's token in `bot_token` and restart it. Errands, watches and the talk go on,
+and the agent reads the old chat as the start of the new one. A live message can be edited only by the bot that sent it,
+so an errand still going gets a new one from the new bot, and one that ended stays as it was. Each person has to start
+the new bot once before it can write to them.
 
 ## 8. Running it
 

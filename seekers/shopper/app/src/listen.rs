@@ -36,14 +36,15 @@ pub async fn listen(
 
         for heard in &heard {
             match hear.run(heard, bell.now()).await {
-                Ok(Reaction::Kept { person, message }) => {
+                Ok(Reaction::Kept(message)) => {
+                    let person = message.person();
                     let woken = turns.iter().find(|(writer, _)| writer.telegram() == person);
                     if let Some((_, wake)) = woken {
                         wake.notify_one();
                     }
 
                     // seen at once, while the turn is only beginning
-                    if let Err(error) = chat.notice(person, message).await {
+                    if let Err(error) = chat.notice(message).await {
                         warn!(%error, "a person's message can't be marked as read");
                     }
                 }

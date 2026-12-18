@@ -4,7 +4,7 @@ use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
 use shopper_domain::errand::{Errand, ErrandId};
 use shopper_domain::market::{Market, SegmentId};
-use shopper_domain::message::{Message, MessageNumber};
+use shopper_domain::message::{Message, MessageId};
 use shopper_domain::people::TelegramId;
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId};
@@ -76,11 +76,7 @@ pub trait StepRepository: Send + Sync {
 
 #[async_trait]
 pub trait ShowingRepository: Send + Sync {
-    async fn find(
-        &self,
-        person: TelegramId,
-        message: MessageNumber,
-    ) -> Result<Option<Showing>, StoreError>;
+    async fn find(&self, message: MessageId) -> Result<Option<Showing>, StoreError>;
 
     // a person's newest showings, at most `most`, oldest first
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Showing>, StoreError>;
@@ -90,11 +86,7 @@ pub trait ShowingRepository: Send + Sync {
 
 #[async_trait]
 pub trait LiveMessageRepository: Send + Sync {
-    async fn find(
-        &self,
-        person: TelegramId,
-        message: MessageNumber,
-    ) -> Result<Option<LiveMessage>, StoreError>;
+    async fn find(&self, message: MessageId) -> Result<Option<LiveMessage>, StoreError>;
 
     async fn by_errand(&self, errand: ErrandId) -> Result<Option<LiveMessage>, StoreError>;
 

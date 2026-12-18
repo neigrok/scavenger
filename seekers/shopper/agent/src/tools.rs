@@ -39,7 +39,6 @@ const MARKET_PAGE: usize = 50;
 
 // what the agent may do, the same for everyone; each turn gets a toolbox of its own, for its person alone
 pub struct ShopperTools<'a> {
-    bot: TelegramId,
     errands: &'a dyn ErrandRepository,
     showings: &'a dyn ShowingRepository,
     markets: &'a dyn MarketRepository,
@@ -51,7 +50,6 @@ pub struct ShopperTools<'a> {
 
 impl<'a> ShopperTools<'a> {
     pub fn new(
-        bot: TelegramId,
         errands: &'a dyn ErrandRepository,
         showings: &'a dyn ShowingRepository,
         markets: &'a dyn MarketRepository,
@@ -129,7 +127,6 @@ impl<'a> ShopperTools<'a> {
         ];
 
         Self {
-            bot,
             errands,
             showings,
             markets,
@@ -145,7 +142,7 @@ impl<'a> ShopperTools<'a> {
 
         TurnTools {
             person,
-            turn: TurnId::new(self.bot, person, briefing.first()),
+            turn: TurnId::new(briefing.first()),
             started: AtomicU32::new(0),
             shopper: self,
         }
@@ -487,7 +484,7 @@ mod tests {
     use shopper_actions::testing::{FakeChat, FakeErrands};
     use shopper_domain::candidate::{Find, FindingPlace, ItemId};
     use shopper_domain::fact::Fact;
-    use shopper_domain::message::MessageNumber;
+    use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::Person;
     use shopper_domain::picks::{Checked, PassedOver, Pick, Picks, Standing};
     use shopper_domain::report::{Answered, Claim, Report};
@@ -505,6 +502,11 @@ mod tests {
             ToolOutcome::Done(answer) => answer,
             ToolOutcome::Failed(reason) => format!("failed: {reason}"),
         }
+    }
+
+    // the message a turn of theirs answers from, in bot 1's chat
+    fn first(person: &Person) -> MessageId {
+        MessageId::new(TelegramId::new(1), person.telegram(), MessageNumber::new(8))
     }
 
     fn big_shop() -> FakeBroker {
@@ -528,19 +530,11 @@ mod tests {
         let broker = big_shop();
         let errands = FakeErrands::new();
         let chat = FakeChat::new();
-        let shopper = ShopperTools::new(
-            TelegramId::new(1),
-            &errands,
-            &errands,
-            &errands,
-            &errands,
-            &broker,
-            &chat,
-        );
+        let shopper = ShopperTools::new(&errands, &errands, &errands, &errands, &broker, &chat);
         let john = Person::new("John Doe", TelegramId::new(100));
         let jane = Person::new("Jane Doe", TelegramId::new(200));
-        let johns_turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[], &[]);
-        let janes_turn = Briefing::new(&jane, Vec::new(), MessageNumber::new(8), &[], &[]);
+        let johns_turn = Briefing::new(&john, Vec::new(), first(&john), &[], &[]);
+        let janes_turn = Briefing::new(&jane, Vec::new(), first(&jane), &[], &[]);
         let johns = shopper.for_turn(&johns_turn);
         let taken_again = shopper.for_turn(&johns_turn);
         let janes = shopper.for_turn(&janes_turn);
@@ -633,17 +627,9 @@ mod tests {
         let broker = big_shop();
         let errands = FakeErrands::new();
         let chat = FakeChat::new();
-        let shopper = ShopperTools::new(
-            TelegramId::new(1),
-            &errands,
-            &errands,
-            &errands,
-            &errands,
-            &broker,
-            &chat,
-        );
+        let shopper = ShopperTools::new(&errands, &errands, &errands, &errands, &broker, &chat);
         let john = Person::new("John Doe", TelegramId::new(100));
-        let turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[], &[]);
+        let turn = Briefing::new(&john, Vec::new(), first(&john), &[], &[]);
         let tools = shopper.for_turn(&turn);
 
         let question = r#"{
@@ -697,17 +683,9 @@ mod tests {
         let broker = big_shop();
         let errands = FakeErrands::new();
         let chat = FakeChat::new();
-        let shopper = ShopperTools::new(
-            TelegramId::new(1),
-            &errands,
-            &errands,
-            &errands,
-            &errands,
-            &broker,
-            &chat,
-        );
+        let shopper = ShopperTools::new(&errands, &errands, &errands, &errands, &broker, &chat);
         let john = Person::new("John Doe", TelegramId::new(100));
-        let turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[], &[]);
+        let turn = Briefing::new(&john, Vec::new(), first(&john), &[], &[]);
         let tools = shopper.for_turn(&turn);
 
         let sofa = r#"{
@@ -805,17 +783,9 @@ mod tests {
         let broker = big_shop();
         let errands = FakeErrands::new();
         let chat = FakeChat::new();
-        let shopper = ShopperTools::new(
-            TelegramId::new(1),
-            &errands,
-            &errands,
-            &errands,
-            &errands,
-            &broker,
-            &chat,
-        );
+        let shopper = ShopperTools::new(&errands, &errands, &errands, &errands, &broker, &chat);
         let john = Person::new("John Doe", TelegramId::new(100));
-        let turn = Briefing::new(&john, Vec::new(), MessageNumber::new(8), &[], &[]);
+        let turn = Briefing::new(&john, Vec::new(), first(&john), &[], &[]);
         let tools = shopper.for_turn(&turn);
         let sofa = r#"{"title": "A sofa", "wants": [{"name": "sofa", "terms": {"want": "sofa"}}], "checks": []}"#;
         outcome(&tools, "start_errand", sofa).await;
@@ -869,8 +839,7 @@ mod tests {
                 revision: 1,
                 round: 0,
                 showing: Showing::new(
-                    john.telegram(),
-                    MessageNumber::new(501),
+                    MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(501)),
                     id,
                     vec![number(2)],
                 ),

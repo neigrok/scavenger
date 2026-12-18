@@ -1,5 +1,5 @@
-use shopper_domain::message::{Message, MessageNumber};
-use shopper_domain::people::{People, TelegramId};
+use shopper_domain::message::{Message, MessageId};
+use shopper_domain::people::People;
 use time::OffsetDateTime;
 
 use crate::chat::{Chat, ChatError, Heard};
@@ -20,10 +20,7 @@ pub enum HearError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reaction {
     // a person's words wait for their answer
-    Kept {
-        person: TelegramId,
-        message: MessageNumber,
-    },
+    Kept(MessageId),
     AskedForWords,
     Pressed(Pressed),
     ToldTheirId,
@@ -55,20 +52,18 @@ impl<'a> Hear<'a> {
     }
 
     pub async fn run(&self, heard: &Heard, now: OffsetDateTime) -> Result<Reaction, HearError> {
-        let (from, number, words, replying_to) = match heard {
+        let (id, words, replying_to) = match heard {
             Heard::Message {
-                from,
-                number,
+                message,
                 words,
                 replying_to,
-            } => (*from, *number, words, *replying_to),
+            } => (*message, words, *replying_to),
             Heard::Press {
                 id,
-                from,
                 message,
                 button,
             } => {
-                let pressed = self.press_button.run(id, *from, *message, *button, now).await?;
+                let pressed = self.press_button.run(id, *message, *button, now).await?;
                 return Ok(Reaction::Pressed(pressed));
             }
             Heard::Group(group) => {
@@ -77,33 +72,32 @@ impl<'a> Hear<'a> {
             }
         };
 
-        let Some(person) = self.people.find(from) else {
+        let from = id.person();
+        if self.people.find(from).is_none() {
             let told = format!(
                 "I work only for the people on my list. Your Telegram id is {from}: send it to whoever runs me, \
                  to be added."
             );
             self.chat.say(from, &told).await?;
             return Ok(Reaction::ToldTheirId);
-        };
+        }
 
         let Some(words) = words else {
             self.chat.say(from, "I read only words: say it in a message.").await?;
             return Ok(Reaction::AskedForWords);
         };
 
-        let message = Message::new(person.telegram(), number, words).with_replying_to(replying_to);
+        let message = Message::new(id, words).with_replying_to(replying_to);
         self.messages.add(&message).await?;
 
-        Ok(Reaction::Kept {
-            person: person.telegram(),
-            message: number,
-        })
+        Ok(Reaction::Kept(id))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use shopper_domain::people::Person;
+    use shopper_domain::message::MessageNumber;
+    use shopper_domain::people::{Person, TelegramId};
     use time::macros::datetime;
 
     use super::*;
@@ -119,22 +113,26 @@ mod tests {
         let press_button = PressButton::new(&errands, &errands, &errands, &errands, &chat);
         let hear = Hear::new(&people, &messages, press_button, &chat);
 
+        let message = |person, number| {
+            MessageId::new(
+                TelegramId::new(1),
+                TelegramId::new(person),
+                MessageNumber::new(number),
+            )
+        };
         let heard = [
             Heard::Message {
-                from: TelegramId::new(100),
-                number: MessageNumber::new(1),
+                message: message(100, 1),
                 words: Some("A grey sofa".to_owned()),
                 replying_to: None,
             },
             Heard::Message {
-                from: TelegramId::new(100),
-                number: MessageNumber::new(2),
+                message: message(100, 2),
                 words: None,
                 replying_to: None,
             },
             Heard::Message {
-                from: TelegramId::new(300),
-                number: MessageNumber::new(1),
+                message: message(300, 1),
                 words: Some("Hello".to_owned()),
                 replying_to: None,
             },
@@ -152,10 +150,7 @@ mod tests {
         assert_eq!(
             reactions,
             [
-                Reaction::Kept {
-                    person: TelegramId::new(100),
-                    message: MessageNumber::new(1)
-                },
+                Reaction::Kept(message(100, 1)),
                 Reaction::AskedForWords,
                 Reaction::ToldTheirId,
                 Reaction::LeftGroup

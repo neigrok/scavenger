@@ -1,12 +1,11 @@
-use crate::message::MessageNumber;
-use crate::people::TelegramId;
+use crate::message::MessageId;
 
 // whether an answer has reached its person: one kept but unsent goes out on the next try
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Unsent,
-    // as this message of their chat, for those sent since it is kept
-    Sent(Option<MessageNumber>),
+    // as this message, for those sent since it is kept; the bot it went through may be another than the one it answers
+    Sent(Option<MessageId>),
     // the chat won't take it, however often it is tried
     Refused,
 }
@@ -14,16 +13,14 @@ pub enum Delivery {
 // what the shopper answered a person, to everything they wrote up to the message it names
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
-    person: TelegramId,
-    answering: MessageNumber,
+    answering: MessageId,
     text: String,
     delivery: Delivery,
 }
 
 impl Answer {
-    pub fn new(person: TelegramId, answering: MessageNumber, text: &str) -> Self {
+    pub fn new(answering: MessageId, text: &str) -> Self {
         Self {
-            person,
             answering,
             text: text.to_owned(),
             delivery: Delivery::Unsent,
@@ -34,7 +31,7 @@ impl Answer {
         Self { delivery, ..self }
     }
 
-    pub fn sent(self, message: MessageNumber) -> Self {
+    pub fn sent(self, message: MessageId) -> Self {
         self.with_delivery(Delivery::Sent(Some(message)))
     }
 
@@ -42,11 +39,7 @@ impl Answer {
         self.with_delivery(Delivery::Refused)
     }
 
-    pub fn person(&self) -> TelegramId {
-        self.person
-    }
-
-    pub fn answering(&self) -> MessageNumber {
+    pub fn answering(&self) -> MessageId {
         self.answering
     }
 

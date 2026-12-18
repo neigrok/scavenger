@@ -86,7 +86,7 @@ impl<'a> ShowCandidates<'a> {
         let photos = Findings::new(self.broker).photos(&candidates).await?;
         let message = self.chat.show_candidates(person, &candidates, &photos).await?;
 
-        let showing = Showing::new(person, message, id, numbers.to_vec());
+        let showing = Showing::new(message, id, numbers.to_vec());
         self.showings.add(&showing).await?;
 
         Ok(errand)

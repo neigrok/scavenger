@@ -6,14 +6,14 @@ use async_trait::async_trait;
 use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId};
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::Errand;
-use shopper_domain::message::MessageNumber;
+use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Picks};
 use shopper_domain::progress::Progress;
 use shopper_domain::showing::LiveMessage;
 use shopper_domain::watch::Round;
 use telegram_bot::bot::{Bot, BotError};
-use telegram_bot::ids::{ChatId, MessageId, PressId as BotPressId, UpdateId};
+use telegram_bot::ids::{ChatId, MessageId as BotMessageId, PressId as BotPressId, UpdateId};
 use telegram_bot::messages::Text;
 use telegram_bot::pages::Page;
 use telegram_bot::updates::{ChatKind, Event};
@@ -27,12 +27,18 @@ use crate::pages::{
 // what people write to the shopper's bot, as `Heard`, a batch at a time
 pub struct TelegramInbox {
     bot: Bot,
+    // the bot's own account, whose chats the messages are in
+    account: TelegramId,
     last: Option<UpdateId>,
 }
 
 impl TelegramInbox {
-    pub fn new(bot: Bot) -> Self {
-        Self { bot, last: None }
+    pub fn new(bot: Bot, account: TelegramId) -> Self {
+        Self {
+            bot,
+            account,
+            last: None,
+        }
     }
 
     // waits up to `wait` for something to come; listening again confirms the batch before
@@ -46,15 +52,16 @@ impl TelegramInbox {
             match update.event() {
                 Event::Message(message) => {
                     let chat = message.chat();
+                    let person = TelegramId::new(chat.id().value());
+                    let in_chat = |number: BotMessageId| {
+                        MessageId::new(self.account, person, MessageNumber::new(number.value()))
+                    };
 
                     match chat.kind() {
                         ChatKind::Private => heard.push(Heard::Message {
-                            from: TelegramId::new(chat.id().value()),
-                            number: MessageNumber::new(message.id().value()),
+                            message: in_chat(message.id()),
                             words: message.text().map(str::to_owned),
-                            replying_to: message
-                                .replying_to()
-                                .map(|replied| MessageNumber::new(replied.value())),
+                            replying_to: message.replying_to().map(in_chat),
                         }),
                         ChatKind::Group | ChatKind::Channel => {
                             heard.push(Heard::Group(GroupId::new(chat.id().value())));
@@ -70,10 +77,12 @@ impl TelegramInbox {
                         continue;
                     };
 
+                    let person = TelegramId::new(press.chat().value());
+                    let number = MessageNumber::new(press.message().value());
+
                     heard.push(Heard::Press {
                         id: PressId::new(press.id().as_str()),
-                        from: TelegramId::new(press.chat().value()),
-                        message: MessageNumber::new(press.message().value()),
+                        message: MessageId::new(self.account, person, number),
                         button,
                     });
                 }
@@ -99,6 +108,8 @@ impl TelegramInbox {
 // what the shopper says and shows through its bot
 pub struct TelegramChat {
     bot: Bot,
+    // the bot's own account, whose chats hold what it sends
+    account: TelegramId,
 }
 
 impl TelegramChat {
@@ -107,20 +118,37 @@ impl TelegramChat {
     // the hours its people are awake, by their time
     const DAYTIME: Range<u8> = 8..23;
 
-    pub fn new(bot: Bot) -> Self {
-        Self { bot }
+    pub fn new(bot: Bot, account: TelegramId) -> Self {
+        Self { bot, account }
     }
 
-    async fn send(
-        &self,
-        doing: &str,
-        to: TelegramId,
-        page: &Page,
-    ) -> Result<MessageNumber, ChatError> {
+    async fn send(&self, doing: &str, to: TelegramId, page: &Page) -> Result<MessageId, ChatError> {
         let sent = self.bot.send_page(ChatId::new(to.value()), page).await;
         let number = sent.map_err(|error| Self::trouble(doing, error))?;
 
-        Ok(MessageNumber::new(number.value()))
+        Ok(self.sent_as(to, number))
+    }
+
+    // what the bot sent, as the shopper knows it
+    fn sent_as(&self, to: TelegramId, number: BotMessageId) -> MessageId {
+        MessageId::new(self.account, to, MessageNumber::new(number.value()))
+    }
+
+    // a message as the Bot API finds it: in a chat of this bot alone
+    fn found(&self, doing: &str, message: MessageId) -> Result<(ChatId, BotMessageId), ChatError> {
+        if message.bot() != self.account {
+            return Err(ChatError::Refused {
+                doing: doing.to_owned(),
+                reason: format!(
+                    "the message is in a chat of bot {}, not of this one",
+                    message.bot()
+                ),
+            });
+        }
+
+        let chat = ChatId::new(message.person().value());
+
+        Ok((chat, BotMessageId::new(message.number().value())))
     }
 
     // the Bot API's troubles by what can be done about them; an answer that no longer reads came after the bot did
@@ -146,7 +174,11 @@ impl TelegramChat {
 
 #[async_trait]
 impl Chat for TelegramChat {
-    async fn say(&self, to: TelegramId, text: &str) -> Result<MessageNumber, ChatError> {
+    fn bot(&self) -> TelegramId {
+        self.account
+    }
+
+    async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError> {
         let chat = ChatId::new(to.value());
 
         // what Telegram can't read as Markdown is said as it is written
@@ -156,24 +188,21 @@ impl Chat for TelegramChat {
         };
         let number = sent.map_err(|error| Self::trouble("say a line", error))?;
 
-        Ok(MessageNumber::new(number.value()))
+        Ok(self.sent_as(to, number))
     }
 
-    async fn notice(&self, from: TelegramId, message: MessageNumber) -> Result<(), ChatError> {
-        let chat = ChatId::new(from.value());
-        let message = MessageId::new(message.value());
+    async fn notice(&self, message: MessageId) -> Result<(), ChatError> {
+        let doing = "show that a message is read";
+        let (chat, message) = self.found(doing, message)?;
 
-        self.bot
-            .react(chat, message, Self::READ)
-            .await
-            .map_err(|error| Self::trouble("show that a message is read", error))
+        self.bot.react(chat, message, Self::READ).await.map_err(|error| Self::trouble(doing, error))
     }
 
     async fn show_progress(
         &self,
         to: TelegramId,
         progress: &Progress,
-    ) -> Result<MessageNumber, ChatError> {
+    ) -> Result<MessageId, ChatError> {
         self.send("show how an errand is going", to, &progress_page(progress)).await
     }
 
@@ -182,13 +211,13 @@ impl Chat for TelegramChat {
         live: &LiveMessage,
         progress: &Progress,
     ) -> Result<(), ChatError> {
-        let chat = ChatId::new(live.person().value());
-        let message = MessageId::new(live.message().value());
+        let doing = "redraw how an errand is going";
+        let (chat, message) = self.found(doing, live.message())?;
 
         self.bot
             .edit_page(chat, message, &progress_page(progress))
             .await
-            .map_err(|error| Self::trouble("redraw how an errand is going", error))
+            .map_err(|error| Self::trouble(doing, error))
     }
 
     async fn show_ending(
@@ -196,7 +225,7 @@ impl Chat for TelegramChat {
         errand: &Errand,
         ending: &Ending,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError> {
+    ) -> Result<MessageId, ChatError> {
         let page = ending_page(errand, ending, photos);
 
         self.send("show what an errand came to", errand.person(), &page).await
@@ -209,7 +238,7 @@ impl Chat for TelegramChat {
         round: &Round,
         picks: &Picks,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError> {
+    ) -> Result<MessageId, ChatError> {
         let chat = ChatId::new(errand.person().value());
         let page = news_page(errand, round, picks, photos);
 
@@ -220,7 +249,7 @@ impl Chat for TelegramChat {
         };
         let number = sent.map_err(|error| Self::trouble("show what a watch found", error))?;
 
-        Ok(MessageNumber::new(number.value()))
+        Ok(self.sent_as(errand.person(), number))
     }
 
     async fn show_candidates(
@@ -228,7 +257,7 @@ impl Chat for TelegramChat {
         to: TelegramId,
         candidates: &[&Candidate],
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageNumber, ChatError> {
+    ) -> Result<MessageId, ChatError> {
         self.send(
             "show what was found",
             to,
