@@ -18,7 +18,7 @@ pub struct KeepReading<'a> {
     posts: &'a dyn PostRepository,
     ads: &'a dyn AdRepository,
     reader: &'a dyn AdReader,
-    horizon: time::Duration,
+    reach: time::Duration,
     news: &'a watch::Sender<()>,
 }
 
@@ -27,14 +27,14 @@ impl<'a> KeepReading<'a> {
         posts: &'a dyn PostRepository,
         ads: &'a dyn AdRepository,
         reader: &'a dyn AdReader,
-        horizon: time::Duration,
+        reach: time::Duration,
         news: &'a watch::Sender<()>,
     ) -> Self {
         Self {
             posts,
             ads,
             reader,
-            horizon,
+            reach,
             news,
         }
     }
@@ -42,7 +42,7 @@ impl<'a> KeepReading<'a> {
     // never ends
     pub async fn run(&self) {
         loop {
-            let since = OffsetDateTime::now_utc() - self.horizon;
+            let since = OffsetDateTime::now_utc() - self.reach;
 
             match ReadPosts::new(self.posts, self.ads, self.reader).run(since, BATCH).await {
                 // more may be waiting than one batch holds

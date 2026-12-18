@@ -38,7 +38,7 @@ impl Delivery {
             post: ad.post(),
             key: format!("telegram:{}:{number}:{}", chat.id(), prices.join("|")),
             title,
-            url: format!("https://t.me/{}/{number}", chat.username()),
+            url: chat.post_url(number),
             reference: format!("{}/{number}", chat.username()),
             observed_at: ad.revision(),
         }

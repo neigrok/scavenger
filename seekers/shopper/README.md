@@ -210,7 +210,8 @@ the finders wrote it: no averages, and no scale of conditions.
   every errand that names the segment. The shopper keeps where the finding is, in `markets`, and reads its files from
   the broker.
 
-A market is told by Dubizzle for now; the shops decline such orders, as they list new things at one price.
+A market is told by Dubizzle, and by the Telegram chats from 90 days of their posts; the shops decline such orders, as
+they list new things at one price.
 
 ## 4. Choosing
 

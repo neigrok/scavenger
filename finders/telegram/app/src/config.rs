@@ -66,6 +66,7 @@ struct ConfigFile {
     chats: Option<Vec<String>>,
     region: Option<String>,
     horizon_days: Option<u32>,
+    market_days: Option<u32>,
     broker: Option<String>,
     clients: Option<PathBuf>,
     client: Option<String>,
@@ -154,6 +155,10 @@ impl Settings {
 
     pub fn horizon_days(&self) -> u32 {
         self.file.horizon_days.unwrap_or(10)
+    }
+
+    pub fn market_days(&self) -> u32 {
+        self.file.market_days.unwrap_or(90)
     }
 
     pub fn broker(&self) -> String {

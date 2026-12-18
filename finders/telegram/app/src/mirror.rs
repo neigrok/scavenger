@@ -12,7 +12,7 @@ use telegram_actions::repositories::{ChatRepository, PostRepository};
 use telegram_actions::telegram::{Joined, Telegram};
 use telegram_domain::chat::{Chat, History};
 use telegram_domain::post::Change;
-use telegram_domain::query::Query;
+use telegram_domain::query::Asked;
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
@@ -26,7 +26,7 @@ pub struct Mirror<'a> {
     operator: &'a dyn Operator,
     posts: &'a dyn PostRepository,
     chats: &'a dyn ChatRepository,
-    orders: &'a OpenOrders<Query>,
+    orders: &'a OpenOrders<Asked>,
     // the chats to watch, as configured, and where their live changes go
     chat_names: Vec<String>,
     changed: mpsc::Sender<Change>,
@@ -39,7 +39,7 @@ impl<'a> Mirror<'a> {
         operator: &'a dyn Operator,
         posts: &'a dyn PostRepository,
         chats: &'a dyn ChatRepository,
-        orders: &'a OpenOrders<Query>,
+        orders: &'a OpenOrders<Asked>,
         chat_names: Vec<String>,
         changed: mpsc::Sender<Change>,
     ) -> Self {

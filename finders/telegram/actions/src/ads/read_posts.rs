@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use telegram_domain::ad::{Ad, Readings};
 use telegram_domain::reading::AdReading;
 use time::OffsetDateTime;
@@ -13,7 +15,8 @@ pub enum ReadPostsError {
     Store(#[from] StoreError),
 }
 
-// reads one batch of the posts within the horizon whose latest revision isn't read yet, oldest first
+// reads one batch of the posts within reach whose latest revision isn't read yet, newest first: what was just posted
+// is read at once, however far back the reading still has to go
 pub struct ReadPosts<'a> {
     posts: &'a dyn PostRepository,
     ads: &'a dyn AdRepository,
@@ -43,7 +46,7 @@ impl<'a> ReadPosts<'a> {
             .filter(|post| post.readable_since(since) && readings.lack(post))
             .collect::<Vec<_>>();
 
-        unread.sort_by_key(|post| (post.posted_at(), post.id()));
+        unread.sort_by_key(|post| Reverse((post.posted_at(), post.id())));
         unread.truncate(batch);
 
         if unread.is_empty() {
@@ -77,7 +80,8 @@ mod tests {
     use crate::testing::{FakeAds, FakePosts, ScriptedAdReader, post};
 
     #[tokio::test]
-    async fn a_post_is_read_once_per_revision_and_one_the_reader_skips_is_not_read_again() {
+    async fn a_post_is_read_once_per_revision_newest_first_and_one_the_reader_skips_is_not_read_again()
+     {
         let posts = FakePosts::new();
         let ads = FakeAds::new();
         let reader = ScriptedAdReader::selling_only(&[post(1, 20).id()]);
@@ -90,9 +94,10 @@ mod tests {
         let first = action.run(since, 25).await.unwrap();
         let again = action.run(since, 25).await.unwrap();
 
-        let kinds = first.iter().map(|ad| ad.kind()).collect::<Vec<_>>();
+        let read =
+            first.iter().map(|ad| (ad.post().number().value(), ad.kind())).collect::<Vec<_>>();
 
-        assert_eq!(kinds, [AdKind::Sale, AdKind::Other]);
+        assert_eq!(read, [(21, AdKind::Other), (20, AdKind::Sale)]);
         assert!(again.is_empty());
 
         posts

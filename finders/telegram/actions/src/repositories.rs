@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use finder::answers::AnswersError;
 use finder::judge::JudgeError;
+use finder::look::LookError;
 use telegram_domain::ad::Ad;
 use telegram_domain::chat::{Chat, ChatId};
 use telegram_domain::post::{AlbumId, Post, PostId, PostNumber};
@@ -31,6 +32,12 @@ impl From<StoreError> for AnswersError {
 impl From<StoreError> for JudgeError {
     fn from(error: StoreError) -> Self {
         JudgeError::new(&error.to_string())
+    }
+}
+
+impl From<StoreError> for LookError {
+    fn from(error: StoreError) -> Self {
+        LookError::new(&error.to_string())
     }
 }
 

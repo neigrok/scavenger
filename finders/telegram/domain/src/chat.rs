@@ -81,6 +81,11 @@ impl Chat {
         &self.title
     }
 
+    // where one of its posts is read: https://t.me/baraholkadubae/20
+    pub fn post_url(&self, number: PostNumber) -> String {
+        format!("https://t.me/{}/{number}", self.username)
+    }
+
     pub fn history(&self) -> History {
         self.history
     }

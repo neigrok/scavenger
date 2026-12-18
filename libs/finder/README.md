@@ -74,7 +74,8 @@ more (`Again::Never`).
 What every finder tells alike lives in `finder_domain::market`: a price in its currency and for its time, a line of at
 most about 200 characters, every line while there are 300 or fewer and else the 100 cheapest and 200 spread evenly over
 the rest, the header, and `market.txt` and `listings.jsonl` (written here, in `courier.rs`). A finder brings only what
-it read: each listing's price, its line's parts, all it has of it in words, and whether its own page was opened.
+it read: each listing's price, its line's parts, all it has of it in words, and whether its own page was opened; and,
+where offers never end, as a chat's posts, since when they go back.
 
 ## What a look remembers
 

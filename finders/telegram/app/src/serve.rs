@@ -10,7 +10,7 @@ use operator::telegram::TelegramOperator;
 use telegram_account::account::{Api, TelegramAccount};
 use telegram_actions::ads::keep_reading::KeepReading;
 use telegram_actions::orders::judge_order::JudgeOrder;
-use telegram_actions::posts::look_through_posts::LookThroughPosts;
+use telegram_actions::orders::look_for_order::LookForOrder;
 use telegram_bot::bot::Bot;
 use telegram_bot::ids::ChatId;
 use telegram_reader::ad_reader::LlmAdReader;
@@ -82,10 +82,11 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
     let news = watch::Sender::new(());
     let horizon = time::Duration::days(i64::from(settings.horizon_days()));
-    let reading = KeepReading::new(&posts, &ads, &ad_reader, horizon, &news);
+    let reach = time::Duration::days(i64::from(settings.market_days()));
+    let reading = KeepReading::new(&posts, &ads, &ad_reader, horizon.max(reach), &news);
 
     let judge = JudgeOrder::new(&order_reader, &chat_store);
-    let look = LookThroughPosts::new(&account, &posts, &ads, &chat_store, horizon, &news);
+    let look = LookForOrder::new(&account, &posts, &ads, &chat_store, horizon, reach, &news);
     let orders = OpenOrders::new();
     let desk = Desk::new(&broker, &judge, &answers, &look, &orders);
 

@@ -1,21 +1,14 @@
-use async_trait::async_trait;
+use finder::broker::OrderId;
 use finder::courier::Courier;
-use finder::look::{Again, Look, LookError};
-use finder::open_orders::OpenOrder;
+use finder::look::{Again, LookError};
 use telegram_domain::query::Query;
 use time::{Duration, OffsetDateTime};
 use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::deliveries::deliver_post::{DeliverPost, DeliverPostError, Delivered};
-use crate::repositories::{AdRepository, ChatRepository, PostRepository, StoreError};
+use crate::repositories::{AdRepository, ChatRepository, PostRepository};
 use crate::telegram::Telegram;
-
-impl From<StoreError> for LookError {
-    fn from(error: StoreError) -> Self {
-        LookError::new(&error.to_string())
-    }
-}
 
 // looks for an order in what was posted within the horizon, and again once more of it is read
 pub struct LookThroughPosts<'a> {
@@ -45,17 +38,13 @@ impl<'a> LookThroughPosts<'a> {
             news,
         }
     }
-}
 
-#[async_trait]
-impl Look<Query, ()> for LookThroughPosts<'_> {
-    async fn look(
+    pub async fn run(
         &self,
-        order: &OpenOrder<Query>,
-        _seen: &mut (),
+        id: OrderId,
+        query: &Query,
         courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
-        let id = order.id();
         let deliver = DeliverPost::new(self.telegram, self.posts, self.chats);
         let mut posts_missed = 0;
 
@@ -64,7 +53,7 @@ impl Look<Query, ()> for LookThroughPosts<'_> {
         let ads = self.ads.posted_since(OffsetDateTime::now_utc() - self.horizon).await?;
         let chats = self.chats.all().await?;
 
-        for delivery in order.query().deliveries(&ads, &chats) {
+        for delivery in query.deliveries(&ads, &chats) {
             let post = delivery.url();
 
             match deliver.run(&delivery, courier).await {
@@ -98,7 +87,7 @@ mod tests {
 
     use super::*;
     use crate::testing::{
-        FakeAds, FakeChats, FakePosts, FakeTelegram, order, order_id, post, sofa_ad, watched_chat,
+        FakeAds, FakeChats, FakePosts, FakeTelegram, order_id, post, sofa_ad, watched_chat,
     };
 
     #[tokio::test]
@@ -120,18 +109,18 @@ mod tests {
             vec![Phrase::new("sofa")],
             None,
         );
-        let open = OpenOrder::new(order(1, None), sofas);
         let long_horizon = Duration::days(36_500);
         let look = LookThroughPosts::new(&telegram, &posts, &ads, &chats, long_horizon, &news);
 
-        let Again::OnNews(listening) = look.look(&open, &mut (), &courier).await.unwrap() else {
+        let Again::OnNews(listening) = look.run(order_id(1), &sofas, &courier).await.unwrap()
+        else {
             unreachable!("the posts are looked through again on news alone");
         };
         let had_news_at_first = listening.has_changed().unwrap();
 
         ads.put_all(&[sofa_ad(&post(1, 21), 400)]).await.unwrap();
         news.send_replace(());
-        look.look(&open, &mut (), &courier).await.unwrap();
+        look.run(order_id(1), &sofas, &courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();

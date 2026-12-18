@@ -1,10 +1,25 @@
 use std::collections::BTreeSet;
 
+use finder_domain::market::{self, Market, Offer};
+use time::OffsetDateTime;
+
 use crate::ad::{Ad, AdKind, Item};
 use crate::category::Category;
 use crate::chat::Chat;
 use crate::delivery::Delivery;
 use crate::money::Price;
+use crate::post::Post;
+
+// what an order answered yes is served with: each post its query takes, as the posts are read; or the market of all
+// it takes, told once, and what of the order the posts can't be checked for
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Posts(Query),
+    Market {
+        query: Query,
+        not_checked: Vec<String>,
+    },
+}
 
 // words said in a row, as an item's title and words must say them: "fox 3", "sofa"
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +101,30 @@ impl Query {
         self.max_price.as_ref()
     }
 
+    // the same things at whatever price
+    pub fn without_max_price(self) -> Self {
+        Self {
+            max_price: None,
+            ..self
+        }
+    }
+
+    // "sofa" or "corner couch" in furniture
+    pub fn describe(&self) -> String {
+        let quoted =
+            self.phrases.iter().map(|phrase| format!("\"{}\"", phrase.text())).collect::<Vec<_>>();
+        let sections = self
+            .categories
+            .iter()
+            .map(|category| category.slug().replace('-', " "))
+            .collect::<Vec<_>>();
+
+        match quoted.is_empty() {
+            true => format!("anything in {}", joined(&sections, "or")),
+            false => format!("{} in {}", joined(&quoted, "or"), joined(&sections, "or")),
+        }
+    }
+
     // the items of the ad the order takes; an ad passes when any does
     pub fn matched<'a>(&self, ad: &'a Ad) -> Vec<&'a Item> {
         match ad.kind() {
@@ -116,6 +155,61 @@ impl Query {
         deliveries
     }
 
+    // what the posts offer that the order takes, as one market: a line for each item with a price, in its seller's
+    // words, as far back as posts were read (docs/market-orders.md)
+    pub fn market(
+        &self,
+        ads: &[Ad],
+        posts: &[Post],
+        chats: &[Chat],
+        not_checked: &[String],
+        looked_at: OffsetDateTime,
+    ) -> Market {
+        let mut offers = Vec::new();
+        let mut unpriced = 0;
+
+        for ad in ads {
+            let post = posts.iter().find(|post| post.id() == ad.post());
+            let chat = chats.iter().find(|chat| chat.id() == ad.post().chat());
+            let (Some(post), Some(chat)) = (post, chat) else {
+                continue;
+            };
+            if post.deleted_at().is_some() {
+                continue;
+            }
+
+            let posted = ad.posted_at().date().to_string();
+            let url = chat.post_url(ad.post().number());
+            for item in self.matched(ad) {
+                let Some(price) = item.price() else {
+                    unpriced += 1;
+                    continue;
+                };
+
+                let price = market::Price::whole(price.amount(), price.currency().code());
+                let words = [item.title(), &format!("posted {posted}"), post.text()];
+                let description = format!("{}\nPosted: {posted}\n\n{}", item.title(), post.text());
+                offers.push(Offer::new(price, &words, &description).with_url(&url).opened());
+            }
+        }
+
+        let usernames =
+            chats.iter().map(|chat| format!("@{}", chat.username())).collect::<Vec<_>>();
+        let market = Market::new(
+            &self.describe(),
+            &joined(&usernames, "and"),
+            looked_at,
+            offers,
+            unpriced,
+        )
+        .with_not_checked(not_checked.to_vec());
+
+        match ads.iter().map(Ad::posted_at).min() {
+            Some(since) => market.with_since(since),
+            None => market,
+        }
+    }
+
     fn takes(&self, item: &Item) -> bool {
         if !self.categories.contains(&item.category()) {
             return false;
@@ -134,6 +228,15 @@ impl Query {
             }
             (Some(_) | None, _) => true,
         }
+    }
+}
+
+// "a, b or c"
+pub fn joined(items: &[String], last: &str) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., final_item] => format!("{} {last} {final_item}", rest.join(", ")),
     }
 }
 
@@ -210,6 +313,83 @@ mod tests {
     #[test]
     fn only_a_sale_is_delivered() {
         assert!(!sofas_up_to(500).admits(&ad(AdKind::Wanted, vec![sofa(Some(aed(300)))])));
+    }
+
+    #[test]
+    fn a_market_has_a_line_for_each_priced_item_it_takes_in_its_sellers_words_since_the_oldest_post_read()
+     {
+        let chats = [Chat::new(ChatId::new(1), "@fleamarket", "Flea market")];
+        let posted = |number: i32, day: u8, text: &str| {
+            let posted_at = datetime!(2026-12-01 10:00 UTC).replace_day(day).unwrap();
+
+            Post::new(
+                PostId::new(ChatId::new(1), PostNumber::new(number)),
+                posted_at,
+                None,
+                text,
+            )
+        };
+        let offered = |post: &Post, kind: AdKind, items: Vec<Item>| {
+            Ad::new(post, AdReading::new(post.id(), kind, items, "{}"))
+        };
+
+        let torn = posted(20, 3, "Torn arm, pick up today");
+        let two = posted(21, 5, "Moving out: a sofa and a sofa bed");
+        let unpriced = posted(22, 7, "Sofa, ask in private");
+        let gone = posted(23, 9, "Sofa, sold").with_deleted_at(datetime!(2026-12-10 0:00 UTC));
+        let wanted = posted(24, 11, "Looking for a sofa");
+        let stroller_post = posted(25, 13, "Fox 3, as new");
+        let posts = [&torn, &two, &unpriced, &gone, &wanted, &stroller_post].map(Clone::clone);
+
+        let ads = [
+            offered(&stroller_post, AdKind::Sale, vec![stroller()]),
+            offered(&torn, AdKind::Sale, vec![sofa(Some(aed(300)))]),
+            offered(
+                &two,
+                AdKind::Sale,
+                vec![
+                    sofa(Some(aed(900))),
+                    Item::new(
+                        "Sofa bed",
+                        Category::Furniture,
+                        vec!["sofa".to_owned(), "bed".to_owned()],
+                        Some(aed(600)),
+                    ),
+                ],
+            ),
+            offered(&unpriced, AdKind::Sale, vec![sofa(None)]),
+            offered(&gone, AdKind::Sale, vec![sofa(Some(aed(100)))]),
+            offered(&wanted, AdKind::Wanted, vec![sofa(Some(aed(200)))]),
+        ];
+        let sofas = Query::new(
+            BTreeSet::from([Category::Furniture]),
+            vec![Phrase::new("sofa")],
+            None,
+        );
+
+        let market = sofas.market(
+            &ads,
+            &posts,
+            &chats,
+            &["the fabric".to_owned()],
+            datetime!(2026-12-18 09:30 UTC),
+        );
+
+        assert_eq!(market.title(), "Market: \"sofa\" in furniture, 4 listings");
+        assert_eq!(
+            market.text(),
+            "\"sofa\" in furniture, on @fleamarket at 2026-12-18 09:30 UTC.\n\
+             4 listings posted since 2026-12-03, 1 of them without a price.\n\
+             Not checked: the fabric.\n\
+             \n\
+             AED 300 · 1 · Grey corner sofa · posted 2026-12-03 · Torn arm, pick up today\n\
+             AED 600 · 2 · Sofa bed · posted 2026-12-05 · Moving out: a sofa and a sofa bed\n\
+             AED 900 · 3 · Grey corner sofa · posted 2026-12-05 · Moving out: a sofa and a sofa bed\n"
+        );
+        assert_eq!(
+            market.lines()[1].1.url(),
+            Some("https://t.me/fleamarket/21")
+        );
     }
 
     #[test]

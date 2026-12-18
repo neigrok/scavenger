@@ -231,7 +231,7 @@ impl Post {
         self.media == Some(MediaKind::Photo)
     }
 
-    // a post can be read for what it sells while it stands and says something, within the horizon
+    // a post can be read for what it sells while it stands and says something, within reach
     pub fn readable_since(&self, since: OffsetDateTime) -> bool {
         self.deleted_at.is_none() && !self.text.trim().is_empty() && self.posted_at >= since
     }

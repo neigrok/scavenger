@@ -161,6 +161,7 @@ pub struct Market {
     place: String,
     looked_at: OffsetDateTime,
     url: Option<String>,
+    since: Option<OffsetDateTime>,
     listed: Option<usize>,
     unpriced: usize,
     offers: Vec<Offer>,
@@ -201,6 +202,7 @@ impl Market {
             place: place.to_owned(),
             looked_at,
             url: None,
+            since: None,
             listed: None,
             unpriced: unpriced + otherwise.len(),
             offers: priced,
@@ -211,6 +213,14 @@ impl Market {
     pub fn with_url(self, url: &str) -> Self {
         Self {
             url: Some(url.to_owned()),
+            ..self
+        }
+    }
+
+    // how far back its listings go, where offers never end, as a chat's posts
+    pub fn with_since(self, since: OffsetDateTime) -> Self {
+        Self {
+            since: Some(since),
             ..self
         }
     }
@@ -289,6 +299,10 @@ impl Market {
             1 => "1 listing".to_owned(),
             read => format!("{} listings", grouped(read as u64)),
         };
+
+        if let Some(since) = self.since {
+            said.push_str(&format!(" posted since {}", since.date()));
+        }
 
         if let Some(listed) = self.listed {
             said.push_str(&format!(

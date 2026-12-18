@@ -3,7 +3,7 @@
 Watches Telegram flea-market chats, such as [@baraholkadubae](https://t.me/baraholkadubae), and finds in them
 what the broker's orders ask for. It runs for good: it stays in the chats, mirrors every message into its
 own database, reads each new post for what it sells, answers each order, and hands the order every post that
-fits it.
+fits it. A market order ([market-orders.md](../../docs/market-orders.md)) is told, once, what all such posts ask.
 
 ```
 Telegram chats ──MTProto, one account──► mirror (SQLite + FTS5) ──► reader (Haiku) ──► ads
@@ -33,8 +33,10 @@ operator ◄──── bot ────► sign-in, alerts, /status, /search
 - **Category**: one of 22 coarse slugs (`furniture`, `baby-kids` …). Posts and orders are read into the same
   ones, so they meet on them.
 - **Query**: what a yes is matched with: categories, phrases of which an item must say one, and a top price.
-- **Horizon**: how far back an order looks, 10 days by default. Older posts are mirrored, but never read or
-  delivered.
+  An order is asked either for the **posts** that fit its query, or for their **market**.
+- **Horizon**: how far back an order looks, 10 days by default.
+- **Reach**: how far back a market looks, 90 days by default. Posts within the longer of the two are read; older
+  ones are mirrored, but never read or delivered.
 - **Operator**: the person running the finder, who hears from it, and answers it, through the bot.
 
 ## 3. The account
@@ -89,8 +91,11 @@ fetched when a post is delivered.
 
 ## 5. Reading posts
 
-Every 20 seconds, beside the mirror and the orders, the finder reads, in batches of 25, the posts within the horizon
-whose latest revision has no ad yet, oldest first. A post with no text (an album's other photos, a service message) is not read.
+Every 20 seconds, beside the mirror and the orders, the finder reads, in batches of 25, the posts within reach
+whose latest revision has no ad yet, newest first: what was just posted is read at once, however far back the
+reading still has to go. A post with no text (an album's other photos, a service message) is not read. The first
+start with a longer reach reads the posts back to it once: 90 days of @baraholkadubae are about 12,000 posts, two
+hours and $2.
 
 The reader is Claude Haiku 5.5 at low effort, given the posts as JSON and the categories as its reference,
 and answering with a schema: for each post its kind and its items. The answer is a proposal, taken item by
@@ -101,7 +106,7 @@ over is kept as offering nothing, so it isn't read again until it is edited. Abo
 
 Following the broker, answering each order and looking for it beside the others are
 [`libs/finder`](../../libs/finder/README.md)'s, shared with every finder. Telegram brings its judging, `JudgeOrder`,
-its look, `LookThroughPosts`, and the table its answers are kept in. Its order reader reads through `Remembering`, so a schedule's next run of the same content costs no model
+its look, `LookForOrder` (through the posts, or for a market), and the table its answers are kept in. Its order reader reads through `Remembering`, so a schedule's next run of the same content costs no model
 call (see `Remembering` in the CarSwitch README).
 
 ## 7. Answering an order
@@ -120,6 +125,10 @@ The domain decides:
 
 A yes names what it watches: *Watching @baraholkadubae for "stroller" or "pram" in baby kids, up to 600 AED.
 A post may not say the colour: that's yours to judge.*
+
+A market order is read by the same reader into the same query, with no price: a market is of whatever the posts
+ask. Its caveats are what the posts can't be checked for, and are told with the market: *Telling the market of
+"stroller" or "pram" in baby kids on @baraholkadubae. Not checked: the colour.*
 
 The answer is kept before it is sent, and a kept answer is sent again as kept, never read again: an answer is
 final at the broker.
@@ -142,7 +151,19 @@ delivered once, and again only when an edit changes its price. It carries:
 and the envelope's title (`Grey corner sofa, 500 AED`), its link (`https://t.me/baraholkadubae/20`) and its
 reference (`baraholkadubae/20`). A deleted post, or an order that ended meanwhile, is not delivered.
 
-## 9. The bot
+## 9. A market
+
+A market order's look takes every ad read within reach that its query takes, as §8 matches them but at any price:
+a line for each item with a price, in its seller's words, and its post's date and link. An item with no price, or
+one in another currency, is counted and has no line; a deleted post is left out. Every line has the post's own
+text, so none is short for want of opening it.
+
+Its header says what the query was, which chats, and since when posts were read: the oldest ad within reach, so
+while the reading still goes back it says how far it got. The market is one finding, reserved under the name
+`telegram` alone, with `market.txt` and `listings.jsonl` written by `finder_domain::market` as every finder writes
+them. Then the order is done with: it is told once.
+
+## 10. The bot
 
 Each finder has a bot of its own: Telegram lets one listener read a bot's chat. Make one with
 [@BotFather](https://t.me/BotFather), put its token in `telegram.toml`, write to it, and find your chat's id:
@@ -160,7 +181,7 @@ finder starts, stops or fails, asks for the sign-in, and answers:
 
 The bot is `libs/operator`, meant for every finder, on `libs/telegram-bot`, the Bot API every bot shares.
 
-## 10. Running it
+## 11. Running it
 
 ```
 cp finders/telegram/telegram.example.toml finders/telegram/telegram.toml   # then fill it in
@@ -181,7 +202,7 @@ cargo run -p telegram -- search 'диван'
 prints the newest mirrored posts that say the words, with their links. `sqlite3 data/telegram.db` answers
 anything else: `posts` (one row per message, its text indexed in `posts_fts`), `ads`, `answers`, `chats`.
 
-## 11. When things go wrong
+## 12. When things go wrong
 
 - **Telegram unreachable**: grammers reconnects; a failed catch-up or walk is tried again on its next tick,
   and the live updates, when they stop, are covered by the catch-up.
@@ -191,10 +212,10 @@ anything else: `posts` (one row per message, its text indexed in `posts_fts`), `
 - **The broker unreachable**: the log is polled again after five seconds.
 - **The finder stops**: the bot says why.
 
-## 12. Layout
+## 13. Layout
 
 ```
-domain/   pure: chats, posts, ads, categories, money, readings, queries, answers, deliveries, sign-in answers
+domain/   pure: chats, posts, ads, categories, money, readings, queries and markets, answers, deliveries, sign-in answers
 actions/  one file per action, over the ports: telegram (the account), repositories, readers
 account/  grammers: the session, signing in, chats, pages of history, photos, live updates
 reader/   Claude: the post reader and the order reader, their instructions and schemas

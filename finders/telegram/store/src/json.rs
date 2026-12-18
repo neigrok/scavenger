@@ -3,9 +3,9 @@ use telegram_actions::repositories::StoreError;
 use telegram_domain::ad::Item;
 use telegram_domain::category::Category;
 use telegram_domain::money::{Currency, Price};
-use telegram_domain::query::{Phrase, Query};
+use telegram_domain::query::{Asked, Phrase, Query};
 
-// the shapes kept as JSON in a column: an ad's items, a yes's query
+// the shapes kept as JSON in a column: an ad's items, what a yes was asked
 
 #[derive(Serialize, Deserialize)]
 pub struct PriceJson {
@@ -81,6 +81,52 @@ impl From<&Query> for QueryJson {
                 .collect(),
             phrases: query.phrases().iter().map(Phrase::text).collect(),
             max_price: query.max_price().map(PriceJson::from),
+        }
+    }
+}
+
+// a yes for posts is its query; a market's has what the posts can't be checked for beside it. One kept before markets
+// were told is for posts
+#[derive(Serialize, Deserialize)]
+pub struct AskedJson {
+    #[serde(flatten)]
+    query: QueryJson,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    market: Option<MarketJson>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MarketJson {
+    not_checked: Vec<String>,
+}
+
+impl From<&Asked> for AskedJson {
+    fn from(asked: &Asked) -> Self {
+        match asked {
+            Asked::Posts(query) => Self {
+                query: QueryJson::from(query),
+                market: None,
+            },
+            Asked::Market { query, not_checked } => Self {
+                query: QueryJson::from(query),
+                market: Some(MarketJson {
+                    not_checked: not_checked.clone(),
+                }),
+            },
+        }
+    }
+}
+
+impl AskedJson {
+    pub fn into_asked(self) -> Result<Asked, StoreError> {
+        let query = self.query.into_query()?;
+
+        match self.market {
+            None => Ok(Asked::Posts(query)),
+            Some(market) => Ok(Asked::Market {
+                query,
+                not_checked: market.not_checked,
+            }),
         }
     }
 }
