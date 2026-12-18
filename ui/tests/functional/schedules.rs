@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use seeker::ids::{ClientId, OrderId, ScheduleId};
-use seeker::orders::{Content, OrderEnd};
-use seeker::port::BrokerError;
-use seeker::schedules::{Schedule, SchedulePhase, ScheduleTerms};
+use counterparty::placing::ids::{ClientId, OrderId, ScheduleId};
+use counterparty::placing::orders::{Content, OrderEnd};
+use counterparty::placing::port::BrokerError;
+use counterparty::placing::schedules::{Schedule, SchedulePhase, ScheduleTerms};
 use time::macros::datetime;
 use uuid::uuid;
 
@@ -14,7 +14,7 @@ use crate::harness::{FakeBroker, OrderOf, get, post};
 async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
     let weekly_kettle = Schedule::new(
         ScheduleId::new(uuid!("44444444-4444-4444-4444-444444444444")),
-        ClientId::new("ui-seeker".to_string()),
+        ClientId::new("ui".to_string()),
         ScheduleTerms::new(
             Content::typed(r#"{"want": "Blue kettle"}"#.to_string()).unwrap(),
             "0 9 * * mon".to_string(),
@@ -28,7 +28,7 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
     );
     let ended_bicycle = Schedule::new(
         ScheduleId::new(uuid!("55555555-5555-5555-5555-555555555555")),
-        ClientId::new("manual-seeker".to_string()),
+        ClientId::new("john".to_string()),
         ScheduleTerms::new(
             Content::typed(r#"{"want":"Red bicycle"}"#.to_string()).unwrap(),
             "*/10 * * * *".to_string(),
@@ -41,7 +41,7 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
 
     let first_kettle = OrderOf {
         id: uuid!("11111111-1111-1111-1111-111111111111"),
-        seeker: "ui-seeker",
+        owner: "ui",
         series: Some(uuid!("44444444-4444-4444-4444-444444444444")),
         published_at: datetime!(2026-01-05 09:00 UTC),
         active_until: datetime!(2026-01-12 09:00 UTC),
@@ -52,7 +52,7 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
     };
     let second_kettle = OrderOf {
         id: uuid!("22222222-2222-2222-2222-222222222222"),
-        seeker: "ui-seeker",
+        owner: "ui",
         series: Some(uuid!("44444444-4444-4444-4444-444444444444")),
         published_at: datetime!(2026-01-12 09:00 UTC),
         active_until: datetime!(2026-01-19 09:00 UTC),
@@ -95,24 +95,24 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
             "running",
             "paused",
             "ended",
-            "Seeker",
+            "Owner",
             "Filter",
             "Schedule",
-            "Seeker",
+            "Owner",
             "State",
             "Cron",
             "Active for",
             "Template",
             "Next run",
             "55555555-5555-5555-5555-555555555555",
-            "manual-seeker",
+            "john",
             "ended",
             "*/10 * * * *",
             "PT10M",
             r#"{"want":"Red bicycle"}"#,
             "never",
             "44444444-4444-4444-4444-444444444444",
-            "ui-seeker",
+            "ui",
             "running",
             "failing",
             "0 9 * * mon",
@@ -126,9 +126,9 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
         [
             "/schedules/new",
             "/schedules/55555555-5555-5555-5555-555555555555",
-            "/schedules?seeker=manual-seeker",
+            "/schedules?owner=john",
             "/schedules/44444444-4444-4444-4444-444444444444",
-            "/schedules?seeker=ui-seeker",
+            "/schedules?owner=ui",
         ]
     );
     assert_eq!(
@@ -145,7 +145,7 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
                 "Log"
             ]
             .into_iter()
-            .chain(["as", "ui-seeker", "http://broker.test/"])
+            .chain(["as", "ui", "http://broker.test/"])
             .map(str::to_string)
             .collect()
         )
@@ -156,8 +156,8 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
         "running",
         "Id",
         "44444444-4444-4444-4444-444444444444",
-        "Seeker",
-        "ui-seeker",
+        "Owner",
+        "ui",
         "Cron",
         "0 9 * * mon",
         "UTC",
@@ -180,19 +180,19 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
         "1–2 of 2, newest first",
         "Published",
         "Order",
-        "Seeker",
+        "Owner",
         "State",
         "Content",
         "Ends",
         "2026-01-12 09:00:00 UTC",
         "22222222",
-        "ui-seeker",
+        "ui",
         "expired",
         r#"{"want": "Blue kettle"}"#,
         "expired 2026-01-19 09:00:00 UTC",
         "2026-01-05 09:00:00 UTC",
         "11111111",
-        "ui-seeker",
+        "ui",
         "cancelled",
         r#"{"want": "Blue kettle"}"#,
         "cancelled 2026-01-12 09:00:00 UTC",
@@ -208,14 +208,14 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
     assert_eq!(
         shown.links(),
         [
-            "/schedules?seeker=ui-seeker",
+            "/schedules?owner=ui",
             "/orders/22222222-2222-2222-2222-222222222222",
             "/schedules/44444444-4444-4444-4444-444444444444/edit",
             "/schedules/44444444-4444-4444-4444-444444444444/end",
             "/orders/22222222-2222-2222-2222-222222222222",
-            "/orders?seeker=ui-seeker",
+            "/orders?owner=ui",
             "/orders/11111111-1111-1111-1111-111111111111",
-            "/orders?seeker=ui-seeker",
+            "/orders?owner=ui",
         ]
     );
     assert_eq!(latest_unread.status, StatusCode::OK);
@@ -233,8 +233,8 @@ async fn lists_schedules_and_shows_one_with_its_current_order_and_its_orders() {
             "ended",
             "Id",
             "55555555-5555-5555-5555-555555555555",
-            "Seeker",
-            "manual-seeker",
+            "Owner",
+            "john",
             "Cron",
             "*/10 * * * *",
             "UTC",
@@ -340,8 +340,8 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
             "running",
             "Id",
             "66666666-6666-6666-6666-666666666661",
-            "Seeker",
-            "ui-seeker",
+            "Owner",
+            "ui",
             "Cron",
             "0 9 * * mon",
             "UTC",
@@ -405,8 +405,8 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
             "paused",
             "Id",
             "66666666-6666-6666-6666-666666666661",
-            "Seeker",
-            "ui-seeker",
+            "Owner",
+            "ui",
             "Cron",
             "0 18 * * fri",
             "UTC",
@@ -442,8 +442,8 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
             "ended",
             "Id",
             "66666666-6666-6666-6666-666666666661",
-            "Seeker",
-            "ui-seeker",
+            "Owner",
+            "ui",
             "Cron",
             "0 18 * * fri",
             "UTC",
@@ -487,7 +487,7 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
         [
             "/schedules/new",
             "/schedules/66666666-6666-6666-6666-666666666661",
-            "/schedules?seeker=ui-seeker",
+            "/schedules?owner=ui",
         ]
     );
 
@@ -524,7 +524,7 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
 async fn keeps_the_schedule_form_when_the_broker_refuses_it() {
     let someone_elses = Schedule::new(
         ScheduleId::new(uuid!("77777777-7777-7777-7777-777777777777")),
-        ClientId::new("manual-seeker".to_string()),
+        ClientId::new("john".to_string()),
         ScheduleTerms::new(
             Content::typed(r#"{"want": "Red bicycle"}"#.to_string()).unwrap(),
             "*/10 * * * *".to_string(),
@@ -603,7 +603,7 @@ async fn keeps_the_schedule_form_when_the_broker_refuses_it() {
         on_a_taken_id.main(),
         form_text(&[
             "not_owner",
-            "schedule 77777777-7777-7777-7777-777777777777 is manual-seeker's",
+            "schedule 77777777-7777-7777-7777-777777777777 is john's",
             "The form has a new id: send it again to make the schedule under it.",
         ])
     );
@@ -618,7 +618,7 @@ async fn keeps_the_schedule_form_when_the_broker_refuses_it() {
             StatusCode::FORBIDDEN,
             vec![
                 "This schedule isn't the UI's".to_string(),
-                "it is manual-seeker's, and the UI acts as ui-seeker".to_string(),
+                "it is john's, and the UI acts as ui".to_string(),
             ]
         )
     );

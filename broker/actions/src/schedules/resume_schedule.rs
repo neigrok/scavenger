@@ -25,7 +25,7 @@ impl<'a> ResumeSchedule<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: ScheduleId,
     ) -> Result<AsOf<Schedule>, ResumeScheduleError> {
         let turn = WriteTurn::begin(self.store).await?;
@@ -34,7 +34,7 @@ impl<'a> ResumeSchedule<'a> {
         let Some(schedule) = turn.schedules().find(id).await? else {
             return Err(ResumeScheduleError::NotFound(id));
         };
-        let resumed = schedule.resume(seeker, now)?;
+        let resumed = schedule.resume(owner, now)?;
 
         let (schedule, batch) = resumed.into_parts();
         let events_seq = turn.commit(batch).await?;

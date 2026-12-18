@@ -3,10 +3,10 @@ use broker_domain::event::Event;
 use broker_domain::order::OrderState;
 use time::OffsetDateTime;
 
+use crate::counterparties::schemas::CounterpartyOut;
 use crate::events::schemas::{
     FindingPostedOut, OrderEndedOut, OrderPublishedOut, SlotReleasedOut, SlotsReservedOut,
 };
-use crate::finders::schemas::FinderOut;
 use crate::orders::schemas::OfferOut;
 use crate::schedules::schemas::ScheduleOut;
 
@@ -15,8 +15,9 @@ pub struct WireEvents;
 impl EventEncoder for WireEvents {
     fn encode(&self, event: &Event, at: OffsetDateTime) -> String {
         let data = match event {
-            Event::FinderRegistered(finder) | Event::FinderUnregistered(finder) => {
-                serde_json::to_string(&FinderOut::from(finder))
+            Event::CounterpartyRegistered(counterparty)
+            | Event::CounterpartyUnregistered(counterparty) => {
+                serde_json::to_string(&CounterpartyOut::from(counterparty))
             }
             Event::OrderPublished(order) => {
                 serde_json::to_string(&OrderPublishedOut::new(order, at))
@@ -28,8 +29,8 @@ impl EventEncoder for WireEvents {
             Event::SlotsReserved(reservation) => {
                 serde_json::to_string(&SlotsReservedOut::from(reservation))
             }
-            Event::FindingPosted { slot, seeker } => {
-                serde_json::to_string(&FindingPostedOut::new(slot, seeker))
+            Event::FindingPosted { slot, owner } => {
+                serde_json::to_string(&FindingPostedOut::new(slot, owner))
             }
             Event::SlotReleased(slot) => serde_json::to_string(&SlotReleasedOut::from(slot)),
             Event::ScheduleChanged(schedule) => serde_json::to_string(&ScheduleOut::from(schedule)),

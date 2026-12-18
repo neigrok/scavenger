@@ -1,9 +1,9 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::port::Window;
+use counterparty::placing::schedules::ScheduleState;
 use maud::{Markup, html};
-use seeker::port::Window;
-use seeker::schedules::ScheduleState;
 
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{QueryIn, SchedulesQueryIn};
@@ -72,7 +72,7 @@ fn schedules_head(query: &SchedulesQueryIn, note: Markup, filtered: bool) -> Mar
                         }
                     }
                 }
-                label { "Seeker" input name="seeker" value=[query.seeker.as_deref()]; }
+                label { "Owner" input name="owner" value=[query.owner.as_deref()]; }
                 button type="submit" { "Filter" }
                 @if filtered {
                     a href="/schedules" { "Clear" }

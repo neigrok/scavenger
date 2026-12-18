@@ -1,5 +1,5 @@
-use seeker::ids::OrderId;
-use seeker::orders::{Content, InvalidContent, NewOrder};
+use counterparty::placing::ids::OrderId;
+use counterparty::placing::orders::{Content, InvalidContent, NewOrder};
 use serde::Deserialize;
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};

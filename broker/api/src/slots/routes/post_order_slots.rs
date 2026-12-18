@@ -6,7 +6,7 @@ use broker_domain::order::{Answer, ReserveError, Reserved};
 use serde_json::json;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::FinderCaller;
+use crate::identity::Caller;
 use crate::inputs::JsonBody;
 use crate::orders::schemas::parsed_order_id;
 use crate::router::ApiState;
@@ -14,7 +14,7 @@ use crate::slots::schemas::{NumbersAsOfOut, ReservationIn};
 
 pub async fn post_order_slots(
     State(state): State<ApiState>,
-    finder: FinderCaller,
+    caller: Caller,
     Path(id): Path<String>,
     body: JsonBody,
 ) -> Result<(StatusCode, Json<NumbersAsOfOut>), ApiError> {
@@ -25,7 +25,7 @@ pub async fn post_order_slots(
     };
 
     let reserved = ReserveSlots::new(state.store())
-        .run(finder.client().id(), order_id, reservation_id, sent.count())
+        .run(caller.id(), order_id, reservation_id, sent.count())
         .await?;
 
     let events_seq = reserved.events_seq();

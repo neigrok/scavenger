@@ -1,17 +1,17 @@
 # scavenger
 
-Finds things for you. Seekers say what they want, finders look for it, and the broker between them keeps
-every order, answer and finding. This repository holds all of it.
+Finds things for you. Counterparties place orders for what they want and take each other's orders to look for
+it, and the broker between them keeps every order, answer and finding. This repository holds all of it.
 
 ## What lives where
 
 ```
 docs/                 the contracts every part builds against
   order-broker.md       the broker: orders, offers, slots, findings, events, API
-  order-content.md      what seekers put in an order, for finders to read
+  order-content.md      what owners put in an order, for counterparties to read
   market-orders.md      an order for a market: what such things are offered for, a line each
   report-orders.md      an order for a report: what is said of a thing, by whom and where
-  ui.md                 the UI: a seeker console, its pages, how it stays live
+  ui.md                 the UI: a console that places orders, its pages, how it stays live
 broker/               the order broker, in Rust
   domain/               the rules, pure: orders, offers, slots, schedules
   actions/              one file per action: load through repositories, decide in domain, write
@@ -19,19 +19,21 @@ broker/               the order broker, in Rust
   api/                  HTTP: one file per route, identity, errors
   app/                  the binary: config, wiring, the clock tick, the scheduler
 contract/             plays the broker's contract against a running broker, over HTTP, once
-finders/              one folder per finder, named after the source it searches
+counterparties/       one folder per counterparty, named after the source it searches or the part it plays
   amazon/               what amazon.ae sells, new or cheaper, for as long as an order is active
   carswitch/            used cars on carswitch.com
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
   openweb/              reports from the open web: what owners, tests and authorities say about a thing
+  shopper/              a personal shopper over Telegram: places orders for people, and sends back the few things
+                        worth choosing between
   telegram/             flea-market chats on Telegram, mirrored and read
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
-  finder/               the broker's finder side: its client, and every order answered and looked for on its own
-  finder-domain/        pure: the answer every finder gives an order
-  seeker/               the broker's seeker side: its client, its log, orders, schedules and their runs,
-                        findings and their files, the finders
+  counterparty/         the broker from a counterparty's side: placing orders (its log, orders, schedules and their
+                        runs, findings and their files, who takes orders), and taking them (every order answered
+                        and looked for on its own)
+  counterparty-domain/  pure: the answer a counterparty gives an order, and the market it writes
   telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
                         presses
   operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
@@ -39,14 +41,11 @@ libs/                 what every bot shares
                         reads, one answer from the open web, or a conversation whose turns call tools
   web/                  a site read like a person reads it: a plain client, a client that presents a browser's
                         TLS and headers, a real Chromium for its challenges, one session and a polite pace
-seekers/              one folder per seeker, named after the part it plays for people
-  shopper/              a personal shopper over Telegram: has finders look, and sends back the few things worth
-                        choosing between
-ui/                   the web UI: a seeker console, rendered on its own small server
+ui/                   the web UI: a console that places orders, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
-  compose.yaml          everything: the broker, its Postgres, the UI and every finder
+  compose.yaml          everything: the broker, its Postgres, the UI and every counterparty
   compose.test.yaml     a throwaway Postgres for the tests
-  clients.example.toml  the shape of clients.toml: every client, its role and token
+  clients.example.toml  the shape of clients.toml: every counterparty and its token
   RUNBOOK.md
 Cargo.toml            the Rust workspace: the broker and every Rust bot
 ```
@@ -67,8 +66,8 @@ Cargo.toml            the Rust workspace: the broker and every Rust bot
 ## Run it
 
 The first time, copy `infra/clients.example.toml` to `infra/clients.toml` and give each client a token
-(`openssl rand -hex 32`), and copy each finder's `<finder>.example.toml` next to it as `<finder>.toml` and fill
-it in. Then one command starts the broker, the UI and every finder:
+(`openssl rand -hex 32`), and copy each counterparty's `<name>.example.toml` next to it as `<name>.toml` and fill
+it in. Then one command starts the broker, the UI and every counterparty:
 
 ```
 docker compose -f infra/compose.yaml up -d --build
@@ -96,6 +95,6 @@ scripts/check-architecture.sh
 CI runs the same four on every push. The last one fails when a dependency points the wrong way: a bot on a
 broker crate, `domain` on anything that does IO, or a broker crate out of its order.
 
-Against the broker compose started, `cargo run -p contract -- play` plays two seekers and three finders
-through the whole contract in about three minutes, restarting the broker once, then checks the event log
+Against the broker compose started, `cargo run -p contract -- play` plays five counterparties, two placing orders and
+three taking them, through the whole contract in about three minutes, restarting the broker once, then checks the event log
 ([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).

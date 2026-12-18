@@ -25,7 +25,7 @@ impl<'a> EndSchedule<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: ScheduleId,
     ) -> Result<AsOf<Schedule>, EndScheduleError> {
         let turn = WriteTurn::begin(self.store).await?;
@@ -34,7 +34,7 @@ impl<'a> EndSchedule<'a> {
         let Some(schedule) = turn.schedules().find(id).await? else {
             return Err(EndScheduleError::NotFound(id));
         };
-        let ended = schedule.end(seeker)?;
+        let ended = schedule.end(owner)?;
 
         let (schedule, batch) = ended.into_parts();
         let events_seq = turn.commit(batch).await?;

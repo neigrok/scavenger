@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use clap::Parser;
-use seeker::http_broker::HttpBroker;
-use seeker::ids::ClientId;
-use seeker::port::Connection;
+use counterparty::placing::http_broker::HttpBroker;
+use counterparty::placing::ids::ClientId;
+use counterparty::placing::port::Connection;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;

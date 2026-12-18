@@ -3,23 +3,23 @@
 For bots, not for the broker.
 
 The broker never reads an order's `content` ([order-broker.md](order-broker.md) §3.7): it checks only
-that it is a JSON object. This page is what seekers and finders agree to put in it, so a finder can tell
-what is wanted. A finder that can't make sense of an order answers no, with a reason.
+that it is a JSON object. This page is what owners and counterparties agree to put in it, so a counterparty can tell
+what is wanted. A counterparty that can't make sense of an order answers no, with a reason.
 
 | Field | Type | Notes |
 |---|---|---|
 | `category` | string | free form: `"cars"`, `"furniture/sofa"`, `"baby stroller"` |
 | `want` | string | what is wanted, in plain words |
 | `location` | string | where, in plain words |
-| `budget` | object | the most the seeker would pay for the item: `amount` (a decimal as a string, e.g. `"55000.00"`) and `currency` (ISO 4217, e.g. `"AED"`) |
+| `budget` | object | the most the owner would pay for the item: `amount` (a decimal as a string, e.g. `"55000.00"`) and `currency` (ISO 4217, e.g. `"AED"`) |
 | `constraints` | list of constraint | |
-| `answer` | string | what to answer with: `"items"`, a finding for each thing that fits; `"market"`, what such things are offered for ([market-orders.md](market-orders.md)); or `"report"`, what is known of them ([report-orders.md](report-orders.md)). Without it, items. A finder answers no to a kind it doesn't bring, one it has never heard of included |
+| `answer` | string | what to answer with: `"items"`, a finding for each thing that fits; `"market"`, what such things are offered for ([market-orders.md](market-orders.md)); or `"report"`, what is known of them ([report-orders.md](report-orders.md)). Without it, items. A counterparty answers no to a kind it doesn't bring, one it has never heard of included |
 | `extra` | object | anything else |
 
-All fields are optional; `want` is the one every finder reads first.
+All fields are optional; `want` is the one every counterparty reads first.
 
-**An order asks for one thing.** For someone who would take either of two, a Yoyo 2 or a Yoyo 3, a seeker publishes two
-orders. Each is searched for and answered on its own, at its own price, and the seeker puts what they bring together.
+**An order asks for one thing.** For someone who would take either of two, a Yoyo 2 or a Yoyo 3, an owner publishes two
+orders. Each is searched for and answered on its own, at its own price, and the owner puts what they bring together.
 
 A **constraint** is an object with `key` (free form, e.g. `"price"`), `op` (one of `eq`, `in`, `gte`, `lte`,
 `between`, `contains`, `near`), `value` (any JSON) and `hard` (boolean, default `true`). A hard constraint
@@ -38,4 +38,4 @@ rules an item out; a soft one is a preference.
 }
 ```
 
-A finding's structured description, when a finder has one, is a file of its own: see order-broker.md §4.4.1.
+A finding's structured description, when a counterparty has one, is a file of its own: see order-broker.md §4.4.1.

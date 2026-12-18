@@ -85,7 +85,7 @@ impl OrderPublishedOut {
             audience: order
                 .offers()
                 .iter()
-                .map(|offer| offer.finder().as_str().to_string())
+                .map(|offer| offer.counterparty().as_str().to_string())
                 .collect(),
         }
     }
@@ -113,7 +113,7 @@ impl OrderEndedOut {
 #[derive(Serialize)]
 pub struct SlotsReservedOut {
     order_id: String,
-    finder: String,
+    counterparty: String,
     reservation: String,
     numbers: Vec<u64>,
 }
@@ -122,7 +122,7 @@ impl From<&Reservation> for SlotsReservedOut {
     fn from(reservation: &Reservation) -> Self {
         Self {
             order_id: reservation.order_id().value().to_string(),
-            finder: reservation.finder().as_str().to_string(),
+            counterparty: reservation.counterparty().as_str().to_string(),
             reservation: reservation.id().value().to_string(),
             numbers: reservation.numbers().iter().map(|n| n.value()).collect(),
         }
@@ -133,7 +133,7 @@ impl From<&Reservation> for SlotsReservedOut {
 pub struct SlotReleasedOut {
     order_id: String,
     n: u64,
-    finder: String,
+    counterparty: String,
 }
 
 impl From<&Slot> for SlotReleasedOut {
@@ -141,7 +141,7 @@ impl From<&Slot> for SlotReleasedOut {
         Self {
             order_id: slot.order_id().value().to_string(),
             n: slot.n().value(),
-            finder: slot.holder().as_str().to_string(),
+            counterparty: slot.holder().as_str().to_string(),
         }
     }
 }
@@ -150,20 +150,20 @@ impl From<&Slot> for SlotReleasedOut {
 pub struct FindingPostedOut {
     order_id: String,
     n: u64,
-    finder: String,
-    seeker: String,
+    counterparty: String,
+    owner: String,
     series: Option<String>,
     envelope: Option<EnvelopeOut>,
     files: Vec<FileOut>,
 }
 
 impl FindingPostedOut {
-    pub fn new(slot: &Slot, seeker: &ClientId) -> Self {
+    pub fn new(slot: &Slot, owner: &ClientId) -> Self {
         Self {
             order_id: slot.order_id().value().to_string(),
             n: slot.n().value(),
-            finder: slot.holder().as_str().to_string(),
-            seeker: seeker.as_str().to_string(),
+            counterparty: slot.holder().as_str().to_string(),
+            owner: owner.as_str().to_string(),
             series: slot.posted_series().map(|series| series.value().to_string()),
             envelope: slot.envelope().map(EnvelopeOut::from),
             files: slot.files().iter().map(FileOut::from).collect(),

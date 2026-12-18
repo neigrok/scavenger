@@ -1,96 +1,84 @@
-# Every client of the broker: copy to infra/clients.toml (git ignores it) and give each its own token,
+# Every counterparty of the broker: copy to infra/clients.toml (git ignores it) and give each its own token,
 #   openssl rand -hex 32
-# The broker reads it at start; restart it after a change.
+# The broker reads it at start; restart it after a change. Any of them places orders, and takes the orders
+# offered to it once it registers.
+
+# Two to try the broker by hand: one places an order, the other takes it.
 
 [[client]]
-id = "manual-seeker"
-role = "seeker"
+id = "manual-1"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 [[client]]
-id = "manual-finder"
-role = "finder"
+id = "manual-2"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The Telegram finder (finders/telegram/README.md).
+# Telegram takes orders (counterparties/telegram/README.md).
 
 [[client]]
 id = "telegram"
-role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The CarSwitch finder (finders/carswitch/README.md).
+# CarSwitch takes orders (counterparties/carswitch/README.md).
 
 [[client]]
 id = "carswitch"
-role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The Dubizzle finder (finders/dubizzle/README.md).
+# Dubizzle takes orders (counterparties/dubizzle/README.md).
 
 [[client]]
 id = "dubizzle"
-role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The Amazon finder (finders/amazon/README.md).
+# Amazon takes orders (counterparties/amazon/README.md).
 
 [[client]]
 id = "amazon"
-role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The noon finder (finders/noon/README.md).
+# noon takes orders (counterparties/noon/README.md).
 
 [[client]]
 id = "noon"
-role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The open web finder (finders/openweb/README.md).
+# The open web counterparty takes orders (counterparties/openweb/README.md).
 
 [[client]]
 id = "openweb"
-role = "finder"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The UI acts as this seeker (docs/ui.md).
+# The UI places orders as this client (docs/ui.md).
 
 [[client]]
-id = "ui-seeker"
-role = "seeker"
+id = "ui"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# The shopper, a seeker for a few people over Telegram (seekers/shopper/README.md).
+# The shopper places orders for a few people over Telegram (counterparties/shopper/README.md).
 
 [[client]]
 id = "shopper"
-role = "seeker"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 # `cargo run -p contract -- play` plays these five.
 
 [[client]]
-id = "contract-seeker-1"
-role = "seeker"
+id = "contract-1"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 [[client]]
-id = "contract-seeker-2"
-role = "seeker"
+id = "contract-2"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 [[client]]
-id = "contract-finder-1"
-role = "finder"
+id = "contract-3"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 [[client]]
-id = "contract-finder-2"
-role = "finder"
+id = "contract-4"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 [[client]]
-id = "contract-finder-3"
-role = "finder"
+id = "contract-5"
 token = "<64 hex characters from openssl rand -hex 32>"

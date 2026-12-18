@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use seeker::finders::{Finder, FinderState};
-use seeker::findings::{Envelope, FindingPosted, StoredFile};
-use seeker::ids::{ClientId, FileName, LogId, OrderId, Seq};
-use seeker::log::{Cursor, EventKind, EventPage, LoggedEvent};
+use counterparty::placing::counterparties::{Counterparty, CounterpartyState};
+use counterparty::placing::findings::{Envelope, FindingPosted, StoredFile};
+use counterparty::placing::ids::{ClientId, FileName, LogId, OrderId, Seq};
+use counterparty::placing::log::{Cursor, EventKind, EventPage, LoggedEvent};
 use time::macros::datetime;
 use ui::FollowedLog;
 use uuid::uuid;
@@ -15,7 +15,7 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
     let red_bicycle = FindingPosted::new(
         OrderId::new(uuid!("11111111-1111-1111-1111-111111111111")),
         1,
-        ClientId::new("finder-one".to_string()),
+        ClientId::new("jane".to_string()),
         None,
         Envelope::new(
             datetime!(2026-01-01 10:00 UTC),
@@ -34,7 +34,7 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
     let blue_kettle = FindingPosted::new(
         OrderId::new(uuid!("11111111-1111-1111-1111-111111111111")),
         2,
-        ClientId::new("finder-two".to_string()),
+        ClientId::new("joe".to_string()),
         None,
         Envelope::new(
             datetime!(2026-01-01 11:00 UTC),
@@ -53,12 +53,12 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
             LoggedEvent::new(
                 Seq::new(12),
                 at,
-                EventKind::FinderUnregistered(Finder::new(
-                    ClientId::new("finder-one".to_string()),
-                    "Finder one".to_string(),
+                EventKind::CounterpartyUnregistered(Counterparty::new(
+                    ClientId::new("jane".to_string()),
+                    "Counterparty one".to_string(),
                     None,
                     datetime!(2026-01-01 09:00 UTC),
-                    FinderState::Unregistered,
+                    CounterpartyState::Unregistered,
                 )),
             ),
             LoggedEvent::new(Seq::new(13), at, EventKind::FindingPosted(blue_kettle)),
@@ -68,7 +68,7 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
 
     let fresh = listen(
         log.clone(),
-        "/live/findings?finder=finder-one&since=10&log=big-log",
+        "/live/findings?counterparty=jane&since=10&log=big-log",
         None,
     )
     .await;
@@ -95,8 +95,8 @@ async fn a_live_page_gets_each_new_finding_its_filter_admits_or_hears_that_it_mi
                 text: [
                     "Red bicycle",
                     "2026-01-01 10:00:00 UTC",
-                    "Finder",
-                    "finder-one",
+                    "Counterparty",
+                    "jane",
                     "Order",
                     "11111111",
                     "· slot 1",

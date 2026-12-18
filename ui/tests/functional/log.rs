@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use seeker::ids::{ClientId, LogId, OrderId, ScheduleId, Seq};
-use seeker::log::{Cursor, EventKind, EventPage, LoggedEvent};
-use seeker::orders::{Answer, OrderState};
-use seeker::schedules::ScheduleState;
+use counterparty::placing::ids::{ClientId, LogId, OrderId, ScheduleId, Seq};
+use counterparty::placing::log::{Cursor, EventKind, EventPage, LoggedEvent};
+use counterparty::placing::orders::{Answer, OrderState};
+use counterparty::placing::schedules::ScheduleState;
 use time::macros::datetime;
 use ui::FollowedLog;
 use uuid::uuid;
@@ -14,22 +14,22 @@ use crate::harness::{FakeBroker, Message, get, get_before_following, listen};
 #[tokio::test]
 async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_type() {
     let red_bicycle = OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"));
-    let finder = |name: &str| ClientId::new(name.to_string());
+    let counterparty = |name: &str| ClientId::new(name.to_string());
     let kinds = [
         EventKind::OrderPublished {
             order: red_bicycle,
-            seeker: finder("ui-seeker"),
+            owner: counterparty("ui"),
             audience: 2,
         },
         EventKind::OfferAnswered {
             order: red_bicycle,
-            finder: finder("finder-two"),
+            counterparty: counterparty("joe"),
             answer: Answer::No,
             reason: Some("Only sells cars".to_string()),
         },
         EventKind::SlotsReserved {
             order: red_bicycle,
-            finder: finder("finder-one"),
+            counterparty: counterparty("jane"),
             numbers: vec![1, 2],
         },
         EventKind::OrderEnded {
@@ -75,8 +75,8 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
             "Events 1–5 of 5, newest at the bottom",
             "Type",
             "any",
-            "finder.registered",
-            "finder.unregistered",
+            "counterparty.registered",
+            "counterparty.unregistered",
             "order.published",
             "offer.answered",
             "offer.looked",
@@ -95,14 +95,14 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
             "1",
             "2026-01-01 10:00:00 UTC",
             "order.published",
-            "ui-seeker",
+            "ui",
             "published",
             "11111111",
-            ", offered to 2 finders",
+            ", offered to 2 counterparties",
             "2",
             "2026-01-01 10:00:00 UTC",
             "offer.answered",
-            "finder-two",
+            "joe",
             "answered",
             "no",
             "to",
@@ -111,7 +111,7 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
             "3",
             "2026-01-01 10:00:00 UTC",
             "slots.reserved",
-            "finder-one",
+            "jane",
             "reserved slots 1, 2 of",
             "11111111",
             "4",
@@ -131,11 +131,11 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
         latest.links(),
         [
             "/log",
-            "/orders?seeker=ui-seeker",
+            "/orders?owner=ui",
             "/orders/11111111-1111-1111-1111-111111111111",
-            "/?finder=finder-two",
+            "/?counterparty=joe",
             "/orders/11111111-1111-1111-1111-111111111111",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
             "/orders/11111111-1111-1111-1111-111111111111",
             "/orders/11111111-1111-1111-1111-111111111111",
             "/schedules/44444444-4444-4444-4444-444444444444",
@@ -159,8 +159,8 @@ async fn shows_the_logs_latest_events_newest_at_the_bottom_and_tails_those_of_a_
             "order.ended",
             "Type",
             "any",
-            "finder.registered",
-            "finder.unregistered",
+            "counterparty.registered",
+            "counterparty.unregistered",
             "order.published",
             "offer.answered",
             "offer.looked",

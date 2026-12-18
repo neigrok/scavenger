@@ -1,7 +1,7 @@
+mod counterparty_repository;
 mod database;
 mod event_log;
 mod event_repository;
-mod finder_repository;
 mod forward_clock;
 mod offer_repository;
 mod order_repository;

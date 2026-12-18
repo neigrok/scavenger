@@ -1,10 +1,8 @@
 /target
 /infra/clients.toml
 /data
-# a bot's config holds its keys: only its example is kept
-/finders/*/*.toml
-!/finders/*/*.example.toml
-/seekers/*/*.toml
-!/seekers/*/*.example.toml
+# a counterparty's config holds its keys: only its example is kept
+/counterparties/*/*.toml
+!/counterparties/*/*.example.toml
 /new_config.toml
 *.session

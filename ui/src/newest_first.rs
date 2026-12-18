@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use seeker::port::Window;
+use counterparty::placing::port::Window;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewestFirst {

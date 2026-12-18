@@ -3,7 +3,7 @@ use axum::extract::{Path, State};
 use broker_actions::slots::mark_ready::{MarkReady, MarkReadyError};
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::FinderCaller;
+use crate::identity::Caller;
 use crate::inputs::JsonBody;
 use crate::orders::schemas::parsed_order_id;
 use crate::router::ApiState;
@@ -11,7 +11,7 @@ use crate::slots::schemas::{EnvelopeIn, SlotAsOfOut, parsed_slot_number};
 
 pub async fn post_slot_ready(
     State(state): State<ApiState>,
-    finder: FinderCaller,
+    caller: Caller,
     Path((id, n)): Path<(String, String)>,
     body: JsonBody,
 ) -> Result<Json<SlotAsOfOut>, ApiError> {
@@ -25,7 +25,7 @@ pub async fn post_slot_ready(
     };
 
     let ready = MarkReady::new(state.store())
-        .run(finder.client().id(), order_id, n, envelope, &sent.roles())
+        .run(caller.id(), order_id, n, envelope, &sent.roles())
         .await?;
 
     Ok(Json(SlotAsOfOut::from(ready)))

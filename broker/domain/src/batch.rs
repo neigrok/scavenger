@@ -1,15 +1,15 @@
 use time::OffsetDateTime;
 
+use crate::counterparty::Counterparty;
 use crate::event::Event;
-use crate::finder::Finder;
 use crate::order::{Offer, Order, OrderId, Reservation};
 use crate::schedule::Schedule;
 use crate::slot::{FileKey, Slot, SlotFile};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
-    NewFinder(Finder),
-    ChangedFinder(Finder),
+    NewCounterparty(Counterparty),
+    ChangedCounterparty(Counterparty),
     NewOrder(Order),
     ChangedOrder(Order),
     NewOffer(Offer),

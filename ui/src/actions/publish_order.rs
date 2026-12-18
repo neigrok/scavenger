@@ -1,6 +1,6 @@
-use seeker::ids::OrderId;
-use seeker::orders::NewOrder;
-use seeker::port::{Broker, BrokerError};
+use counterparty::placing::ids::OrderId;
+use counterparty::placing::orders::NewOrder;
+use counterparty::placing::port::{Broker, BrokerError};
 
 use crate::new_ids::NewIds;
 

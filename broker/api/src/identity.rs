@@ -5,8 +5,8 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
-use broker_domain::client::{Client, ClientId, MalformedClientId, Role};
-use clients::clients_file::{self, ClientsFile};
+use broker_domain::client::{ClientId, MalformedClientId};
+use clients::clients_file::ClientsFile;
 use subtle::ConstantTimeEq;
 use tracing::Span;
 
@@ -23,14 +23,14 @@ impl Token {
 
 #[derive(Clone)]
 pub struct Clients {
-    entries: Arc<Vec<(Token, Client)>>,
+    entries: Arc<Vec<(Token, ClientId)>>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientsError {
     #[error(transparent)]
     InvalidId(#[from] MalformedClientId),
-    #[error("client id {0:?} is reserved: /finders/me names the caller")]
+    #[error("client id {0:?} is reserved: /counterparties/me names the caller")]
     ReservedId(String),
     #[error("client {0} is listed twice")]
     DuplicateId(String),
@@ -47,22 +47,19 @@ impl Clients {
             .clients()
             .iter()
             .map(|entry| {
-                let role = match entry.role() {
-                    clients_file::Role::Seeker => Role::Seeker,
-                    clients_file::Role::Finder => Role::Finder,
-                };
-                let client = Client::new(ClientId::new(entry.id().to_owned()), role);
+                let token = Token::new(entry.token().to_owned());
+                let client = ClientId::new(entry.id().to_owned());
 
-                (Token::new(entry.token().to_owned()), client)
+                (token, client)
             })
             .collect();
 
         Self::new(entries)
     }
 
-    pub fn new(entries: Vec<(Token, Client)>) -> Result<Self, ClientsError> {
+    pub fn new(entries: Vec<(Token, ClientId)>) -> Result<Self, ClientsError> {
         for (index, (token, client)) in entries.iter().enumerate() {
-            let id = client.id().as_str();
+            let id = client.as_str();
             ClientId::parse(id)?;
 
             if id == "me" {
@@ -74,12 +71,12 @@ impl Clients {
             }
 
             for (earlier_token, earlier_client) in &entries[..index] {
-                if earlier_client.id() == client.id() {
+                if earlier_client == client {
                     return Err(ClientsError::DuplicateId(id.to_string()));
                 }
 
                 if earlier_token.0 == token.0 {
-                    let earlier_id = earlier_client.id().as_str().to_string();
+                    let earlier_id = earlier_client.as_str().to_string();
                     return Err(ClientsError::SharedToken(earlier_id, id.to_string()));
                 }
             }
@@ -90,7 +87,7 @@ impl Clients {
         })
     }
 
-    pub fn find(&self, presented: &str) -> Option<&Client> {
+    pub fn find(&self, presented: &str) -> Option<&ClientId> {
         let mut found = None;
         for (token, client) in self.entries.iter() {
             if bool::from(token.0.as_bytes().ct_eq(presented.as_bytes())) {
@@ -134,34 +131,19 @@ pub async fn authenticate(
         ));
     };
 
-    Span::current().record("client", client.id().as_str());
+    Span::current().record("client", client.as_str());
     request.extensions_mut().insert(Caller(client.clone()));
 
     Ok(next.run(request).await)
 }
 
+// whoever the bearer token names: every client places orders, and takes those offered to it once registered
 #[derive(Clone)]
-pub struct Caller(Client);
+pub struct Caller(ClientId);
 
 impl Caller {
-    pub fn client(&self) -> &Client {
+    pub fn id(&self) -> &ClientId {
         &self.0
-    }
-
-    pub fn with_role(self, role: Role) -> Result<Client, ApiError> {
-        if self.0.role() != role {
-            return Err(ApiError::new(
-                ErrorCode::WrongRole,
-                format!(
-                    "{} is a {}; only a {} can make this request",
-                    self.0.id().as_str(),
-                    self.0.role().as_str(),
-                    role.as_str()
-                ),
-            ));
-        }
-
-        Ok(self.0)
     }
 }
 
@@ -177,75 +159,30 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
     }
 }
 
-pub struct SeekerCaller(Client);
-
-impl SeekerCaller {
-    pub fn client(&self) -> &Client {
-        &self.0
-    }
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for SeekerCaller {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let caller = Caller::from_request_parts(parts, state).await?;
-        let client = caller.with_role(Role::Seeker)?;
-
-        Ok(Self(client))
-    }
-}
-
-pub struct FinderCaller(Client);
-
-impl FinderCaller {
-    pub fn client(&self) -> &Client {
-        &self.0
-    }
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for FinderCaller {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let caller = Caller::from_request_parts(parts, state).await?;
-        let client = caller.with_role(Role::Finder)?;
-
-        Ok(Self(client))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use axum::Router;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::routing::{get, post};
-    use broker_domain::client::{Client, ClientId, Role};
+    use broker_domain::client::ClientId;
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use super::{Clients, ClientsError, FinderCaller, SeekerCaller, Token};
+    use super::{Caller, Clients, ClientsError, Token};
     use crate::router::layered;
     use crate::testing::probe_state;
 
     fn probe_router() -> Router {
-        let clients = Clients::new(vec![
-            (
-                Token::new("seeker-token-0000000000000000000000".to_string()),
-                Client::new(ClientId::new("john-seeker".to_string()), Role::Seeker),
-            ),
-            (
-                Token::new("finder-token-0000000000000000000000".to_string()),
-                Client::new(ClientId::new("jane-finder".to_string()), Role::Finder),
-            ),
-        ])
+        let clients = Clients::new(vec![(
+            Token::new("john-token-00000000000000000000000".to_string()),
+            ClientId::new("john".to_string()),
+        )])
         .unwrap();
 
         let authenticated = Router::new()
-            .route("/seekers-only", post(|_: SeekerCaller| async {}))
-            .route("/finders-only", post(|_: FinderCaller| async {}))
+            .route("/write", post(|_: Caller| async {}))
             .route("/read-only", get(|| async {}));
         let open = Router::new().route("/open", post(|| async {}));
 
@@ -274,23 +211,29 @@ mod tests {
             "message": "no Authorization header: send `Authorization: Bearer <token>`"
         });
 
-        let missing = send(&router, "/seekers-only", None).await;
-        let not_bearer = send(&router, "/seekers-only", Some("Basic am9objpkb2U=")).await;
-        let unknown = send(&router, "/seekers-only", Some("Bearer unknown-token")).await;
+        let missing = send(&router, "/write", None).await;
+        let not_bearer = send(&router, "/write", Some("Basic am9objpkb2U=")).await;
+        let unknown = send(&router, "/write", Some("Bearer unknown-token")).await;
         let unknown_route = send(&router, "/nowhere", None).await;
         let unknown_route_with_token = send(
             &router,
             "/nowhere",
-            Some("Bearer seeker-token-0000000000000000000000"),
+            Some("Bearer john-token-00000000000000000000000"),
         )
         .await;
         let wrong_method = send(
             &router,
             "/read-only",
-            Some("Bearer seeker-token-0000000000000000000000"),
+            Some("Bearer john-token-00000000000000000000000"),
         )
         .await;
         let open_route = send(&router, "/open", None).await;
+        let known = send(
+            &router,
+            "/write",
+            Some("bearer john-token-00000000000000000000000"),
+        )
+        .await;
 
         assert_eq!(
             [
@@ -300,7 +243,8 @@ mod tests {
                 unknown_route,
                 unknown_route_with_token,
                 wrong_method,
-                open_route
+                open_route,
+                known
             ],
             [
                 (StatusCode::UNAUTHORIZED, no_header.clone()),
@@ -325,44 +269,6 @@ mod tests {
                     json!({ "error": "not_found", "message": "no route for POST /read-only" })
                 ),
                 (StatusCode::OK, Value::Null),
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn each_role_is_kept_to_its_own_requests() {
-        let router = probe_router();
-        let seeker = Some("Bearer seeker-token-0000000000000000000000");
-        let finder = Some("bearer finder-token-0000000000000000000000");
-
-        let seeker_as_seeker = send(&router, "/seekers-only", seeker).await;
-        let finder_as_seeker = send(&router, "/seekers-only", finder).await;
-        let seeker_as_finder = send(&router, "/finders-only", seeker).await;
-        let finder_as_finder = send(&router, "/finders-only", finder).await;
-
-        assert_eq!(
-            [
-                seeker_as_seeker,
-                finder_as_seeker,
-                seeker_as_finder,
-                finder_as_finder
-            ],
-            [
-                (StatusCode::OK, Value::Null),
-                (
-                    StatusCode::FORBIDDEN,
-                    json!({
-                        "error": "wrong_role",
-                        "message": "jane-finder is a finder; only a seeker can make this request"
-                    })
-                ),
-                (
-                    StatusCode::FORBIDDEN,
-                    json!({
-                        "error": "wrong_role",
-                        "message": "john-seeker is a seeker; only a finder can make this request"
-                    })
-                ),
                 (StatusCode::OK, Value::Null),
             ]
         );
@@ -370,33 +276,33 @@ mod tests {
 
     #[test]
     fn clients_that_could_be_mistaken_for_each_other_are_refused() {
-        let seeker = Client::new(ClientId::new("john-seeker".to_string()), Role::Seeker);
-        let finder = Client::new(ClientId::new("jane-finder".to_string()), Role::Finder);
+        let john = ClientId::new("john".to_string());
+        let jane = ClientId::new("jane".to_string());
 
         let same_id = Clients::new(vec![
             (
                 Token::new("first-token-00000000000000000000000".to_string()),
-                seeker.clone(),
+                john.clone(),
             ),
             (
                 Token::new("second-token-0000000000000000000000".to_string()),
-                seeker.clone(),
+                john.clone(),
             ),
         ]);
         let same_token = Clients::new(vec![
             (
                 Token::new("shared-token-0000000000000000000000".to_string()),
-                seeker.clone(),
+                john.clone(),
             ),
             (
                 Token::new("shared-token-0000000000000000000000".to_string()),
-                finder.clone(),
+                jane.clone(),
             ),
         ]);
-        let short_token = Clients::new(vec![(Token::new("short".to_string()), finder)]);
+        let short_token = Clients::new(vec![(Token::new("short".to_string()), jane)]);
         let named_me = Clients::new(vec![(
             Token::new("me-token-0000000000000000000000000".to_string()),
-            Client::new(ClientId::new("me".to_string()), Role::Finder),
+            ClientId::new("me".to_string()),
         )]);
 
         let errors = [same_id, same_token, short_token, named_me]
@@ -404,10 +310,12 @@ mod tests {
         assert_eq!(
             errors,
             [
-                Some(ClientsError::DuplicateId("john-seeker".to_string()).to_string()),
-                Some("clients john-seeker and jane-finder share a token".to_string()),
-                Some("the token of client jane-finder is shorter than 32 characters".to_string()),
-                Some("client id \"me\" is reserved: /finders/me names the caller".to_string()),
+                Some(ClientsError::DuplicateId("john".to_string()).to_string()),
+                Some("clients john and jane share a token".to_string()),
+                Some("the token of client jane is shorter than 32 characters".to_string()),
+                Some(
+                    "client id \"me\" is reserved: /counterparties/me names the caller".to_string()
+                ),
             ]
         );
     }

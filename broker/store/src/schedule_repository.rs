@@ -18,7 +18,7 @@ pub struct PgScheduleRepository {
 #[derive(sqlx::FromRow)]
 struct ScheduleRow {
     id: Uuid,
-    seeker: String,
+    owner: String,
     template: String,
     template_canonical: String,
     cron: String,
@@ -62,7 +62,7 @@ impl TryFrom<ScheduleRow> for Schedule {
 
         Ok(Schedule::new(
             ScheduleId::new(row.id),
-            ClientId::new(row.seeker),
+            ClientId::new(row.owner),
             terms,
             next_fire,
             row.current_order.map(OrderId::new),
@@ -81,12 +81,12 @@ impl PgScheduleRepository {
 
         let terms = schedule.terms();
         sqlx::query(
-            "INSERT INTO schedules (id, seeker, template, template_canonical, cron, active_for, state, \
+            "INSERT INTO schedules (id, owner, template, template_canonical, cron, active_for, state, \
              next_fire_at, current_order, last_error) \
              VALUES ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(schedule.id().value())
-        .bind(schedule.seeker().as_str())
+        .bind(schedule.owner().as_str())
         .bind(terms.template().text())
         .bind(terms.template().canonical())
         .bind(terms.cron().text())
@@ -131,8 +131,8 @@ impl PgScheduleRepository {
 fn matching_schedules(select: &'static str, filter: &ScheduleFilter) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(select);
     query.push(" WHERE true");
-    if let Some(seeker) = &filter.seeker {
-        query.push(" AND seeker = ").push_bind(seeker.as_str().to_string());
+    if let Some(owner) = &filter.owner {
+        query.push(" AND owner = ").push_bind(owner.as_str().to_string());
     }
     if let Some(state) = filter.state {
         query.push(" AND state = ").push_bind(state.name());
@@ -147,7 +147,7 @@ impl ScheduleRepository for PgScheduleRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let row: Option<ScheduleRow> = sqlx::query_as(
-            "SELECT id, seeker, template::text AS template, template_canonical, cron, active_for, \
+            "SELECT id, owner, template::text AS template, template_canonical, cron, active_for, \
              state, next_fire_at, current_order, last_error FROM schedules WHERE id = $1",
         )
         .bind(id.value())
@@ -164,7 +164,7 @@ impl ScheduleRepository for PgScheduleRepository {
         page: Page,
     ) -> Result<Listed<Schedule>, StoreError> {
         let mut listed = matching_schedules(
-            "SELECT id, seeker, template::text AS template, template_canonical, cron, active_for, \
+            "SELECT id, owner, template::text AS template, template_canonical, cron, active_for, \
              state, next_fire_at, current_order, last_error FROM schedules",
             filter,
         );
@@ -193,7 +193,7 @@ impl ScheduleRepository for PgScheduleRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let rows: Vec<ScheduleRow> = sqlx::query_as(
-            "SELECT id, seeker, template::text AS template, template_canonical, cron, active_for, \
+            "SELECT id, owner, template::text AS template, template_canonical, cron, active_for, \
              state, next_fire_at, current_order, last_error FROM schedules \
              WHERE state = 'running' AND next_fire_at <= $1 ORDER BY next_fire_at, position",
         )

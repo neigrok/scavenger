@@ -5,14 +5,14 @@ use broker_domain::order::{AnswerError, Reason};
 use serde_json::json;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::FinderCaller;
+use crate::identity::Caller;
 use crate::inputs::JsonBody;
 use crate::orders::schemas::{AnswerIn, OfferAsOfOut, parsed_order_id};
 use crate::router::ApiState;
 
 pub async fn put_order_answer(
     State(state): State<ApiState>,
-    finder: FinderCaller,
+    caller: Caller,
     Path(id): Path<String>,
     body: JsonBody,
 ) -> Result<Json<OfferAsOfOut>, ApiError> {
@@ -23,10 +23,10 @@ pub async fn put_order_answer(
     let reason = sent.reason();
 
     let answered = AnswerOffer::new(state.store())
-        .run(finder.client().id(), order_id, sent.answer.into(), reason)
+        .run(caller.id(), order_id, sent.answer.into(), reason)
         .await?;
 
-    Ok(Json(OfferAsOfOut::new(&answered, finder.client().id())))
+    Ok(Json(OfferAsOfOut::new(&answered, caller.id())))
 }
 
 impl From<AnswerOfferError> for ApiError {

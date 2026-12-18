@@ -17,7 +17,7 @@ pub enum Profile {
 }
 
 impl Profile {
-    // the profiles a finder tries in turn: the one that has kept its welcome first
+    // the profiles a counterparty tries in turn: the one that has kept its welcome first
     pub fn preferred() -> [Profile; 4] {
         [
             Profile::Chrome131,
@@ -59,7 +59,7 @@ impl Profile {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub profile: Profile,
-    // every call ends: a site that keeps a connection open is a site the finder stops waiting for
+    // every call ends: a site that keeps a connection open is a site the counterparty stops waiting for
     pub timeout: Duration,
     pub proxy: Option<String>,
 }

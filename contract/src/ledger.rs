@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::cast::{FIRST_FINDER, LATE_FINDER, SECOND_FINDER};
+use crate::cast::{FIRST_TAKER, LATE_TAKER, SECOND_TAKER};
 use crate::errors::ContractError;
 use crate::event_log::{Logged, ensure_no_gap};
 
@@ -36,8 +36,8 @@ impl Ledger {
             Logged::ScheduleChanged { schedule, .. } => {
                 self.schedules.insert(schedule.clone());
             }
-            Logged::FinderRegistered { .. }
-            | Logged::FinderUnregistered { .. }
+            Logged::CounterpartyRegistered { .. }
+            | Logged::CounterpartyUnregistered { .. }
             | Logged::OfferAnswered { .. }
             | Logged::SlotsReserved { .. }
             | Logged::FindingPosted { .. }
@@ -56,8 +56,9 @@ impl Ledger {
         for event in events.iter().skip(self.started_after as usize) {
             let logged = Logged::read(event)?;
             let caused_by_the_run = match &logged {
-                Logged::FinderRegistered { finder } | Logged::FinderUnregistered { finder } => {
-                    [FIRST_FINDER, SECOND_FINDER, LATE_FINDER].contains(&finder.as_str())
+                Logged::CounterpartyRegistered { counterparty }
+                | Logged::CounterpartyUnregistered { counterparty } => {
+                    [FIRST_TAKER, SECOND_TAKER, LATE_TAKER].contains(&counterparty.as_str())
                 }
                 Logged::OrderPublished { order }
                 | Logged::OfferAnswered { order, .. }
@@ -112,10 +113,10 @@ mod tests {
     #[test]
     fn the_runs_events_are_picked_out_of_the_log_and_must_come_in_the_order_it_caused_them() {
         let events = [
-            json!({"seq": 1, "type": "finder.registered", "data": {"id": "contract-finder-1"}}),
+            json!({"seq": 1, "type": "counterparty.registered", "data": {"id": "contract-3"}}),
             json!({"seq": 2, "type": "order.published", "data": {"order": {"id": "big-order"}}}),
             json!({"seq": 3, "type": "order.published", "data": {"order": {"id": "other-order"}}}),
-            json!({"seq": 4, "type": "offer.answered", "data": {"order_id": "big-order", "finder": "contract-finder-1", "answer": "yes"}}),
+            json!({"seq": 4, "type": "offer.answered", "data": {"order_id": "big-order", "counterparty": "contract-3", "answer": "yes"}}),
             json!({"seq": 5, "type": "order.ended", "data": {"order_id": "big-order", "state": "cancelled"}}),
         ];
         let mut ledger = Ledger::new(1);
@@ -124,7 +125,7 @@ mod tests {
         });
         ledger.expect(Logged::OfferAnswered {
             order: "big-order".to_string(),
-            finder: "contract-finder-1".to_string(),
+            counterparty: "contract-3".to_string(),
             answer: "yes".to_string(),
         });
 
@@ -152,8 +153,8 @@ mod tests {
     #[test]
     fn a_gap_in_seq_breaks_the_log() {
         let events = [
-            json!({"seq": 1, "type": "finder.registered", "data": {"id": "joe-finder"}}),
-            json!({"seq": 3, "type": "finder.registered", "data": {"id": "jane-finder"}}),
+            json!({"seq": 1, "type": "counterparty.registered", "data": {"id": "joe"}}),
+            json!({"seq": 3, "type": "counterparty.registered", "data": {"id": "jane"}}),
         ];
 
         let checked = Ledger::new(0).check(&events);
@@ -163,7 +164,7 @@ mod tests {
             error.as_deref(),
             Some(
                 "the event log: wanted seq 2 next, with no gap, \
-                 got {\"data\":{\"id\":\"jane-finder\"},\"seq\":3,\"type\":\"finder.registered\"}"
+                 got {\"data\":{\"id\":\"jane\"},\"seq\":3,\"type\":\"counterparty.registered\"}"
             )
         );
     }

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
-use seeker::ids::{LogId, Seq};
-use seeker::log::{Cursor, EventPage, LoggedEvent};
+use counterparty::placing::ids::{LogId, Seq};
+use counterparty::placing::log::{Cursor, EventPage, LoggedEvent};
 
 pub struct RecentEvents {
     capacity: usize,
@@ -78,9 +78,9 @@ impl RecentEvents {
 
 #[cfg(test)]
 mod tests {
-    use seeker::finders::{Finder, FinderState};
-    use seeker::ids::ClientId;
-    use seeker::log::EventKind;
+    use counterparty::placing::counterparties::{Counterparty, CounterpartyState};
+    use counterparty::placing::ids::ClientId;
+    use counterparty::placing::log::EventKind;
     use time::macros::datetime;
 
     use super::*;
@@ -89,12 +89,12 @@ mod tests {
         let events = seqs
             .iter()
             .map(|seq| {
-                let kind = EventKind::FinderUnregistered(Finder::new(
-                    ClientId::new("finder-one".to_string()),
-                    "Finder one".to_string(),
+                let kind = EventKind::CounterpartyUnregistered(Counterparty::new(
+                    ClientId::new("jane".to_string()),
+                    "Counterparty one".to_string(),
                     None,
                     datetime!(2026-01-01 09:00 UTC),
-                    FinderState::Unregistered,
+                    CounterpartyState::Unregistered,
                 ));
                 LoggedEvent::new(Seq::new(*seq), datetime!(2026-01-01 10:00 UTC), kind)
             })

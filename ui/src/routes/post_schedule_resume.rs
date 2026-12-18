@@ -1,6 +1,6 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
-use seeker::port::BrokerError;
+use counterparty::placing::port::BrokerError;
 
 use crate::routes::inputs::{SameOrigin, SchedulePath};
 use crate::ui::UiState;

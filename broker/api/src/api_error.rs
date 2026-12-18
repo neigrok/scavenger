@@ -11,7 +11,6 @@ use serde_json::{Map, Value, json};
 pub enum ErrorCode {
     BadRequest,
     Unauthenticated,
-    WrongRole,
     NotOwner,
     NotInAudience,
     NotHolder,
@@ -38,10 +37,9 @@ impl ErrorCode {
         match self {
             ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
             ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
-            ErrorCode::WrongRole
-            | ErrorCode::NotOwner
-            | ErrorCode::NotInAudience
-            | ErrorCode::NotHolder => StatusCode::FORBIDDEN,
+            ErrorCode::NotOwner | ErrorCode::NotInAudience | ErrorCode::NotHolder => {
+                StatusCode::FORBIDDEN
+            }
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
@@ -139,7 +137,6 @@ impl IntoResponse for ApiError {
                 response.headers_mut().insert(header::WWW_AUTHENTICATE, challenge);
             }
             ErrorCode::BadRequest
-            | ErrorCode::WrongRole
             | ErrorCode::NotOwner
             | ErrorCode::NotInAudience
             | ErrorCode::NotHolder

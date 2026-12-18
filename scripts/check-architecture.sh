@@ -11,7 +11,7 @@ rules='{
     "broker-api": ["broker-domain", "broker-actions"],
     "broker": ["broker-domain", "broker-actions", "broker-store", "broker-files", "broker-api"]
   },
-  "finders/amazon": {
+  "counterparties/amazon": {
     "amazon-domain": [],
     "amazon-actions": ["amazon-domain"],
     "amazon-site": ["amazon-domain", "amazon-actions"],
@@ -19,7 +19,7 @@ rules='{
     "amazon-store": ["amazon-domain", "amazon-actions"],
     "amazon": ["amazon-domain", "amazon-actions", "amazon-site", "amazon-reader", "amazon-store"]
   },
-  "finders/carswitch": {
+  "counterparties/carswitch": {
     "carswitch-domain": [],
     "carswitch-actions": ["carswitch-domain"],
     "carswitch-site": ["carswitch-domain", "carswitch-actions"],
@@ -27,7 +27,7 @@ rules='{
     "carswitch-store": ["carswitch-domain", "carswitch-actions"],
     "carswitch": ["carswitch-domain", "carswitch-actions", "carswitch-site", "carswitch-reader", "carswitch-store"]
   },
-  "finders/dubizzle": {
+  "counterparties/dubizzle": {
     "dubizzle-domain": [],
     "dubizzle-actions": ["dubizzle-domain"],
     "dubizzle-site": ["dubizzle-domain", "dubizzle-actions"],
@@ -35,7 +35,7 @@ rules='{
     "dubizzle-store": ["dubizzle-domain", "dubizzle-actions"],
     "dubizzle": ["dubizzle-domain", "dubizzle-actions", "dubizzle-site", "dubizzle-reader", "dubizzle-store"]
   },
-  "finders/noon": {
+  "counterparties/noon": {
     "noon-domain": [],
     "noon-actions": ["noon-domain"],
     "noon-site": ["noon-domain", "noon-actions"],
@@ -43,13 +43,13 @@ rules='{
     "noon-store": ["noon-domain", "noon-actions"],
     "noon": ["noon-domain", "noon-actions", "noon-site", "noon-reader", "noon-store"]
   },
-  "finders/openweb": {
+  "counterparties/openweb": {
     "openweb-domain": [],
     "openweb-actions": ["openweb-domain"],
     "openweb-researcher": ["openweb-domain", "openweb-actions"],
     "openweb": ["openweb-domain", "openweb-actions", "openweb-researcher"]
   },
-  "finders/telegram": {
+  "counterparties/telegram": {
     "telegram-domain": [],
     "telegram-actions": ["telegram-domain"],
     "telegram-account": ["telegram-domain", "telegram-actions"],
@@ -57,7 +57,7 @@ rules='{
     "telegram-store": ["telegram-domain", "telegram-actions"],
     "telegram": ["telegram-domain", "telegram-actions", "telegram-account", "telegram-reader", "telegram-store"]
   },
-  "seekers/shopper": {
+  "counterparties/shopper": {
     "shopper-domain": [],
     "shopper-actions": ["shopper-domain"],
     "shopper-store": ["shopper-domain", "shopper-actions"],
@@ -67,12 +67,12 @@ rules='{
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent", "shopper-models"]
   },
   "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "telegram-domain", "shopper-domain"],
-  "pure": ["finder-domain", "thiserror", "time", "unicode-normalization", "uuid"]
+  "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 
 violations=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --argjson rules "$rules" '
   .workspace_root as $root
-  | def part: ltrimstr($root) | split("/") | if .[1] == "finders" or .[1] == "seekers" then .[1:3] | join("/") else .[1] end;
+  | def part: ltrimstr($root) | split("/") | if .[1] == "counterparties" then .[1:3] | join("/") else .[1] end;
   ([.packages[] | {key: .name, value: (.manifest_path | part)}] | from_entries) as $parts
   | .packages[] as $package
   | ($package.manifest_path | part) as $part

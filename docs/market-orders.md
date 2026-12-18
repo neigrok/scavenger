@@ -4,7 +4,7 @@ For bots, not for the broker: to it a market order is an order like any other, a
 ([order-broker.md](order-broker.md) §3.7).
 
 Whether a price is low depends on what else is on offer, and why it is low is seldom a matter of price: the
-cheapest Teslas mostly have a dead battery, or none. A finder sees a whole place at once, so it can tell both.
+cheapest Teslas mostly have a dead battery, or none. A counterparty sees a whole place at once, so it can tell both.
 A **market order** asks it to.
 
 ---
@@ -15,8 +15,8 @@ A market order is an order content ([order-content.md](order-content.md)) whose 
 other fields describe a **segment**: what, where, which years. It asks what the things in the segment are
 offered for: all of them, not those that would suit someone.
 
-A segment has no price in it, since a price would cut off the market it asks about. A seeker leaves out
-`budget` and any constraint on price, and a finder passes over either.
+A segment has no price in it, since a price would cut off the market it asks about. An owner leaves out
+`budget` and any constraint on price, and a counterparty passes over either.
 
 ```json
 {
@@ -30,15 +30,15 @@ A segment has no price in it, since a price would cut off the market it asks abo
 
 ## 2. The answer
 
-- **Yes**, when the finder covers the place and the kind of thing, and tells markets. It then looks once and posts
+- **Yes**, when the counterparty covers the place and the kind of thing, and tells markets. It then looks once and posts
   one finding (§3) that holds the segment's market as its place has it, even when that is nothing, and nothing
-  else on the order. The finding's slot is reserved under an id made from the order and the finder's own name, and
-  nothing else, so a finder that restarts in between never posts a second.
+  else on the order. The finding's slot is reserved under an id made from the order and the counterparty's own name, and
+  nothing else, so a counterparty that restarts in between never posts a second.
 - **No**, with a reason, when it doesn't.
 
-A seeker may hold its judging until the market has come, so a finder tells it as soon as it can: in minutes.
+An owner may hold its judging until the market has come, so a counterparty tells it as soon as it can: in minutes.
 
-A seeker passes over findings on a market order that have no file with the role `market`.
+An owner passes over findings on a market order that have no file with the role `market`.
 
 ## 3. The finding
 
@@ -64,8 +64,8 @@ AED 96,000 · 187 · Tesla Model 3 Long Range · 2022 · 48,000 km · GCC specs
 …
 ```
 
-**The header** says, in the finder's own words:
-- the segment as the finder read it, so a seeker sees what was looked for, and anything in the segment it couldn't
+**The header** says, in the counterparty's own words:
+- the segment as the counterparty read it, so an owner sees what was looked for, and anything in the segment it couldn't
   check;
 - the place, and when it was looked at; and how far back, when its offers never end, as a chat's posts:
   `posts since 2026-10-17`;
@@ -82,7 +82,7 @@ AED 96,000 · 187 · Tesla Model 3 Long Range · 2022 · 48,000 km · GCC specs
   judged.
 - A post that offers several things has a line for each one in the segment.
 
-Why a thing is cheap is mostly in what the seller wrote. Where the place's lists don't show that, a finder opens
+Why a thing is cheap is mostly in what the seller wrote. Where the place's lists don't show that, a counterparty opens
 at least the 100 cheapest listings to read it, and the header says when the others weren't opened: a short line is
 then no sign of a sound thing.
 
@@ -104,7 +104,7 @@ the market, in the same order.
 | `price` | object | yes | `amount` and `currency`, as in an order's `budget` |
 | `per` | string | for a rent | `month`, `year` … |
 | `url` | string | no | where it is, when it has an address |
-| `description` | string | yes | all the finder has of it in words, uncut: its title, its fields by name and what the seller wrote |
+| `description` | string | yes | all the counterparty has of it in words, uncut: its title, its fields by name and what the seller wrote |
 
 ```json
 {"number": 2, "price": {"amount": "27500.00", "currency": "AED"}, "url": "https://example.com/ad/456", "description": "Tesla Model 3 Standard Range\nYear: 2019\nBody condition: Perfect inside and out\n\nNo battery. The car was bought for parts, doors and glass are original."}

@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::ids::{LogId, Seq};
+use counterparty::placing::log::LoggedEvent;
 use maud::Markup;
-use seeker::ids::{LogId, Seq};
-use seeker::log::LoggedEvent;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 

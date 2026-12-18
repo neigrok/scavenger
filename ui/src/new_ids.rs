@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use seeker::ids::{OrderId, ScheduleId};
+use counterparty::placing::ids::{OrderId, ScheduleId};
 
 pub trait NewIds: Send + Sync {
     fn order_id(&self) -> OrderId;

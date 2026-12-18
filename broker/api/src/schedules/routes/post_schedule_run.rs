@@ -4,14 +4,14 @@ use broker_actions::schedules::run_schedule::{RunSchedule, RunScheduleError};
 use broker_domain::schedule::RunError;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::SeekerCaller;
+use crate::identity::Caller;
 use crate::inputs::JsonBody;
 use crate::router::ApiState;
 use crate::schedules::schemas::{RunIn, ScheduleAsOfOut, parsed_schedule_id};
 
 pub async fn post_schedule_run(
     State(state): State<ApiState>,
-    seeker: SeekerCaller,
+    caller: Caller,
     Path(id): Path<String>,
     body: JsonBody,
 ) -> Result<Json<ScheduleAsOfOut>, ApiError> {
@@ -24,8 +24,7 @@ pub async fn post_schedule_run(
         ));
     };
 
-    let schedule =
-        RunSchedule::new(state.store()).run(seeker.client().id(), schedule_id, order_id).await?;
+    let schedule = RunSchedule::new(state.store()).run(caller.id(), schedule_id, order_id).await?;
 
     Ok(Json(ScheduleAsOfOut::from(schedule)))
 }

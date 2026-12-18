@@ -1,0 +1,29 @@
+[package]
+name = "telegram"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+clients.workspace = true
+clap.workspace = true
+counterparty.workspace = true
+llm.workspace = true
+operator.workspace = true
+serde.workspace = true
+telegram-account.workspace = true
+telegram-actions.workspace = true
+telegram-bot.workspace = true
+telegram-domain.workspace = true
+telegram-reader.workspace = true
+telegram-store.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

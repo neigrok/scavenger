@@ -1,0 +1,30 @@
+# The CarSwitch counterparty. Copy to carswitch.toml (git ignores it) and fill it in: it holds the model key and the
+# captcha solver's, so it never leaves this machine.
+
+# The Claude API key, and the models that read orders.
+llm_key = "<sk-ant-...>"
+# order_model = "claude-opus-5-5"
+# fallback_model = "claude-sonnet-5-5"
+
+# The captcha solver that carswitch.com's challenges go to (README §8). Without one, a challenged page stays
+# unread.
+# solver_key = "<32 hex characters>"
+
+# The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and
+# BROKER_CLIENTS stand over these.
+# broker = "http://127.0.0.1:7700"
+# clients = "infra/clients.toml"
+# client = "carswitch"
+
+# The answers kept; CARSWITCH_DATABASE stands over it in a container.
+# database = "data/carswitch.db"
+
+# The browser that answers a challenge: found by itself unless named. CARSWITCH_CHROME stands over it in a
+# container.
+# chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+# headless = true
+
+# How often the site is read: its latest listings, the hot ads, and the whole site.
+# latest_every_minutes = 5
+# hot_every_minutes = 30
+# walk_every_hours = 24

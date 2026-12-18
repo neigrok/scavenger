@@ -25,7 +25,7 @@ impl<'a> MarkLooked<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         missed: Option<Reason>,
     ) -> Result<AsOf<Order>, MarkLookedError> {
@@ -36,7 +36,7 @@ impl<'a> MarkLooked<'a> {
             return Err(MarkLookedError::NotFound(order_id));
         };
 
-        let (order, batch) = order.mark_looked(finder, missed, now)?.into_parts();
+        let (order, batch) = order.mark_looked(counterparty, missed, now)?.into_parts();
         let events_seq = turn.commit(batch).await?;
 
         Ok(AsOf::new(order, events_seq, now))

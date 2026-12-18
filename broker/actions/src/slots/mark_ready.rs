@@ -28,7 +28,7 @@ impl<'a> MarkReady<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         n: SlotNumber,
         envelope: Envelope,
@@ -44,7 +44,7 @@ impl<'a> MarkReady<'a> {
         };
 
         let posted_seq = turn.events_seq().next();
-        let ready = slot.ready(&order, finder, envelope, roles, posted_seq, now)?;
+        let ready = slot.ready(&order, counterparty, envelope, roles, posted_seq, now)?;
 
         let (ready, batch) = ready.into_parts();
         let events_seq = turn.commit(batch).await?;

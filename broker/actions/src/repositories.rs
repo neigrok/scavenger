@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use broker_domain::client::ClientId;
+use broker_domain::counterparty::{Counterparty, CounterpartyState};
 use broker_domain::event::{EventKind, Seq};
-use broker_domain::finder::{Finder, FinderState};
 use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId, SlotNumber};
 use broker_domain::schedule::{Schedule, ScheduleId, ScheduleState};
 use broker_domain::slot::{FileKey, Slot, SlotState};
@@ -12,16 +12,16 @@ use time::OffsetDateTime;
 use crate::store::StoreError;
 
 #[async_trait]
-pub trait FinderRepository: Send + Sync {
-    async fn find(&self, id: &ClientId) -> Result<Option<Finder>, StoreError>;
+pub trait CounterpartyRepository: Send + Sync {
+    async fn find(&self, id: &ClientId) -> Result<Option<Counterparty>, StoreError>;
 
     async fn list(
         &self,
-        state: Option<FinderState>,
+        state: Option<CounterpartyState>,
         page: Page,
-    ) -> Result<Listed<Finder>, StoreError>;
+    ) -> Result<Listed<Counterparty>, StoreError>;
 
-    async fn all(&self) -> Result<Vec<Finder>, StoreError>;
+    async fn all(&self) -> Result<Vec<Counterparty>, StoreError>;
 }
 
 #[async_trait]
@@ -73,7 +73,7 @@ pub trait SlotFileRepository: Send + Sync {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OrderFilter {
     pub state: Option<OrderState>,
-    pub seeker: Option<ClientId>,
+    pub owner: Option<ClientId>,
     pub series: Option<ScheduleId>,
 }
 
@@ -87,7 +87,7 @@ pub struct SlotFilter {
 pub struct FindingFilter {
     pub order_id: Option<OrderId>,
     pub series: Option<ScheduleId>,
-    pub finder: Option<ClientId>,
+    pub counterparty: Option<ClientId>,
     pub reference: Option<String>,
 }
 
@@ -107,7 +107,7 @@ pub trait ScheduleRepository: Send + Sync {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScheduleFilter {
     pub state: Option<ScheduleState>,
-    pub seeker: Option<ClientId>,
+    pub owner: Option<ClientId>,
 }
 
 pub const EVENT_PAGE_BYTES: u64 = 4 * 1024 * 1024;

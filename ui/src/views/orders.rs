@@ -1,14 +1,14 @@
+use counterparty::placing::orders::{Offer, Order, OrderEnd, Summary};
+use counterparty::placing::port::Connection;
+use counterparty::placing::slots::Slot;
 use maud::{Markup, html};
-use seeker::orders::{Offer, Order, OrderEnd, Summary};
-use seeker::port::Connection;
-use seeker::slots::Slot;
 
 use crate::forms::publish_order_form::PublishFormIn;
 use crate::forms::quick_duration::QuickDuration;
 use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::layout::{connection_status, page};
 use crate::views::links::{
-    cancel_link, finder_link, order_link, publish_link, schedule_link, seeker_link,
+    cancel_link, counterparty_link, order_link, owner_link, publish_link, schedule_link,
 };
 
 pub fn order_end(order: &Order) -> Markup {
@@ -28,7 +28,7 @@ pub fn orders_table(orders: &[Order]) -> Markup {
                 tr {
                     th { "Published" }
                     th { "Order" }
-                    th { "Seeker" }
+                    th { "Owner" }
                     th { "State" }
                     th { "Content" }
                     th { "Ends" }
@@ -39,7 +39,7 @@ pub fn orders_table(orders: &[Order]) -> Markup {
                     tr {
                         td { (readable_time(order.published_at())) }
                         td { a href=(order_link(order.id())) { (short_id(order.id().uuid())) } }
-                        td { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
+                        td { a href=(owner_link(order.owner())) { (order.owner().as_str()) } }
                         td { (state_badge(order.state().name())) }
                         td { code.glimpse { (order.content().glimpse(80)) } }
                         td { (order_end(order)) }
@@ -55,8 +55,8 @@ pub fn order_facts(order: &Order) -> Markup {
         dl.facts {
             dt { "Id" }
             dd { code { (order.id().uuid()) } }
-            dt { "Seeker" }
-            dd { a href=(seeker_link(order.seeker())) { (order.seeker().as_str()) } }
+            dt { "Owner" }
+            dd { a href=(owner_link(order.owner())) { (order.owner().as_str()) } }
             @if let Some(series) = order.series() {
                 dt { "Series" }
                 dd { a href=(schedule_link(series)) { (series.uuid()) } }
@@ -78,7 +78,7 @@ pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
         table.offers {
             thead {
                 tr {
-                    th { "Finder" }
+                    th { "Counterparty" }
                     th { "Answer" }
                     th { "Reason" }
                     th { "Offered" }
@@ -91,7 +91,7 @@ pub fn offers_table(offers: &[Offer], summary: Summary) -> Markup {
             tbody {
                 @for offer in offers {
                     tr {
-                        td { a href=(finder_link(offer.finder())) { (offer.finder().as_str()) } }
+                        td { a href=(counterparty_link(offer.counterparty())) { (offer.counterparty().as_str()) } }
                         @match offer.answered() {
                             Some(answered) => {
                                 td { span.answer.(answered.answer().name()) { (answered.answer().name()) } }
@@ -143,7 +143,7 @@ pub fn slots_table(slots: &[Slot]) -> Markup {
                                 None => (slot.n()),
                             }
                         }
-                        td { a href=(finder_link(slot.holder())) { (slot.holder().as_str()) } }
+                        td { a href=(counterparty_link(slot.holder())) { (slot.holder().as_str()) } }
                         td { (state_badge(slot.state().name())) }
                         td { (readable_time(slot.reserved_at())) }
                         td { (slot.end().map(|end| readable_time(end.at())).unwrap_or_default()) }

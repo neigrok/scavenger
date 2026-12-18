@@ -7,53 +7,52 @@ members = [
     "broker/files",
     "broker/api",
     "broker/app",
-    "finders/amazon/domain",
-    "finders/amazon/actions",
-    "finders/amazon/site",
-    "finders/amazon/reader",
-    "finders/amazon/store",
-    "finders/amazon/app",
-    "finders/carswitch/domain",
-    "finders/carswitch/actions",
-    "finders/carswitch/reader",
-    "finders/carswitch/store",
-    "finders/carswitch/app",
-    "finders/carswitch/site",
-    "finders/dubizzle/domain",
-    "finders/dubizzle/actions",
-    "finders/dubizzle/site",
-    "finders/dubizzle/reader",
-    "finders/dubizzle/store",
-    "finders/dubizzle/app",
-    "finders/noon/domain",
-    "finders/noon/actions",
-    "finders/noon/site",
-    "finders/noon/reader",
-    "finders/noon/store",
-    "finders/noon/app",
-    "finders/openweb/domain",
-    "finders/openweb/actions",
-    "finders/openweb/researcher",
-    "finders/openweb/app",
-    "finders/telegram/domain",
-    "finders/telegram/actions",
-    "finders/telegram/store",
-    "finders/telegram/reader",
-    "finders/telegram/account",
-    "finders/telegram/app",
-    "seekers/shopper/domain",
-    "seekers/shopper/models",
-    "seekers/shopper/actions",
-    "seekers/shopper/agent",
-    "seekers/shopper/store",
-    "seekers/shopper/chat",
-    "seekers/shopper/app",
+    "counterparties/amazon/domain",
+    "counterparties/amazon/actions",
+    "counterparties/amazon/site",
+    "counterparties/amazon/reader",
+    "counterparties/amazon/store",
+    "counterparties/amazon/app",
+    "counterparties/carswitch/domain",
+    "counterparties/carswitch/actions",
+    "counterparties/carswitch/reader",
+    "counterparties/carswitch/store",
+    "counterparties/carswitch/app",
+    "counterparties/carswitch/site",
+    "counterparties/dubizzle/domain",
+    "counterparties/dubizzle/actions",
+    "counterparties/dubizzle/site",
+    "counterparties/dubizzle/reader",
+    "counterparties/dubizzle/store",
+    "counterparties/dubizzle/app",
+    "counterparties/noon/domain",
+    "counterparties/noon/actions",
+    "counterparties/noon/site",
+    "counterparties/noon/reader",
+    "counterparties/noon/store",
+    "counterparties/noon/app",
+    "counterparties/openweb/domain",
+    "counterparties/openweb/actions",
+    "counterparties/openweb/researcher",
+    "counterparties/openweb/app",
+    "counterparties/telegram/domain",
+    "counterparties/telegram/actions",
+    "counterparties/telegram/store",
+    "counterparties/telegram/reader",
+    "counterparties/telegram/account",
+    "counterparties/telegram/app",
+    "counterparties/shopper/domain",
+    "counterparties/shopper/models",
+    "counterparties/shopper/actions",
+    "counterparties/shopper/agent",
+    "counterparties/shopper/store",
+    "counterparties/shopper/chat",
+    "counterparties/shopper/app",
     "libs/clients",
-    "libs/finder",
-    "libs/finder-domain",
+    "libs/counterparty",
+    "libs/counterparty-domain",
     "libs/llm",
     "libs/operator",
-    "libs/seeker",
     "libs/telegram-bot",
     "libs/web",
     "contract",
@@ -67,53 +66,52 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-amazon-actions = { path = "finders/amazon/actions" }
-amazon-domain = { path = "finders/amazon/domain" }
-amazon-reader = { path = "finders/amazon/reader" }
-amazon-site = { path = "finders/amazon/site" }
-amazon-store = { path = "finders/amazon/store" }
+amazon-actions = { path = "counterparties/amazon/actions" }
+amazon-domain = { path = "counterparties/amazon/domain" }
+amazon-reader = { path = "counterparties/amazon/reader" }
+amazon-site = { path = "counterparties/amazon/site" }
+amazon-store = { path = "counterparties/amazon/store" }
 broker-domain = { path = "broker/domain" }
 broker-actions = { path = "broker/actions" }
 broker-api = { path = "broker/api" }
 broker-store = { path = "broker/store" }
 broker-files = { path = "broker/files" }
-carswitch-actions = { path = "finders/carswitch/actions" }
-carswitch-domain = { path = "finders/carswitch/domain" }
-carswitch-site = { path = "finders/carswitch/site" }
-carswitch-store = { path = "finders/carswitch/store" }
-carswitch-reader = { path = "finders/carswitch/reader" }
-dubizzle-actions = { path = "finders/dubizzle/actions" }
-dubizzle-domain = { path = "finders/dubizzle/domain" }
-dubizzle-reader = { path = "finders/dubizzle/reader" }
-dubizzle-site = { path = "finders/dubizzle/site" }
-dubizzle-store = { path = "finders/dubizzle/store" }
-noon-actions = { path = "finders/noon/actions" }
-noon-domain = { path = "finders/noon/domain" }
-noon-reader = { path = "finders/noon/reader" }
-noon-site = { path = "finders/noon/site" }
-noon-store = { path = "finders/noon/store" }
-openweb-actions = { path = "finders/openweb/actions" }
-openweb-domain = { path = "finders/openweb/domain" }
-openweb-researcher = { path = "finders/openweb/researcher" }
-telegram-account = { path = "finders/telegram/account" }
-telegram-actions = { path = "finders/telegram/actions" }
-telegram-domain = { path = "finders/telegram/domain" }
-telegram-reader = { path = "finders/telegram/reader" }
-telegram-store = { path = "finders/telegram/store" }
-shopper-domain = { path = "seekers/shopper/domain" }
-shopper-actions = { path = "seekers/shopper/actions" }
-shopper-agent = { path = "seekers/shopper/agent" }
-shopper-store = { path = "seekers/shopper/store" }
-shopper-chat = { path = "seekers/shopper/chat" }
-shopper-models = { path = "seekers/shopper/models" }
+carswitch-actions = { path = "counterparties/carswitch/actions" }
+carswitch-domain = { path = "counterparties/carswitch/domain" }
+carswitch-site = { path = "counterparties/carswitch/site" }
+carswitch-store = { path = "counterparties/carswitch/store" }
+carswitch-reader = { path = "counterparties/carswitch/reader" }
+dubizzle-actions = { path = "counterparties/dubizzle/actions" }
+dubizzle-domain = { path = "counterparties/dubizzle/domain" }
+dubizzle-reader = { path = "counterparties/dubizzle/reader" }
+dubizzle-site = { path = "counterparties/dubizzle/site" }
+dubizzle-store = { path = "counterparties/dubizzle/store" }
+noon-actions = { path = "counterparties/noon/actions" }
+noon-domain = { path = "counterparties/noon/domain" }
+noon-reader = { path = "counterparties/noon/reader" }
+noon-site = { path = "counterparties/noon/site" }
+noon-store = { path = "counterparties/noon/store" }
+openweb-actions = { path = "counterparties/openweb/actions" }
+openweb-domain = { path = "counterparties/openweb/domain" }
+openweb-researcher = { path = "counterparties/openweb/researcher" }
+telegram-account = { path = "counterparties/telegram/account" }
+telegram-actions = { path = "counterparties/telegram/actions" }
+telegram-domain = { path = "counterparties/telegram/domain" }
+telegram-reader = { path = "counterparties/telegram/reader" }
+telegram-store = { path = "counterparties/telegram/store" }
+shopper-domain = { path = "counterparties/shopper/domain" }
+shopper-actions = { path = "counterparties/shopper/actions" }
+shopper-agent = { path = "counterparties/shopper/agent" }
+shopper-store = { path = "counterparties/shopper/store" }
+shopper-chat = { path = "counterparties/shopper/chat" }
+shopper-models = { path = "counterparties/shopper/models" }
 
 async-trait = "0.1.92"
 clients = { path = "libs/clients" }
-finder = { path = "libs/finder" }
-finder-domain = { path = "libs/finder-domain" }
+counterparty = { path = "libs/counterparty" }
+counterparty-domain = { path = "libs/counterparty-domain" }
 llm = { path = "libs/llm" }
 operator = { path = "libs/operator" }
-seeker = { path = "libs/seeker" }
 telegram-bot = { path = "libs/telegram-bot" }
 web = { path = "libs/web" }
 base64 = "0.22.1"

@@ -1,16 +1,16 @@
 # Scavenger UI
 
-A seeker console for the order broker. It shows what the broker holds, findings first, and publishes orders
-and schedules of its own. It is a client like any bot: it reaches the broker only through the API of
+A console for the order broker. It shows what the broker holds, findings first, and publishes orders and
+schedules of its own. It is a counterparty like any bot, one that places orders and never takes them: it reaches the broker only through the API of
 [the broker's spec](order-broker.md) (cited here as "broker §n") and imports none of its code.
 
 ---
 
 ## 1. Who it is
 
-- **One seeker client,** `ui-seeker` by default, listed in the broker's clients file like every other
-  client. Every read is open to every client (broker §8.1), so it sees every order, finding, schedule and
-  finder and the whole log. It writes only as that seeker: it publishes and cancels its own orders and
+- **One counterparty,** `ui` by default, listed in the broker's clients file like every other
+  client. It never registers, so it is offered no orders. Every read is open to every client (broker §8.1), so it sees every order, finding, schedule and
+  counterparty and the whole log. It writes only as that counterparty: it publishes and cancels its own orders and
   creates, changes, pauses, resumes and ends its own schedules. A write on someone else's order or schedule
   is refused by the broker, and the UI shows the refusal.
 - **The token stays on the server.** The UI reads its own entry from the clients file at start. Browsers
@@ -26,11 +26,11 @@ In the order of importance the owner gave them.
 
 | Route | Shows | Writes |
 |---|---|---|
-| `/` | findings, newest first, filtered by `order`, `series`, `finder` and `ref` | |
-| `/orders` | orders, newest first, filtered by `state`, `seeker` and `series` | |
-| `/orders/{id}` | the order: its content, times, state, summary, each offer with its answer, its reason, when its finder had looked and what it missed, its slots and its findings | cancel, when it is the UI's own and active |
+| `/` | findings, newest first, filtered by `order`, `series`, `counterparty` and `ref` | |
+| `/orders` | orders, newest first, filtered by `state`, `owner` and `series` | |
+| `/orders/{id}` | the order: its content, times, state, summary, each offer with its answer, its reason, when its counterparty had looked and what it missed, its slots and its findings | cancel, when it is the UI's own and active |
 | `/orders/new` | the publish form: content and `active_until` | publish |
-| `/schedules` | schedules, newest first, filtered by `state` and `seeker` | |
+| `/schedules` | schedules, newest first, filtered by `state` and `owner` | |
 | `/schedules/{id}` | the schedule: template, cron, `active_for`, state, `next_fire_at`, its latest order with that order's state, `last_error`, and its orders, newest first | change, pause or resume, end, when it is the UI's own and not ended |
 | `/schedules/new` · `/schedules/{id}/edit` | the schedule form: template, cron, `active_for` | create, change |
 | `/schedules/{id}/end` | asks once before ending the schedule | end |
@@ -41,13 +41,13 @@ In the order of importance the owner gave them.
 - A filter the UI can tell is wrong, such as an order or series that isn't a UUID, is refused before the
   broker is asked: the form comes back as typed, with a message naming the field. An address the UI can't
   read at all gets a page saying so.
-- **A finding** shows its envelope (title, `observed_at`, `ref`, `url`), its finder, its order (linked) and
-  its files: a file whose media type is `image/*` shows inline, any other is a link. Its finder and `ref`
+- **A finding** shows its envelope (title, `observed_at`, `ref`, `url`), its counterparty, its order (linked) and
+  its files: a file whose media type is `image/*` shows inline, any other is a link. Its counterparty and `ref`
   link to the findings filtered by them. Its `url` is a link only when it is `http` or `https`; any other is
-  shown as text, since a finder wrote it. A slot that isn't ready shows its file names without links: an open
+  shown as text, since a counterparty wrote it. A slot that isn't ready shows its file names without links: an open
   slot's files can't be read yet, and a closed one's are gone (broker §4.5).
 - **Event links:** an order's events link to the order, a slot's to its order, a schedule's to the
-  schedule, and a finder's to the findings filtered by that finder.
+  schedule, and a counterparty's to the findings filtered by that counterparty.
 
 **Newest first.** Lists page from the end (broker §8.2). Every list page first reads the count, then the
 page itself. The newest page ends at the count. An older page ends where the page after it began, and its
@@ -72,7 +72,7 @@ forward would wait up to 30 s when nothing after the cursor matches.
   where `{name}` takes the rest of the path, each segment percent-encoded. The UI sends the broker's
   `Content-Type` and length, and sets `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`
   and `Content-Disposition: attachment` itself: the files are served from the UI's own origin, so keeping a
-  finder's page from running as the UI is the UI's job, whatever the broker sends. An `<img>` ignores
+  counterparty's page from running as the UI is the UI's job, whatever the broker sends. An `<img>` ignores
   `attachment`, so images still show inline. A ready slot's files never change, so browsers keep them.
 - **Only files go through.** The order must be a UUID, the slot a number and the name a file name by the
   broker's rules (broker §4.4: no empty, `.` or `..` segment), or the UI answers `404` itself and never
@@ -80,7 +80,7 @@ forward would wait up to 30 s when nothing after the cursor matches.
 
 ## 4. Writes
 
-- Writes are HTML forms posted to the UI, which makes the broker request as `ui-seeker` and then redirects
+- Writes are HTML forms posted to the UI, which makes the broker request as `ui` and then redirects
   to what changed. The UI knows the origins it is served at (`UI_ORIGINS`). It answers no request whose
   `Host` isn't one of them, `421`, so a page whose name was rebound to this machine reads and writes nothing,
   and it accepts a form only when its `Origin` is one of them, `403`.
@@ -93,9 +93,9 @@ forward would wait up to 30 s when nothing after the cursor matches.
   the form draws a new one.
 - **A new schedule is made once.** The new-schedule form carries the id drawn with it and sends
   `PUT /schedules/{id}`, so a form sent twice lands on the same schedule: unchanged, it changes nothing
-  (broker §8.4); edited, it changes the schedule that form made. A `403 not_owner` means another seeker
+  (broker §8.4); edited, it changes the schedule that form made. A `403 not_owner` means another owner
   holds the id: the form shows that refusal and draws a new id. A change first reads the schedule, so it
-  never makes one, and it is refused in the UI's words when the schedule is another seeker's or has
+  never makes one, and it is refused in the UI's words when the schedule is another owner's or has
   ended. The UI checks only that the template is a JSON object; cron and `active_for` are the broker's to
   read, and its refusal comes back beside the form.
 - **Refusals.** The broker's are shown as they came, its error code and message beside the form, with what
@@ -138,7 +138,7 @@ forward would wait up to 30 s when nothing after the cursor matches.
 
 - **Unreachable:** the page says the broker at its URL can't be reached, and why, and the UI keeps
   serving. It recovers by itself once the broker answers.
-- **The token is refused:** the page says the broker refuses `ui-seeker`'s token.
+- **The token is refused:** the page says the broker refuses `ui`'s token.
 - **Not found:** a read the broker answers with `404` is the UI's `404`, with the broker's code and message.
   Any other failure is a `502`: the UI built the request, so the browser isn't to blame.
 - A page whose read failed shows the failure instead of the header's read label: there is no read to label.

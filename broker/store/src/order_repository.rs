@@ -21,7 +21,7 @@ pub struct PgOrderRepository {
 #[derive(sqlx::FromRow)]
 pub struct OrderRow {
     id: Uuid,
-    seeker: String,
+    owner: String,
     published_at: OffsetDateTime,
     active_until: OffsetDateTime,
     content: String,
@@ -65,7 +65,7 @@ impl OrderRow {
 
         Ok(Order::new(
             OrderId::new(self.id),
-            ClientId::new(self.seeker),
+            ClientId::new(self.owner),
             self.published_at,
             OrderTerms::new(self.active_until, content),
             end,
@@ -90,11 +90,11 @@ impl PgOrderRepository {
         let content = order.terms().content();
         sqlx::query(
             "INSERT INTO orders \
-             (id, seeker, published_at, active_until, content, content_canonical, series, next_slot) \
+             (id, owner, published_at, active_until, content, content_canonical, series, next_slot) \
              VALUES ($1, $2, $3, $4, $5::json, $6, $7, $8)",
         )
         .bind(order.id().value())
-        .bind(order.seeker().as_str())
+        .bind(order.owner().as_str())
         .bind(order.published_at())
         .bind(order.terms().active_until())
         .bind(content.text())
@@ -137,7 +137,7 @@ impl PgOrderRepository {
     }
 }
 
-const ORDER_COLUMNS: &str = "SELECT id, seeker, published_at, active_until, content::text AS content, \
+const ORDER_COLUMNS: &str = "SELECT id, owner, published_at, active_until, content::text AS content, \
      content_canonical, series, ended, ended_at, next_slot FROM orders";
 
 fn matching_orders(
@@ -147,8 +147,8 @@ fn matching_orders(
 ) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(select);
     query.push(" WHERE true");
-    if let Some(seeker) = &filter.seeker {
-        query.push(" AND seeker = ").push_bind(seeker.as_str().to_string());
+    if let Some(owner) = &filter.owner {
+        query.push(" AND owner = ").push_bind(owner.as_str().to_string());
     }
     if let Some(state) = filter.state {
         query.push(" AND CASE WHEN ended IS NOT NULL THEN ended WHEN active_until <= ");
@@ -167,7 +167,7 @@ impl OrderRepository for PgOrderRepository {
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
-                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                "SELECT id, owner, published_at, active_until, content::text AS content, \
                  content_canonical, series, ended, ended_at, next_slot FROM orders WHERE id = $1",
             )
             .bind(id.value())
@@ -218,7 +218,7 @@ impl OrderRepository for PgOrderRepository {
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
-                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                "SELECT id, owner, published_at, active_until, content::text AS content, \
                  content_canonical, series, ended, ended_at, next_slot FROM orders \
                  WHERE ended IS NULL AND active_until > $1 ORDER BY position",
             )
@@ -235,7 +235,7 @@ impl OrderRepository for PgOrderRepository {
         let rows: Vec<OrderRow> = {
             let mut transaction = self.transaction.lock().await?;
             sqlx::query_as(
-                "SELECT id, seeker, published_at, active_until, content::text AS content, \
+                "SELECT id, owner, published_at, active_until, content::text AS content, \
                  content_canonical, series, ended, ended_at, next_slot FROM orders \
                  WHERE ended IS NULL AND active_until <= $1 ORDER BY active_until, position",
             )

@@ -7,7 +7,7 @@ use broker::Broker;
 use broker_actions::schedules::run_due_schedules::RunDueSchedules;
 use broker_actions::store::Clock;
 use broker_api::{Clients, Token, WireEvents};
-use broker_domain::client::{Client, ClientId, Role};
+use broker_domain::client::ClientId;
 use broker_files::{LocalFiles, VolumeFreeSpace};
 use broker_store::Database;
 use http_body_util::BodyExt;
@@ -57,16 +57,9 @@ impl TestBroker {
         let database = Database::new(pool, clock.clone(), Arc::new(WireEvents)).await.unwrap();
         let database = Arc::new(database);
 
-        let clients = [
-            ("john-seeker", Role::Seeker),
-            ("mary-seeker", Role::Seeker),
-            ("jane-finder", Role::Finder),
-            ("joe-finder", Role::Finder),
-            ("zoe-finder", Role::Finder),
-        ]
-        .map(|(id, role)| {
-            let token = Token::new(format!("{id}-token-000000000000000000"));
-            (token, Client::new(ClientId::new(id.to_string()), role))
+        let clients = ["john", "mary", "jane", "joe", "zoe"].map(|id| {
+            let token = Token::new(format!("{id}-token-00000000000000000000000000"));
+            (token, ClientId::new(id.to_string()))
         });
 
         let folder = tempfile::tempdir().unwrap();
@@ -113,7 +106,7 @@ impl TestBroker {
     ) -> (StatusCode, Value) {
         let request = Request::builder().method(Method::PUT).uri(path).header(
             "Authorization",
-            format!("Bearer {client}-token-000000000000000000"),
+            format!("Bearer {client}-token-00000000000000000000000000"),
         );
         let request = match media_type {
             Some(media_type) => request.header("Content-Type", media_type),
@@ -140,7 +133,7 @@ impl TestBroker {
             .uri(path)
             .header(
                 "Authorization",
-                format!("Bearer {client}-token-000000000000000000"),
+                format!("Bearer {client}-token-00000000000000000000000000"),
             )
             .body(Body::empty())
             .unwrap();
@@ -185,7 +178,7 @@ impl TestBroker {
     ) -> (StatusCode, String) {
         let request = Request::builder().method(method).uri(path).header(
             "Authorization",
-            format!("Bearer {client}-token-000000000000000000"),
+            format!("Bearer {client}-token-00000000000000000000000000"),
         );
         let request = match body {
             Some(body) => request.header("Content-Type", "application/json").body(Body::from(body)),

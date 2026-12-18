@@ -28,12 +28,12 @@ all: reports on each alone don't compare them.
 
 ## 2. The answer
 
-- **Yes**, when the finder can look such things up. It then looks once and posts one finding (§3), even when it found
+- **Yes**, when the counterparty can look such things up. It then looks once and posts one finding (§3), even when it found
   nothing, and nothing else on the order. The finding's slot is reserved under an id made from the order and nothing
-  else, so a finder that restarts in between never posts a second.
+  else, so a counterparty that restarts in between never posts a second.
 - **No**, with a reason, when it can't, or when the order has no `want` or no questions.
 
-A person may be waiting, so a finder answers in well under a minute: the few things that weigh most, not all there is.
+A person may be waiting, so a counterparty answers in well under a minute: the few things that weigh most, not all there is.
 
 ## 3. The finding
 
@@ -72,7 +72,7 @@ rests on is the claims:
 | `says` | string | one thing, in a line that stands by itself, with its numbers: which years, which parts, how many |
 | `who` | string | who says so, so a reader can weigh it: an authority, a test, owners on a forum, a shop |
 | `when` | string or null | when it was said, as far as the page tells |
-| `url` | string | the page it stands on, which the finder read it from |
+| `url` | string | the page it stands on, which the counterparty read it from |
 
-The weightiest claim comes first. A claim is what a page says, never what the finder believes or a model remembers, so a
+The weightiest claim comes first. A claim is what a page says, never what the counterparty believes or a model remembers, so a
 question without an answer has no claims: that nothing was found is an answer too.

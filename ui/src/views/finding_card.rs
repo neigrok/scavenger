@@ -1,10 +1,10 @@
+use counterparty::placing::findings::{Finding, FindingFilter};
+use counterparty::placing::log::LoggedEvent;
 use maud::{Markup, html};
-use seeker::findings::{Finding, FindingFilter};
-use seeker::log::LoggedEvent;
 
 use crate::live::live_stream::LiveView;
 use crate::views::formats::{readable_size, readable_time, short_id};
-use crate::views::links::{file_link, finder_link, order_link, reference_link};
+use crate::views::links::{counterparty_link, file_link, order_link, reference_link};
 
 pub fn finding_card(finding: &Finding) -> Markup {
     let envelope = finding.envelope();
@@ -30,9 +30,9 @@ pub fn finding_card(finding: &Finding) -> Markup {
                 h2 { (envelope.title()) }
                 p.observed { (readable_time(envelope.observed_at())) }
                 dl.facts {
-                    dt { "Finder" }
+                    dt { "Counterparty" }
                     dd {
-                        a href=(finder_link(finding.holder())) {
+                        a href=(counterparty_link(finding.holder())) {
                             (finding.holder().as_str())
                         }
                     }

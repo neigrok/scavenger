@@ -1,0 +1,227 @@
+# Dubizzle counterparty
+
+Finds what an order asks for on [dubizzle.com](https://uae.dubizzle.com) in the UAE: cars and other vehicles,
+property to rent or buy, and everything else for sale. It reads nothing for nobody. An LLM reads each order it
+is offered into the searches a person would type into Dubizzle's search box; those searches are run as the
+order is answered yes, then again every 10 minutes for two days, and every listing they bring that's new is
+delivered. When the two days are up the searches are dropped, and with no order to serve the counterparty makes no
+request at all. A market order ([market-orders.md](../../docs/market-orders.md)) is read the same way, and told once:
+everything its searches list, cheapest first, the cheapest read on their own pages.
+
+```
+ broker log ──follow──► an order is offered ──read (LLM), decide (rules)──► no, with a reason
+                                                                      └──► yes: its searches, hot for 2 days
+                                                                                 │
+ dubizzle.com ◄── each hot search, newest first, every 10 min ◄─────────────────┘
+       │
+       └──► what's new to the order ──► its page ──► slots
+```
+
+It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client
+`dubizzle`, and registers to take orders.
+
+---
+
+## 1. Scope
+
+**Serves:** anything Dubizzle lists in the UAE under Motors, Rental Cars, Property for Rent, Property for Sale
+and Classifieds, priced in AED. A rent is priced for the time its section states: a rental car's for a month,
+a home's for a year.
+
+**Doesn't:** jobs, services, community posts, anything abroad, or a budget in another currency (Dubizzle
+prices in AED, and the counterparty doesn't convert). Judging the listings it delivers is the owner's job.
+
+---
+
+## 2. Answering an order
+
+```
+order ─► reader (Opus 5.5) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
+```
+
+The reader proposes `search`, one or more searches, each a section, the words to type, the most it may
+cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a reason. The domain decides:
+
+- `unservable` is a no, in the reader's words.
+- No searches, or a search with no words (it would find everything in its section), is a no.
+- The order's budget stands over a price read from its text, and caps every search for a thing to buy. It
+  names no time, so a rent (Rental Cars by the month, Property for Rent by the year) keeps the price the reader
+  made of the order's text for its section's period. A budget outside AED is a no that names its currency; one
+  that can't be read is a no that quotes it, given before the order is read.
+- Two searches spelled alike (case, spacing) are one.
+
+A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, up to 40,000
+AED, in Dubai, for two days. A listing may not say the service history: that's yours to judge.*
+
+A market order is read by the same reader into the same searches, with no price: a market is of everything they list.
+Its caveats are what the searches can't check, and are told with the market: *Telling the market of "tesla model 3" in
+Motors, in Dubai. Not checked: 2019 or newer, which some listings don't say.*
+
+Following the broker, keeping the answer and sending it, and looking for each order beside the others are
+[`libs/counterparty`](../../libs/counterparty/README.md)'s, shared with every counterparty.
+
+---
+
+## 3. Hot searches
+
+An order's query carries its searches and when they go cold: two days after the order was published, as the
+broker says, so a restart doesn't make them hot again.
+
+- **As an order is answered yes**, its searches are read. Each order's are its own, and wait for no other order's.
+- **Every 10 minutes** (`search_every_minutes`), while it is hot, they are read again. One read after its two days, as
+  after a restart, is the last.
+
+A read goes newest first and stops at the first page that brings nothing the order's search hasn't found before, or at
+its last page, or three pages deep: the first read of a search takes what Dubizzle lists for it now, within reason, and
+later reads only what was posted since. A listing is new to an order once, and again when its price changes. What an
+order's searches found lives in memory: a restart reads them anew, and the slots the order holds keep a listing from
+going to it twice.
+
+---
+
+## 4. Delivering
+
+A new listing goes to the order whose search found it, if its price is still within that search's.
+Its own page is read first: a listing gone since, or now priced past the search, is let go. A delivery is a
+slot with:
+
+- `listing.json`, role `record`: its id, title, price (`price_aed`, and `rent_period`, "a month" or "a year",
+  for a rent), url, location, when it was posted, its description, the details the page lists by name, and
+  every photo's address;
+- the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
+
+Its envelope's title is the listing's title and price, with its period for a rent, its url the listing's page, its reference the
+listing's id. The item reserved is the listing at its price (`dubizzle:<id>:<price>`): a price drop is
+delivered again. The order is owed a listing whose delivery failed, and gets it at the next read, within seconds at
+first and then less and less often.
+
+---
+
+## 5. A market
+
+A market order's look reads each of its searches as Dubizzle lists them, newest first, 250 to a page and eight pages
+deep: the newest 2,000 listings. A word matched only with a typo is left out ("petrol" for "patrol"), unless nothing
+matches as typed. Each listing is in the market once, at the price the search shows, with the particulars its section's
+prices move with:
+
+| Section | Particulars |
+|---|---|
+| Motors, Rental Cars | year, kilometers, regional specs |
+| Property for Rent, for Sale | bedrooms, bathrooms, size, furnished, and the place |
+| Classifieds | condition, usage, age |
+
+The 100 cheapest are read on their own pages, as a delivery's are, so their lines have what the seller wrote: that is
+where a dead battery is. One gone since is left out; one whose page no longer reads keeps the search's line. One whose
+page didn't come fails the look, which is tried again whole, so a market is never told without its cheapest.
+
+The market is one finding, reserved under the name `dubizzle` alone, with `market.txt` and `listings.jsonl` written by
+`counterparty_domain::market` as every counterparty writes them. Then the order is done with: it is told once.
+
+---
+
+## 6. The client
+
+`site/` is dubizzle.com as the counterparty reads it, behind the `Site` port in `actions/src/site.rs`:
+
+```rust
+async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;  // newest first, from page 1
+async fn all_listed(&self, search: &Search, page: u32)                         // the same for a market, 250 to
+    -> Result<Found, SiteError>;                                                 // a page, with their particulars
+async fn listing(&self, section: Section, listing: &Listing)                    // in its search's section,
+    -> Result<Option<ListingPage>, SiteError>;                                   // None once it's gone
+async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
+```
+
+The counterparty decides what to search and when; the client only fetches and reads answers, and keeps its own pace: four
+requests at once at most, a quarter of a second apart, for all the orders together
+([how](../../libs/counterparty/README.md#asking-a-site-politely)). Photos come from another host and are fetched eight at once.
+`SiteError::Unread` is an answer that didn't come (network, refusal, a non-200) and is asked for again later;
+`SiteError::Changed` is an answer that came but no longer reads as expected. The types it fills in live in
+`domain/src/search.rs` and `domain/src/listing.rs`.
+
+No browser is needed. Dubizzle's pages are served behind Imperva, but the data behind them comes from two
+APIs that are not:
+
+- a search is Algolia's public index for the section, `by_added_desc_motors.com` (rental cars too),
+  `by_added_desc_classified.com`, `property-for-rent-residential.com` or
+  `property-for-sale-residential.com`. The request carries the words, the section (Motors leaves out
+  `motors/rental-cars`, which is all Rental Cars searches), the emirate (`site.id` for motors, rental cars and
+  classifieds, `city.id` for property) and the page. It carries no price cap: Dubizzle's pages list every
+  price, so the cap is the counterparty's own, applied on delivery. Algolia counts pages from 0 and the counterparty from
+  1; a page numbered other than the one asked for is `Changed`;
+- a listing's own page is Dubizzle's listing API, `/{section}/svc/buyer/api/v2/listings/{uuid}/`, for motors,
+  rental cars and classifieds. A property's is the same Algolia hit, read by `uuid`, which carries its
+  description, every photo and its details. Either way the page keeps the address the search found the listing
+  at, the one an owner opens. A listing is gone when that API answers 404 or 410, or when Algolia no longer has
+  it; any other non-200 is `Unread`. A page that no longer reads is `Changed`, naming the field at fault, e.g.
+  `listing.details.rental_details[0].value.details[0]: missing field rental_type`. A detail is text, a number
+  or a yes or no, or text in English and Arabic; one of another shape is left out rather than failing the page.
+
+A rental car is priced by its rent for a month, from the rates its seller shows: the month's rate, or else
+four weeks or thirty days of a shorter one, so a car rented only by the day is never priced by a cheaper month
+its seller hides. Its hit states `price` for a day and every `*_rental_price`, hidden or not, with
+`rental_type` naming those shown; its page leaves `price` empty and lists the rates under
+`details.rental_details`, each with `hide`. Both read into one `Rates`, and the page shows them as one detail,
+"700 AED a week · 2,000 AED a month".
+
+The Algolia application id and public search key are the ones Dubizzle embeds in its own pages
+(`site/src/pages/algolia.rs`). If Dubizzle rotates them, that is the one place to change. Photos go straight to
+`dbz-images.dubizzle.com`, which the image host serves without a challenge.
+
+---
+
+## 7. Running it
+
+Its client `dubizzle` in `infra/clients.toml`, and its settings in `counterparties/dubizzle/dubizzle.toml`, copied
+from `dubizzle.example.toml`: the model key is the only one it needs.
+
+```
+cargo run -p dubizzle
+docker compose -f infra/compose.yaml up -d --build dubizzle
+```
+
+It keeps its answers in its own SQLite file, `data/dubizzle.db` (in a container, the volume
+`scavenger_dubizzle`): an order is read once, however often it is offered. The model's answers are kept
+there too, by model and prompt, so a schedule's next run of the same content costs no model call (see
+`Remembering` in the CarSwitch README).
+
+---
+
+## 8. Layout
+
+```
+domain/   pure: searches and their sections and emirates, listings and their pages, the reading, the query
+          and its two days, the answer and its reason, what an order's searches found, what a market's listed
+actions/  one file per action, over the ports: the site, the order reader
+site/     the client: Dubizzle's search and listing APIs, read into the domain
+reader/   Claude: the order reader, its instructions and schema
+store/    sqlx SQLite: the answers
+app/      the binary: config, the daemon
+```
+
+`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/counterparty` (its `taking` half: every order
+answered and looked for on its own) and `libs/counterparty-domain` (the answer every counterparty gives) are shared.
+`scripts/check-architecture.sh` keeps the arrows pointing this way.
+
+**actions**
+
+```
+orders/judge_order.rs          an order read into searches, its budget capping them: what libs/counterparty keeps and sends
+orders/look_for_order.rs       the counterparty's look: an order's searches run, or its market told
+searches/run_searches.rs       an order's searches read, and what is new to it handed over
+searches/read_search.rs        a search, newest first, until a page brings nothing new
+deliveries/deliver_listing.rs  its page read, and its record and photos handed over
+markets/tell_market.rs         all its searches list read, the cheapest opened, and the market handed over once
+```
+
+---
+
+## 9. Limits
+
+- How well a listing fits is Dubizzle's search's to say: the counterparty checks only its price.
+- The first read of a search goes three pages deep; what Dubizzle lists past that isn't seen. A price cap
+  narrows what's delivered, not what's read: three pages of a capped search hold fewer listings that fit.
+- Dubizzle lists Al Ain apart from Abu Dhabi: a search in Abu Dhabi doesn't read it.
+- Property is read under its residential pages; commercial space isn't read.
+- The Algolia key and the listing API are Dubizzle's, not documented: a change there is `Changed` or `Unread`,
+  not silently another listing.

@@ -3,14 +3,14 @@ use axum::http::StatusCode;
 use broker_actions::slots::remove_file::{RemoveFile, RemoveFileError};
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::FinderCaller;
+use crate::identity::Caller;
 use crate::orders::schemas::parsed_order_id;
 use crate::router::ApiState;
 use crate::slots::schemas::parsed_slot_number;
 
 pub async fn delete_slot_file(
     State(state): State<ApiState>,
-    finder: FinderCaller,
+    caller: Caller,
     Path((id, n, name)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let (Some(order_id), Some(n)) = (parsed_order_id(&id), parsed_slot_number(&n)) else {
@@ -20,7 +20,7 @@ pub async fn delete_slot_file(
         ));
     };
 
-    RemoveFile::new(state.store()).run(finder.client().id(), order_id, n, &name).await?;
+    RemoveFile::new(state.store()).run(caller.id(), order_id, n, &name).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

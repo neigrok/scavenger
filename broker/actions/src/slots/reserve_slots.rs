@@ -23,7 +23,7 @@ impl<'a> ReserveSlots<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         id: ReservationId,
         count: u32,
@@ -33,7 +33,8 @@ impl<'a> ReserveSlots<'a> {
         let now = turn.now();
         let existing = turn.reservations().find(id).await?;
         let order = turn.orders().find(order_id).await?;
-        let reserved = Reservation::reserve(existing, order, id, order_id, finder, count, now)?;
+        let reserved =
+            Reservation::reserve(existing, order, id, order_id, counterparty, count, now)?;
 
         let (reserved, batch) = reserved.into_parts();
         let events_seq = turn.commit(batch).await?;

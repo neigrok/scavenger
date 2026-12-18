@@ -1,0 +1,27 @@
+# The shopper. Copy to shopper.toml (git ignores it) and fill it in: it holds its bot's token, the model key and
+# the people it serves, so it never leaves this machine.
+
+# The bot people talk to the shopper through, from @BotFather: its own, not the counterparties' maintenance bot.
+bot_token = "<bot id>:<35 characters>"
+
+# The maintenance bot, the counterparties' operator_chat bot, which hears of the shopper's troubles. Both or neither.
+# operator_token = "<bot id>:<35 characters>"
+# operator_chat = 123456789
+
+# Its SQLite file. SHOPPER_DATABASE stands over it in a container.
+# database = "data/shopper.db"
+
+# The key of the models that talk, sift and compare.
+llm_key = "sk-ant-..."
+
+# The broker, and the clients file whose `shopper` owner the shopper is. BROKER_URL and BROKER_CLIENTS stand
+# over them in a container.
+# broker = "http://127.0.0.1:7700"
+# clients = "infra/clients.toml"
+# client = "shopper"
+
+# The people it serves, each in a private chat with the bot, by their Telegram user id. Anyone else who writes
+# is told their id, to be added here. Each [[person]] takes the lines below it, so they come last.
+[[person]]
+name = "John Doe"
+telegram = 123456789

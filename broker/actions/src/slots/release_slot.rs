@@ -26,7 +26,7 @@ impl<'a> ReleaseSlot<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         n: SlotNumber,
     ) -> Result<AsOf<Slot>, ReleaseSlotError> {
@@ -39,7 +39,7 @@ impl<'a> ReleaseSlot<'a> {
             return Err(ReleaseSlotError::UnknownSlot { order_id, n });
         };
 
-        let (released, batch) = slot.release(&order, finder, now)?.into_parts();
+        let (released, batch) = slot.release(&order, counterparty, now)?.into_parts();
         let events_seq = turn.commit(batch).await?;
 
         Ok(AsOf::new(released, events_seq, now))

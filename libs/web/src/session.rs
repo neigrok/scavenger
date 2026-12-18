@@ -57,7 +57,7 @@ struct Jar {
     cookies: BTreeMap<String, Cookie>,
 }
 
-// who a site takes the finder for: the browser it names itself as, and the cookies the site gave it. A cookie is sent
+// who a site takes the counterparty for: the browser it names itself as, and the cookies the site gave it. A cookie is sent
 // back for as long as the site said it lives, and not after: a guard may hang up on one that has run out
 #[derive(Debug)]
 pub struct Session {
@@ -217,7 +217,7 @@ mod tests {
         );
     }
 
-    // as the finders wrote it before they kept how long a cookie lives
+    // as the counterparties wrote it before they kept how long a cookie lives
     #[test]
     fn a_jar_that_names_no_ends_is_resumed_too() {
         let path =

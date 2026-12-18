@@ -31,8 +31,8 @@ impl<'a> RunDueSchedules<'a> {
                 Some(order_id) => turn.orders().find(order_id).await?,
                 None => None,
             };
-            let finders = turn.finders().all().await?;
-            let ran = schedule.run(run, run_order, current_order, &finders, now);
+            let counterparties = turn.counterparties().all().await?;
+            let ran = schedule.run(run, run_order, current_order, &counterparties, now);
 
             let (_, batch) = ran.into_parts();
             turn.commit(batch).await?;

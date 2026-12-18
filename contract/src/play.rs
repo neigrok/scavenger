@@ -3,7 +3,7 @@ use std::time::Instant;
 use uuid::Uuid;
 
 use crate::broker::Broker;
-use crate::cast::FIRST_SEEKER;
+use crate::cast::FIRST_OWNER;
 use crate::checks::number;
 use crate::compose::Compose;
 use crate::errors::ContractError;
@@ -18,11 +18,11 @@ pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
     let run_id = Uuid::new_v4();
     let started = Instant::now();
 
-    let reader = broker.seeker(FIRST_SEEKER)?;
+    let reader = broker.counterparty(FIRST_OWNER)?;
     let step = "read the log's end before the run";
     let before = number(
         step,
-        &reader.get(step, "/finders?limit=1")?.checked(200)?,
+        &reader.get(step, "/counterparties?limit=1")?.checked(200)?,
         "/events_seq",
     )?;
     let mut ledger = Ledger::new(before);
@@ -33,7 +33,7 @@ pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
 
     registration::play(broker, &mut ledger, run_id)?;
     println!(
-        "{:>4} s  two finders register, a third unregisters",
+        "{:>4} s  two counterparties register, a third unregisters",
         started.elapsed().as_secs()
     );
 
@@ -51,7 +51,7 @@ pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
 
     let n = late_registration::play(broker, &mut ledger, &order, run_id)?;
     println!(
-        "{:>4} s  a late finder is offered the order and reserves slot {n}",
+        "{:>4} s  a late counterparty is offered the order and reserves slot {n}",
         started.elapsed().as_secs()
     );
 
@@ -63,7 +63,7 @@ pub fn play(broker: &Broker, compose: &Compose) -> Result<(), ContractError> {
 
     cancel::play(broker, &mut ledger, &order)?;
     println!(
-        "{:>4} s  the order is cancelled by its seeker alone",
+        "{:>4} s  the order is cancelled by its owner alone",
         started.elapsed().as_secs()
     );
 

@@ -1,9 +1,9 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
-use seeker::ids::ScheduleId;
-use seeker::orders::{Content, InvalidContent};
-use seeker::schedules::{Schedule, ScheduleTerms};
+use counterparty::placing::ids::ScheduleId;
+use counterparty::placing::orders::{Content, InvalidContent};
+use counterparty::placing::schedules::{Schedule, ScheduleTerms};
 
 #[derive(Deserialize)]
 pub struct ScheduleFormIn {

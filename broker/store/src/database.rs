@@ -173,9 +173,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use broker_actions::counterparties::list_counterparties::ListCounterparties;
+    use broker_actions::counterparties::register_counterparty::RegisterCounterparty;
     use broker_actions::events::read_events::{LogPage, LogQuery, ReadEvents};
-    use broker_actions::finders::list_finders::ListFinders;
-    use broker_actions::finders::register_finder::RegisterFinder;
     use broker_actions::orders::answer_offer::AnswerOffer;
     use broker_actions::orders::cancel_order::CancelOrder;
     use broker_actions::orders::get_order::GetOrder;
@@ -190,9 +190,9 @@ mod tests {
     use broker_actions::store::{Clock, EventEncoder, Store};
     use broker_domain::batch::{Batch, Write};
     use broker_domain::client::ClientId;
+    use broker_domain::counterparty::{Counterparty, CounterpartyState, Profile};
     use broker_domain::cron::Cron;
     use broker_domain::event::{Event, EventKind, Seq};
-    use broker_domain::finder::{Finder, FinderState, Profile};
     use broker_domain::order::{
         Answer, Content, OrderId, OrderState, OrderTerms, ReservationId, Reserved,
     };
@@ -230,16 +230,19 @@ mod tests {
     impl EventEncoder for Labels {
         fn encode(&self, event: &Event, _at: OffsetDateTime) -> String {
             let subject = match event {
-                Event::FinderRegistered(finder) | Event::FinderUnregistered(finder) => {
-                    finder.id().as_str().to_string()
+                Event::CounterpartyRegistered(counterparty)
+                | Event::CounterpartyUnregistered(counterparty) => {
+                    counterparty.id().as_str().to_string()
                 }
                 Event::OrderPublished(order) | Event::OrderEnded(order) => {
                     order.id().value().as_u128().to_string()
                 }
                 Event::OfferAnswered(offer) | Event::OfferLooked(offer) => {
-                    offer.finder().as_str().to_string()
+                    offer.counterparty().as_str().to_string()
                 }
-                Event::SlotsReserved(reservation) => reservation.finder().as_str().to_string(),
+                Event::SlotsReserved(reservation) => {
+                    reservation.counterparty().as_str().to_string()
+                }
                 Event::FindingPosted { slot, .. } | Event::SlotReleased(slot) => {
                     slot.holder().as_str().to_string()
                 }
@@ -264,20 +267,20 @@ mod tests {
 
     async fn register(database: &Database, id: &str) {
         let id = ClientId::new(id.to_string());
-        let profile = Profile::new(format!("Finder {}", id.as_str()), None);
+        let profile = Profile::new(format!("Counterparty {}", id.as_str()), None);
 
-        RegisterFinder::new(database).run(&id, profile).await.unwrap();
+        RegisterCounterparty::new(database).run(&id, profile).await.unwrap();
     }
 
-    async fn publish(database: &Database, seeker: &str, id: u128, active_until: OffsetDateTime) {
-        let seeker = ClientId::new(seeker.to_string());
+    async fn publish(database: &Database, owner: &str, id: u128, active_until: OffsetDateTime) {
+        let owner = ClientId::new(owner.to_string());
         let terms = OrderTerms::new(
             active_until,
             Content::new("{}".to_string(), "{}".to_string()),
         );
 
         PublishOrder::new(database)
-            .run(&seeker, OrderId::new(Uuid::from_u128(id)), terms)
+            .run(&owner, OrderId::new(Uuid::from_u128(id)), terms)
             .await
             .unwrap();
     }
@@ -348,7 +351,9 @@ mod tests {
         let registrations: Vec<_> = (1..=20)
             .map(|number| {
                 let database = database.clone();
-                tokio::spawn(async move { register(&database, &format!("finder-{number}")).await })
+                tokio::spawn(
+                    async move { register(&database, &format!("counterparty-{number}")).await },
+                )
             })
             .collect();
         for registration in registrations {
@@ -394,16 +399,18 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn finders_list_in_the_order_they_registered_even_within_one_millisecond(pool: PgPool) {
+    async fn counterparties_list_in_the_order_they_registered_even_within_one_millisecond(
+        pool: PgPool,
+    ) {
         let database = database(pool, &SteppedClock::at_nine()).await;
 
-        register(&database, "zed-finder").await;
-        register(&database, "abe-finder").await;
+        register(&database, "zed").await;
+        register(&database, "abe").await;
 
-        let listed = ListFinders::new(&database).run(None, Page::new(0, 50)).await.unwrap();
+        let listed = ListCounterparties::new(&database).run(None, Page::new(0, 50)).await.unwrap();
         let ids: Vec<&str> =
-            listed.value().items().iter().map(|finder| finder.id().as_str()).collect();
-        assert_eq!(ids, ["zed-finder", "abe-finder"]);
+            listed.value().items().iter().map(|counterparty| counterparty.id().as_str()).collect();
+        assert_eq!(ids, ["zed", "abe"]);
     }
 
     #[sqlx::test]
@@ -417,7 +424,7 @@ mod tests {
         let first_page = reader.run(&from_the_start);
         let late_registration = async {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            register(&database, "jane-finder").await;
+            register(&database, "jane").await;
         };
         let (page, ()) = tokio::join!(first_page, late_registration);
 
@@ -431,11 +438,11 @@ mod tests {
         pool: PgPool,
     ) {
         let database = database(pool, &SteppedClock::at_nine()).await;
-        register(&database, "jane-finder").await;
+        register(&database, "jane").await;
 
         let running = CancellationToken::new();
         let departures_only = LogQuery {
-            kinds: vec![EventKind::FinderUnregistered],
+            kinds: vec![EventKind::CounterpartyUnregistered],
             wait: Duration::from_millis(100),
             ..query_after(0)
         };
@@ -451,13 +458,7 @@ mod tests {
         let database = Database::new(pool, clock.clone(), Arc::new(HeavyEvents)).await.unwrap();
 
         for id in 1..=6 {
-            publish(
-                &database,
-                "john-seeker",
-                id,
-                datetime!(2026-01-01 10:00 UTC),
-            )
-            .await;
+            publish(&database, "john", id, datetime!(2026-01-01 10:00 UTC)).await;
         }
 
         let running = CancellationToken::new();
@@ -478,17 +479,17 @@ mod tests {
     #[sqlx::test]
     async fn a_write_that_fails_leaves_no_event_and_the_log_end_where_it_was(pool: PgPool) {
         let database = database(pool, &SteppedClock::at_nine()).await;
-        let jane = Finder::new(
-            ClientId::new("jane-finder".to_string()),
+        let jane = Counterparty::new(
+            ClientId::new("jane".to_string()),
             Profile::new("Cars in Dubai".to_string(), None),
             datetime!(2026-01-01 9:00 UTC),
-            FinderState::Registered,
+            CounterpartyState::Registered,
         );
 
         let mut twice = Batch::new();
-        twice.write(Write::NewFinder(jane.clone()));
-        twice.write(Write::NewFinder(jane.clone()));
-        twice.record(Event::FinderRegistered(jane));
+        twice.write(Write::NewCounterparty(jane.clone()));
+        twice.write(Write::NewCounterparty(jane.clone()));
+        twice.record(Event::CounterpartyRegistered(jane));
         let mut unit = database.write().await.unwrap();
         let applied = unit.apply(twice).await;
         drop(unit);
@@ -506,11 +507,11 @@ mod tests {
         let clock = SteppedClock::at_nine();
         let database = database(pool, &clock).await;
 
-        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
-        publish(&database, "john-seeker", 2, datetime!(2026-01-01 9:30 UTC)).await;
+        publish(&database, "john", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "john", 2, datetime!(2026-01-01 9:30 UTC)).await;
 
         clock.set(datetime!(2026-01-01 11:00 UTC));
-        register(&database, "jane-finder").await;
+        register(&database, "jane").await;
 
         let snapshot = database.read().await.unwrap();
         let listed = snapshot.events().list_after(Seq::new(0), &[], 100).await.unwrap();
@@ -523,19 +524,19 @@ mod tests {
                 r#""order.published 2""#,
                 r#""order.ended 2""#,
                 r#""order.ended 1""#,
-                r#""finder.registered jane-finder""#,
+                r#""counterparty.registered jane""#,
             ]
         );
     }
 
     #[sqlx::test]
-    async fn one_seekers_orders_page_without_skips_or_repeats_while_others_publish_and_end(
+    async fn one_owners_orders_page_without_skips_or_repeats_while_others_publish_and_end(
         pool: PgPool,
     ) {
         let clock = SteppedClock::at_nine();
         let database = database(pool, &clock).await;
         let johns = OrderFilter {
-            seeker: Some(ClientId::new("john-seeker".to_string())),
+            owner: Some(ClientId::new("john".to_string())),
             ..OrderFilter::default()
         };
         let page = |offset: u64| {
@@ -552,14 +553,14 @@ mod tests {
             }
         };
 
-        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
-        publish(&database, "mary-seeker", 2, datetime!(2026-01-01 10:00 UTC)).await;
-        publish(&database, "john-seeker", 3, datetime!(2026-01-01 9:30 UTC)).await;
+        publish(&database, "john", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "mary", 2, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "john", 3, datetime!(2026-01-01 9:30 UTC)).await;
         let first_page = page(0).await;
 
         clock.set(datetime!(2026-01-01 9:40 UTC));
-        publish(&database, "mary-seeker", 4, datetime!(2026-01-01 10:00 UTC)).await;
-        publish(&database, "john-seeker", 5, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "mary", 4, datetime!(2026-01-01 10:00 UTC)).await;
+        publish(&database, "john", 5, datetime!(2026-01-01 10:00 UTC)).await;
         let second_page = page(1).await;
         let third_page = page(2).await;
 
@@ -570,18 +571,19 @@ mod tests {
     async fn time_never_runs_back_when_the_clock_steps_back_nor_across_a_restart(pool: PgPool) {
         let clock = SteppedClock::at_nine();
         let running = database(pool.clone(), &clock).await;
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let order_id = OrderId::new(Uuid::from_u128(1));
 
-        publish(&running, "john-seeker", 1, datetime!(2026-01-01 9:30 UTC)).await;
+        publish(&running, "john", 1, datetime!(2026-01-01 9:30 UTC)).await;
 
         clock.set(datetime!(2026-01-01 9:31 UTC));
         let judged = GetOrder::new(&running).run(order_id).await.unwrap().unwrap();
 
         clock.set(datetime!(2026-01-01 9:29 UTC));
         let cancelled = CancelOrder::new(&running).run(&john, order_id).await;
-        register(&running, "jane-finder").await;
-        let finders = ListFinders::new(&running).run(None, Page::new(0, 10)).await.unwrap();
+        register(&running, "jane").await;
+        let counterparties =
+            ListCounterparties::new(&running).run(None, Page::new(0, 10)).await.unwrap();
 
         let restarted = database(pool, &clock).await;
         let now_after_restart = restarted.read().await.unwrap().now();
@@ -595,34 +597,42 @@ mod tests {
             )
         );
         assert_eq!(
-            finders.value().items().iter().map(|finder| finder.registered_at()).collect::<Vec<_>>(),
+            counterparties
+                .value()
+                .items()
+                .iter()
+                .map(|counterparty| counterparty.registered_at())
+                .collect::<Vec<_>>(),
             [datetime!(2026-01-01 9:31 UTC)]
         );
         assert_eq!(now_after_restart, datetime!(2026-01-01 9:31 UTC));
     }
 
     #[sqlx::test]
-    async fn finders_reserving_at_once_share_no_slot_number_and_skip_none(pool: PgPool) {
+    async fn counterparties_reserving_at_once_share_no_slot_number_and_skip_none(pool: PgPool) {
         let database = Arc::new(database(pool, &SteppedClock::at_nine()).await);
         let order_id = OrderId::new(Uuid::from_u128(1));
 
-        register(&database, "jane-finder").await;
-        register(&database, "joe-finder").await;
-        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
-        for finder in ["jane-finder", "joe-finder"] {
-            let finder = ClientId::new(finder.to_string());
-            AnswerOffer::new(&*database).run(&finder, order_id, Answer::Yes, None).await.unwrap();
+        register(&database, "jane").await;
+        register(&database, "joe").await;
+        publish(&database, "john", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        for counterparty in ["jane", "joe"] {
+            let counterparty = ClientId::new(counterparty.to_string());
+            AnswerOffer::new(&*database)
+                .run(&counterparty, order_id, Answer::Yes, None)
+                .await
+                .unwrap();
         }
 
         let reserving: Vec<_> = (1..=20u32)
             .map(|reservation| {
                 let database = database.clone();
-                let finder = ["jane-finder", "joe-finder"][reservation as usize % 2];
+                let counterparty = ["jane", "joe"][reservation as usize % 2];
                 tokio::spawn(async move {
-                    let finder = ClientId::new(finder.to_string());
+                    let counterparty = ClientId::new(counterparty.to_string());
                     let id = ReservationId::new(Uuid::from_u128(u128::from(reservation) + 100));
                     let reserved = ReserveSlots::new(&*database)
-                        .run(&finder, order_id, id, reservation % 3 + 1)
+                        .run(&counterparty, order_id, id, reservation % 3 + 1)
                         .await
                         .unwrap();
                     match reserved.into_value() {
@@ -646,12 +656,12 @@ mod tests {
     async fn open_slots_expire_with_their_order_whether_it_runs_out_or_is_cancelled(pool: PgPool) {
         let clock = SteppedClock::at_nine();
         let database = database(pool.clone(), &clock).await;
-        let jane = ClientId::new("jane-finder".to_string());
-        let john = ClientId::new("john-seeker".to_string());
+        let jane = ClientId::new("jane".to_string());
+        let john = ClientId::new("john".to_string());
 
-        register(&database, "jane-finder").await;
-        publish(&database, "john-seeker", 1, datetime!(2026-01-01 9:30 UTC)).await;
-        publish(&database, "john-seeker", 2, datetime!(2026-01-01 10:00 UTC)).await;
+        register(&database, "jane").await;
+        publish(&database, "john", 1, datetime!(2026-01-01 9:30 UTC)).await;
+        publish(&database, "john", 2, datetime!(2026-01-01 10:00 UTC)).await;
         for order in [1, 2] {
             let order_id = OrderId::new(Uuid::from_u128(order));
             let reservation_id = ReservationId::new(Uuid::from_u128(order + 100));
@@ -664,7 +674,7 @@ mod tests {
         CancelOrder::new(&database).run(&john, order_2).await.unwrap();
 
         clock.set(datetime!(2026-01-01 9:45 UTC));
-        register(&database, "joe-finder").await;
+        register(&database, "joe").await;
 
         let slots: Vec<(i64, String, Option<OffsetDateTime>)> =
             sqlx::query_as("SELECT n, state, closed_at FROM slots ORDER BY order_id, n")
@@ -699,30 +709,38 @@ mod tests {
     }
 
     #[sqlx::test]
-    async fn a_finders_findings_page_in_the_order_they_became_ready_while_more_become_ready(
+    async fn a_counterparties_findings_page_in_the_order_they_became_ready_while_more_become_ready(
         pool: PgPool,
     ) {
         let clock = SteppedClock::at_nine();
         let database = database(pool.clone(), &clock).await;
-        let jane = ClientId::new("jane-finder".to_string());
-        let finders: Vec<ClientId> =
-            (1..10).map(|i| ClientId::new(format!("finder-{i}"))).chain([jane.clone()]).collect();
+        let jane = ClientId::new("jane".to_string());
+        let counterparties: Vec<ClientId> = (1..10)
+            .map(|i| ClientId::new(format!("counterparty-{i}")))
+            .chain([jane.clone()])
+            .collect();
         let order_id = OrderId::new(Uuid::from_u128(1));
 
-        for finder in &finders {
-            register(&database, finder.as_str()).await;
+        for counterparty in &counterparties {
+            register(&database, counterparty.as_str()).await;
         }
-        publish(&database, "john-seeker", 1, datetime!(2026-01-01 10:00 UTC)).await;
-        for (reservation, finder) in finders.iter().enumerate() {
+        publish(&database, "john", 1, datetime!(2026-01-01 10:00 UTC)).await;
+        for (reservation, counterparty) in counterparties.iter().enumerate() {
             let reservation_id = ReservationId::new(Uuid::from_u128(100 + reservation as u128));
-            AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
-            ReserveSlots::new(&database).run(finder, order_id, reservation_id, 100).await.unwrap();
+            AnswerOffer::new(&database)
+                .run(counterparty, order_id, Answer::Yes, None)
+                .await
+                .unwrap();
+            ReserveSlots::new(&database)
+                .run(counterparty, order_id, reservation_id, 100)
+                .await
+                .unwrap();
         }
 
         let readiness: Vec<i64> = (0..1_000).map(|i| i * 7_919 % 1_000 + 1).collect();
         let mut batches = readiness.chunks(100);
         let jane_only = FindingFilter {
-            finder: Some(jane.clone()),
+            counterparty: Some(jane.clone()),
             ..FindingFilter::default()
         };
         let mut paged = Vec::new();
@@ -751,25 +769,31 @@ mod tests {
     async fn each_finding_filter_reads_through_its_own_index(pool: PgPool) {
         let clock = SteppedClock::at_nine();
         let database = database(pool.clone(), &clock).await;
-        let finders: Vec<ClientId> =
-            (0..100).map(|k| ClientId::new(format!("finder-{k}"))).collect();
+        let counterparties: Vec<ClientId> =
+            (0..100).map(|k| ClientId::new(format!("counterparty-{k}"))).collect();
         let order_ids: Vec<OrderId> =
             (0..100).map(|k| OrderId::new(Uuid::from_u128(k + 1))).collect();
 
-        for finder in &finders {
-            register(&database, finder.as_str()).await;
+        for counterparty in &counterparties {
+            register(&database, counterparty.as_str()).await;
         }
-        for (k, (finder, &order_id)) in finders.iter().zip(&order_ids).enumerate() {
+        for (k, (counterparty, &order_id)) in counterparties.iter().zip(&order_ids).enumerate() {
             let reservation_id = ReservationId::new(Uuid::from_u128(1_000 + k as u128));
             publish(
                 &database,
-                "john-seeker",
+                "john",
                 k as u128 + 1,
                 datetime!(2026-01-01 10:00 UTC),
             )
             .await;
-            AnswerOffer::new(&database).run(finder, order_id, Answer::Yes, None).await.unwrap();
-            ReserveSlots::new(&database).run(finder, order_id, reservation_id, 100).await.unwrap();
+            AnswerOffer::new(&database)
+                .run(counterparty, order_id, Answer::Yes, None)
+                .await
+                .unwrap();
+            ReserveSlots::new(&database)
+                .run(counterparty, order_id, reservation_id, 100)
+                .await
+                .unwrap();
         }
 
         let numbers: Vec<i64> = (1..=100).collect();
@@ -790,7 +814,7 @@ mod tests {
                 ..FindingFilter::default()
             },
             FindingFilter {
-                finder: Some(finders[7].clone()),
+                counterparty: Some(counterparties[7].clone()),
                 ..FindingFilter::default()
             },
             FindingFilter {
@@ -818,7 +842,7 @@ mod tests {
                 ["slots_posted_seq_key"],
                 ["findings_by_order"],
                 ["findings_by_series"],
-                ["findings_by_finder"],
+                ["findings_by_counterparty"],
                 ["findings_by_ref"]
             ]
         );
@@ -828,7 +852,7 @@ mod tests {
     async fn schedules_run_at_fire_times_once_after_a_stop_and_never_while_paused(pool: PgPool) {
         let clock = SteppedClock::at_nine();
         let database = database(pool.clone(), &clock).await;
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let long = ScheduleId::new(Uuid::from_u128(1));
         let short = ScheduleId::new(Uuid::from_u128(2));
         let hourly = |active_for: time::Duration| {
@@ -943,6 +967,92 @@ mod tests {
                 cancelled(datetime!(2026-01-01 15:00 UTC)),
                 (None, None),
                 (None, None),
+            ]
+        );
+    }
+
+    #[sqlx::test(migrations = false)]
+    async fn a_log_from_before_counterparties_reads_as_clients_read_it_now_with_content_kept_as_written(
+        pool: PgPool,
+    ) {
+        super::MIGRATOR.run_to(15, &pool).await.unwrap();
+        let old_events = [
+            (
+                "finder.registered",
+                r#"{"id":"jane","title":"Cars","description":null,"registered_at":"2026-01-01T09:00:00.000Z","state":"registered"}"#,
+            ),
+            (
+                "order.published",
+                r#"{"order":{"id":"o-1","seeker":"john","content":{"seeker" : "kept"}},"audience":["jane"]}"#,
+            ),
+            (
+                "offer.answered",
+                r#"{"order_id":"o-1","finder":"jane","answer":"yes","reason":"a \"finder\": me"}"#,
+            ),
+            (
+                "finding.posted",
+                r#"{"order_id":"o-1","n":1,"finder":"jane","seeker":"john","series":null}"#,
+            ),
+            (
+                "schedule.changed",
+                r#"{"id":"s-1","seeker":"john","template":{"finder":"kept"}}"#,
+            ),
+        ];
+        for (seq, (kind, data)) in (1..).zip(old_events) {
+            sqlx::query(
+                "INSERT INTO events (seq, type, at, data, size) \
+                 VALUES ($1, $2, '2026-01-01T09:00:00Z', $3::json, octet_length($3))",
+            )
+            .bind(seq)
+            .bind(kind)
+            .bind(data)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        super::MIGRATOR.run(&pool).await.unwrap();
+
+        let rows = sqlx::query("SELECT type, data::text, size FROM events ORDER BY seq")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let events: Vec<(String, String, bool)> = rows
+            .iter()
+            .map(|row| {
+                let data: String = row.get(1);
+                let size: i32 = row.get(2);
+                (row.get(0), data.clone(), size as usize == data.len())
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    "counterparty.registered".to_string(),
+                    r#"{"id":"jane","title":"Cars","description":null,"registered_at":"2026-01-01T09:00:00.000Z","state":"registered"}"#.to_string(),
+                    true
+                ),
+                (
+                    "order.published".to_string(),
+                    r#"{"order":{"id":"o-1","owner":"john","content":{"seeker" : "kept"}},"audience":["jane"]}"#.to_string(),
+                    true
+                ),
+                (
+                    "offer.answered".to_string(),
+                    r#"{"order_id":"o-1","counterparty":"jane","answer":"yes","reason":"a \"finder\": me"}"#.to_string(),
+                    true
+                ),
+                (
+                    "finding.posted".to_string(),
+                    r#"{"order_id":"o-1","n":1,"counterparty":"jane","owner":"john","series":null}"#.to_string(),
+                    true
+                ),
+                (
+                    "schedule.changed".to_string(),
+                    r#"{"id":"s-1","owner":"john","template":{"finder":"kept"}}"#.to_string(),
+                    true
+                ),
             ]
         );
     }

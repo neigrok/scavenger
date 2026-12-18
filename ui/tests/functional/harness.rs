@@ -4,18 +4,18 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode};
-use futures_util::StreamExt;
-use http_body_util::BodyExt;
-use seeker::finders::{Finder, FinderState};
-use seeker::findings::{Envelope, FileDownload, Finding, FindingFilter, StoredFile};
-use seeker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
-use seeker::log::{Cursor, EventPage, LoggedEvent};
-use seeker::orders::{
+use counterparty::placing::counterparties::{Counterparty, CounterpartyState};
+use counterparty::placing::findings::{Envelope, FileDownload, Finding, FindingFilter, StoredFile};
+use counterparty::placing::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
+use counterparty::placing::log::{Cursor, EventPage, LoggedEvent};
+use counterparty::placing::orders::{
     Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead, Summary,
 };
-use seeker::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
-use seeker::schedules::{Schedule, ScheduleFilter, SchedulePhase, ScheduleTerms};
-use seeker::slots::Slot;
+use counterparty::placing::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
+use counterparty::placing::schedules::{Schedule, ScheduleFilter, SchedulePhase, ScheduleTerms};
+use counterparty::placing::slots::Slot;
+use futures_util::StreamExt;
+use http_body_util::BodyExt;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio_util::sync::CancellationToken;
@@ -41,7 +41,7 @@ impl FakeBroker {
         Self {
             connection: Connection::new(
                 "http://broker.test/".parse().unwrap(),
-                ClientId::new("ui-seeker".to_string()),
+                ClientId::new("ui".to_string()),
             ),
             findings: Some(findings),
             orders: Mutex::new(Vec::new()),
@@ -142,7 +142,7 @@ impl FakeBroker {
             });
         };
         let stored = &schedules[at];
-        if stored.seeker() != self.connection.client() {
+        if stored.owner() != self.connection.client() {
             return Err(not_owner(stored));
         }
         if stored.phase() == SchedulePhase::Ended && phase != SchedulePhase::Ended {
@@ -152,7 +152,7 @@ impl FakeBroker {
         let stored = schedules.remove(at);
         let moved = Schedule::new(
             schedule,
-            stored.seeker().clone(),
+            stored.owner().clone(),
             stored.terms().clone(),
             phase,
             stored.current_order(),
@@ -362,7 +362,7 @@ impl Broker for FakeBroker {
                 let unchanged = stored.terms().template().text() == terms.template().text()
                     && stored.terms().cron() == terms.cron()
                     && stored.terms().active_for() == terms.active_for();
-                if stored.seeker() != self.connection.client() {
+                if stored.owner() != self.connection.client() {
                     return Err(not_owner(stored));
                 }
                 if stored.phase() == SchedulePhase::Ended && !unchanged {
@@ -372,7 +372,7 @@ impl Broker for FakeBroker {
                 let stored = schedules.remove(at);
                 Schedule::new(
                     schedule,
-                    stored.seeker().clone(),
+                    stored.owner().clone(),
                     terms.clone(),
                     stored.phase(),
                     stored.current_order(),
@@ -413,12 +413,12 @@ impl Broker for FakeBroker {
         unreachable!("the UI never runs a schedule by hand")
     }
 
-    async fn finders(
+    async fn counterparties(
         &self,
-        _: Option<FinderState>,
+        _: Option<CounterpartyState>,
         _: Window,
-    ) -> Result<Listed<Finder>, BrokerError> {
-        unreachable!("the UI never lists finders")
+    ) -> Result<Listed<Counterparty>, BrokerError> {
+        unreachable!("the UI never lists counterparties")
     }
 
     async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError> {
@@ -516,7 +516,7 @@ fn not_owner(schedule: &Schedule) -> BrokerError {
         message: format!(
             "schedule {} is {}'s",
             schedule.id().uuid(),
-            schedule.seeker().as_str()
+            schedule.owner().as_str()
         ),
     }
 }
@@ -532,7 +532,7 @@ fn schedule_ended(schedule: &Schedule) -> BrokerError {
 pub struct FindingOf {
     pub order: Uuid,
     pub n: u64,
-    pub finder: &'static str,
+    pub counterparty: &'static str,
     pub title: &'static str,
     pub observed_at: OffsetDateTime,
     pub url: Option<&'static str>,
@@ -566,7 +566,7 @@ impl FindingOf {
         Finding::new(
             OrderId::new(self.order),
             self.n,
-            ClientId::new(self.finder.to_string()),
+            ClientId::new(self.counterparty.to_string()),
             files,
             envelope,
             Seq::new(self.posted_seq),
@@ -606,7 +606,7 @@ impl NewIds for CountedIds {
 
 pub struct OrderOf {
     pub id: Uuid,
-    pub seeker: &'static str,
+    pub owner: &'static str,
     pub series: Option<Uuid>,
     pub published_at: OffsetDateTime,
     pub active_until: OffsetDateTime,
@@ -618,7 +618,7 @@ impl OrderOf {
     pub fn build(self) -> Order {
         Order::new(
             OrderId::new(self.id),
-            ClientId::new(self.seeker.to_string()),
+            ClientId::new(self.owner.to_string()),
             self.series.map(ScheduleId::new),
             self.published_at,
             self.active_until,

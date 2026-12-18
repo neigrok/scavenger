@@ -43,7 +43,7 @@ services:
     environment:
       BROKER_URL: http://broker:7700
       BROKER_CLIENTS: /etc/ui/clients.toml
-      UI_CLIENT: ui-seeker
+      UI_CLIENT: ui
     ports:
       - "127.0.0.1:7701:7701"
     volumes:
@@ -60,7 +60,7 @@ services:
   telegram:
     build:
       context: ..
-      dockerfile: finders/telegram/Dockerfile
+      dockerfile: counterparties/telegram/Dockerfile
     image: scavenger/telegram
     restart: unless-stopped
     depends_on:
@@ -72,20 +72,20 @@ services:
     volumes:
       - telegram:/data
       - type: bind
-        source: ../finders/telegram/telegram.toml
+        source: ../counterparties/telegram/telegram.toml
         target: /etc/telegram/telegram.toml
         read_only: true
       - type: bind
         source: ./clients.toml
         target: /etc/telegram/clients.toml
         read_only: true
-    # a step under way (a batch of posts read, a page of history) ends before the finder does
+    # a step under way (a batch of posts read, a page of history) ends before the counterparty stops
     stop_grace_period: 2m
 
   carswitch:
     build:
       context: ..
-      dockerfile: finders/carswitch/Dockerfile
+      dockerfile: counterparties/carswitch/Dockerfile
     image: scavenger/carswitch
     restart: unless-stopped
     depends_on:
@@ -97,7 +97,7 @@ services:
     volumes:
       - carswitch:/data
       - type: bind
-        source: ../finders/carswitch/carswitch.toml
+        source: ../counterparties/carswitch/carswitch.toml
         target: /etc/carswitch/carswitch.toml
         read_only: true
       - type: bind
@@ -105,11 +105,11 @@ services:
         target: /etc/carswitch/clients.toml
         read_only: true
 
-  # reads Dubizzle's Algolia index and listing API; no browser (finders/dubizzle/README.md §5)
+  # reads Dubizzle's Algolia index and listing API; no browser (counterparties/dubizzle/README.md §5)
   dubizzle:
     build:
       context: ..
-      dockerfile: finders/dubizzle/Dockerfile
+      dockerfile: counterparties/dubizzle/Dockerfile
     image: scavenger/dubizzle
     restart: unless-stopped
     depends_on:
@@ -121,7 +121,7 @@ services:
     volumes:
       - dubizzle:/data
       - type: bind
-        source: ../finders/dubizzle/dubizzle.toml
+        source: ../counterparties/dubizzle/dubizzle.toml
         target: /etc/dubizzle/dubizzle.toml
         read_only: true
       - type: bind
@@ -133,7 +133,7 @@ services:
   amazon:
     build:
       context: ..
-      dockerfile: finders/amazon/Dockerfile
+      dockerfile: counterparties/amazon/Dockerfile
     image: scavenger/amazon
     restart: unless-stopped
     depends_on:
@@ -145,7 +145,7 @@ services:
     volumes:
       - amazon:/data
       - type: bind
-        source: ../finders/amazon/amazon.toml
+        source: ../counterparties/amazon/amazon.toml
         target: /etc/amazon/amazon.toml
         read_only: true
       - type: bind
@@ -157,7 +157,7 @@ services:
   noon:
     build:
       context: ..
-      dockerfile: finders/noon/Dockerfile
+      dockerfile: counterparties/noon/Dockerfile
     image: scavenger/noon
     restart: unless-stopped
     depends_on:
@@ -169,7 +169,7 @@ services:
     volumes:
       - noon:/data
       - type: bind
-        source: ../finders/noon/noon.toml
+        source: ../counterparties/noon/noon.toml
         target: /etc/noon/noon.toml
         read_only: true
       - type: bind
@@ -181,7 +181,7 @@ services:
   openweb:
     build:
       context: ..
-      dockerfile: finders/openweb/Dockerfile
+      dockerfile: counterparties/openweb/Dockerfile
     image: scavenger/openweb
     restart: unless-stopped
     depends_on:
@@ -192,7 +192,7 @@ services:
       BROKER_CLIENTS: /etc/openweb/clients.toml
     volumes:
       - type: bind
-        source: ../finders/openweb/openweb.toml
+        source: ../counterparties/openweb/openweb.toml
         target: /etc/openweb/openweb.toml
         read_only: true
       - type: bind
@@ -200,11 +200,11 @@ services:
         target: /etc/openweb/clients.toml
         read_only: true
 
-  # a seeker for a few people over Telegram (seekers/shopper/README.md)
+  # places orders for a few people over Telegram (counterparties/shopper/README.md)
   shopper:
     build:
       context: ..
-      dockerfile: seekers/shopper/Dockerfile
+      dockerfile: counterparties/shopper/Dockerfile
     image: scavenger/shopper
     restart: unless-stopped
     depends_on:
@@ -216,7 +216,7 @@ services:
     volumes:
       - shopper:/data
       - type: bind
-        source: ../seekers/shopper/shopper.toml
+        source: ../counterparties/shopper/shopper.toml
         target: /etc/shopper/shopper.toml
         read_only: true
       - type: bind

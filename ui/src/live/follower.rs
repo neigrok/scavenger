@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use seeker::ids::{LogId, Seq};
-use seeker::log::{Cursor, EventPage};
-use seeker::port::{Broker, BrokerError};
+use counterparty::placing::ids::{LogId, Seq};
+use counterparty::placing::log::{Cursor, EventPage};
+use counterparty::placing::port::{Broker, BrokerError};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -155,14 +155,14 @@ mod tests {
     use std::collections::VecDeque;
 
     use async_trait::async_trait;
-    use seeker::finders::{Finder, FinderState};
-    use seeker::findings::{FileDownload, Finding, FindingFilter};
-    use seeker::ids::{ClientId, FileName, OrderId, ScheduleId};
-    use seeker::log::{EventKind, LoggedEvent, UnreadableEvent};
-    use seeker::orders::{NewOrder, Order, OrderFilter, OrderRead};
-    use seeker::port::{AsOf, Connection, Listed, Window};
-    use seeker::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
-    use seeker::slots::Slot;
+    use counterparty::placing::counterparties::{Counterparty, CounterpartyState};
+    use counterparty::placing::findings::{FileDownload, Finding, FindingFilter};
+    use counterparty::placing::ids::{ClientId, FileName, OrderId, ScheduleId};
+    use counterparty::placing::log::{EventKind, LoggedEvent, UnreadableEvent};
+    use counterparty::placing::orders::{NewOrder, Order, OrderFilter, OrderRead};
+    use counterparty::placing::port::{AsOf, Connection, Listed, Window};
+    use counterparty::placing::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
+    use counterparty::placing::slots::Slot;
     use time::macros::datetime;
 
     use super::*;
@@ -250,11 +250,11 @@ mod tests {
             unreachable!("the follower reads only the log")
         }
 
-        async fn finders(
+        async fn counterparties(
             &self,
-            _: Option<FinderState>,
+            _: Option<CounterpartyState>,
             _: Window,
-        ) -> Result<Listed<Finder>, BrokerError> {
+        ) -> Result<Listed<Counterparty>, BrokerError> {
             unreachable!("the follower reads only the log")
         }
 
@@ -307,17 +307,17 @@ mod tests {
             "finding.posted".to_string(),
             "missing field `envelope`".to_string(),
         );
-        let unregistered = EventKind::FinderUnregistered(Finder::new(
-            ClientId::new("finder-one".to_string()),
-            "Finder one".to_string(),
+        let unregistered = EventKind::CounterpartyUnregistered(Counterparty::new(
+            ClientId::new("jane".to_string()),
+            "Counterparty one".to_string(),
             None,
             datetime!(2026-01-01 09:00 UTC),
-            FinderState::Unregistered,
+            CounterpartyState::Unregistered,
         ));
         let broker = Arc::new(ScriptedLog {
             connection: Connection::new(
                 "http://broker.test/".parse().unwrap(),
-                ClientId::new("ui-seeker".to_string()),
+                ClientId::new("ui".to_string()),
             ),
             reads: Mutex::new(VecDeque::from([
                 Ok(page(

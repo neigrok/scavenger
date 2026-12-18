@@ -4,11 +4,11 @@ use axum::http::header::{HOST, ORIGIN};
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::Response;
-use seeker::findings::FindingFilter;
-use seeker::ids::{ClientId, InvalidClientId, LogId, OrderId, ScheduleId, Seq};
-use seeker::log::EventType;
-use seeker::orders::{OrderFilter, OrderState};
-use seeker::schedules::{ScheduleFilter, ScheduleState};
+use counterparty::placing::findings::FindingFilter;
+use counterparty::placing::ids::{ClientId, InvalidClientId, LogId, OrderId, ScheduleId, Seq};
+use counterparty::placing::log::EventType;
+use counterparty::placing::orders::{OrderFilter, OrderState};
+use counterparty::placing::schedules::{ScheduleFilter, ScheduleState};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -201,7 +201,7 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for PathIn<
 pub struct FindingsQueryIn {
     pub order: Option<String>,
     pub series: Option<String>,
-    pub finder: Option<String>,
+    pub counterparty: Option<String>,
     #[serde(rename = "ref")]
     pub reference: Option<String>,
     pub upto: Option<u64>,
@@ -219,10 +219,10 @@ pub enum FilterError {
     ScheduleState(String),
     #[error("Type: {0:?} isn't a type of event the log holds")]
     EventType(String),
-    #[error("Finder: {0}")]
-    Finder(InvalidClientId),
-    #[error("Seeker: {0}")]
-    Seeker(InvalidClientId),
+    #[error("Counterparty: {0}")]
+    Counterparty(InvalidClientId),
+    #[error("Owner: {0}")]
+    Owner(InvalidClientId),
 }
 
 impl FindingsQueryIn {
@@ -244,13 +244,15 @@ impl FindingsQueryIn {
             None => None,
         };
 
-        let finder =
-            typed(&self.finder).map(ClientId::typed).transpose().map_err(FilterError::Finder)?;
+        let counterparty = typed(&self.counterparty)
+            .map(ClientId::typed)
+            .transpose()
+            .map_err(FilterError::Counterparty)?;
 
         Ok(FindingFilter::new(
             order,
             series,
-            finder,
+            counterparty,
             typed(&self.reference),
         ))
     }
@@ -259,7 +261,7 @@ impl FindingsQueryIn {
 #[derive(Deserialize)]
 pub struct OrdersQueryIn {
     pub state: Option<String>,
-    pub seeker: Option<String>,
+    pub owner: Option<String>,
     pub series: Option<String>,
     pub upto: Option<u64>,
 }
@@ -283,17 +285,17 @@ impl OrdersQueryIn {
             None => None,
         };
 
-        let seeker =
-            typed(&self.seeker).map(ClientId::typed).transpose().map_err(FilterError::Seeker)?;
+        let owner =
+            typed(&self.owner).map(ClientId::typed).transpose().map_err(FilterError::Owner)?;
 
-        Ok(OrderFilter::new(state, seeker, series))
+        Ok(OrderFilter::new(state, owner, series))
     }
 }
 
 #[derive(Deserialize)]
 pub struct SchedulesQueryIn {
     pub state: Option<String>,
-    pub seeker: Option<String>,
+    pub owner: Option<String>,
     pub upto: Option<u64>,
 }
 
@@ -309,10 +311,10 @@ impl SchedulesQueryIn {
             None => None,
         };
 
-        let seeker =
-            typed(&self.seeker).map(ClientId::typed).transpose().map_err(FilterError::Seeker)?;
+        let owner =
+            typed(&self.owner).map(ClientId::typed).transpose().map_err(FilterError::Owner)?;
 
-        Ok(ScheduleFilter::new(state, seeker))
+        Ok(ScheduleFilter::new(state, owner))
     }
 }
 

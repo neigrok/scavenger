@@ -1,6 +1,6 @@
-use seeker::ids::ScheduleId;
-use seeker::port::{Broker, BrokerError};
-use seeker::schedules::ScheduleTerms;
+use counterparty::placing::ids::ScheduleId;
+use counterparty::placing::port::{Broker, BrokerError};
+use counterparty::placing::schedules::ScheduleTerms;
 
 use crate::new_ids::NewIds;
 

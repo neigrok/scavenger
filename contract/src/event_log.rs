@@ -6,23 +6,23 @@ use crate::errors::ContractError;
 
 #[derive(Debug, PartialEq)]
 pub enum Logged {
-    FinderRegistered {
-        finder: String,
+    CounterpartyRegistered {
+        counterparty: String,
     },
-    FinderUnregistered {
-        finder: String,
+    CounterpartyUnregistered {
+        counterparty: String,
     },
     OrderPublished {
         order: String,
     },
     OfferAnswered {
         order: String,
-        finder: String,
+        counterparty: String,
         answer: String,
     },
     SlotsReserved {
         order: String,
-        finder: String,
+        counterparty: String,
         numbers: Vec<u64>,
     },
     FindingPosted {
@@ -49,23 +49,23 @@ impl Logged {
         let field = |pointer: &str| text(&step, event, pointer);
 
         match event["type"].as_str() {
-            Some("finder.registered") => Ok(Logged::FinderRegistered {
-                finder: field("/data/id")?,
+            Some("counterparty.registered") => Ok(Logged::CounterpartyRegistered {
+                counterparty: field("/data/id")?,
             }),
-            Some("finder.unregistered") => Ok(Logged::FinderUnregistered {
-                finder: field("/data/id")?,
+            Some("counterparty.unregistered") => Ok(Logged::CounterpartyUnregistered {
+                counterparty: field("/data/id")?,
             }),
             Some("order.published") => Ok(Logged::OrderPublished {
                 order: field("/data/order/id")?,
             }),
             Some("offer.answered") => Ok(Logged::OfferAnswered {
                 order: field("/data/order_id")?,
-                finder: field("/data/finder")?,
+                counterparty: field("/data/counterparty")?,
                 answer: field("/data/answer")?,
             }),
             Some("slots.reserved") => Ok(Logged::SlotsReserved {
                 order: field("/data/order_id")?,
-                finder: field("/data/finder")?,
+                counterparty: field("/data/counterparty")?,
                 numbers: serde_json::from_value(event["data"]["numbers"].clone()).map_err(
                     |error| {
                         ContractError::broken(
@@ -118,8 +118,8 @@ pub fn ensure_no_gap(events: &[Value]) -> Result<(), ContractError> {
 
 pub fn read_from_zero(reader: &Client) -> Result<Vec<Value>, ContractError> {
     let step = "read the event log from zero";
-    let finders = reader.get(step, "/finders?limit=1")?.checked(200)?;
-    let end = number(step, &finders, "/events_seq")?;
+    let counterparties = reader.get(step, "/counterparties?limit=1")?.checked(200)?;
+    let end = number(step, &counterparties, "/events_seq")?;
 
     let mut events = Vec::new();
     let mut after = 0;

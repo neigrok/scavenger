@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::port::BrokerError;
 use maud::{Markup, html};
-use seeker::port::BrokerError;
 
 use crate::views::layout::page;
 

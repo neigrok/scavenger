@@ -1,8 +1,8 @@
-use seeker::findings::FindingFilter;
-use seeker::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
-use seeker::log::Cursor;
-use seeker::orders::OrderFilter;
-use seeker::schedules::ScheduleFilter;
+use counterparty::placing::findings::FindingFilter;
+use counterparty::placing::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
+use counterparty::placing::log::Cursor;
+use counterparty::placing::orders::OrderFilter;
+use counterparty::placing::schedules::ScheduleFilter;
 
 use crate::views::log::EventFilter;
 
@@ -69,20 +69,20 @@ pub fn live_log_link(filter: &EventFilter, end: &Cursor) -> String {
     ListLink::new("/live/log".to_string(), pairs).page(None)
 }
 
-pub fn finder_link(finder: &ClientId) -> String {
-    ListLink::findings(&FindingFilter::by_finder(finder.clone())).page(None)
+pub fn counterparty_link(counterparty: &ClientId) -> String {
+    ListLink::findings(&FindingFilter::by_counterparty(counterparty.clone())).page(None)
 }
 
 pub fn reference_link(reference: &str) -> String {
     ListLink::findings(&FindingFilter::by_reference(reference.to_string())).page(None)
 }
 
-pub fn seeker_link(seeker: &ClientId) -> String {
-    ListLink::orders(&OrderFilter::by_seeker(seeker.clone())).page(None)
+pub fn owner_link(owner: &ClientId) -> String {
+    ListLink::orders(&OrderFilter::by_owner(owner.clone())).page(None)
 }
 
-pub fn seeker_schedules_link(seeker: &ClientId) -> String {
-    ListLink::schedules(&ScheduleFilter::by_seeker(seeker.clone())).page(None)
+pub fn owner_schedules_link(owner: &ClientId) -> String {
+    ListLink::schedules(&ScheduleFilter::by_owner(owner.clone())).page(None)
 }
 
 pub fn schedule_link(schedule: ScheduleId) -> String {
@@ -135,8 +135,8 @@ pub fn file_link(order: OrderId, n: u64, name: &FileName) -> String {
 
 #[cfg(test)]
 mod tests {
-    use seeker::orders::OrderState;
-    use seeker::schedules::ScheduleState;
+    use counterparty::placing::orders::OrderState;
+    use counterparty::placing::schedules::ScheduleState;
     use uuid::uuid;
 
     use super::*;
@@ -159,7 +159,7 @@ mod tests {
 
         let links = [
             ListLink::findings(&FindingFilter::default()).page(None),
-            finder_link(&ClientId::new("finder-one".to_string())),
+            counterparty_link(&ClientId::new("jane".to_string())),
             ListLink::findings(&by_reference).page(Some(40)),
             live_findings_link(
                 &by_reference,
@@ -178,14 +178,14 @@ mod tests {
             links,
             [
                 "/",
-                "/?finder=finder-one",
+                "/?counterparty=jane",
                 "/?ref=red+bike%2F42%3F&upto=40",
                 "/live/findings?ref=red+bike%2F42%3F&since=500&log=big-log",
-                "/orders?state=cancelled&seeker=john-doe&upto=40",
+                "/orders?state=cancelled&owner=john-doe&upto=40",
                 "/orders/11111111-1111-1111-1111-111111111111",
                 "/orders/11111111-1111-1111-1111-111111111111?upto=40",
                 "/files/11111111-1111-1111-1111-111111111111/3/photos/front%201%20%26%20%232.jpg",
-                "/schedules?state=paused&seeker=john-doe&upto=40",
+                "/schedules?state=paused&owner=john-doe&upto=40",
                 "/schedules/44444444-4444-4444-4444-444444444444?upto=40",
             ]
         );

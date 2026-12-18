@@ -24,8 +24,8 @@ pub struct OrderIn {
     id: String,
     active_until: String,
     content: Box<RawValue>,
-    #[serde(default, rename = "seeker")]
-    _seeker: Option<IgnoredAny>,
+    #[serde(default, rename = "owner")]
+    _owner: Option<IgnoredAny>,
     #[serde(default, rename = "published_at")]
     _published_at: Option<IgnoredAny>,
     #[serde(default, rename = "series")]
@@ -86,7 +86,7 @@ impl From<OrderStateIn> for OrderState {
 #[serde(deny_unknown_fields)]
 pub struct OrdersQueryIn {
     pub state: Option<OrderStateIn>,
-    pub seeker: Option<ClientIdIn>,
+    pub owner: Option<ClientIdIn>,
     pub series: Option<IdIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
@@ -114,8 +114,8 @@ pub struct AnswerIn {
     pub answer: YesNoIn,
     #[serde(default)]
     pub reason: Option<TextIn>,
-    #[serde(default, rename = "finder")]
-    _finder: Option<IgnoredAny>,
+    #[serde(default, rename = "counterparty")]
+    _counterparty: Option<IgnoredAny>,
     #[serde(default, rename = "answered_at")]
     _answered_at: Option<IgnoredAny>,
 }
@@ -136,7 +136,7 @@ pub struct LookedIn {
 #[derive(Serialize)]
 pub struct OrderOut {
     id: String,
-    seeker: String,
+    owner: String,
     published_at: String,
     active_until: String,
     content: Box<RawValue>,
@@ -149,7 +149,7 @@ impl OrderOut {
     pub fn new(order: &Order, at: OffsetDateTime) -> Self {
         Self {
             id: order.id().value().to_string(),
-            seeker: order.seeker().as_str().to_string(),
+            owner: order.owner().as_str().to_string(),
             published_at: wire_time(order.published_at()),
             active_until: wire_time(order.terms().active_until()),
             content: content_out(order.terms().content()),
@@ -163,7 +163,7 @@ impl OrderOut {
 #[derive(Serialize)]
 pub struct OfferOut {
     order_id: String,
-    finder: String,
+    counterparty: String,
     answer: &'static str,
     reason: Option<String>,
     offered_at: String,
@@ -181,7 +181,7 @@ impl OfferOut {
 
         Self {
             order_id: offer.order_id().value().to_string(),
-            finder: offer.finder().as_str().to_string(),
+            counterparty: offer.counterparty().as_str().to_string(),
             answer: answered.map_or("none", |answered| answered.answer().name()),
             reason: answered.and_then(Answered::reason).map(|reason| reason.as_str().to_string()),
             offered_at: wire_time(offer.offered_at()),
@@ -258,9 +258,12 @@ pub struct OfferAsOfOut {
 }
 
 impl OfferAsOfOut {
-    pub fn new(order: &AsOf<Order>, finder: &ClientId) -> Self {
-        let Some(offer) = order.value().offer(finder) else {
-            unreachable!("an order {} wrote to holds its offer", finder.as_str());
+    pub fn new(order: &AsOf<Order>, counterparty: &ClientId) -> Self {
+        let Some(offer) = order.value().offer(counterparty) else {
+            unreachable!(
+                "an order {} wrote to holds its offer",
+                counterparty.as_str()
+            );
         };
 
         Self {

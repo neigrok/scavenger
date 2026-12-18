@@ -34,7 +34,7 @@ impl<'a> UploadFile<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         n: SlotNumber,
         name: &str,
@@ -47,7 +47,7 @@ impl<'a> UploadFile<'a> {
         let (Some(order), Some(slot)) = (order, slot) else {
             return Err(UploadFileError::UnknownSlot { order_id, n });
         };
-        let name = slot.check_upload(&order, finder, name, snapshot.now())?;
+        let name = slot.check_upload(&order, counterparty, name, snapshot.now())?;
         drop(snapshot);
 
         let key = FileKey::new(order_id, n, FileId::new(Uuid::new_v4()));
@@ -71,7 +71,7 @@ impl<'a> UploadFile<'a> {
 
         let sha256: String = sha256.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
         let uploaded = SlotFile::new(key, name, media_type, size, sha256, now, None);
-        let added = match slot.add_file(&order, finder, uploaded.clone(), now) {
+        let added = match slot.add_file(&order, counterparty, uploaded.clone(), now) {
             Ok(added) => added,
             Err(refused) => {
                 drop(turn);

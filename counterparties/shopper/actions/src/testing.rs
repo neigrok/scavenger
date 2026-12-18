@@ -1,0 +1,743 @@
+use std::collections::{HashMap, VecDeque};
+
+use async_trait::async_trait;
+use counterparty::placing::log::Cursor;
+use shopper_domain::answer::{Answer, Delivery};
+use shopper_domain::batch::{Batch, Write};
+use shopper_domain::candidate::{Candidate, CandidateNumber};
+use shopper_domain::errand::{Errand, ErrandId, TurnId};
+use shopper_domain::goal::{Goal, NewInquiry, NewWant, Terms};
+use shopper_domain::market::{Market, NamedSegment, Segment, SegmentId};
+use shopper_domain::message::{Message, MessageId, MessageNumber};
+use shopper_domain::people::TelegramId;
+use shopper_domain::picks::{Ending, Fit, Glance, Pick, Picks};
+use shopper_domain::progress::Progress;
+use shopper_domain::research::{Conclusion, GuideLine, Lookups, Researched};
+use shopper_domain::showing::{LiveMessage, Showing};
+use shopper_domain::step::{Step, StepId, StepState};
+use shopper_domain::transcript::Line;
+use shopper_domain::watch::Round;
+use time::OffsetDateTime;
+use time::macros::datetime;
+use tokio::sync::Mutex;
+
+use crate::agent::{Agent, AgentError, Briefing};
+use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
+use crate::models::{Case, Comparer, Dossier, ModelError, Researcher, Sifter};
+use crate::repositories::{
+    AnswerRepository, Batches, CommitError, CursorRepository, ErrandRepository,
+    LiveMessageRepository, MarketRepository, MessageRepository, ShowingRepository, StepRepository,
+    StoreError,
+};
+
+// a person's n-th errand, named by what it looks for, with a want for each of these
+pub fn errand(person: i64, nth: u32, wants: &[&str]) -> Errand {
+    let person = TelegramId::new(person);
+    let turn = TurnId::new(MessageId::new(
+        TelegramId::new(1),
+        person,
+        MessageNumber::new(8),
+    ));
+    let started_at = datetime!(2026-01-01 10:00 UTC);
+
+    let title = wants.join(" or ");
+    let wants = wants
+        .iter()
+        .map(|want| NewWant::new(want, Terms::new(&format!(r#"{{"want":"{want}"}}"#))))
+        .collect::<Vec<_>>();
+    let Ok(goal) = Goal::new(&title, "", &wants, &[], Vec::new(), "") else {
+        unreachable!("an errand has a want");
+    };
+
+    Errand::new(turn.errand(nth), person, goal, started_at)
+}
+
+// keeps a message once by its id, in the order kept, as the store does
+#[derive(Default)]
+pub struct FakeMessages {
+    kept: Mutex<Vec<Message>>,
+}
+
+impl FakeMessages {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl MessageRepository for FakeMessages {
+    async fn add(&self, message: &Message) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        if kept.iter().all(|other| other.id() != message.id()) {
+            kept.push(message.clone());
+        }
+
+        Ok(())
+    }
+
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Message>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine =
+            kept.iter().filter(|message| message.id().person() == person).collect::<Vec<_>>();
+        let skipped = mine.len().saturating_sub(most);
+
+        Ok(mine.into_iter().skip(skipped).cloned().collect())
+    }
+}
+
+// keeps an answer once by the newest message it read, in the order kept, as the store does
+#[derive(Default)]
+pub struct FakeAnswers {
+    kept: Mutex<Vec<Answer>>,
+}
+
+impl FakeAnswers {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl AnswerRepository for FakeAnswers {
+    async fn add(&self, answer: &Answer) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        if kept.iter().any(|other| other.answering() == answer.answering()) {
+            let number = answer.answering().number().value();
+            let reason = format!("message {number} is answered already");
+            return Err(StoreError::new("keep an answer", &reason));
+        }
+
+        kept.push(answer.clone());
+
+        Ok(())
+    }
+
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Answer>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept.iter().filter(|answer| answer.answering().person() == person);
+        let mine = mine.collect::<Vec<_>>();
+        let skipped = mine.len().saturating_sub(most);
+
+        Ok(mine.into_iter().skip(skipped).cloned().collect())
+    }
+
+    async fn unsent(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept.iter().filter(|answer| answer.answering().person() == person);
+
+        Ok(mine.filter(|answer| answer.delivery() == Delivery::Unsent).cloned().collect())
+    }
+
+    async fn put(&self, answer: &Answer) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        let at = kept.iter().position(|other| other.answering() == answer.answering());
+
+        match at {
+            Some(at) => kept[at] = answer.clone(),
+            None => kept.push(answer.clone()),
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Kept {
+    errands: Vec<Errand>,
+    steps: Vec<Step>,
+    showings: Vec<Showing>,
+    live_messages: Vec<LiveMessage>,
+    markets: Vec<Market>,
+    // what someone else commits just before the next commit
+    ahead: Option<Batch>,
+}
+
+// the store's tables of errands and all that belongs to them, in one, since a batch is kept in all of them at once
+#[derive(Default)]
+pub struct FakeErrands {
+    kept: Mutex<Kept>,
+}
+
+impl FakeErrands {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // the next commit finds this one made before it
+    pub async fn commit_before_next(&self, batch: Batch) {
+        self.kept.lock().await.ahead = Some(batch);
+    }
+
+    pub async fn steps(&self) -> Vec<Step> {
+        self.kept.lock().await.steps.clone()
+    }
+
+    pub async fn live_messages(&self) -> Vec<LiveMessage> {
+        self.kept.lock().await.live_messages.clone()
+    }
+}
+
+#[async_trait]
+impl ErrandRepository for FakeErrands {
+    async fn find(&self, id: ErrandId) -> Result<Option<Errand>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.errands.iter().find(|errand| errand.id() == id).cloned())
+    }
+
+    async fn open(&self, person: TelegramId) -> Result<Vec<Errand>, StoreError> {
+        let kept = self.kept.lock().await;
+        let open = kept.errands.iter().filter(|errand| errand.person() == person);
+
+        let open = open.filter(|errand| errand.is_open() || errand.is_watched());
+
+        Ok(open.cloned().collect())
+    }
+
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Errand>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept.errands.iter().filter(|errand| errand.person() == person);
+        let mine = mine.collect::<Vec<_>>();
+        let skipped = mine.len().saturating_sub(most);
+
+        Ok(mine.into_iter().skip(skipped).cloned().collect())
+    }
+
+    async fn waking(&self, now: OffsetDateTime) -> Result<Vec<ErrandId>, StoreError> {
+        let kept = self.kept.lock().await;
+        let waking = kept.errands.iter().filter(|errand| errand.wakes_at() <= Some(now));
+
+        Ok(waking.filter(|errand| errand.wakes_at().is_some()).map(Errand::id).collect())
+    }
+
+    async fn next_waking(&self) -> Result<Option<OffsetDateTime>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.errands.iter().filter_map(Errand::wakes_at).min())
+    }
+}
+
+#[async_trait]
+impl StepRepository for FakeErrands {
+    async fn find(&self, id: StepId) -> Result<Option<Step>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.steps.iter().find(|step| step.id() == id).cloned())
+    }
+
+    async fn open(&self) -> Result<Vec<Step>, StoreError> {
+        let kept = self.kept.lock().await;
+        let open = kept.steps.iter().filter(|step| match step.state() {
+            StepState::Due | StepState::Underway => true,
+            StepState::Done | StepState::Failed => false,
+        });
+
+        Ok(open.cloned().collect())
+    }
+}
+
+#[async_trait]
+impl ShowingRepository for FakeErrands {
+    async fn find(&self, message: MessageId) -> Result<Option<Showing>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.showings.iter().find(|showing| showing.message() == message).cloned())
+    }
+
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Showing>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept.showings.iter().filter(|showing| showing.message().person() == person);
+        let mine = mine.collect::<Vec<_>>();
+        let skipped = mine.len().saturating_sub(most);
+
+        Ok(mine.into_iter().skip(skipped).cloned().collect())
+    }
+
+    async fn add(&self, showing: &Showing) -> Result<(), StoreError> {
+        self.kept.lock().await.showings.push(showing.clone());
+
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl LiveMessageRepository for FakeErrands {
+    async fn find(&self, message: MessageId) -> Result<Option<LiveMessage>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.live_messages.iter().find(|live| live.message() == message).copied())
+    }
+
+    async fn by_errand(&self, errand: ErrandId) -> Result<Option<LiveMessage>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.live_messages.iter().find(|live| live.errand() == errand).copied())
+    }
+
+    async fn unsettled(&self, person: TelegramId) -> Result<Vec<LiveMessage>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept.live_messages.iter().filter(|live| live.message().person() == person);
+
+        Ok(mine.filter(|live| !live.is_settled()).copied().collect())
+    }
+
+    async fn put(&self, live: &LiveMessage) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        let at = kept.live_messages.iter().position(|other| other.errand() == live.errand());
+
+        match at {
+            Some(at) => kept.live_messages[at] = *live,
+            None => kept.live_messages.push(*live),
+        }
+
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl MarketRepository for FakeErrands {
+    async fn by_segments(&self, segments: &[SegmentId]) -> Result<Vec<Market>, StoreError> {
+        let kept = self.kept.lock().await;
+        let markets = kept.markets.iter().filter(|market| segments.contains(&market.segment()));
+
+        Ok(markets.cloned().collect())
+    }
+}
+
+#[async_trait]
+impl Batches for FakeErrands {
+    async fn commit(&self, batch: &Batch) -> Result<(), CommitError> {
+        let mut kept = self.kept.lock().await;
+
+        if let Some(ahead) = kept.ahead.take() {
+            kept.commit(&ahead)?;
+        }
+
+        kept.commit(batch)
+    }
+}
+
+impl Kept {
+    // every version is compared before anything is written, as a transaction that fails keeps nothing
+    fn commit(&mut self, batch: &Batch) -> Result<(), CommitError> {
+        for write in batch.writes() {
+            match write {
+                Write::NewErrand(errand) => {
+                    if self.errands.iter().any(|kept| kept.id() == errand.id()) {
+                        return Err(CommitError::OutdatedErrand(errand.id()));
+                    }
+                }
+                Write::ChangedErrand(errand) => {
+                    let kept = self.errands.iter().find(|kept| kept.id() == errand.id());
+                    if kept.is_none_or(|kept| kept.version() + 1 != errand.version()) {
+                        return Err(CommitError::OutdatedErrand(errand.id()));
+                    }
+                }
+                Write::ChangedStep(step) => {
+                    let kept = self.steps.iter().find(|kept| kept.id() == step.id());
+                    if kept.is_none_or(|kept| kept.version() + 1 != step.version()) {
+                        return Err(CommitError::OutdatedStep(step.id()));
+                    }
+                }
+                Write::UnneededStep(step) => {
+                    let kept = self.steps.iter().find(|kept| kept.id() == step.id());
+                    if kept.is_none_or(|kept| kept.version() != step.version()) {
+                        return Err(CommitError::OutdatedStep(step.id()));
+                    }
+                }
+                Write::Candidate { .. }
+                | Write::NeededStep(_)
+                | Write::Showing(_)
+                | Write::Market(_) => {}
+            }
+        }
+
+        for write in batch.writes() {
+            match write {
+                Write::NewErrand(errand) => self.errands.push(errand.clone()),
+                Write::ChangedErrand(errand) => {
+                    self.errands
+                        .iter_mut()
+                        .filter(|kept| kept.id() == errand.id())
+                        .for_each(|kept| *kept = errand.clone());
+                }
+                // an errand is kept whole here, its candidates with it
+                Write::Candidate { .. } => {}
+                Write::NeededStep(step) => {
+                    if self.steps.iter().all(|kept| kept.id() != step.id()) {
+                        self.steps.push(step.clone());
+                    }
+                }
+                Write::ChangedStep(step) => {
+                    self.steps
+                        .iter_mut()
+                        .filter(|kept| kept.id() == step.id())
+                        .for_each(|kept| *kept = step.clone());
+                }
+                Write::UnneededStep(step) => self.steps.retain(|kept| kept.id() != step.id()),
+                Write::Showing(showing) => self.showings.push(showing.clone()),
+                Write::Market(market) => {
+                    let is_same = |kept: &Market| {
+                        kept.segment() == market.segment()
+                            && kept.counterparty() == market.counterparty()
+                    };
+                    let is_outdated = self
+                        .markets
+                        .iter()
+                        .any(|kept| is_same(kept) && kept.told_at() > market.told_at());
+
+                    if !is_outdated {
+                        self.markets.retain(|kept| !is_same(kept));
+                        self.markets.push(market.clone());
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+// bot 1, by what it was made to do, a line each; what it sends is numbered from 501, and what it is told to fail at
+// first fails in turn
+#[derive(Default)]
+pub struct FakeChat {
+    done: Mutex<Vec<String>>,
+    sent: Mutex<i64>,
+    failures: Mutex<VecDeque<ChatError>>,
+}
+
+impl FakeChat {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn fail_next(&self, failure: ChatError) {
+        self.failures.lock().await.push_back(failure);
+    }
+
+    pub async fn done(&self) -> Vec<String> {
+        self.done.lock().await.clone()
+    }
+
+    async fn act(&self, act: String) -> Result<(), ChatError> {
+        if let Some(failure) = self.failures.lock().await.pop_front() {
+            return Err(failure);
+        }
+        self.done.lock().await.push(act);
+
+        Ok(())
+    }
+
+    async fn send(&self, to: TelegramId, sent: String) -> Result<MessageId, ChatError> {
+        self.act(sent).await?;
+
+        let mut sent = self.sent.lock().await;
+        *sent += 1;
+
+        Ok(MessageId::new(
+            self.bot(),
+            to,
+            MessageNumber::new(500 + *sent),
+        ))
+    }
+
+    fn candidate(candidate: &Candidate, photos: &HashMap<CandidateNumber, Photo>) -> String {
+        let title = candidate.find().title();
+        let photo = photos.get(&candidate.number()).map_or("no photo", Photo::name);
+
+        format!("{title} ({photo})")
+    }
+}
+
+#[async_trait]
+impl Chat for FakeChat {
+    fn bot(&self) -> TelegramId {
+        TelegramId::new(1)
+    }
+
+    async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError> {
+        self.send(to, format!("to {to}: {text}")).await
+    }
+
+    async fn notice(&self, message: MessageId) -> Result<(), ChatError> {
+        let number = message.number().value();
+
+        self.act(format!("read {number} of {}", message.person())).await
+    }
+
+    async fn show_progress(
+        &self,
+        to: TelegramId,
+        progress: &Progress,
+    ) -> Result<MessageId, ChatError> {
+        let title = progress.title();
+        let found = progress.found();
+
+        let phase = progress.phase();
+
+        self.send(to, format!("to {to}: {title}, {phase:?}, {found} found")).await
+    }
+
+    async fn redraw_progress(
+        &self,
+        live: &LiveMessage,
+        progress: &Progress,
+    ) -> Result<(), ChatError> {
+        let message = live.message().number().value();
+        let title = progress.title();
+        let found = progress.found();
+
+        self.act(format!(
+            "{message} now: {title}, {:?}, {found} found",
+            progress.phase()
+        ))
+        .await
+    }
+
+    async fn show_ending(
+        &self,
+        errand: &Errand,
+        ending: &Ending,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageId, ChatError> {
+        let to = errand.person();
+        let title = errand.goal().title();
+        let picks = match ending {
+            Ending::Picked(picks) => picks.picks(),
+            Ending::Told | Ending::NothingFound | Ending::Failed => {
+                return self.send(to, format!("to {to}: {title} ends in {ending:?}")).await;
+            }
+        };
+
+        let picked = picks.iter().filter_map(|pick| errand.candidate(pick.candidate()));
+        let picked = picked.map(|candidate| Self::candidate(candidate, photos));
+        let picked = picked.collect::<Vec<_>>().join(", ");
+
+        self.send(to, format!("to {to}: {title} ends in {picked}")).await
+    }
+
+    async fn show_news(
+        &self,
+        errand: &Errand,
+        round: &Round,
+        picks: &Picks,
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageId, ChatError> {
+        let to = errand.person();
+        let title = errand.goal().title();
+        let news = round.newcomers(picks).into_iter();
+        let news = news.filter_map(|pick| errand.candidate(pick.candidate()));
+        let news = news.map(|candidate| Self::candidate(candidate, photos));
+        let news = news.collect::<Vec<_>>().join(", ");
+
+        self.send(to, format!("to {to}: {title} has news: {news}")).await
+    }
+
+    async fn show_candidates(
+        &self,
+        to: TelegramId,
+        candidates: &[&Candidate],
+        photos: &HashMap<CandidateNumber, Photo>,
+    ) -> Result<MessageId, ChatError> {
+        let shown = candidates.iter().map(|candidate| Self::candidate(candidate, photos));
+        let shown = shown.collect::<Vec<_>>().join(", ");
+
+        self.send(to, format!("to {to}: here is {shown}")).await
+    }
+
+    async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {
+        self.act(format!("{}: {notice}", press.as_str())).await
+    }
+
+    async fn leave(&self, group: GroupId) -> Result<(), ChatError> {
+        self.act(format!("left {}", group.value())).await
+    }
+}
+
+// answers each turn as scripted, keeping what each was given
+pub struct FakeAgent {
+    said: Mutex<VecDeque<Result<String, AgentError>>>,
+    given: Mutex<Vec<Vec<String>>>,
+}
+
+impl FakeAgent {
+    pub fn new(said: Vec<Result<String, AgentError>>) -> Self {
+        Self {
+            said: Mutex::new(said.into()),
+            given: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub async fn given(&self) -> Vec<Vec<String>> {
+        self.given.lock().await.clone()
+    }
+}
+
+#[async_trait]
+impl Agent for FakeAgent {
+    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<String, AgentError> {
+        let name = briefing.person().name();
+        let since = format!(
+            "answering from message {}",
+            briefing.first().number().value()
+        );
+        let open = briefing.open().iter().map(|errand| {
+            let title = errand.goal().title();
+            format!("{name} has {title} open")
+        });
+        let shown = briefing.shown().iter().map(|shown| {
+            let message = shown.message().number().value();
+            let title = shown.errand().goal().title();
+            format!("{message} showed {} of {title}", shown.candidates().len())
+        });
+        let lines = briefing.lines().iter().map(|line| match line {
+            Line::Wrote(message) => format!("{name} wrote: {}", message.text()),
+            Line::Answered(answer) => format!("shopper answered: {}", answer.text()),
+        });
+        let given = open.chain(shown).chain(lines).chain([since]).collect();
+        self.given.lock().await.push(given);
+
+        match self.said.lock().await.pop_front() {
+            Some(said) => said,
+            None => Err(AgentError::new("nothing more is scripted")),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct FakeCursor {
+    kept: Mutex<Option<Cursor>>,
+}
+
+impl FakeCursor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl CursorRepository for FakeCursor {
+    async fn find(&self) -> Result<Option<Cursor>, StoreError> {
+        Ok(self.kept.lock().await.clone())
+    }
+
+    async fn put(&self, cursor: &Cursor) -> Result<(), StoreError> {
+        *self.kept.lock().await = Some(cursor.clone());
+
+        Ok(())
+    }
+}
+
+// likes and picks everything it is given, in the order it was found, and keeps a line for each thing it read. Research
+// first asks of the goal's title and its market, then looks for what the first report it read is about
+#[derive(Default)]
+pub struct FakeModels {
+    read: Mutex<Vec<String>>,
+}
+
+impl FakeModels {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn read(&self) -> Vec<String> {
+        self.read.lock().await.clone()
+    }
+
+    async fn read_for(&self, doing: &str, case: &Case<'_>) {
+        for thing in case.things() {
+            let title = thing.candidate().find().title();
+            let wants = thing.wants().iter().map(|want| want.name()).collect::<Vec<_>>();
+            let wants = wants.join(" or ");
+            let line = format!("{doing} {title} for {wants}: {}", thing.text());
+
+            self.read.lock().await.push(line);
+        }
+
+        for claim in case.reports().iter().flat_map(|report| report.claims()) {
+            self.read.lock().await.push(format!("{doing} knowing: {}", claim.says()));
+        }
+
+        for market in case.markets() {
+            let lines = market.text().lines().join("; ");
+            let line = format!(
+                "{doing} pricing {} by: {lines}",
+                market.names().join(" or ")
+            );
+
+            self.read.lock().await.push(line);
+        }
+    }
+}
+
+#[async_trait]
+impl Researcher for FakeModels {
+    async fn research(&self, dossier: &Dossier<'_>) -> Result<Researched, ModelError> {
+        let goal = dossier.goal();
+        let mut read = vec![format!(
+            "researched round {} for {}",
+            dossier.round(),
+            goal.brief()
+        )];
+        let claims = dossier.reports().iter().flat_map(|report| report.claims());
+        read.extend(claims.map(|claim| format!("researched knowing: {}", claim.says())));
+        for market in dossier.markets() {
+            let lines = market.text().lines().join("; ");
+            read.push(format!(
+                "researched pricing {} by: {lines}",
+                market.names().join(" or ")
+            ));
+        }
+        self.read.lock().await.extend(read);
+
+        let report = dossier.reports().first();
+        if report.is_none() && !dossier.is_last() {
+            let questions = ["What do owners say?".to_owned()];
+            let inquiry = NewInquiry::new(goal.title(), &questions);
+            let segment = Segment::new(&format!(r#"{{"want":"{}"}}"#, goal.title()));
+            let market = NamedSegment::new(goal.title(), segment);
+
+            return Ok(Researched::More(Lookups::new(vec![inquiry], vec![market])));
+        }
+
+        let about = report.map_or(goal.title(), |report| report.about());
+        let want = NewWant::new(about, Terms::new(&format!(r#"{{"want":"{about}"}}"#)));
+        let claims = report.into_iter().flat_map(|report| report.claims());
+        let sources = claims.take(1).cloned().collect();
+        let guide = vec![GuideLine::new(&format!("{about} would do"), sources)];
+
+        Ok(Researched::Concluded(Conclusion::new(
+            guide,
+            vec![want],
+            goal.checks().to_vec(),
+            goal.notes(),
+        )))
+    }
+}
+
+#[async_trait]
+impl Sifter for FakeModels {
+    async fn sift(&self, case: &Case<'_>) -> Result<Vec<Glance>, ModelError> {
+        self.read_for("sifted", case).await;
+        let glances = case.things().iter().map(|thing| {
+            let candidate = thing.candidate().number();
+            Glance::new(candidate, Fit::new(10), "It will do")
+        });
+
+        Ok(glances.collect())
+    }
+}
+
+#[async_trait]
+impl Comparer for FakeModels {
+    async fn compare(&self, case: &Case<'_>) -> Result<Picks, ModelError> {
+        self.read_for("compared", case).await;
+        let picks = case.things().iter().map(|thing| {
+            let candidate = thing.candidate();
+            Pick::new(candidate.number(), candidate.find().title(), "It will do")
+        });
+
+        Ok(Picks::new("Any of them", picks.collect(), Vec::new()))
+    }
+}

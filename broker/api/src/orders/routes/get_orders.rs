@@ -17,7 +17,7 @@ pub async fn get_orders(
     let page = Limits::lists().page(query.offset, query.limit)?;
     let filter = OrderFilter {
         state: query.state.map(Into::into),
-        seeker: query.seeker.map(ClientIdIn::into_client_id),
+        owner: query.owner.map(ClientIdIn::into_client_id),
         series: query.series.map(|series| ScheduleId::new(series.into_uuid())),
     };
 

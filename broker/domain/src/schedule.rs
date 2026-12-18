@@ -3,9 +3,9 @@ use uuid::Uuid;
 
 use crate::batch::{Batch, Outcome, Write};
 use crate::client::ClientId;
+use crate::counterparty::Counterparty;
 use crate::cron::Cron;
 use crate::event::Event;
-use crate::finder::Finder;
 use crate::order::{Content, Order, OrderId, OrderState, OrderTerms};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -145,7 +145,7 @@ pub enum Saved {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Schedule {
     id: ScheduleId,
-    seeker: ClientId,
+    owner: ClientId,
     terms: ScheduleTerms,
     next_fire: NextFire,
     current_order: Option<OrderId>,
@@ -155,7 +155,7 @@ pub struct Schedule {
 impl Schedule {
     pub fn new(
         id: ScheduleId,
-        seeker: ClientId,
+        owner: ClientId,
         terms: ScheduleTerms,
         next_fire: NextFire,
         current_order: Option<OrderId>,
@@ -163,7 +163,7 @@ impl Schedule {
     ) -> Self {
         Self {
             id,
-            seeker,
+            owner,
             terms,
             next_fire,
             current_order,
@@ -175,8 +175,8 @@ impl Schedule {
         self.id
     }
 
-    pub fn seeker(&self) -> &ClientId {
-        &self.seeker
+    pub fn owner(&self) -> &ClientId {
+        &self.owner
     }
 
     pub fn terms(&self) -> &ScheduleTerms {
@@ -202,12 +202,12 @@ impl Schedule {
     pub fn save(
         existing: Option<Schedule>,
         id: ScheduleId,
-        seeker: &ClientId,
+        owner: &ClientId,
         terms: ScheduleTerms,
         now: OffsetDateTime,
     ) -> Result<Outcome<Saved>, ScheduleError> {
         if let Some(schedule) = &existing {
-            schedule.check_owner(seeker)?;
+            schedule.check_owner(owner)?;
 
             if schedule.terms.same_as(&terms) {
                 return Ok(Outcome::new(
@@ -232,7 +232,7 @@ impl Schedule {
         let Some(schedule) = existing else {
             let created = Schedule::new(
                 id,
-                seeker.clone(),
+                owner.clone(),
                 terms,
                 NextFire::At(next_fire_at),
                 None,
@@ -336,7 +336,7 @@ impl Schedule {
         run: Run,
         run_order: Option<Order>,
         current_order: Option<Order>,
-        finders: &[Finder],
+        counterparties: &[Counterparty],
         now: OffsetDateTime,
     ) -> Outcome<Schedule> {
         let Some(next_fire_at) = self.terms.cron.next_after(now) else {
@@ -353,7 +353,7 @@ impl Schedule {
             Some(order) if order.series() != Some(self.id) => {
                 let taken = RunError::OrderOutsideSeries {
                     order_id: run.order_id,
-                    seeker: order.seeker().clone(),
+                    owner: order.owner().clone(),
                 };
                 return self.failed(taken.to_string(), next_fire);
             }
@@ -369,7 +369,7 @@ impl Schedule {
         let mut batch = self.retire_current(current_order, run.order_id, now);
 
         if !already_published {
-            match self.publish_run(run.order_id, finders, now) {
+            match self.publish_run(run.order_id, counterparties, now) {
                 Ok(publish) => batch.merge(publish),
                 Err(error) => return self.failed(error.to_string(), next_fire),
             }
@@ -384,31 +384,31 @@ impl Schedule {
         order_id: OrderId,
         run_order: Option<Order>,
         current_order: Option<Order>,
-        finders: &[Finder],
+        counterparties: &[Counterparty],
         now: OffsetDateTime,
     ) -> Result<Outcome<Schedule>, RunError> {
         if let Some(order) = run_order {
-            if order.seeker() != by {
+            if order.owner() != by {
                 return Err(RunError::OrderOfAnother {
                     order_id,
-                    seeker: order.seeker().clone(),
+                    owner: order.owner().clone(),
                 });
             }
 
             if order.series() != Some(self.id) {
                 return Err(RunError::OrderOutsideSeries {
                     order_id,
-                    seeker: order.seeker().clone(),
+                    owner: order.owner().clone(),
                 });
             }
 
             return Ok(Outcome::new(self, Batch::new()));
         }
 
-        if &self.seeker != by {
+        if &self.owner != by {
             return Err(RunError::NotOwner {
                 id: self.id,
-                seeker: self.seeker,
+                owner: self.owner,
             });
         }
 
@@ -422,7 +422,7 @@ impl Schedule {
         };
 
         let mut batch = self.retire_current(current_order, order_id, now);
-        let publish = self.publish_run(order_id, finders, now)?;
+        let publish = self.publish_run(order_id, counterparties, now)?;
         batch.merge(publish);
 
         Ok(Schedule { next_fire, ..self }.ran(order_id, batch))
@@ -441,8 +441,8 @@ impl Schedule {
             return Batch::new();
         };
 
-        let Ok(cancelled) = order.cancel(&self.seeker, now) else {
-            unreachable!("a schedule's active order is its seeker's, and its seeker can cancel it")
+        let Ok(cancelled) = order.cancel(&self.owner, now) else {
+            unreachable!("a schedule's active order is its owner's, and its owner can cancel it")
         };
         let (_, cancel) = cancelled.into_parts();
 
@@ -453,7 +453,7 @@ impl Schedule {
     fn publish_run(
         &self,
         order_id: OrderId,
-        finders: &[Finder],
+        counterparties: &[Counterparty],
         now: OffsetDateTime,
     ) -> Result<Batch, RunError> {
         let Some(active_until) = now.checked_add(self.terms.active_for) else {
@@ -465,10 +465,10 @@ impl Schedule {
         let Ok(published) = Order::publish(
             None,
             order_id,
-            self.seeker.clone(),
+            self.owner.clone(),
             series,
             terms,
-            finders,
+            counterparties,
             now,
         ) else {
             unreachable!("a new order active for at least a minute from now always publishes")
@@ -503,10 +503,10 @@ impl Schedule {
     }
 
     fn check_owner(&self, by: &ClientId) -> Result<(), ScheduleError> {
-        if &self.seeker != by {
+        if &self.owner != by {
             return Err(ScheduleError::NotOwner {
                 id: self.id,
-                seeker: self.seeker.clone(),
+                owner: self.owner.clone(),
             });
         }
 
@@ -524,8 +524,8 @@ impl Schedule {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ScheduleError {
-    #[error("schedule {} belongs to {}", .id.value(), .seeker.as_str())]
-    NotOwner { id: ScheduleId, seeker: ClientId },
+    #[error("schedule {} belongs to {}", .id.value(), .owner.as_str())]
+    NotOwner { id: ScheduleId, owner: ClientId },
     #[error("schedule {} has ended, and an ended schedule never changes", .0.value())]
     Ended(ScheduleId),
     #[error("active_for must be at least 1 minute, not {} seconds", .0.whole_seconds())]
@@ -536,20 +536,20 @@ pub enum ScheduleError {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RunError {
-    #[error("schedule {} belongs to {}", .id.value(), .seeker.as_str())]
-    NotOwner { id: ScheduleId, seeker: ClientId },
+    #[error("schedule {} belongs to {}", .id.value(), .owner.as_str())]
+    NotOwner { id: ScheduleId, owner: ClientId },
     #[error("schedule {} is paused, and a paused schedule doesn't run", .0.value())]
     Paused(ScheduleId),
     #[error("schedule {} has ended, and an ended schedule never runs", .0.value())]
     Ended(ScheduleId),
-    #[error("order {} was published by {}", .order_id.value(), .seeker.as_str())]
-    OrderOfAnother { order_id: OrderId, seeker: ClientId },
+    #[error("order {} was published by {}", .order_id.value(), .owner.as_str())]
+    OrderOfAnother { order_id: OrderId, owner: ClientId },
     #[error(
         "order {} is taken: {} published it outside this schedule",
         .order_id.value(),
-        .seeker.as_str()
+        .owner.as_str()
     )]
-    OrderOutsideSeries { order_id: OrderId, seeker: ClientId },
+    OrderOutsideSeries { order_id: OrderId, owner: ClientId },
     #[error(
         "order {} is taken: a run asked for before this fire time took its name",
         .order_id.value()
@@ -585,10 +585,10 @@ mod tests {
         )
     }
 
-    fn created(id: ScheduleId, seeker: &ClientId) -> Schedule {
+    fn created(id: ScheduleId, owner: &ClientId) -> Schedule {
         let hourly = terms("0 * * * *", Duration::hours(3));
         let saved =
-            Schedule::save(None, id, seeker, hourly, datetime!(2026-01-01 9:10 UTC)).unwrap();
+            Schedule::save(None, id, owner, hourly, datetime!(2026-01-01 9:10 UTC)).unwrap();
 
         match saved.into_parts().0 {
             Saved::Created(schedule) => schedule,
@@ -601,16 +601,16 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_is_created_then_changed_only_by_its_seeker_and_an_ended_one_takes_only_its_repeat()
-     {
-        let john = ClientId::new("john-seeker".to_string());
-        let jane = ClientId::new("jane-seeker".to_string());
+    fn a_schedule_is_created_then_changed_only_by_its_owner_and_an_ended_one_takes_only_its_repeat()
+    {
+        let john = ClientId::new("john".to_string());
+        let jane = ClientId::new("jane".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
-        let save = |existing: &Schedule, seeker: &ClientId, terms: ScheduleTerms| {
+        let save = |existing: &Schedule, owner: &ClientId, terms: ScheduleTerms| {
             Schedule::save(
                 Some(existing.clone()),
                 id,
-                seeker,
+                owner,
                 terms,
                 datetime!(2026-01-01 9:20 UTC),
             )
@@ -639,7 +639,7 @@ mod tests {
             by_another,
             Err(ScheduleError::NotOwner {
                 id,
-                seeker: john.clone()
+                owner: john.clone()
             })
         );
         assert_eq!(
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn a_paused_schedule_resumes_from_the_next_fire_time_and_an_ended_one_never_runs_again() {
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let running = created(id, &john);
 
@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn a_run_cancels_the_order_still_active_and_publishes_the_next_one_named_by_its_fire_time() {
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let hourly = created(id, &john);
 
@@ -843,7 +843,7 @@ mod tests {
 
     #[test]
     fn a_run_whose_order_id_another_order_took_publishes_nothing_and_records_why() {
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let hourly = created(id, &john);
         let run = hourly.due_run(datetime!(2026-01-01 10:00 UTC)).unwrap();
@@ -873,7 +873,7 @@ mod tests {
             (
                 None,
                 Some(
-                    "order dbb39765-164b-5673-aebd-7966bda28ab2 is taken: john-seeker published it outside this schedule"
+                    "order dbb39765-164b-5673-aebd-7966bda28ab2 is taken: john published it outside this schedule"
                 )
             )
         );
@@ -881,7 +881,7 @@ mod tests {
 
     #[test]
     fn a_run_that_cannot_publish_records_why_and_waits_for_the_next_fire_time() {
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let ages = terms("0 * * * *", Duration::days(3_000_000));
         let (saved, _) = Schedule::save(None, id, &john, ages, datetime!(2026-01-01 9:10 UTC))
@@ -910,8 +910,8 @@ mod tests {
     }
 
     #[test]
-    fn a_run_asked_for_publishes_at_once_under_the_seekers_id_and_leaves_the_next_fire_time() {
-        let john = ClientId::new("john-seeker".to_string());
+    fn a_run_asked_for_publishes_at_once_under_the_owners_id_and_leaves_the_next_fire_time() {
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let hourly = created(id, &john);
 
@@ -978,7 +978,7 @@ mod tests {
 
     #[test]
     fn a_run_asked_for_while_a_fire_time_is_due_takes_its_place() {
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let hourly = created(id, &john);
 
@@ -1006,7 +1006,7 @@ mod tests {
 
     #[test]
     fn a_fire_time_whose_order_id_a_run_asked_for_took_earlier_records_it_as_taken() {
-        let john = ClientId::new("john-seeker".to_string());
+        let john = ClientId::new("john".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let hourly = created(id, &john);
         let ten_oclock = Run::new(id, datetime!(2026-01-01 10:00 UTC));
@@ -1049,9 +1049,9 @@ mod tests {
     }
 
     #[test]
-    fn a_run_asked_for_is_refused_to_another_seeker_a_paused_or_ended_schedule_and_a_taken_id() {
-        let john = ClientId::new("john-seeker".to_string());
-        let jane = ClientId::new("jane-seeker".to_string());
+    fn a_run_asked_for_is_refused_to_another_owner_a_paused_or_ended_schedule_and_a_taken_id() {
+        let john = ClientId::new("john".to_string());
+        let jane = ClientId::new("jane".to_string());
         let id = ScheduleId::new(Uuid::from_u128(1));
         let hourly = created(id, &john);
         let paused = hourly.clone().pause(&john).unwrap().into_parts().0;
@@ -1094,11 +1094,11 @@ mod tests {
             [
                 Err(RunError::NotOwner {
                     id,
-                    seeker: john.clone()
+                    owner: john.clone()
                 }),
                 Err(RunError::OrderOfAnother {
                     order_id: asked,
-                    seeker: john.clone()
+                    owner: john.clone()
                 })
             ]
         );
@@ -1106,7 +1106,7 @@ mod tests {
             under_by_hand,
             Err(RunError::OrderOutsideSeries {
                 order_id: by_hand,
-                seeker: john
+                owner: john
             })
         );
         assert_eq!(

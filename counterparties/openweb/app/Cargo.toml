@@ -1,0 +1,22 @@
+[package]
+name = "openweb"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+openweb-actions.workspace = true
+openweb-researcher.workspace = true
+clients.workspace = true
+counterparty.workspace = true
+llm.workspace = true
+clap.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

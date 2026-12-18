@@ -6,7 +6,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use seeker::ids::{FileName, OrderId};
+use counterparty::placing::ids::{FileName, OrderId};
 use uuid::Uuid;
 
 use crate::routes::inputs::PathIn;

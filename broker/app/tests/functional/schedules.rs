@@ -7,7 +7,7 @@ use time::macros::datetime;
 use crate::harness::TestBroker;
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
-async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_for_good(
+async fn a_schedule_is_changed_paused_and_resumed_by_its_owner_until_it_ends_for_good(
     pool: PgPool,
 ) {
     let broker = TestBroker::new(pool).await;
@@ -35,11 +35,9 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         Some(changed)
     };
 
-    let created = broker.send(Method::PUT, path, "john-seeker", Some(hourly.clone())).await;
-    let repeated = broker.send(Method::PUT, path, "john-seeker", Some(hourly_again)).await;
-    let by_another_seeker =
-        broker.send(Method::PUT, path, "mary-seeker", Some(daily.clone())).await;
-    let by_a_finder = broker.send(Method::PUT, path, "jane-finder", Some(daily.clone())).await;
+    let created = broker.send(Method::PUT, path, "john", Some(hourly.clone())).await;
+    let repeated = broker.send(Method::PUT, path, "john", Some(hourly_again)).await;
+    let by_another_owner = broker.send(Method::PUT, path, "mary", Some(daily.clone())).await;
     let mut refused = Vec::new();
     for invalid in [
         daily_with("template", json!(["Camry"])),
@@ -48,23 +46,22 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         daily_with("active_for", json!("P1M")),
         daily_with("active_for", json!("PT30S")),
     ] {
-        let (status, body) = broker.send(Method::PUT, path, "john-seeker", invalid).await;
+        let (status, body) = broker.send(Method::PUT, path, "john", invalid).await;
         refused.push((status, body["message"].clone()));
     }
-    let changed = broker.send(Method::PUT, path, "john-seeker", Some(daily.clone())).await;
+    let changed = broker.send(Method::PUT, path, "john", Some(daily.clone())).await;
 
     let pause = format!("{path}/pause");
     let resume = format!("{path}/resume");
-    let paused = broker.send(Method::POST, &pause, "john-seeker", None).await;
-    let paused_again = broker.send(Method::POST, &pause, "john-seeker", None).await;
-    let resumed = broker.send(Method::POST, &resume, "john-seeker", None).await;
-    let ended = broker.send(Method::DELETE, path, "john-seeker", None).await;
-    let ended_again = broker.send(Method::DELETE, path, "john-seeker", None).await;
+    let paused = broker.send(Method::POST, &pause, "john", None).await;
+    let paused_again = broker.send(Method::POST, &pause, "john", None).await;
+    let resumed = broker.send(Method::POST, &resume, "john", None).await;
+    let ended = broker.send(Method::DELETE, path, "john", None).await;
+    let ended_again = broker.send(Method::DELETE, path, "john", None).await;
 
-    let retried = broker.send(Method::PUT, path, "john-seeker", Some(daily.clone())).await;
-    let changed_after_end =
-        broker.send(Method::PUT, path, "john-seeker", Some(hourly.clone())).await;
-    let resumed_after_end = broker.send(Method::POST, &resume, "john-seeker", None).await;
+    let retried = broker.send(Method::PUT, path, "john", Some(daily.clone())).await;
+    let changed_after_end = broker.send(Method::PUT, path, "john", Some(hourly.clone())).await;
+    let resumed_after_end = broker.send(Method::POST, &resume, "john", None).await;
 
     let marys = json!({
         "template": { "want": "Civic" },
@@ -72,24 +69,16 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         "active_for": "PT1H"
     });
     let marys_path = "/schedules/6d5c4b3a-2f1e-4e9d-8c7b-7a6f5e4d3c2b";
-    broker.send(Method::PUT, marys_path, "mary-seeker", Some(marys)).await;
-    let (_, everyone) = broker.send(Method::GET, "/schedules", "zoe-finder", None).await;
-    let (_, ended_ones) =
-        broker.send(Method::GET, "/schedules?state=ended", "zoe-finder", None).await;
-    let (_, marys_only) = broker
-        .send(
-            Method::GET,
-            "/schedules?seeker=mary-seeker",
-            "zoe-finder",
-            None,
-        )
-        .await;
-    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe-finder", None).await;
+    broker.send(Method::PUT, marys_path, "mary", Some(marys)).await;
+    let (_, everyone) = broker.send(Method::GET, "/schedules", "zoe", None).await;
+    let (_, ended_ones) = broker.send(Method::GET, "/schedules?state=ended", "zoe", None).await;
+    let (_, marys_only) = broker.send(Method::GET, "/schedules?owner=mary", "zoe", None).await;
+    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe", None).await;
 
     let schedule = |sent: &Value, active_for: &str, state: &str, next_fire_at: Value| {
         json!({
             "id": "5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a",
-            "seeker": "john-seeker",
+            "owner": "john",
             "template": sent["template"],
             "cron": sent["cron"],
             "active_for": active_for,
@@ -150,25 +139,13 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         ]
     );
     assert_eq!(
-        [
-            by_another_seeker,
-            by_a_finder,
-            changed_after_end,
-            resumed_after_end
-        ],
+        [by_another_owner, changed_after_end, resumed_after_end],
         [
             (
                 StatusCode::FORBIDDEN,
                 json!({
                     "error": "not_owner",
-                    "message": "schedule 5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a belongs to john-seeker"
-                })
-            ),
-            (
-                StatusCode::FORBIDDEN,
-                json!({
-                    "error": "wrong_role",
-                    "message": "jane-finder is a finder; only a seeker can make this request"
+                    "message": "schedule 5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a belongs to john"
                 })
             ),
             (
@@ -219,14 +196,14 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
         [StatusCode::NO_CONTENT, StatusCode::NO_CONTENT]
     );
 
-    let seekers_and_states = |page: &Value| -> Vec<(String, String)> {
+    let owners_and_states = |page: &Value| -> Vec<(String, String)> {
         page["items"]
             .as_array()
             .unwrap()
             .iter()
             .map(|item| {
                 (
-                    item["seeker"].as_str().unwrap().to_string(),
+                    item["owner"].as_str().unwrap().to_string(),
                     item["state"].as_str().unwrap().to_string(),
                 )
             })
@@ -234,17 +211,17 @@ async fn a_schedule_is_changed_paused_and_resumed_by_its_seeker_until_it_ends_fo
     };
     assert_eq!(
         [
-            seekers_and_states(&everyone),
-            seekers_and_states(&ended_ones),
-            seekers_and_states(&marys_only)
+            owners_and_states(&everyone),
+            owners_and_states(&ended_ones),
+            owners_and_states(&marys_only)
         ],
         [
             vec![
-                ("john-seeker".to_string(), "ended".to_string()),
-                ("mary-seeker".to_string(), "running".to_string())
+                ("john".to_string(), "ended".to_string()),
+                ("mary".to_string(), "running".to_string())
             ],
-            vec![("john-seeker".to_string(), "ended".to_string())],
-            vec![("mary-seeker".to_string(), "running".to_string())],
+            vec![("john".to_string(), "ended".to_string())],
+            vec![("mary".to_string(), "running".to_string())],
         ]
     );
 
@@ -281,35 +258,28 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
     let series = "5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a";
 
     let profile = json!({ "title": "Cars in Dubai" });
-    broker.send(Method::PUT, "/finders/me", "jane-finder", Some(profile)).await;
+    broker.send(Method::PUT, "/counterparties/me", "jane", Some(profile)).await;
     let hourly = json!({
         "template": { "want": "Camry" },
         "cron": "0 * * * *",
         "active_for": "PT2H"
     });
-    broker.send(Method::PUT, schedule, "john-seeker", Some(hourly)).await;
+    broker.send(Method::PUT, schedule, "john", Some(hourly)).await;
 
     broker.set_clock(datetime!(2026-01-01 10:00 UTC));
     broker.run_due_schedules().await;
-    let (_, first_run) = broker.send(Method::GET, schedule, "john-seeker", None).await;
+    let (_, first_run) = broker.send(Method::GET, schedule, "john", None).await;
     let first_order = first_run["schedule"]["current_order"].as_str().unwrap().to_string();
     let order = format!("/orders/{first_order}");
 
     let yes = json!({ "answer": "yes" });
-    broker
-        .send(
-            Method::PUT,
-            &format!("{order}/answer"),
-            "jane-finder",
-            Some(yes),
-        )
-        .await;
+    broker.send(Method::PUT, &format!("{order}/answer"), "jane", Some(yes)).await;
     let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 1 });
     broker
         .send(
             Method::POST,
             &format!("{order}/slots"),
-            "jane-finder",
+            "jane",
             Some(reservation),
         )
         .await;
@@ -317,7 +287,7 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
     broker
         .upload(
             &page,
-            "jane-finder",
+            "jane",
             Some("text/html"),
             Body::from("<html>Camry</html>"),
         )
@@ -332,21 +302,21 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
         .send(
             Method::POST,
             &format!("{order}/slots/1/ready"),
-            "jane-finder",
+            "jane",
             Some(envelope),
         )
         .await;
 
     broker.set_clock(datetime!(2026-01-01 11:00 UTC));
     broker.run_due_schedules().await;
-    let (_, second_run) = broker.send(Method::GET, schedule, "john-seeker", None).await;
+    let (_, second_run) = broker.send(Method::GET, schedule, "john", None).await;
     let second_order = second_run["schedule"]["current_order"].as_str().unwrap().to_string();
 
     let (_, orders) = broker
         .send(
             Method::GET,
             &format!("/orders?series={series}"),
-            "zoe-finder",
+            "zoe",
             None,
         )
         .await;
@@ -354,7 +324,7 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
         .send(
             Method::GET,
             "/orders?series=6d5c4b3a-2f1e-4e9d-8c7b-7a6f5e4d3c2b",
-            "zoe-finder",
+            "zoe",
             None,
         )
         .await;
@@ -362,12 +332,12 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
         .send(
             Method::GET,
             &format!("/findings?series={series}"),
-            "zoe-finder",
+            "zoe",
             None,
         )
         .await;
-    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe-finder", None).await;
-    let unreadable = broker.send(Method::GET, "/findings?series=weekly", "zoe-finder", None).await;
+    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe", None).await;
+    let unreadable = broker.send(Method::GET, "/findings?series=weekly", "zoe", None).await;
 
     let in_series: Vec<(String, String, String)> = orders["items"]
         .as_array()
@@ -427,7 +397,7 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
     assert_eq!(
         types,
         [
-            "finder.registered",
+            "counterparty.registered",
             "schedule.changed",
             "order.published",
             "schedule.changed",
@@ -452,7 +422,7 @@ async fn a_schedules_orders_and_their_findings_are_read_by_its_series(pool: PgPo
 }
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
-async fn a_schedule_runs_a_change_at_once_when_its_seeker_asks_and_a_repeat_changes_nothing(
+async fn a_schedule_runs_a_change_at_once_when_its_owner_asks_and_a_repeat_changes_nothing(
     pool: PgPool,
 ) {
     let broker = TestBroker::new(pool).await;
@@ -468,55 +438,40 @@ async fn a_schedule_runs_a_change_at_once_when_its_seeker_asks_and_a_repeat_chan
             "active_for": "PT2H"
         })
     };
-    broker.send(Method::PUT, schedule, "john-seeker", Some(hourly("Camry"))).await;
+    broker.send(Method::PUT, schedule, "john", Some(hourly("Camry"))).await;
 
     broker.set_clock(datetime!(2026-01-01 10:00 UTC));
     broker.run_due_schedules().await;
-    let (_, scheduled) = broker.send(Method::GET, schedule, "john-seeker", None).await;
+    let (_, scheduled) = broker.send(Method::GET, schedule, "john", None).await;
     let scheduled_order = scheduled["schedule"]["current_order"].as_str().unwrap().to_string();
 
     broker.set_clock(datetime!(2026-01-01 10:20 UTC));
-    broker
-        .send(
-            Method::PUT,
-            schedule,
-            "john-seeker",
-            Some(hourly("Camry 2020")),
-        )
-        .await;
-    let ran = broker.send(Method::POST, &run, "john-seeker", Some(asked.clone())).await;
-    let repeated = broker.send(Method::POST, &run, "john-seeker", Some(asked.clone())).await;
-    let repeated_by_another =
-        broker.send(Method::POST, &run, "mary-seeker", Some(asked.clone())).await;
+    broker.send(Method::PUT, schedule, "john", Some(hourly("Camry 2020"))).await;
+    let ran = broker.send(Method::POST, &run, "john", Some(asked.clone())).await;
+    let repeated = broker.send(Method::POST, &run, "john", Some(asked.clone())).await;
+    let repeated_by_another = broker.send(Method::POST, &run, "mary", Some(asked.clone())).await;
     let fresh = json!({ "order": "00000000-0000-4000-8000-000000000002" });
-    let by_another = broker.send(Method::POST, &run, "mary-seeker", Some(fresh.clone())).await;
+    let by_another = broker.send(Method::POST, &run, "mary", Some(fresh.clone())).await;
 
-    broker
-        .send(
-            Method::POST,
-            &format!("{schedule}/pause"),
-            "john-seeker",
-            None,
-        )
-        .await;
-    let retried_while_paused = broker.send(Method::POST, &run, "john-seeker", Some(asked)).await;
-    let while_paused = broker.send(Method::POST, &run, "john-seeker", Some(fresh)).await;
+    broker.send(Method::POST, &format!("{schedule}/pause"), "john", None).await;
+    let retried_while_paused = broker.send(Method::POST, &run, "john", Some(asked)).await;
+    let while_paused = broker.send(Method::POST, &run, "john", Some(fresh)).await;
 
     let (_, orders) = broker
         .send(
             Method::GET,
             &format!("/orders?series={series}"),
-            "zoe-finder",
+            "zoe",
             None,
         )
         .await;
-    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe-finder", None).await;
+    let (_, log) = broker.send(Method::GET, "/events?after=0", "zoe", None).await;
 
     let as_of = |state: &str, next_fire_at: Value, events_seq: u64| {
         json!({
             "schedule": {
                 "id": series,
-                "seeker": "john-seeker",
+                "owner": "john",
                 "template": { "want": "Camry 2020" },
                 "cron": "0 * * * *",
                 "active_for": "PT2H",
@@ -544,14 +499,14 @@ async fn a_schedule_runs_a_change_at_once_when_its_seeker_asks_and_a_repeat_chan
                 StatusCode::CONFLICT,
                 json!({
                     "error": "id_conflict",
-                    "message": "order 00000000-0000-4000-8000-000000000001 was published by john-seeker"
+                    "message": "order 00000000-0000-4000-8000-000000000001 was published by john"
                 })
             ),
             (
                 StatusCode::FORBIDDEN,
                 json!({
                     "error": "not_owner",
-                    "message": "schedule 5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a belongs to john-seeker"
+                    "message": "schedule 5c4b3a29-1e0f-4d8c-9b7a-6f5e4d3c2b1a belongs to john"
                 })
             ),
             (

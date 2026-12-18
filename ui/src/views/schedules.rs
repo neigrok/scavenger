@@ -1,17 +1,17 @@
 use axum::http::StatusCode;
 use axum::response::Response;
+use counterparty::placing::ids::{ClientId, OrderId, ScheduleId};
+use counterparty::placing::orders::{OrderEnd, OrderRead};
+use counterparty::placing::port::{BrokerError, Connection};
+use counterparty::placing::schedules::{Schedule, ScheduleMove, SchedulePhase, Unmovable};
 use maud::{Markup, html};
-use seeker::ids::{ClientId, OrderId, ScheduleId};
-use seeker::orders::{OrderEnd, OrderRead};
-use seeker::port::{BrokerError, Connection};
-use seeker::schedules::{Schedule, ScheduleMove, SchedulePhase, Unmovable};
 
 use crate::forms::schedule_form::ScheduleFormIn;
 use crate::views::formats::{readable_time, short_id, state_badge};
 use crate::views::layout::{connection_status, page};
 use crate::views::links::{
-    edit_schedule_link, end_link, make_schedule_link, order_link, pause_link, resume_link,
-    schedule_link, seeker_schedules_link,
+    edit_schedule_link, end_link, make_schedule_link, order_link, owner_schedules_link, pause_link,
+    resume_link, schedule_link,
 };
 use crate::views::trouble::{failure_note, trouble};
 
@@ -42,7 +42,7 @@ pub fn schedules_table(schedules: &[Schedule]) -> Markup {
             thead {
                 tr {
                     th { "Schedule" }
-                    th { "Seeker" }
+                    th { "Owner" }
                     th { "State" }
                     th { "Cron" }
                     th { "Active for" }
@@ -54,7 +54,7 @@ pub fn schedules_table(schedules: &[Schedule]) -> Markup {
                 @for schedule in schedules.iter().rev() {
                     tr {
                         td { a href=(schedule_link(schedule.id())) { (schedule.id().uuid()) } }
-                        td { a href=(seeker_schedules_link(schedule.seeker())) { (schedule.seeker().as_str()) } }
+                        td { a href=(owner_schedules_link(schedule.owner())) { (schedule.owner().as_str()) } }
                         td {
                             (state_badge(schedule.state().name()))
                             @if schedule.is_failing() {
@@ -77,8 +77,8 @@ pub fn schedule_facts(schedule: &Schedule, latest_order: Option<&LatestOrder>) -
         dl.facts {
             dt { "Id" }
             dd { code { (schedule.id().uuid()) } }
-            dt { "Seeker" }
-            dd { a href=(seeker_schedules_link(schedule.seeker())) { (schedule.seeker().as_str()) } }
+            dt { "Owner" }
+            dd { a href=(owner_schedules_link(schedule.owner())) { (schedule.owner().as_str()) } }
             dt { "Cron" }
             dd { code { (schedule.terms().cron()) } " UTC" }
             dt { "Active for" }

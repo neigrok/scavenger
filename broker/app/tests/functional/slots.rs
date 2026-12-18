@@ -7,7 +7,7 @@ use time::macros::datetime;
 use crate::harness::{TestBroker, streamed_body};
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
-async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_never_handed_out_again(
+async fn numbers_come_from_one_counter_across_counterparties_and_a_released_one_is_never_handed_out_again(
     pool: PgPool,
 ) {
     let broker = TestBroker::new(pool).await;
@@ -18,26 +18,40 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
     let joe_reservation = "00000000-0000-4000-8000-0000000000bb";
     let joe_second_reservation = "00000000-0000-4000-8000-0000000000cc";
 
-    for finder in ["jane-finder", "joe-finder"] {
+    for counterparty in ["jane", "joe"] {
         let profile = json!({ "title": "Cars in Dubai" });
-        broker.send(Method::PUT, "/finders/me", finder, Some(profile)).await;
+        broker
+            .send(
+                Method::PUT,
+                "/counterparties/me",
+                counterparty,
+                Some(profile),
+            )
+            .await;
     }
     let camry = json!({
         "id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
         "active_until": "2026-01-01T10:00:00Z",
         "content": { "want": "Camry" }
     });
-    broker.send(Method::POST, "/orders", "john-seeker", Some(camry)).await;
-    for finder in ["jane-finder", "joe-finder"] {
+    broker.send(Method::POST, "/orders", "john", Some(camry)).await;
+    for counterparty in ["jane", "joe"] {
         let yes = json!({ "answer": "yes" });
-        broker.send(Method::PUT, &format!("{order}/answer"), finder, Some(yes)).await;
+        broker
+            .send(
+                Method::PUT,
+                &format!("{order}/answer"),
+                counterparty,
+                Some(yes),
+            )
+            .await;
     }
 
     let jane_reserved = broker
         .send(
             Method::POST,
             &slots,
-            "jane-finder",
+            "jane",
             Some(reservation(jane_reservation, 2)),
         )
         .await;
@@ -45,7 +59,7 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
         .send(
             Method::POST,
             &slots,
-            "joe-finder",
+            "joe",
             Some(reservation(joe_reservation, 1)),
         )
         .await;
@@ -53,36 +67,29 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
         .send(
             Method::POST,
             &slots,
-            "jane-finder",
+            "jane",
             Some(reservation(jane_reservation, 2)),
         )
         .await;
 
     broker.set_clock(datetime!(2026-01-01 9:10 UTC));
     let release = format!("{slots}/2/release");
-    let released = broker.send(Method::POST, &release, "jane-finder", None).await;
-    let released_again = broker.send(Method::POST, &release, "jane-finder", None).await;
+    let released = broker.send(Method::POST, &release, "jane", None).await;
+    let released_again = broker.send(Method::POST, &release, "jane", None).await;
     let joe_reserved_after = broker
         .send(
             Method::POST,
             &slots,
-            "joe-finder",
+            "joe",
             Some(reservation(joe_second_reservation, 1)),
         )
         .await;
-    let (_, while_open) = broker.send(Method::GET, order, "john-seeker", None).await;
+    let (_, while_open) = broker.send(Method::GET, order, "john", None).await;
 
     broker.set_clock(datetime!(2026-01-01 9:30 UTC));
-    broker
-        .send(
-            Method::POST,
-            &format!("{order}/cancel"),
-            "john-seeker",
-            None,
-        )
-        .await;
-    let (_, closed) = broker.send(Method::GET, order, "john-seeker", None).await;
-    let (_, log) = broker.send(Method::GET, "/events?after=5", "john-seeker", None).await;
+    broker.send(Method::POST, &format!("{order}/cancel"), "john", None).await;
+    let (_, closed) = broker.send(Method::GET, order, "john", None).await;
+    let (_, log) = broker.send(Method::GET, "/events?after=5", "john", None).await;
 
     assert_eq!(
         [jane_reserved, joe_reserved, jane_repeated],
@@ -106,7 +113,7 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
         "slot": {
             "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
             "n": 2,
-            "holder": "jane-finder",
+            "holder": "jane",
             "reservation": jane_reservation,
             "state": "released",
             "files": [],
@@ -130,25 +137,25 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
     );
 
     let slots_open = |body: &Value| {
-        let by_finder: Vec<(String, Value)> = body["offers"]
+        let by_counterparty: Vec<(String, Value)> = body["offers"]
             .as_array()
             .unwrap()
             .iter()
             .map(|offer| {
                 (
-                    offer["finder"].as_str().unwrap().to_string(),
+                    offer["counterparty"].as_str().unwrap().to_string(),
                     offer["slots_open"].clone(),
                 )
             })
             .collect();
-        (by_finder, body["summary"]["slots_open"].clone())
+        (by_counterparty, body["summary"]["slots_open"].clone())
     };
     assert_eq!(
         slots_open(&while_open),
         (
             vec![
-                ("jane-finder".to_string(), json!(1)),
-                ("joe-finder".to_string(), json!(2))
+                ("jane".to_string(), json!(1)),
+                ("joe".to_string(), json!(2))
             ],
             json!(3)
         )
@@ -157,8 +164,8 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
         slots_open(&closed),
         (
             vec![
-                ("jane-finder".to_string(), json!(0)),
-                ("joe-finder".to_string(), json!(0))
+                ("jane".to_string(), json!(0)),
+                ("joe".to_string(), json!(0))
             ],
             json!(0)
         )
@@ -177,7 +184,7 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
                 json!("slots.reserved"),
                 json!({
                     "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
-                    "finder": "jane-finder",
+                    "counterparty": "jane",
                     "reservation": jane_reservation,
                     "numbers": [1, 2]
                 })
@@ -186,7 +193,7 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
                 json!("slots.reserved"),
                 json!({
                     "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
-                    "finder": "joe-finder",
+                    "counterparty": "joe",
                     "reservation": joe_reservation,
                     "numbers": [3]
                 })
@@ -196,14 +203,14 @@ async fn numbers_come_from_one_counter_across_finders_and_a_released_one_is_neve
                 json!({
                     "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
                     "n": 2,
-                    "finder": "jane-finder"
+                    "counterparty": "jane"
                 })
             ),
             (
                 json!("slots.reserved"),
                 json!({
                     "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
-                    "finder": "joe-finder",
+                    "counterparty": "joe",
                     "reservation": joe_second_reservation,
                     "numbers": [4]
                 })
@@ -232,28 +239,21 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
     let files = format!("{order}/slots/1/files");
 
     let profile = json!({ "title": "Cars in Dubai" });
-    broker.send(Method::PUT, "/finders/me", "jane-finder", Some(profile)).await;
+    broker.send(Method::PUT, "/counterparties/me", "jane", Some(profile)).await;
     let camry = json!({
         "id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
         "active_until": "2026-01-01T10:00:00Z",
         "content": { "want": "Camry" }
     });
-    broker.send(Method::POST, "/orders", "john-seeker", Some(camry)).await;
+    broker.send(Method::POST, "/orders", "john", Some(camry)).await;
     let yes = json!({ "answer": "yes" });
-    broker
-        .send(
-            Method::PUT,
-            &format!("{order}/answer"),
-            "jane-finder",
-            Some(yes),
-        )
-        .await;
+    broker.send(Method::PUT, &format!("{order}/answer"), "jane", Some(yes)).await;
     let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 1 });
     broker
         .send(
             Method::POST,
             &format!("{order}/slots"),
-            "jane-finder",
+            "jane",
             Some(reservation),
         )
         .await;
@@ -263,7 +263,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
     let page = broker
         .upload(
             &page_path,
-            "jane-finder",
+            "jane",
             Some("text/html"),
             Body::from("<p>Camry</p>"),
         )
@@ -271,7 +271,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
     let first_photo = broker
         .upload(
             &photo_path,
-            "jane-finder",
+            "jane",
             Some("image/jpeg"),
             Body::from("first photo"),
         )
@@ -279,52 +279,38 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
     let second_photo = broker
         .upload(
             &format!("{files}/Photos/1.JPG"),
-            "jane-finder",
+            "jane",
             None,
             Body::from("second photo"),
         )
         .await;
     let hung_up = Body::from_stream(futures_util::stream::iter([
         Ok(Bytes::from("third pho")),
-        Err(std::io::Error::other("the finder hung up")),
+        Err(std::io::Error::other("the counterparty hung up")),
     ]));
-    let interrupted = broker.upload(&photo_path, "jane-finder", None, hung_up).await;
-    let removed = broker
-        .send(
-            Method::DELETE,
-            &format!("{files}/PAGE.HTML"),
-            "jane-finder",
-            None,
-        )
-        .await;
-    let removed_again = broker.send(Method::DELETE, &page_path, "jane-finder", None).await;
+    let interrupted = broker.upload(&photo_path, "jane", None, hung_up).await;
+    let removed = broker.send(Method::DELETE, &format!("{files}/PAGE.HTML"), "jane", None).await;
+    let removed_again = broker.send(Method::DELETE, &page_path, "jane", None).await;
 
     let clash = broker
         .upload(
             &format!("{files}/photos"),
-            "jane-finder",
+            "jane",
             None,
             Body::from("a folder"),
         )
         .await;
-    let by_another = broker.upload(&page_path, "joe-finder", None, Body::from("joe's page")).await;
+    let by_another = broker.upload(&page_path, "joe", None, Body::from("joe's page")).await;
 
     let (chunks, late_page) = streamed_body();
     let closing_while_streaming = async {
         chunks.send(Bytes::from("a late ")).await.unwrap();
         chunks.send(Bytes::from("page")).await.unwrap();
-        broker
-            .send(
-                Method::POST,
-                &format!("{order}/cancel"),
-                "john-seeker",
-                None,
-            )
-            .await;
+        broker.send(Method::POST, &format!("{order}/cancel"), "john", None).await;
         drop(chunks);
     };
     let (finished_after_close, ()) = tokio::join!(
-        broker.upload(&page_path, "jane-finder", None, late_page),
+        broker.upload(&page_path, "jane", None, late_page),
         closing_while_streaming
     );
     let stored = broker.stored_files();
@@ -379,7 +365,7 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
             StatusCode::BAD_REQUEST,
             json!({
                 "error": "bad_request",
-                "message": "the bytes stopped before their end: the finder hung up"
+                "message": "the bytes stopped before their end: the counterparty hung up"
             })
         )
     );
@@ -405,8 +391,8 @@ async fn the_holder_uploads_replaces_and_removes_files_until_its_slot_closes(poo
                 StatusCode::FORBIDDEN,
                 json!({
                     "error": "not_holder",
-                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is held by jane-finder",
-                    "holder": "jane-finder"
+                    "message": "slot 1 of order a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d is held by jane",
+                    "holder": "jane"
                 })
             ),
             (
@@ -427,28 +413,21 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
     let order = "/orders/a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
 
     let profile = json!({ "title": "Cars in Dubai" });
-    broker.send(Method::PUT, "/finders/me", "jane-finder", Some(profile)).await;
+    broker.send(Method::PUT, "/counterparties/me", "jane", Some(profile)).await;
     let camry = json!({
         "id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
         "active_until": "2026-01-01T10:00:00Z",
         "content": { "want": "Camry" }
     });
-    broker.send(Method::POST, "/orders", "john-seeker", Some(camry)).await;
+    broker.send(Method::POST, "/orders", "john", Some(camry)).await;
     let yes = json!({ "answer": "yes" });
-    broker
-        .send(
-            Method::PUT,
-            &format!("{order}/answer"),
-            "jane-finder",
-            Some(yes),
-        )
-        .await;
+    broker.send(Method::PUT, &format!("{order}/answer"), "jane", Some(yes)).await;
     let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 2 });
     broker
         .send(
             Method::POST,
             &format!("{order}/slots"),
-            "jane-finder",
+            "jane",
             Some(reservation),
         )
         .await;
@@ -465,11 +444,11 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
     ];
     for (name, media_type, body) in files {
         let path = format!("{order}/slots/1/files/{name}");
-        broker.upload(&path, "jane-finder", Some(media_type), Body::from(body)).await;
+        broker.upload(&path, "jane", Some(media_type), Body::from(body)).await;
     }
 
     let page_path = format!("{order}/slots/1/files/page.html");
-    let before_ready = broker.send(Method::GET, &page_path, "john-seeker", None).await;
+    let before_ready = broker.send(Method::GET, &page_path, "john", None).await;
 
     let envelope = json!({
         "observed_at": "2026-01-01T09:15:00Z",
@@ -489,88 +468,55 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
     let ready_while_streaming = async {
         chunks.send(Bytes::from("another ")).await.unwrap();
         chunks.send(Bytes::from("photo")).await.unwrap();
-        let ready = broker
-            .send(
-                Method::POST,
-                &ready_path,
-                "jane-finder",
-                Some(envelope.clone()),
-            )
-            .await;
+        let ready = broker.send(Method::POST, &ready_path, "jane", Some(envelope.clone())).await;
         drop(chunks);
         ready
     };
     let second_photo_path = format!("{order}/slots/1/files/photo-2.jpg");
     let (streamed, ready) = tokio::join!(
-        broker.upload(&second_photo_path, "jane-finder", None, second_photo),
+        broker.upload(&second_photo_path, "jane", None, second_photo),
         ready_while_streaming
     );
 
-    let page = broker.download(&format!("{order}/slots/1/files/PAGE.HTML"), "john-seeker").await;
-    let missing = broker.send(Method::GET, &second_photo_path, "john-seeker", None).await;
+    let page = broker.download(&format!("{order}/slots/1/files/PAGE.HTML"), "john").await;
+    let missing = broker.send(Method::GET, &second_photo_path, "john", None).await;
 
     broker.set_clock(datetime!(2026-01-01 10:00:00.001 UTC));
     let late = broker
         .send(
             Method::POST,
             &format!("{order}/slots/2/ready"),
-            "jane-finder",
+            "jane",
             Some(envelope.clone()),
         )
         .await;
     let slots = format!("{order}/slots");
-    let (_, expired_slots) = broker
-        .send(
-            Method::GET,
-            &format!("{slots}?state=expired"),
-            "john-seeker",
-            None,
-        )
-        .await;
-    let (_, open_slots) = broker
-        .send(
-            Method::GET,
-            &format!("{slots}?state=open"),
-            "john-seeker",
-            None,
-        )
-        .await;
-    let retried = broker
-        .send(
-            Method::POST,
-            &ready_path,
-            "jane-finder",
-            Some(envelope.clone()),
-        )
-        .await;
+    let (_, expired_slots) =
+        broker.send(Method::GET, &format!("{slots}?state=expired"), "john", None).await;
+    let (_, open_slots) =
+        broker.send(Method::GET, &format!("{slots}?state=open"), "john", None).await;
+    let retried = broker.send(Method::POST, &ready_path, "jane", Some(envelope.clone())).await;
     let mut cheaper = envelope;
     cheaper["title"] = json!("Toyota Camry 2020 SE, 84,000 km, now cheaper");
-    let changed = broker.send(Method::POST, &ready_path, "jane-finder", Some(cheaper)).await;
+    let changed = broker.send(Method::POST, &ready_path, "jane", Some(cheaper)).await;
     let expired = broker
         .send(
             Method::GET,
             &format!("{order}/slots/2/files/page.html"),
-            "john-seeker",
+            "john",
             None,
         )
         .await;
-    let (_, one_slot) = broker.send(Method::GET, &format!("{slots}/1"), "john-seeker", None).await;
-    let (_, by_finder) = broker
-        .send(
-            Method::GET,
-            "/findings?finder=jane-finder",
-            "john-seeker",
-            None,
-        )
-        .await;
-    let (_, by_ref) = broker.send(Method::GET, "/findings?ref=123", "john-seeker", None).await;
-    let (_, by_another_ref) =
-        broker.send(Method::GET, "/findings?ref=124", "john-seeker", None).await;
+    let (_, one_slot) = broker.send(Method::GET, &format!("{slots}/1"), "john", None).await;
+    let (_, by_counterparty) =
+        broker.send(Method::GET, "/findings?counterparty=jane", "john", None).await;
+    let (_, by_ref) = broker.send(Method::GET, "/findings?ref=123", "john", None).await;
+    let (_, by_another_ref) = broker.send(Method::GET, "/findings?ref=124", "john", None).await;
     let (_, log) = broker
         .send(
             Method::GET,
             "/events?after=4&types=finding.posted",
-            "john-seeker",
+            "john",
             None,
         )
         .await;
@@ -614,7 +560,7 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
     let finding = json!({
         "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
         "n": 1,
-        "holder": "jane-finder",
+        "holder": "jane",
         "reservation": "00000000-0000-4000-8000-0000000000aa",
         "state": "ready",
         "files": finding_files,
@@ -702,7 +648,7 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
                 "items": [{
                     "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
                     "n": 2,
-                    "holder": "jane-finder",
+                    "holder": "jane",
                     "reservation": "00000000-0000-4000-8000-0000000000aa",
                     "state": "expired",
                     "files": [],
@@ -721,7 +667,7 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
     );
     assert_eq!(one_slot, json!({ "slot": finding, "events_seq": 6 }));
     assert_eq!(
-        [by_finder, by_ref, by_another_ref],
+        [by_counterparty, by_ref, by_another_ref],
         [
             json!({ "items": [finding], "offset": 0, "limit": 50, "total": 1, "events_seq": 6 }),
             json!({ "items": [finding], "offset": 0, "limit": 50, "total": 1, "events_seq": 6 }),
@@ -737,8 +683,8 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
             "data": {
                 "order_id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
                 "n": 1,
-                "finder": "jane-finder",
-                "seeker": "john-seeker",
+                "counterparty": "jane",
+                "owner": "john",
                 "series": null,
                 "envelope": stored_envelope,
                 "files": finding_files

@@ -11,7 +11,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
     let red_bicycle = FindingOf {
         order: uuid!("11111111-1111-1111-1111-111111111111"),
         n: 1,
-        finder: "finder-one",
+        counterparty: "jane",
         title: "Red bicycle",
         observed_at: datetime!(2026-01-01 10:00 UTC),
         url: Some("https://example.com/bike/1"),
@@ -26,7 +26,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
     let blue_kettle = FindingOf {
         order: uuid!("11111111-1111-1111-1111-111111111111"),
         n: 2,
-        finder: "finder-two",
+        counterparty: "joe",
         title: "Blue kettle",
         observed_at: datetime!(2026-01-01 11:00 UTC),
         url: Some("javascript:alert(1)"),
@@ -37,7 +37,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
     let green_lamp = FindingOf {
         order: uuid!("22222222-2222-2222-2222-222222222222"),
         n: 1,
-        finder: "finder-one",
+        counterparty: "jane",
         title: "Green lamp",
         observed_at: datetime!(2026-01-01 12:00 UTC),
         url: None,
@@ -51,18 +51,18 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
         green_lamp.build(),
     ]));
 
-    let answer = get(broker.clone(), "/?order=&series=&finder=finder-one&ref=").await;
+    let answer = get(broker.clone(), "/?order=&series=&counterparty=jane&ref=").await;
 
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(
         answer.live().as_deref(),
-        Some("/live/findings?finder=finder-one&since=500&log=big-log")
+        Some("/live/findings?counterparty=jane&since=500&log=big-log")
     );
     assert_eq!(
         broker.asked(),
         [
-            "finder=finder-one offset=0 limit=1",
-            "finder=finder-one offset=0 limit=3"
+            "counterparty=jane offset=0 limit=1",
+            "counterparty=jane offset=0 limit=3"
         ]
     );
     assert_eq!(
@@ -75,7 +75,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
             "Schedules",
             "Log",
             "as",
-            "ui-seeker",
+            "ui",
             "http://broker.test/",
             "seq 500",
         ]
@@ -87,7 +87,7 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
             "1–3 of 3, newest first",
             "Order",
             "Series",
-            "Finder",
+            "Counterparty",
             "Ref",
             "Filter",
             "Clear",
@@ -95,15 +95,15 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
             "Reload",
             "Green lamp",
             "2026-01-01 12:00:00 UTC",
-            "Finder",
-            "finder-one",
+            "Counterparty",
+            "jane",
             "Order",
             "22222222",
             "· slot 1",
             "Blue kettle",
             "2026-01-01 11:00:00 UTC",
-            "Finder",
-            "finder-two",
+            "Counterparty",
+            "joe",
             "Order",
             "11111111",
             "· slot 2",
@@ -114,8 +114,8 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
             "2 photos",
             "Red bicycle",
             "2026-01-01 10:00:00 UTC",
-            "Finder",
-            "finder-one",
+            "Counterparty",
+            "jane",
             "Order",
             "11111111",
             "· slot 1",
@@ -131,16 +131,16 @@ async fn the_findings_page_lists_the_newest_first_with_photos_inline_and_other_f
         answer.links(),
         [
             "/",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
             "/files/22222222-2222-2222-2222-222222222222/1/lamp.png",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
             "/orders/22222222-2222-2222-2222-222222222222",
-            "/?finder=finder-two",
+            "/?counterparty=joe",
             "/orders/11111111-1111-1111-1111-111111111111",
             "/files/11111111-1111-1111-1111-111111111111/2/record.json",
             "/files/11111111-1111-1111-1111-111111111111/1/photos/front%201.jpg",
             "/files/11111111-1111-1111-1111-111111111111/1/photos/back.jpg",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
             "/orders/11111111-1111-1111-1111-111111111111",
             "/?ref=bike+1",
             "https://example.com/bike/1",
@@ -185,7 +185,7 @@ async fn older_pages_count_back_from_the_end_the_first_page_saw() {
             let finding = FindingOf {
                 order: uuid!("11111111-1111-1111-1111-111111111111"),
                 n: seq,
-                finder: "finder-one",
+                counterparty: "jane",
                 title,
                 observed_at: datetime!(2026-01-01 10:00 UTC),
                 url: None,
@@ -257,11 +257,11 @@ async fn older_pages_count_back_from_the_end_the_first_page_saw() {
 async fn an_address_the_ui_cant_read_is_answered_in_its_own_words_without_asking_the_broker() {
     let broker = Arc::new(FakeBroker::new(Vec::new()));
 
-    let mistyped = get(broker.clone(), "/?order=abc&finder=finder-one").await;
+    let mistyped = get(broker.clone(), "/?order=abc&counterparty=jane").await;
     let unreadable = get(broker.clone(), "/?upto=abc").await;
     let climbing = get(
         broker.clone(),
-        "/files/11111111-1111-1111-1111-111111111111/1/..%2F..%2F..%2Ffinders",
+        "/files/11111111-1111-1111-1111-111111111111/1/..%2F..%2F..%2Fcounterparties",
     )
     .await;
     let not_an_order = get(broker.clone(), "/files/abc/1/photo.jpg").await;
@@ -275,7 +275,7 @@ async fn an_address_the_ui_cant_read_is_answered_in_its_own_words_without_asking
                 "Order: \"abc\" isn't an order id".to_string(),
                 "Order".to_string(),
                 "Series".to_string(),
-                "Finder".to_string(),
+                "Counterparty".to_string(),
                 "Ref".to_string(),
                 "Filter".to_string(),
                 "Clear".to_string(),
@@ -299,7 +299,8 @@ async fn an_address_the_ui_cant_read_is_answered_in_its_own_words_without_asking
             StatusCode::NOT_FOUND,
             vec![
                 "No such file".to_string(),
-                "\"../../../finders\" isn't a file name: it has a `.` or `..` segment".to_string(),
+                "\"../../../counterparties\" isn't a file name: it has a `.` or `..` segment"
+                    .to_string(),
             ]
         )
     );

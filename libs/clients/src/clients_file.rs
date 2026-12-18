@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-// infra/clients.toml: everyone the broker answers, each with an id, a role and a token. The broker reads it
+// infra/clients.toml: every counterparty the broker answers, each with an id and a token. The broker reads it
 // whole; every other app reads its own token from it
 pub struct ClientsFile {
     path: PathBuf,
@@ -21,15 +21,7 @@ struct Listing {
 #[serde(deny_unknown_fields)]
 pub struct ClientEntry {
     id: String,
-    role: Role,
     token: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    Seeker,
-    Finder,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -41,28 +33,8 @@ pub enum ClientsFileError {
     },
     #[error("{} isn't a clients file: {reason}", .path.display())]
     Syntax { path: PathBuf, reason: String },
-    #[error(
-        "{} has no client \"{id}\": add it with role \"{}\", then restart the broker",
-        .path.display(),
-        .role.name()
-    )]
-    Unlisted {
-        path: PathBuf,
-        id: String,
-        role: Role,
-    },
-    #[error(
-        "{} lists \"{id}\" as a {}, but it acts as a {}",
-        .path.display(),
-        .listed.name(),
-        .acting.name()
-    )]
-    Miscast {
-        path: PathBuf,
-        id: String,
-        listed: Role,
-        acting: Role,
-    },
+    #[error("{} has no client \"{id}\": add it, then restart the broker", .path.display())]
+    Unlisted { path: PathBuf, id: String },
 }
 
 impl ClientsFile {
@@ -102,24 +74,14 @@ impl ClientsFile {
         &self.clients
     }
 
-    // the token of the client an app acts as, once the file agrees on what that client does
-    pub fn token(&self, id: &str, acting: Role) -> Result<&str, ClientsFileError> {
+    // the token of the client an app acts as
+    pub fn token(&self, id: &str) -> Result<&str, ClientsFileError> {
         let Some(client) = self.clients.iter().find(|client| client.id == id) else {
             return Err(ClientsFileError::Unlisted {
                 path: self.path.clone(),
                 id: id.to_owned(),
-                role: acting,
             });
         };
-
-        if client.role != acting {
-            return Err(ClientsFileError::Miscast {
-                path: self.path.clone(),
-                id: id.to_owned(),
-                listed: client.role,
-                acting,
-            });
-        }
 
         Ok(&client.token)
     }
@@ -130,21 +92,8 @@ impl ClientEntry {
         &self.id
     }
 
-    pub fn role(&self) -> Role {
-        self.role
-    }
-
     pub fn token(&self) -> &str {
         &self.token
-    }
-}
-
-impl Role {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Role::Seeker => "seeker",
-            Role::Finder => "finder",
-        }
     }
 }
 
@@ -153,32 +102,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_client_gets_its_token_only_as_what_the_file_lists_it() {
+    fn a_client_gets_its_token_only_once_the_file_lists_it() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("clients.toml");
         fs::write(
             &path,
-            "[[client]]\nid = \"john-doe\"\nrole = \"seeker\"\ntoken = \"john-doe-secret\"\n",
+            "[[client]]\nid = \"john-doe\"\ntoken = \"john-doe-secret\"\n",
         )
         .unwrap();
 
         let clients = ClientsFile::read(&path).unwrap();
 
+        assert_eq!(clients.token("john-doe").unwrap(), "john-doe-secret");
         assert_eq!(
-            clients.token("john-doe", Role::Seeker).unwrap(),
-            "john-doe-secret"
-        );
-        assert_eq!(
-            clients.token("john-doe", Role::Finder).err().unwrap().to_string(),
+            clients.token("jane-doe").err().unwrap().to_string(),
             format!(
-                "{} lists \"john-doe\" as a seeker, but it acts as a finder",
-                path.display()
-            )
-        );
-        assert_eq!(
-            clients.token("jane-doe", Role::Finder).err().unwrap().to_string(),
-            format!(
-                "{} has no client \"jane-doe\": add it with role \"finder\", then restart the broker",
+                "{} has no client \"jane-doe\": add it, then restart the broker",
                 path.display()
             )
         );
@@ -190,7 +129,7 @@ mod tests {
         let path = folder.path().join("clients.toml");
         fs::write(
             &path,
-            "[[client]]\nid = \"john-doe\"\nrole = \"seeker\"\ntoken = \"big-secret-that-never-ends\n",
+            "[[client]]\nid = \"john-doe\"\ntoken = \"big-secret-that-never-ends\n",
         )
         .unwrap();
 
@@ -199,7 +138,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "{} isn't a clients file: line 4: invalid basic string, expected `\"`",
+                "{} isn't a clients file: line 3: invalid basic string, expected `\"`",
                 path.display()
             )
         );

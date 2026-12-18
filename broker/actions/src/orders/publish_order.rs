@@ -23,7 +23,7 @@ impl<'a> PublishOrder<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: OrderId,
         terms: OrderTerms,
     ) -> Result<AsOf<Publication>, PublishOrderError> {
@@ -31,8 +31,16 @@ impl<'a> PublishOrder<'a> {
 
         let now = turn.now();
         let existing = turn.orders().find(id).await?;
-        let finders = turn.finders().all().await?;
-        let published = Order::publish(existing, id, seeker.clone(), None, terms, &finders, now)?;
+        let counterparties = turn.counterparties().all().await?;
+        let published = Order::publish(
+            existing,
+            id,
+            owner.clone(),
+            None,
+            terms,
+            &counterparties,
+            now,
+        )?;
 
         let (publication, batch) = published.into_parts();
         let events_seq = turn.commit(batch).await?;

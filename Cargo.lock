@@ -74,7 +74,7 @@ dependencies = [
  "amazon-store",
  "clap",
  "clients",
- "finder",
+ "counterparty",
  "llm",
  "serde",
  "thiserror",
@@ -90,8 +90,8 @@ version = "0.1.0"
 dependencies = [
  "amazon-domain",
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "futures-util",
  "serde_json",
  "thiserror",
@@ -105,7 +105,7 @@ dependencies = [
 name = "amazon-domain"
 version = "0.1.0"
 dependencies = [
- "finder-domain",
+ "counterparty-domain",
  "thiserror",
 ]
 
@@ -116,7 +116,7 @@ dependencies = [
  "amazon-actions",
  "amazon-domain",
  "async-trait",
- "finder",
+ "counterparty",
  "llm",
  "serde",
  "serde_json",
@@ -147,8 +147,8 @@ version = "0.1.0"
 dependencies = [
  "amazon-domain",
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "llm",
  "serde",
  "serde_json",
@@ -631,7 +631,7 @@ dependencies = [
  "carswitch-store",
  "clap",
  "clients",
- "finder",
+ "counterparty",
  "llm",
  "serde",
  "thiserror",
@@ -647,8 +647,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "carswitch-domain",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "thiserror",
  "time",
  "tokio",
@@ -660,7 +660,7 @@ dependencies = [
 name = "carswitch-domain"
 version = "0.1.0"
 dependencies = [
- "finder-domain",
+ "counterparty-domain",
  "thiserror",
  "time",
 ]
@@ -672,7 +672,7 @@ dependencies = [
  "async-trait",
  "carswitch-actions",
  "carswitch-domain",
- "finder",
+ "counterparty",
  "llm",
  "serde",
  "serde_json",
@@ -701,8 +701,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "carswitch-domain",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "llm",
  "serde",
  "serde_json",
@@ -935,6 +935,33 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "counterparty"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "bytes",
+ "counterparty-domain",
+ "futures-util",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "counterparty-domain"
+version = "0.1.0"
+dependencies = [
+ "time",
+]
 
 [[package]]
 name = "cpubits"
@@ -1231,11 +1258,11 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "clients",
+ "counterparty",
  "dubizzle-actions",
  "dubizzle-reader",
  "dubizzle-site",
  "dubizzle-store",
- "finder",
  "llm",
  "serde",
  "thiserror",
@@ -1250,9 +1277,9 @@ name = "dubizzle-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "counterparty",
+ "counterparty-domain",
  "dubizzle-domain",
- "finder",
- "finder-domain",
  "futures-util",
  "serde_json",
  "thiserror",
@@ -1266,7 +1293,7 @@ dependencies = [
 name = "dubizzle-domain"
 version = "0.1.0"
 dependencies = [
- "finder-domain",
+ "counterparty-domain",
  "thiserror",
  "time",
 ]
@@ -1276,9 +1303,9 @@ name = "dubizzle-reader"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "counterparty",
  "dubizzle-actions",
  "dubizzle-domain",
- "finder",
  "llm",
  "serde",
  "serde_json",
@@ -1307,9 +1334,9 @@ name = "dubizzle-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "counterparty",
+ "counterparty-domain",
  "dubizzle-domain",
- "finder",
- "finder-domain",
  "llm",
  "serde",
  "serde_json",
@@ -1404,30 +1431,6 @@ name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
-
-[[package]]
-name = "finder"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "finder-domain",
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "time",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "finder-domain"
-version = "0.1.0"
-dependencies = [
- "time",
-]
 
 [[package]]
 name = "flate2"
@@ -2585,7 +2588,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "clients",
- "finder",
+ "counterparty",
  "llm",
  "noon-actions",
  "noon-reader",
@@ -2604,8 +2607,8 @@ name = "noon-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "futures-util",
  "noon-domain",
  "serde_json",
@@ -2620,7 +2623,7 @@ dependencies = [
 name = "noon-domain"
 version = "0.1.0"
 dependencies = [
- "finder-domain",
+ "counterparty-domain",
  "thiserror",
 ]
 
@@ -2629,7 +2632,7 @@ name = "noon-reader"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
+ "counterparty",
  "llm",
  "noon-actions",
  "noon-domain",
@@ -2661,8 +2664,8 @@ name = "noon-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "llm",
  "noon-domain",
  "serde",
@@ -2916,7 +2919,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "clients",
- "finder",
+ "counterparty",
  "llm",
  "openweb-actions",
  "openweb-researcher",
@@ -2932,8 +2935,8 @@ name = "openweb-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "openweb-domain",
  "serde",
  "serde_json",
@@ -2948,7 +2951,7 @@ dependencies = [
 name = "openweb-domain"
 version = "0.1.0"
 dependencies = [
- "finder-domain",
+ "counterparty-domain",
  "thiserror",
 ]
 
@@ -3492,24 +3495,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "seeker"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "bytes",
- "futures-util",
- "percent-encoding",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "selectors"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3727,11 +3712,11 @@ dependencies = [
  "async-trait",
  "clap",
  "clients",
+ "counterparty",
  "futures-util",
  "llm",
  "operator",
  "reqwest",
- "seeker",
  "serde",
  "shopper-actions",
  "shopper-agent",
@@ -3754,8 +3739,8 @@ name = "shopper-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "counterparty",
  "futures-util",
- "seeker",
  "serde",
  "serde_json",
  "shopper-domain",
@@ -3771,8 +3756,8 @@ name = "shopper-agent"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "counterparty",
  "llm",
- "seeker",
  "serde",
  "serde_json",
  "shopper-actions",
@@ -3825,7 +3810,7 @@ name = "shopper-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "seeker",
+ "counterparty",
  "serde",
  "serde_json",
  "shopper-actions",
@@ -4173,7 +4158,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "clients",
- "finder",
+ "counterparty",
  "llm",
  "operator",
  "serde",
@@ -4215,8 +4200,8 @@ name = "telegram-actions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "operator",
  "telegram-domain",
  "thiserror",
@@ -4242,7 +4227,7 @@ dependencies = [
 name = "telegram-domain"
 version = "0.1.0"
 dependencies = [
- "finder-domain",
+ "counterparty-domain",
  "thiserror",
  "time",
 ]
@@ -4252,7 +4237,7 @@ name = "telegram-reader"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
+ "counterparty",
  "llm",
  "serde",
  "serde_json",
@@ -4266,8 +4251,8 @@ name = "telegram-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "finder",
- "finder-domain",
+ "counterparty",
+ "counterparty-domain",
  "llm",
  "serde",
  "serde_json",
@@ -4689,12 +4674,12 @@ dependencies = [
  "axum",
  "clap",
  "clients",
+ "counterparty",
  "form_urlencoded",
  "futures-util",
  "http-body-util",
  "maud",
  "reqwest",
- "seeker",
  "serde",
  "thiserror",
  "time",

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use seeker::findings::{Envelope, StoredFile};
-use seeker::ids::{ClientId, FileName, OrderId, Seq};
-use seeker::orders::{Answer, Answered, Looked, Offer, OrderEnd};
-use seeker::port::BrokerError;
-use seeker::slots::{Slot, SlotEnd};
+use counterparty::placing::findings::{Envelope, StoredFile};
+use counterparty::placing::ids::{ClientId, FileName, OrderId, Seq};
+use counterparty::placing::orders::{Answer, Answered, Looked, Offer, OrderEnd};
+use counterparty::placing::port::BrokerError;
+use counterparty::placing::slots::{Slot, SlotEnd};
 use time::macros::datetime;
 use uuid::uuid;
 
@@ -15,7 +15,7 @@ use crate::harness::{FakeBroker, OrderOf, get, get_from_host, post};
 async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
     let red_bicycle = OrderOf {
         id: uuid!("11111111-1111-1111-1111-111111111111"),
-        seeker: "manual-seeker",
+        owner: "john",
         series: None,
         published_at: datetime!(2026-01-01 10:00 UTC),
         active_until: datetime!(2026-01-01 10:05 UTC),
@@ -26,7 +26,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
     };
     let blue_kettle = OrderOf {
         id: uuid!("22222222-2222-2222-2222-222222222222"),
-        seeker: "ui-seeker",
+        owner: "ui",
         series: Some(uuid!("44444444-4444-4444-4444-444444444444")),
         published_at: datetime!(2026-01-01 11:00 UTC),
         active_until: datetime!(2026-01-01 12:00 UTC),
@@ -37,7 +37,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
     };
     let green_lamp = OrderOf {
         id: uuid!("33333333-3333-3333-3333-333333333333"),
-        seeker: "ui-seeker",
+        owner: "ui",
         series: None,
         published_at: datetime!(2026-01-01 12:00 UTC),
         active_until: datetime!(2026-01-01 13:00 UTC),
@@ -50,9 +50,9 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         vec![],
     ));
 
-    let listed = get(broker.clone(), "/orders?seeker=ui-seeker").await;
-    let refused = get(broker.clone(), "/orders?state=lost&seeker=ui-seeker").await;
-    let mistyped = get(broker.clone(), "/orders?seeker=John%20Doe").await;
+    let listed = get(broker.clone(), "/orders?owner=ui").await;
+    let refused = get(broker.clone(), "/orders?state=lost&owner=ui").await;
+    let mistyped = get(broker.clone(), "/orders?owner=John%20Doe").await;
 
     assert_eq!(listed.status, StatusCode::OK);
     assert_eq!(
@@ -66,31 +66,31 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
             "active",
             "expired",
             "cancelled",
-            "Seeker",
+            "Owner",
             "Series",
             "Filter",
             "Clear",
             "Published",
             "Order",
-            "Seeker",
+            "Owner",
             "State",
             "Content",
             "Ends",
             "2026-01-01 12:00:00 UTC",
             "33333333",
-            "ui-seeker",
+            "ui",
             "active",
             r#"{"want":"Green lamp"}"#,
             "until 2026-01-01 13:00:00 UTC",
             "2026-01-01 11:00:00 UTC",
             "22222222",
-            "ui-seeker",
+            "ui",
             "cancelled",
             r#"{"want": "Blue kettle", "note": "any colour, any size, as long as it boils water…"#,
             "cancelled 2026-01-01 11:30:00 UTC",
             "2026-01-01 10:00:00 UTC",
             "11111111",
-            "manual-seeker",
+            "john",
             "expired",
             r#"{"want":"Red bicycle"}"#,
             "expired 2026-01-01 10:05:00 UTC",
@@ -102,11 +102,11 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
             "/orders/new",
             "/orders",
             "/orders/33333333-3333-3333-3333-333333333333",
-            "/orders?seeker=ui-seeker",
+            "/orders?owner=ui",
             "/orders/22222222-2222-2222-2222-222222222222",
-            "/orders?seeker=ui-seeker",
+            "/orders?owner=ui",
             "/orders/11111111-1111-1111-1111-111111111111",
-            "/orders?seeker=manual-seeker",
+            "/orders?owner=john",
         ]
     );
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
@@ -121,7 +121,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
             "active",
             "expired",
             "cancelled",
-            "Seeker",
+            "Owner",
             "Series",
             "Filter",
             "Clear",
@@ -131,14 +131,14 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         (mistyped.status, mistyped.main()[2].as_str()),
         (
             StatusCode::BAD_REQUEST,
-            r#"Seeker: "John Doe" isn't a client id: 1 to 64 characters of a-z, 0-9 and -"#
+            r#"Owner: "John Doe" isn't a client id: 1 to 64 characters of a-z, 0-9 and -"#
         )
     );
     assert_eq!(
         broker.asked(),
         [
-            "orders seeker=ui-seeker offset=0 limit=1",
-            "orders seeker=ui-seeker offset=0 limit=3"
+            "orders owner=ui offset=0 limit=1",
+            "orders owner=ui offset=0 limit=3"
         ]
     );
 }
@@ -148,7 +148,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
     let order_id = OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"));
     let order = OrderOf {
         id: order_id.uuid(),
-        seeker: "ui-seeker",
+        owner: "ui",
         series: None,
         published_at: datetime!(2026-01-01 10:00 UTC),
         active_until: datetime!(2026-01-01 12:00 UTC),
@@ -156,11 +156,11 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
         end: None,
     };
 
-    let finder = |name: &str| ClientId::new(name.to_string());
+    let counterparty = |name: &str| ClientId::new(name.to_string());
     let offered_at = datetime!(2026-01-01 10:00 UTC);
     let offers = vec![
         Offer::new(
-            finder("finder-one"),
+            counterparty("jane"),
             offered_at,
             Some(Answered::new(
                 Answer::Yes,
@@ -175,7 +175,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             datetime!(2026-01-01 10:03 UTC),
         ))),
         Offer::new(
-            finder("finder-two"),
+            counterparty("joe"),
             offered_at,
             Some(Answered::new(
                 Answer::No,
@@ -185,7 +185,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             0,
             0,
         ),
-        Offer::new(finder("finder-three"), offered_at, None, 0, 0),
+        Offer::new(counterparty("zoe"), offered_at, None, 0, 0),
     ];
 
     let file = |name: &str, media_type: &str| {
@@ -211,7 +211,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
         Slot::new(
             order_id,
             1,
-            finder("finder-one"),
+            counterparty("jane"),
             vec![file("photos/front.jpg", "image/jpeg")],
             datetime!(2026-01-01 10:10 UTC),
             Some(found),
@@ -219,7 +219,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
         Slot::new(
             order_id,
             2,
-            finder("finder-one"),
+            counterparty("jane"),
             vec![file("draft.jpg", "image/jpeg")],
             datetime!(2026-01-01 10:35 UTC),
             Some(SlotEnd::Released {
@@ -229,7 +229,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
         Slot::new(
             order_id,
             3,
-            finder("finder-one"),
+            counterparty("jane"),
             vec![file("half.jpg", "image/jpeg")],
             datetime!(2026-01-01 10:50 UTC),
             None,
@@ -256,8 +256,8 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "active",
             "Id",
             "11111111-1111-1111-1111-111111111111",
-            "Seeker",
-            "ui-seeker",
+            "Owner",
+            "ui",
             "Published",
             "2026-01-01 10:00:00 UTC",
             "Ends",
@@ -267,7 +267,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "{\"want\": \"Red bicycle\",  \"max_price\":1.50e3,\n \"colour\":\"red\"}",
             "Offers",
             "1 yes · 1 no · 1 unanswered — findings: 1, slots open: 1",
-            "Finder",
+            "Counterparty",
             "Answer",
             "Reason",
             "Offered",
@@ -275,21 +275,21 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "Looked",
             "Findings",
             "Slots open",
-            "finder-one",
+            "jane",
             "yes",
             "2026-01-01 10:00:00 UTC",
             "2026-01-01 10:01:00 UTC",
             "2026-01-01 10:03:00 UTC, missed the second page",
             "1",
             "1",
-            "finder-two",
+            "joe",
             "no",
             "Only sells cars",
             "2026-01-01 10:00:00 UTC",
             "2026-01-01 10:02:00 UTC",
             "0",
             "0",
-            "finder-three",
+            "zoe",
             "none",
             "2026-01-01 10:00:00 UTC",
             "0",
@@ -298,8 +298,8 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "1–3 of 3, newest first",
             "Red bicycle by the canal",
             "2026-01-01 10:20:00 UTC",
-            "Finder",
-            "finder-one",
+            "Counterparty",
+            "jane",
             "Order",
             "11111111",
             "· slot 1",
@@ -310,18 +310,18 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
             "Closed",
             "Files",
             "3",
-            "finder-one",
+            "jane",
             "open",
             "2026-01-01 10:50:00 UTC",
             "half.jpg",
             "2",
-            "finder-one",
+            "jane",
             "released",
             "2026-01-01 10:35:00 UTC",
             "2026-01-01 10:40:00 UTC",
             "draft.jpg",
             "1",
-            "finder-one",
+            "jane",
             "ready",
             "2026-01-01 10:10:00 UTC",
             "2026-01-01 10:30:00 UTC",
@@ -331,17 +331,17 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
     assert_eq!(
         shown.links(),
         [
-            "/orders?seeker=ui-seeker",
-            "/?finder=finder-one",
-            "/?finder=finder-two",
-            "/?finder=finder-three",
+            "/orders?owner=ui",
+            "/?counterparty=jane",
+            "/?counterparty=joe",
+            "/?counterparty=zoe",
             "/files/11111111-1111-1111-1111-111111111111/1/photos/front.jpg",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
             "/orders/11111111-1111-1111-1111-111111111111",
-            "/?finder=finder-one",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
+            "/?counterparty=jane",
             "#finding-40",
-            "/?finder=finder-one",
+            "/?counterparty=jane",
         ]
     );
     assert_eq!(
@@ -368,7 +368,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
 async fn publishes_an_order_once_keeping_the_form_through_refusals() {
     let blue_kettle = OrderOf {
         id: uuid!("11111111-1111-1111-1111-111111111111"),
-        seeker: "manual-seeker",
+        owner: "john",
         series: None,
         published_at: datetime!(2026-01-01 09:00 UTC),
         active_until: datetime!(2026-01-01 12:00 UTC),
@@ -592,7 +592,7 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
 async fn cancels_only_the_uis_own_active_orders() {
     let own = OrderOf {
         id: uuid!("11111111-1111-1111-1111-111111111111"),
-        seeker: "ui-seeker",
+        owner: "ui",
         series: None,
         published_at: datetime!(2026-01-01 10:00 UTC),
         active_until: datetime!(2026-01-01 12:00 UTC),
@@ -601,7 +601,7 @@ async fn cancels_only_the_uis_own_active_orders() {
     };
     let someone_elses = OrderOf {
         id: uuid!("22222222-2222-2222-2222-222222222222"),
-        seeker: "manual-seeker",
+        owner: "john",
         ..own
     };
     let broker = Arc::new(FakeBroker::with_orders(
@@ -630,7 +630,7 @@ async fn cancels_only_the_uis_own_active_orders() {
     broker.fail_next(BrokerError::Refused {
         status: StatusCode::FORBIDDEN,
         code: "not_owner".to_string(),
-        message: "order 22222222 is manual-seeker's".to_string(),
+        message: "order 22222222 is john's".to_string(),
     });
     let refused = post(
         broker.clone(),
@@ -661,7 +661,7 @@ async fn cancels_only_the_uis_own_active_orders() {
             StatusCode::BAD_GATEWAY,
             vec![
                 "The broker refused to cancel this order".to_string(),
-                "not_owner: order 22222222 is manual-seeker's".to_string(),
+                "not_owner: order 22222222 is john's".to_string(),
             ]
         )
     );

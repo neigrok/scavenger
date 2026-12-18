@@ -363,7 +363,7 @@ mod tests {
                 &Text::new("Big sofa, 900 AED").with_buttons(card_buttons),
             ),
             Call::send_message(chat, &Text::new("qr or phone?").forcing_reply()),
-            Call::send_message(chat, &Text::new("The finder started.")),
+            Call::send_message(chat, &Text::new("The counterparty started.")),
             Call::send_markdown(chat, "The **grey** one"),
         ];
 
@@ -401,7 +401,7 @@ mod tests {
                     "sendMessage",
                     json!({
                         "chat_id": 100,
-                        "text": "The finder started.",
+                        "text": "The counterparty started.",
                         "link_preview_options": no_preview,
                     }),
                     vec![]

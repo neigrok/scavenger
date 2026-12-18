@@ -1,7 +1,7 @@
 use uuid::Uuid;
 
 use crate::client::ClientId;
-use crate::finder::Finder;
+use crate::counterparty::Counterparty;
 use crate::order::{Offer, Order, Reservation};
 use crate::schedule::Schedule;
 use crate::slot::Slot;
@@ -38,14 +38,14 @@ impl LogId {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    FinderRegistered(Finder),
-    FinderUnregistered(Finder),
+    CounterpartyRegistered(Counterparty),
+    CounterpartyUnregistered(Counterparty),
     OrderPublished(Order),
     OfferAnswered(Offer),
     OfferLooked(Offer),
     OrderEnded(Order),
     SlotsReserved(Reservation),
-    FindingPosted { slot: Slot, seeker: ClientId },
+    FindingPosted { slot: Slot, owner: ClientId },
     SlotReleased(Slot),
     ScheduleChanged(Schedule),
 }
@@ -53,8 +53,8 @@ pub enum Event {
 impl Event {
     pub fn kind(&self) -> EventKind {
         match self {
-            Event::FinderRegistered(_) => EventKind::FinderRegistered,
-            Event::FinderUnregistered(_) => EventKind::FinderUnregistered,
+            Event::CounterpartyRegistered(_) => EventKind::CounterpartyRegistered,
+            Event::CounterpartyUnregistered(_) => EventKind::CounterpartyUnregistered,
             Event::OrderPublished(_) => EventKind::OrderPublished,
             Event::OfferAnswered(_) => EventKind::OfferAnswered,
             Event::OfferLooked(_) => EventKind::OfferLooked,
@@ -69,8 +69,8 @@ impl Event {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventKind {
-    FinderRegistered,
-    FinderUnregistered,
+    CounterpartyRegistered,
+    CounterpartyUnregistered,
     OrderPublished,
     OfferAnswered,
     OfferLooked,
@@ -84,8 +84,8 @@ pub enum EventKind {
 impl EventKind {
     pub fn all() -> [EventKind; 10] {
         [
-            EventKind::FinderRegistered,
-            EventKind::FinderUnregistered,
+            EventKind::CounterpartyRegistered,
+            EventKind::CounterpartyUnregistered,
             EventKind::OrderPublished,
             EventKind::OfferAnswered,
             EventKind::OfferLooked,
@@ -99,8 +99,8 @@ impl EventKind {
 
     pub fn name(self) -> &'static str {
         match self {
-            EventKind::FinderRegistered => "finder.registered",
-            EventKind::FinderUnregistered => "finder.unregistered",
+            EventKind::CounterpartyRegistered => "counterparty.registered",
+            EventKind::CounterpartyUnregistered => "counterparty.unregistered",
             EventKind::OrderPublished => "order.published",
             EventKind::OfferAnswered => "offer.answered",
             EventKind::OfferLooked => "offer.looked",

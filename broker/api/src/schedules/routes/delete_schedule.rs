@@ -3,13 +3,13 @@ use axum::http::StatusCode;
 use broker_actions::schedules::end_schedule::{EndSchedule, EndScheduleError};
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::SeekerCaller;
+use crate::identity::Caller;
 use crate::router::ApiState;
 use crate::schedules::schemas::parsed_schedule_id;
 
 pub async fn delete_schedule(
     State(state): State<ApiState>,
-    seeker: SeekerCaller,
+    caller: Caller,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let Some(schedule_id) = parsed_schedule_id(&id) else {
@@ -19,7 +19,7 @@ pub async fn delete_schedule(
         ));
     };
 
-    EndSchedule::new(state.store()).run(seeker.client().id(), schedule_id).await?;
+    EndSchedule::new(state.store()).run(caller.id(), schedule_id).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

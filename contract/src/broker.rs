@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::time::Duration;
 
-use clients::clients_file::{ClientsFile, Role};
+use clients::clients_file::ClientsFile;
 use serde_json::Value;
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
@@ -56,17 +56,8 @@ impl Broker {
         &self.base
     }
 
-    pub fn seeker(&self, id: &str) -> Result<Client<'_>, ContractError> {
-        let token = self.clients.token(id, Role::Seeker)?;
-
-        Ok(Client {
-            broker: self,
-            bearer: format!("Bearer {token}"),
-        })
-    }
-
-    pub fn finder(&self, id: &str) -> Result<Client<'_>, ContractError> {
-        let token = self.clients.token(id, Role::Finder)?;
+    pub fn counterparty(&self, id: &str) -> Result<Client<'_>, ContractError> {
+        let token = self.clients.token(id)?;
 
         Ok(Client {
             broker: self,

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use broker_actions::repositories::{
-    EventRepository, FinderRepository, OrderRepository, ReservationRepository, ScheduleRepository,
-    SlotFileRepository, SlotRepository,
+    CounterpartyRepository, EventRepository, OrderRepository, ReservationRepository,
+    ScheduleRepository, SlotFileRepository, SlotRepository,
 };
 use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
@@ -11,9 +11,9 @@ use broker_domain::event::{Event, LogId, Seq};
 use time::OffsetDateTime;
 use tokio::sync::OwnedSemaphorePermit;
 
+use crate::counterparty_repository::PgCounterpartyRepository;
 use crate::event_log::{LogEnd, PgEventLog};
 use crate::event_repository::PgEventRepository;
-use crate::finder_repository::PgFinderRepository;
 use crate::offer_repository::PgOfferRepository;
 use crate::order_repository::PgOrderRepository;
 use crate::pg_transaction::PgTransaction;
@@ -36,7 +36,7 @@ pub struct PgUnit {
 
 struct PgRepositories {
     events: PgEventRepository,
-    finders: PgFinderRepository,
+    counterparties: PgCounterpartyRepository,
     orders: PgOrderRepository,
     offers: PgOfferRepository,
     reservations: PgReservationRepository,
@@ -57,7 +57,7 @@ impl PgRepositories {
 
         Self {
             events: PgEventRepository::new(transaction.clone()),
-            finders: PgFinderRepository::new(transaction.clone()),
+            counterparties: PgCounterpartyRepository::new(transaction.clone()),
             orders: PgOrderRepository::new(transaction.clone(), offers()),
             offers: offers(),
             reservations: PgReservationRepository::new(transaction.clone()),
@@ -130,8 +130,8 @@ impl Snapshot for PgUnit {
         self.log_id
     }
 
-    fn finders(&self) -> &dyn FinderRepository {
-        &self.repositories.finders
+    fn counterparties(&self) -> &dyn CounterpartyRepository {
+        &self.repositories.counterparties
     }
 
     fn orders(&self) -> &dyn OrderRepository {
@@ -165,8 +165,12 @@ impl UnitOfWork for PgUnit {
         let repositories = &self.repositories;
         for write in batch.writes() {
             match write {
-                Write::NewFinder(finder) => repositories.finders.insert(finder).await?,
-                Write::ChangedFinder(finder) => repositories.finders.update(finder).await?,
+                Write::NewCounterparty(counterparty) => {
+                    repositories.counterparties.insert(counterparty).await?
+                }
+                Write::ChangedCounterparty(counterparty) => {
+                    repositories.counterparties.update(counterparty).await?
+                }
                 Write::NewOrder(order) => repositories.orders.insert(order).await?,
                 Write::ChangedOrder(order) => repositories.orders.update(order).await?,
                 Write::NewOffer(offer) => repositories.offers.insert(offer).await?,

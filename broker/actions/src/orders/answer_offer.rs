@@ -25,7 +25,7 @@ impl<'a> AnswerOffer<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         answer: Answer,
         reason: Option<Reason>,
@@ -36,7 +36,7 @@ impl<'a> AnswerOffer<'a> {
         let Some(order) = turn.orders().find(order_id).await? else {
             return Err(AnswerOfferError::NotFound(order_id));
         };
-        let answered = order.answer(finder, answer, reason, now)?;
+        let answered = order.answer(counterparty, answer, reason, now)?;
 
         let (order, batch) = answered.into_parts();
         let events_seq = turn.commit(batch).await?;

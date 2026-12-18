@@ -63,8 +63,8 @@ mod tests {
 
     use async_trait::async_trait;
     use axum::body::Bytes;
+    use broker_actions::counterparties::register_counterparty::RegisterCounterparty;
     use broker_actions::files::{ByteSource, ByteSourceError, FileStore};
-    use broker_actions::finders::register_finder::RegisterFinder;
     use broker_actions::orders::answer_offer::AnswerOffer;
     use broker_actions::orders::publish_order::PublishOrder;
     use broker_actions::slots::reserve_slots::ReserveSlots;
@@ -72,8 +72,8 @@ mod tests {
     use broker_actions::store::{Clock, Store};
     use broker_api::WireEvents;
     use broker_domain::client::ClientId;
+    use broker_domain::counterparty::Profile;
     use broker_domain::event::Seq;
-    use broker_domain::finder::Profile;
     use broker_domain::order::{Answer, Content, OrderId, OrderTerms, ReservationId, SlotNumber};
     use broker_files::{LocalFiles, VolumeFreeSpace};
     use broker_store::Database;
@@ -115,15 +115,15 @@ mod tests {
                 .unwrap(),
         );
 
-        let jane = ClientId::new("jane-finder".to_string());
+        let jane = ClientId::new("jane".to_string());
         let profile = Profile::new("Jane's cars".to_string(), None);
-        RegisterFinder::new(&*database).run(&jane, profile).await.unwrap();
+        RegisterCounterparty::new(&*database).run(&jane, profile).await.unwrap();
 
-        let seeker = ClientId::new("john-seeker".to_string());
+        let owner = ClientId::new("john".to_string());
         let order_id = OrderId::new(Uuid::from_u128(1));
         let content = Content::new("{}".to_string(), "{}".to_string());
         let terms = OrderTerms::new(datetime!(2026-01-01 9:30 UTC), content);
-        PublishOrder::new(&*database).run(&seeker, order_id, terms).await.unwrap();
+        PublishOrder::new(&*database).run(&owner, order_id, terms).await.unwrap();
 
         let reservation_id = ReservationId::new(Uuid::from_u128(2));
         AnswerOffer::new(&*database).run(&jane, order_id, Answer::Yes, None).await.unwrap();

@@ -3,14 +3,14 @@ use axum::extract::{Path, State};
 use broker_actions::slots::release_slot::{ReleaseSlot, ReleaseSlotError};
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::FinderCaller;
+use crate::identity::Caller;
 use crate::orders::schemas::parsed_order_id;
 use crate::router::ApiState;
 use crate::slots::schemas::{SlotAsOfOut, parsed_slot_number};
 
 pub async fn post_slot_release(
     State(state): State<ApiState>,
-    finder: FinderCaller,
+    caller: Caller,
     Path((id, n)): Path<(String, String)>,
 ) -> Result<Json<SlotAsOfOut>, ApiError> {
     let (Some(order_id), Some(n)) = (parsed_order_id(&id), parsed_slot_number(&n)) else {
@@ -20,7 +20,7 @@ pub async fn post_slot_release(
         ));
     };
 
-    let released = ReleaseSlot::new(state.store()).run(finder.client().id(), order_id, n).await?;
+    let released = ReleaseSlot::new(state.store()).run(caller.id(), order_id, n).await?;
 
     Ok(Json(SlotAsOfOut::from(released)))
 }

@@ -1,8 +1,8 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::port::Window;
 use maud::{Markup, html};
-use seeker::port::Window;
 
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{FindingsQueryIn, QueryIn};
@@ -74,7 +74,7 @@ fn findings_head(query: &FindingsQueryIn, note: Markup, filtered: bool) -> Marku
             form.filters method="get" action="/" {
                 label { "Order" input name="order" value=[query.order.as_deref()]; }
                 label { "Series" input name="series" value=[query.series.as_deref()]; }
-                label { "Finder" input name="finder" value=[query.finder.as_deref()]; }
+                label { "Counterparty" input name="counterparty" value=[query.counterparty.as_deref()]; }
                 label { "Ref" input name="ref" value=[query.reference.as_deref()]; }
                 button type="submit" { "Filter" }
                 @if filtered {

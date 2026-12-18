@@ -26,7 +26,7 @@ impl<'a> RunSchedule<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: ScheduleId,
         order_id: OrderId,
     ) -> Result<AsOf<Schedule>, RunScheduleError> {
@@ -41,8 +41,15 @@ impl<'a> RunSchedule<'a> {
             Some(current_id) => turn.orders().find(current_id).await?,
             None => None,
         };
-        let finders = turn.finders().all().await?;
-        let ran = schedule.run_now(seeker, order_id, run_order, current_order, &finders, now)?;
+        let counterparties = turn.counterparties().all().await?;
+        let ran = schedule.run_now(
+            owner,
+            order_id,
+            run_order,
+            current_order,
+            &counterparties,
+            now,
+        )?;
 
         let (schedule, batch) = ran.into_parts();
         let events_seq = turn.commit(batch).await?;

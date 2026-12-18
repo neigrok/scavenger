@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::broker::{Broker, Payload};
-use crate::cast::LATE_FINDER;
+use crate::cast::LATE_TAKER;
 use crate::checks::{ensure_equal, sha256_hex, wait_for};
 use crate::compose::Compose;
 use crate::errors::ContractError;
@@ -47,20 +47,20 @@ pub fn play(
     order: &str,
     n: u64,
 ) -> Result<(), ContractError> {
-    let late = broker.finder(LATE_FINDER)?;
+    let late = broker.counterparty(LATE_TAKER)?;
     let slot = format!("/orders/{order}/slots/{n}");
     let photo = format!("{slot}/files/photo.jpg");
     let first_photo = b"\xff\xd8 the big red bicycle, first shot".as_slice();
     let second_photo = b"\xff\xd8 the big red bicycle, second shot".as_slice();
 
-    let step = "a finder uploads a photo";
+    let step = "a counterparty uploads a photo";
     let file = Payload::File {
         media_type: "image/jpeg",
         bytes: first_photo,
     };
     late.put(step, &photo, file)?.checked(200)?;
 
-    let step = "the broker restarts while the finder streams a replacement for that photo";
+    let step = "the broker restarts while the counterparty streams a replacement for that photo";
     let (stalled, stall) = mpsc::channel();
     let (resume, resumed) = mpsc::channel();
     let body = StalledBody {
@@ -130,7 +130,7 @@ pub fn play(
         kept,
     )?;
 
-    let step = "the finder uploads the replacement again and marks the slot ready";
+    let step = "the counterparty uploads the replacement again and marks the slot ready";
     let file = Payload::File {
         media_type: "image/jpeg",
         bytes: second_photo,

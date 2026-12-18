@@ -25,7 +25,7 @@ impl<'a> CancelOrder<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: OrderId,
     ) -> Result<AsOf<Order>, CancelOrderError> {
         let turn = WriteTurn::begin(self.store).await?;
@@ -34,7 +34,7 @@ impl<'a> CancelOrder<'a> {
         let Some(order) = turn.orders().find(id).await? else {
             return Err(CancelOrderError::NotFound(id));
         };
-        let cancelled = order.cancel(seeker, now)?;
+        let cancelled = order.cancel(owner, now)?;
 
         let (order, batch) = cancelled.into_parts();
         let events_seq = turn.commit(batch).await?;

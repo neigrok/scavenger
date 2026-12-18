@@ -1,9 +1,9 @@
+use counterparty::placing::log::{EventKind, EventType, LoggedEvent};
 use maud::{Markup, html};
-use seeker::log::{EventKind, EventType, LoggedEvent};
 
 use crate::live::live_stream::LiveView;
 use crate::views::formats::{readable_time, short_id, state_badge};
-use crate::views::links::{finder_link, order_link, schedule_link, seeker_link};
+use crate::views::links::{counterparty_link, order_link, owner_link, schedule_link};
 
 // the events of the log page: all of them, or those of one type
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,26 +59,26 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
             td { code { (event.type_name()) } }
             td {
                 @match event.kind() {
-                    Ok(EventKind::FinderRegistered(finder)) => {
-                        a href=(finder_link(finder.id())) { (finder.id().as_str()) }
-                        " is registered as “" (finder.title()) "”"
+                    Ok(EventKind::CounterpartyRegistered(counterparty)) => {
+                        a href=(counterparty_link(counterparty.id())) { (counterparty.id().as_str()) }
+                        " is registered as “" (counterparty.title()) "”"
                     }
-                    Ok(EventKind::FinderUnregistered(finder)) => {
-                        a href=(finder_link(finder.id())) { (finder.id().as_str()) }
+                    Ok(EventKind::CounterpartyUnregistered(counterparty)) => {
+                        a href=(counterparty_link(counterparty.id())) { (counterparty.id().as_str()) }
                         " unregistered"
                     }
-                    Ok(EventKind::OrderPublished { order, seeker, audience }) => {
-                        a href=(seeker_link(seeker)) { (seeker.as_str()) }
+                    Ok(EventKind::OrderPublished { order, owner, audience }) => {
+                        a href=(owner_link(owner)) { (owner.as_str()) }
                         " published "
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                         ", offered to " (audience)
                         @match audience {
-                            1 => " finder",
-                            _ => " finders",
+                            1 => " counterparty",
+                            _ => " counterparties",
                         }
                     }
-                    Ok(EventKind::OfferAnswered { order, finder, answer, reason }) => {
-                        a href=(finder_link(finder)) { (finder.as_str()) }
+                    Ok(EventKind::OfferAnswered { order, counterparty, answer, reason }) => {
+                        a href=(counterparty_link(counterparty)) { (counterparty.as_str()) }
                         " answered "
                         span.answer.(answer.name()) { (answer.name()) }
                         " to "
@@ -87,8 +87,8 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
                             ": " (reason)
                         }
                     }
-                    Ok(EventKind::OfferLooked { order, finder, missed }) => {
-                        a href=(finder_link(finder)) { (finder.as_str()) }
+                    Ok(EventKind::OfferLooked { order, counterparty, missed }) => {
+                        a href=(counterparty_link(counterparty)) { (counterparty.as_str()) }
                         @match missed {
                             Some(_) => " keeps missing some of ",
                             None => " has looked for ",
@@ -102,21 +102,21 @@ pub fn log_row(event: &LoggedEvent) -> Markup {
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                         " " (state_badge(state.name()))
                     }
-                    Ok(EventKind::SlotsReserved { order, finder, numbers }) => {
+                    Ok(EventKind::SlotsReserved { order, counterparty, numbers }) => {
                         @let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
-                        a href=(finder_link(finder)) { (finder.as_str()) }
+                        a href=(counterparty_link(counterparty)) { (counterparty.as_str()) }
                         " reserved slots " (numbers.join(", ")) " of "
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                     }
                     Ok(EventKind::FindingPosted(posted)) => {
                         @let finding = posted.finding(event.seq());
-                        a href=(finder_link(finding.holder())) { (finding.holder().as_str()) }
+                        a href=(counterparty_link(finding.holder())) { (finding.holder().as_str()) }
                         " posted slot " (finding.n()) " of "
                         a href=(order_link(finding.order_id())) { (short_id(finding.order_id().uuid())) }
                         ": " (finding.envelope().title())
                     }
-                    Ok(EventKind::SlotReleased { order, n, finder }) => {
-                        a href=(finder_link(finder)) { (finder.as_str()) }
+                    Ok(EventKind::SlotReleased { order, n, counterparty }) => {
+                        a href=(counterparty_link(counterparty)) { (counterparty.as_str()) }
                         " released slot " (n) " of "
                         a href=(order_link(*order)) { (short_id(order.uuid())) }
                     }

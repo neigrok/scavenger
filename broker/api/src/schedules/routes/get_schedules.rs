@@ -16,7 +16,7 @@ pub async fn get_schedules(
     let page = Limits::lists().page(query.offset, query.limit)?;
     let filter = ScheduleFilter {
         state: query.state.map(Into::into),
-        seeker: query.seeker.map(ClientIdIn::into_client_id),
+        owner: query.owner.map(ClientIdIn::into_client_id),
     };
 
     let schedules = ListSchedules::new(state.store()).run(&filter, page).await?;

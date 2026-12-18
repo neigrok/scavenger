@@ -23,7 +23,7 @@ impl<'a> PutSchedule<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: ScheduleId,
         terms: ScheduleTerms,
     ) -> Result<AsOf<Saved>, PutScheduleError> {
@@ -31,7 +31,7 @@ impl<'a> PutSchedule<'a> {
 
         let now = turn.now();
         let existing = turn.schedules().find(id).await?;
-        let saved = Schedule::save(existing, id, seeker, terms, now)?;
+        let saved = Schedule::save(existing, id, owner, terms, now)?;
 
         let (saved, batch) = saved.into_parts();
         let events_seq = turn.commit(batch).await?;

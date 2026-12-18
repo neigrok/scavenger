@@ -10,7 +10,7 @@ use crate::wire::{ClientIdIn, IdIn, TextIn};
 pub struct FindingsQueryIn {
     pub order: Option<IdIn>,
     pub series: Option<IdIn>,
-    pub finder: Option<ClientIdIn>,
+    pub counterparty: Option<ClientIdIn>,
     #[serde(rename = "ref")]
     pub reference: Option<TextIn>,
     pub offset: Option<u64>,
@@ -22,7 +22,7 @@ impl FindingsQueryIn {
         FindingFilter {
             order_id: self.order.map(|order| OrderId::new(order.into_uuid())),
             series: self.series.map(|series| ScheduleId::new(series.into_uuid())),
-            finder: self.finder.map(ClientIdIn::into_client_id),
+            counterparty: self.counterparty.map(ClientIdIn::into_client_id),
             reference: self.reference.map(TextIn::into_string),
         }
     }

@@ -5,14 +5,14 @@ use broker_domain::order::{Answer, LookedError, Reason};
 use serde_json::json;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::FinderCaller;
+use crate::identity::Caller;
 use crate::inputs::JsonBody;
 use crate::orders::schemas::{LookedIn, OfferAsOfOut, parsed_order_id};
 use crate::router::ApiState;
 
 pub async fn post_order_looked(
     State(state): State<ApiState>,
-    finder: FinderCaller,
+    caller: Caller,
     Path(id): Path<String>,
     body: Option<JsonBody>,
 ) -> Result<Json<OfferAsOfOut>, ApiError> {
@@ -26,9 +26,9 @@ pub async fn post_order_looked(
 
     let missed = sent.missed.map(|missed| Reason::new(missed.into_string()));
 
-    let looked = MarkLooked::new(state.store()).run(finder.client().id(), order_id, missed).await?;
+    let looked = MarkLooked::new(state.store()).run(caller.id(), order_id, missed).await?;
 
-    Ok(Json(OfferAsOfOut::new(&looked, finder.client().id())))
+    Ok(Json(OfferAsOfOut::new(&looked, caller.id())))
 }
 
 impl From<MarkLookedError> for ApiError {

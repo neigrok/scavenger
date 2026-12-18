@@ -1,7 +1,7 @@
 use maud::{DOCTYPE, Markup, html};
 
-use seeker::ids::Seq;
-use seeker::port::Connection;
+use counterparty::placing::ids::Seq;
+use counterparty::placing::port::Connection;
 
 pub fn page(title: &str, status: Markup, body: Markup) -> Markup {
     html! {

@@ -1,8 +1,8 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::log::{EventType, LoggedEvent};
 use maud::{Markup, html};
-use seeker::log::{EventType, LoggedEvent};
 
 use crate::actions::read_log::{ReadLog, ReadLogError};
 use crate::newest_first::{NewerPage, NewestFirst};

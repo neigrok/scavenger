@@ -26,7 +26,7 @@ impl<'a> RemoveFile<'a> {
 
     pub async fn run(
         &self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         order_id: OrderId,
         n: SlotNumber,
         name: &str,
@@ -40,7 +40,7 @@ impl<'a> RemoveFile<'a> {
             return Err(RemoveFileError::UnknownSlot { order_id, n });
         };
 
-        let (_, batch) = slot.remove_file(&order, finder, name, now)?.into_parts();
+        let (_, batch) = slot.remove_file(&order, counterparty, name, now)?.into_parts();
         turn.commit(batch).await?;
 
         Ok(())

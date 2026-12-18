@@ -25,8 +25,8 @@ pub struct ScheduleIn {
     active_for: String,
     #[serde(default, rename = "id")]
     _id: Option<IgnoredAny>,
-    #[serde(default, rename = "seeker")]
-    _seeker: Option<IgnoredAny>,
+    #[serde(default, rename = "owner")]
+    _owner: Option<IgnoredAny>,
     #[serde(default, rename = "state")]
     _state: Option<IgnoredAny>,
     #[serde(default, rename = "current_order")]
@@ -95,7 +95,7 @@ impl From<ScheduleStateIn> for ScheduleState {
 #[serde(deny_unknown_fields)]
 pub struct SchedulesQueryIn {
     pub state: Option<ScheduleStateIn>,
-    pub seeker: Option<ClientIdIn>,
+    pub owner: Option<ClientIdIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }
@@ -103,7 +103,7 @@ pub struct SchedulesQueryIn {
 #[derive(Serialize)]
 pub struct ScheduleOut {
     id: String,
-    seeker: String,
+    owner: String,
     template: Box<RawValue>,
     cron: String,
     active_for: String,
@@ -119,7 +119,7 @@ impl From<&Schedule> for ScheduleOut {
 
         Self {
             id: schedule.id().value().to_string(),
-            seeker: schedule.seeker().as_str().to_string(),
+            owner: schedule.owner().as_str().to_string(),
             template: content_out(terms.template()),
             cron: terms.cron().text().to_string(),
             active_for: wire_duration(terms.active_for()),

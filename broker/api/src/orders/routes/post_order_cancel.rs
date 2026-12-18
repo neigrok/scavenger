@@ -5,20 +5,20 @@ use broker_domain::order::CancelError;
 use serde_json::json;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::SeekerCaller;
+use crate::identity::Caller;
 use crate::orders::schemas::{OrderAsOfOut, parsed_order_id};
 use crate::router::ApiState;
 
 pub async fn post_order_cancel(
     State(state): State<ApiState>,
-    seeker: SeekerCaller,
+    caller: Caller,
     Path(id): Path<String>,
 ) -> Result<Json<OrderAsOfOut>, ApiError> {
     let Some(order_id) = parsed_order_id(&id) else {
         return Err(ApiError::new(ErrorCode::NotFound, format!("no order {id}")));
     };
 
-    let cancelled = CancelOrder::new(state.store()).run(seeker.client().id(), order_id).await?;
+    let cancelled = CancelOrder::new(state.store()).run(caller.id(), order_id).await?;
 
     Ok(Json(OrderAsOfOut::from(cancelled)))
 }

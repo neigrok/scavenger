@@ -4,31 +4,31 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::broker::{Broker, Payload};
-use crate::cast::{FIRST_FINDER, FIRST_SEEKER, SECOND_FINDER};
+use crate::cast::{FIRST_OWNER, FIRST_TAKER, SECOND_TAKER};
 use crate::checks::{ensure_equal, sha256_hex};
 use crate::errors::ContractError;
 use crate::event_log::Logged;
 use crate::ledger::Ledger;
 
 pub fn play(broker: &Broker, ledger: &mut Ledger, order: &str) -> Result<(), ContractError> {
-    let seeker = broker.seeker(FIRST_SEEKER)?;
-    let first = broker.finder(FIRST_FINDER)?;
-    let second = broker.finder(SECOND_FINDER)?;
+    let owner = broker.counterparty(FIRST_OWNER)?;
+    let first = broker.counterparty(FIRST_TAKER)?;
+    let second = broker.counterparty(SECOND_TAKER)?;
     let slots = format!("/orders/{order}/slots");
 
-    let step = "the finder that said no can't reserve slots";
+    let step = "the counterparty that said no can't reserve slots";
     let reservation = json!({"id": Uuid::new_v4().to_string(), "count": 1});
     let refusal =
         second.post(step, &slots, Payload::Json(reservation))?.refused(409, "needs_yes")?;
     ensure_equal(step, Some("no"), refusal["answer"].as_str())?;
 
-    let step = "the finder that said yes reserves two slots";
+    let step = "the counterparty that said yes reserves two slots";
     let reservation = json!({"id": Uuid::new_v4().to_string(), "count": 2});
     let reserved = first.post(step, &slots, Payload::Json(reservation))?.checked(201)?;
     ensure_equal(step, json!([1, 2]), reserved["numbers"].clone())?;
     ledger.expect(Logged::SlotsReserved {
         order: order.to_string(),
-        finder: FIRST_FINDER.to_string(),
+        counterparty: FIRST_TAKER.to_string(),
         numbers: vec![1, 2],
     });
 
@@ -67,15 +67,15 @@ pub fn play(broker: &Broker, ledger: &mut Ledger, order: &str) -> Result<(), Con
         n: 1,
     });
 
-    let step = "the seeker finds it and downloads a photo as it was uploaded";
-    let findings = seeker.get(step, &format!("/findings?order={order}"))?.checked(200)?;
+    let step = "the owner finds it and downloads a photo as it was uploaded";
+    let findings = owner.get(step, &format!("/findings?order={order}"))?.checked(200)?;
     let items = findings["items"].as_array().cloned().unwrap_or_default();
     let numbers: Vec<Option<u64>> = items.iter().map(|finding| finding["n"].as_u64()).collect();
     ensure_equal(step, vec![Some(1)], numbers)?;
-    let downloaded = seeker.get(step, &format!("{slots}/1/files/photos/1.jpg"))?.file()?;
+    let downloaded = owner.get(step, &format!("{slots}/1/files/photos/1.jpg"))?.file()?;
     ensure_equal(step, first_photo, downloaded.as_slice())?;
 
-    let step = "the finder releases the second slot";
+    let step = "the counterparty releases the second slot";
     let released = first.post(step, &format!("{slots}/2/release"), Payload::Empty)?.checked(200)?;
     ensure_equal(step, Some("released"), released["slot"]["state"].as_str())?;
     ledger.expect(Logged::SlotReleased {

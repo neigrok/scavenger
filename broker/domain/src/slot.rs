@@ -583,7 +583,7 @@ impl Slot {
         batch.write(Write::ChangedSlot(ready.clone()));
         batch.record(Event::FindingPosted {
             slot: ready.clone(),
-            seeker: order.seeker().clone(),
+            owner: order.owner().clone(),
         });
 
         Ok(Outcome::new(ready, batch))
@@ -795,7 +795,7 @@ mod tests {
 
         Order::new(
             OrderId::new(Uuid::from_u128(1)),
-            client("john-seeker"),
+            client("john"),
             datetime!(2026-01-01 9:00 UTC),
             terms,
             None,
@@ -892,7 +892,7 @@ mod tests {
     fn a_slot_takes_files_from_its_holder_while_open_and_names_compare_ignoring_case() {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
-        let jane = client("jane-finder");
+        let jane = client("jane");
         let order = camry_order();
         let order_id = OrderId::new(Uuid::from_u128(1));
         let n = SlotNumber::new(1);
@@ -967,7 +967,7 @@ mod tests {
         );
         assert_eq!(
             [
-                slot.check_upload(&order, &client("joe-finder"), "page.html", quarter_past).err(),
+                slot.check_upload(&order, &client("joe"), "page.html", quarter_past).err(),
                 slot.check_upload(&order, &jane, "page.html", eleven).err(),
                 ready.check_upload(&order, &jane, "page.html", quarter_past).err(),
                 slot.check_upload(&order, &jane, "../page.html", quarter_past).err(),
@@ -1015,7 +1015,7 @@ mod tests {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let half_past = datetime!(2026-01-01 9:30 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
-        let jane = client("jane-finder");
+        let jane = client("jane");
         let order = camry_order();
         let order_id = OrderId::new(Uuid::from_u128(1));
         let n = SlotNumber::new(1);
@@ -1058,7 +1058,7 @@ mod tests {
         assert_eq!(repeated, (expected.clone(), Batch::new()));
 
         let refusals = [
-            expected.release(&order, &client("joe-finder"), eleven).err(),
+            expected.release(&order, &client("joe"), eleven).err(),
             slot(Some(SlotEnd::Ready {
                 at: quarter_past,
                 envelope: camry_envelope(),
@@ -1096,7 +1096,7 @@ mod tests {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let half_past = datetime!(2026-01-01 9:30 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
-        let jane = client("jane-finder");
+        let jane = client("jane");
         let order = camry_order();
         let order_id = OrderId::new(Uuid::from_u128(1));
         let n = SlotNumber::new(1);
@@ -1168,7 +1168,7 @@ mod tests {
             batch.events(),
             [Event::FindingPosted {
                 slot: ready.clone(),
-                seeker: client("john-seeker"),
+                owner: client("john"),
             }]
         );
         assert_eq!(repeated, (ready.clone(), Batch::new()));
@@ -1240,7 +1240,7 @@ mod tests {
         let open = Slot::new(
             OrderId::new(Uuid::from_u128(1)),
             SlotNumber::new(1),
-            client("jane-finder"),
+            client("jane"),
             ReservationId::new(Uuid::from_u128(5)),
             datetime!(2026-01-01 9:10 UTC),
             None,

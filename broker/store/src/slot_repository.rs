@@ -130,7 +130,7 @@ impl PgSlotRepository {
              SELECT $1, n, $2, $3, 'open', $4 FROM generate_series($5::bigint, $6::bigint) AS n",
         )
         .bind(reservation.order_id().value())
-        .bind(reservation.finder().as_str())
+        .bind(reservation.counterparty().as_str())
         .bind(reservation.id().value())
         .bind(reservation.reserved_at())
         .bind(first)
@@ -247,8 +247,8 @@ fn matching_findings(select: &'static str, filter: &FindingFilter) -> QueryBuild
     if let Some(series) = filter.series {
         query.push(" AND series = ").push_bind(series.value());
     }
-    if let Some(finder) = &filter.finder {
-        query.push(" AND holder = ").push_bind(finder.as_str().to_string());
+    if let Some(counterparty) = &filter.counterparty {
+        query.push(" AND holder = ").push_bind(counterparty.as_str().to_string());
     }
     if let Some(reference) = &filter.reference {
         query.push(" AND ref = ").push_bind(reference.clone());

@@ -13,7 +13,7 @@ form_urlencoded = "1.2.3"
 futures-util.workspace = true
 maud = { version = "0.27.0", features = ["axum"] }
 reqwest.workspace = true
-seeker.workspace = true
+counterparty.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["serde"] }

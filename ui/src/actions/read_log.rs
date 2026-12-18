@@ -1,6 +1,6 @@
-use seeker::ids::Seq;
-use seeker::log::{Cursor, LoggedEvent};
-use seeker::port::{Broker, BrokerError, Window};
+use counterparty::placing::ids::Seq;
+use counterparty::placing::log::{Cursor, LoggedEvent};
+use counterparty::placing::port::{Broker, BrokerError, Window};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadLogError {

@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::batch::{Batch, Outcome, Write};
 use crate::client::ClientId;
+use crate::counterparty::{Counterparty, CounterpartyState};
 use crate::event::Event;
-use crate::finder::{Finder, FinderState};
 use crate::schedule::ScheduleId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -217,7 +217,7 @@ impl Answered {
     }
 }
 
-// a finder has looked through all its place has, or keeps missing some of it and says what
+// a counterparty that said yes has looked through all it can, or keeps missing some of it and says what
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looked {
     missed: Option<Reason>,
@@ -241,7 +241,7 @@ impl Looked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     order_id: OrderId,
-    finder: ClientId,
+    counterparty: ClientId,
     offered_at: OffsetDateTime,
     answered: Option<Answered>,
     looked: Option<Looked>,
@@ -252,13 +252,13 @@ pub struct Offer {
 impl Offer {
     pub fn new(
         order_id: OrderId,
-        finder: ClientId,
+        counterparty: ClientId,
         offered_at: OffsetDateTime,
         answered: Option<Answered>,
     ) -> Self {
         Self {
             order_id,
-            finder,
+            counterparty,
             offered_at,
             answered,
             looked: None,
@@ -283,8 +283,8 @@ impl Offer {
         self.order_id
     }
 
-    pub fn finder(&self) -> &ClientId {
-        &self.finder
+    pub fn counterparty(&self) -> &ClientId {
+        &self.counterparty
     }
 
     pub fn offered_at(&self) -> OffsetDateTime {
@@ -372,7 +372,7 @@ pub enum Publication {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Order {
     id: OrderId,
-    seeker: ClientId,
+    owner: ClientId,
     series: Option<ScheduleId>,
     published_at: OffsetDateTime,
     terms: OrderTerms,
@@ -384,7 +384,7 @@ pub struct Order {
 impl Order {
     pub fn new(
         id: OrderId,
-        seeker: ClientId,
+        owner: ClientId,
         published_at: OffsetDateTime,
         terms: OrderTerms,
         end: Option<OrderEnd>,
@@ -393,7 +393,7 @@ impl Order {
     ) -> Self {
         Self {
             id,
-            seeker,
+            owner,
             series: None,
             published_at,
             terms,
@@ -411,8 +411,8 @@ impl Order {
         self.id
     }
 
-    pub fn seeker(&self) -> &ClientId {
-        &self.seeker
+    pub fn owner(&self) -> &ClientId {
+        &self.owner
     }
 
     pub fn series(&self) -> Option<ScheduleId> {
@@ -439,8 +439,8 @@ impl Order {
         &self.offers
     }
 
-    pub fn offer(&self, finder: &ClientId) -> Option<&Offer> {
-        self.offers.iter().find(|offer| &offer.finder == finder)
+    pub fn offer(&self, counterparty: &ClientId) -> Option<&Offer> {
+        self.offers.iter().find(|offer| &offer.counterparty == counterparty)
     }
 
     pub fn summary(&self, now: OffsetDateTime) -> Summary {
@@ -466,17 +466,17 @@ impl Order {
     pub fn publish(
         existing: Option<Order>,
         id: OrderId,
-        seeker: ClientId,
+        owner: ClientId,
         series: Option<ScheduleId>,
         terms: OrderTerms,
-        finders: &[Finder],
+        counterparties: &[Counterparty],
         now: OffsetDateTime,
     ) -> Result<Outcome<Publication>, PublishError> {
         if let Some(order) = existing {
-            if order.seeker != seeker {
+            if order.owner != owner {
                 return Err(PublishError::PublishedByAnother {
                     id,
-                    seeker: order.seeker,
+                    owner: order.owner,
                 });
             }
 
@@ -494,13 +494,15 @@ impl Order {
             });
         }
 
-        let offers = finders
+        // an order is offered to every registered counterparty but its owner
+        let offers = counterparties
             .iter()
-            .filter(|finder| finder.state() == FinderState::Registered)
-            .map(|finder| Offer::new(id, finder.id().clone(), now, None))
+            .filter(|counterparty| counterparty.state() == CounterpartyState::Registered)
+            .filter(|counterparty| counterparty.id() != &owner)
+            .map(|counterparty| Offer::new(id, counterparty.id().clone(), now, None))
             .collect();
-        let order = Order::new(id, seeker, now, terms, None, SlotNumber::new(1), offers)
-            .with_series(series);
+        let order =
+            Order::new(id, owner, now, terms, None, SlotNumber::new(1), offers).with_series(series);
 
         let mut batch = Batch::new();
         batch.write(Write::NewOrder(order.clone()));
@@ -514,15 +516,15 @@ impl Order {
 
     pub fn answer(
         self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         answer: Answer,
         reason: Option<Reason>,
         now: OffsetDateTime,
     ) -> Result<Outcome<Order>, AnswerError> {
-        let Some(offer) = self.offer(finder) else {
+        let Some(offer) = self.offer(counterparty) else {
             return Err(AnswerError::NotInAudience {
                 id: self.id,
-                finder: finder.clone(),
+                counterparty: counterparty.clone(),
             });
         };
 
@@ -567,14 +569,14 @@ impl Order {
     // a look that missed something may still come to be a whole one, and a whole one stays it
     pub fn mark_looked(
         self,
-        finder: &ClientId,
+        counterparty: &ClientId,
         missed: Option<Reason>,
         now: OffsetDateTime,
     ) -> Result<Outcome<Order>, LookedError> {
-        let Some(offer) = self.offer(finder) else {
+        let Some(offer) = self.offer(counterparty) else {
             return Err(LookedError::NotInAudience {
                 id: self.id,
-                finder: finder.clone(),
+                counterparty: counterparty.clone(),
             });
         };
 
@@ -615,10 +617,10 @@ impl Order {
     }
 
     pub fn cancel(self, by: &ClientId, now: OffsetDateTime) -> Result<Outcome<Order>, CancelError> {
-        if &self.seeker != by {
+        if &self.owner != by {
             return Err(CancelError::NotOwner {
                 id: self.id,
-                seeker: self.seeker,
+                owner: self.owner,
             });
         }
 
@@ -632,12 +634,15 @@ impl Order {
         }
     }
 
-    pub fn offer_to(self, finder: &ClientId, now: OffsetDateTime) -> Outcome<Order> {
-        if self.state(now) != OrderState::Active || self.offer(finder).is_some() {
+    pub fn offer_to(self, counterparty: &ClientId, now: OffsetDateTime) -> Outcome<Order> {
+        if self.state(now) != OrderState::Active
+            || self.offer(counterparty).is_some()
+            || &self.owner == counterparty
+        {
             return Outcome::new(self, Batch::new());
         }
 
-        let offer = Offer::new(self.id, finder.clone(), now, None);
+        let offer = Offer::new(self.id, counterparty.clone(), now, None);
         let mut offers = self.offers;
         offers.push(offer.clone());
 
@@ -661,7 +666,7 @@ impl Order {
             .offers
             .into_iter()
             .map(|offer| {
-                if offer.finder == changed.finder {
+                if offer.counterparty == changed.counterparty {
                     return changed.clone();
                 }
 
@@ -703,7 +708,7 @@ impl Order {
 pub struct Reservation {
     id: ReservationId,
     order_id: OrderId,
-    finder: ClientId,
+    counterparty: ClientId,
     first: SlotNumber,
     count: u32,
     reserved_at: OffsetDateTime,
@@ -719,7 +724,7 @@ impl Reservation {
     pub fn new(
         id: ReservationId,
         order_id: OrderId,
-        finder: ClientId,
+        counterparty: ClientId,
         first: SlotNumber,
         count: u32,
         reserved_at: OffsetDateTime,
@@ -727,7 +732,7 @@ impl Reservation {
         Self {
             id,
             order_id,
-            finder,
+            counterparty,
             first,
             count,
             reserved_at,
@@ -742,8 +747,8 @@ impl Reservation {
         self.order_id
     }
 
-    pub fn finder(&self) -> &ClientId {
-        &self.finder
+    pub fn counterparty(&self) -> &ClientId {
+        &self.counterparty
     }
 
     pub fn first(&self) -> SlotNumber {
@@ -769,7 +774,7 @@ impl Reservation {
         order: Option<Order>,
         id: ReservationId,
         order_id: OrderId,
-        finder: &ClientId,
+        counterparty: &ClientId,
         count: u32,
         now: OffsetDateTime,
     ) -> Result<Outcome<Reserved>, ReserveError> {
@@ -781,10 +786,10 @@ impl Reservation {
                 });
             }
 
-            if &existing.finder != finder {
+            if &existing.counterparty != counterparty {
                 return Err(ReserveError::ByAnother {
                     id,
-                    finder: existing.finder,
+                    counterparty: existing.counterparty,
                 });
             }
 
@@ -802,10 +807,10 @@ impl Reservation {
             return Err(ReserveError::UnknownOrder(order_id));
         };
 
-        let Some(offer) = order.offer(finder) else {
+        let Some(offer) = order.offer(counterparty) else {
             return Err(ReserveError::NotInAudience {
                 id: order_id,
-                finder: finder.clone(),
+                counterparty: counterparty.clone(),
             });
         };
 
@@ -829,8 +834,14 @@ impl Reservation {
             return Err(ReserveError::Count(count));
         }
 
-        let reservation =
-            Reservation::new(id, order_id, finder.clone(), order.next_slot, count, now);
+        let reservation = Reservation::new(
+            id,
+            order_id,
+            counterparty.clone(),
+            order.next_slot,
+            count,
+            now,
+        );
         let next_slot = SlotNumber::new(order.next_slot.value() + u64::from(count));
         let reserved = Offer {
             slots_open: offer.slots_open + count,
@@ -852,8 +863,8 @@ impl Reservation {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PublishError {
-    #[error("order {} was published by {}", .id.value(), .seeker.as_str())]
-    PublishedByAnother { id: OrderId, seeker: ClientId },
+    #[error("order {} was published by {}", .id.value(), .owner.as_str())]
+    PublishedByAnother { id: OrderId, owner: ClientId },
     #[error("order {} was published with another body", .0.value())]
     PublishedWithAnotherBody(OrderId),
     #[error("active_until {active_until} has passed: it is {now} now")]
@@ -865,8 +876,8 @@ pub enum PublishError {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AnswerError {
-    #[error("order {} isn't offered to {}", .id.value(), .finder.as_str())]
-    NotInAudience { id: OrderId, finder: ClientId },
+    #[error("order {} isn't offered to {}", .id.value(), .counterparty.as_str())]
+    NotInAudience { id: OrderId, counterparty: ClientId },
     #[error("order {} is {} and takes no answers", .id.value(), .state.name())]
     OrderNotActive { id: OrderId, state: OrderState },
     #[error(
@@ -883,11 +894,11 @@ pub enum AnswerError {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LookedError {
-    #[error("order {} isn't offered to {}", .id.value(), .finder.as_str())]
-    NotInAudience { id: OrderId, finder: ClientId },
+    #[error("order {} isn't offered to {}", .id.value(), .counterparty.as_str())]
+    NotInAudience { id: OrderId, counterparty: ClientId },
     #[error("order {} is {}, and nobody looks for it any more", .id.value(), .state.name())]
     OrderNotActive { id: OrderId, state: OrderState },
-    #[error("order {} has no yes from this finder, and only a yes looks", .id.value())]
+    #[error("order {} has no yes from this counterparty, and only a yes looks", .id.value())]
     NeedsYes { id: OrderId, answer: Option<Answer> },
     #[error("missed must be 1 to 2000 bytes long, not {0}")]
     MissedLength(usize),
@@ -895,8 +906,8 @@ pub enum LookedError {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CancelError {
-    #[error("order {} belongs to {}", .id.value(), .seeker.as_str())]
-    NotOwner { id: OrderId, seeker: ClientId },
+    #[error("order {} belongs to {}", .id.value(), .owner.as_str())]
+    NotOwner { id: OrderId, owner: ClientId },
     #[error("order {} is {} and can't be cancelled", .id.value(), .state.name())]
     OrderNotActive { id: OrderId, state: OrderState },
 }
@@ -908,17 +919,20 @@ pub enum ReserveError {
         id: ReservationId,
         order_id: OrderId,
     },
-    #[error("reservation {} was made by {}", .id.value(), .finder.as_str())]
-    ByAnother { id: ReservationId, finder: ClientId },
+    #[error("reservation {} was made by {}", .id.value(), .counterparty.as_str())]
+    ByAnother {
+        id: ReservationId,
+        counterparty: ClientId,
+    },
     #[error("reservation {} holds {count} slots", .id.value())]
     AnotherCount { id: ReservationId, count: u32 },
     #[error("no order {}", .0.value())]
     UnknownOrder(OrderId),
-    #[error("order {} isn't offered to {}", .id.value(), .finder.as_str())]
-    NotInAudience { id: OrderId, finder: ClientId },
+    #[error("order {} isn't offered to {}", .id.value(), .counterparty.as_str())]
+    NotInAudience { id: OrderId, counterparty: ClientId },
     #[error("order {} is {} and takes no reservations", .id.value(), .state.name())]
     OrderNotActive { id: OrderId, state: OrderState },
-    #[error("order {} has no yes from this finder, and only a yes reserves slots", .id.value())]
+    #[error("order {} has no yes from this counterparty, and only a yes reserves slots", .id.value())]
     NeedsYes { id: OrderId, answer: Option<Answer> },
     #[error("count must be 1 to 1000, not {0}")]
     Count(u32),
@@ -937,17 +951,17 @@ mod tests {
     };
     use crate::batch::{Batch, Write};
     use crate::client::ClientId;
+    use crate::counterparty::{Counterparty, CounterpartyState, Profile};
     use crate::event::Event;
-    use crate::finder::{Finder, FinderState, Profile};
 
     fn client(id: &str) -> ClientId {
         ClientId::new(id.to_string())
     }
 
-    fn finder(id: &str, state: FinderState) -> Finder {
-        let profile = Profile::new(format!("Finder {id}"), None);
+    fn counterparty(id: &str, state: CounterpartyState) -> Counterparty {
+        let profile = Profile::new(format!("Counterparty {id}"), None);
 
-        Finder::new(client(id), profile, datetime!(2026-01-01 8:00 UTC), state)
+        Counterparty::new(client(id), profile, datetime!(2026-01-01 8:00 UTC), state)
     }
 
     fn terms(text: &str, canonical: &str) -> OrderTerms {
@@ -959,13 +973,13 @@ mod tests {
     fn camry_order() -> Order {
         let order_id = OrderId::new(Uuid::from_u128(1));
         let nine = datetime!(2026-01-01 9:00 UTC);
-        let offers = ["jane-finder", "joe-finder"]
-            .map(|finder| Offer::new(order_id, client(finder), nine, None))
+        let offers = ["jane", "joe"]
+            .map(|counterparty| Offer::new(order_id, client(counterparty), nine, None))
             .to_vec();
 
         Order::new(
             order_id,
-            client("john-seeker"),
+            client("john"),
             nine,
             terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#),
             None,
@@ -975,13 +989,15 @@ mod tests {
     }
 
     #[test]
-    fn publishing_offers_the_order_to_registered_finders_and_answers_a_repeat_with_it() {
+    fn publishing_offers_the_order_to_registered_counterparties_but_its_owner_and_answers_a_repeat_with_it()
+     {
         let id = OrderId::new(Uuid::from_u128(1));
         let nine = datetime!(2026-01-01 9:00 UTC);
-        let finders = [
-            finder("jane-finder", FinderState::Registered),
-            finder("gone-finder", FinderState::Unregistered),
-            finder("joe-finder", FinderState::Registered),
+        let counterparties = [
+            counterparty("jane", CounterpartyState::Registered),
+            counterparty("gone", CounterpartyState::Unregistered),
+            counterparty("john", CounterpartyState::Registered),
+            counterparty("joe", CounterpartyState::Registered),
         ];
         let sent = terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#);
         let resent = terms(r#"{ "want" : "Camry" }"#, r#"{"want":"Camry"}"#);
@@ -990,7 +1006,7 @@ mod tests {
         let unseen = OrderId::new(Uuid::from_u128(2));
 
         let (published, published_batch) =
-            Order::publish(None, id, client("john-seeker"), None, sent, &finders, nine)
+            Order::publish(None, id, client("john"), None, sent, &counterparties, nine)
                 .unwrap()
                 .into_parts();
         let Publication::New(order) = published else {
@@ -999,35 +1015,35 @@ mod tests {
         let repeat = Order::publish(
             Some(order.clone()),
             id,
-            client("john-seeker"),
+            client("john"),
             None,
             resent,
-            &finders,
+            &counterparties,
             datetime!(2026-01-01 11:00 UTC),
         );
         let another_body = Order::publish(
             Some(order.clone()),
             id,
-            client("john-seeker"),
+            client("john"),
             None,
             changed.clone(),
-            &finders,
+            &counterparties,
             nine,
         );
-        let another_seeker = Order::publish(
+        let another_owner = Order::publish(
             Some(order.clone()),
             id,
-            client("mary-seeker"),
+            client("mary"),
             None,
             changed,
-            &finders,
+            &counterparties,
             nine,
         );
-        let past = Order::publish(None, id, client("john-seeker"), None, late, &finders, nine);
+        let past = Order::publish(None, id, client("john"), None, late, &counterparties, nine);
         let (unoffered, _) = Order::publish(
             None,
             unseen,
-            client("john-seeker"),
+            client("john"),
             None,
             terms(r#"{"want": "Camry"}"#, r#"{"want":"Camry"}"#),
             &[],
@@ -1060,10 +1076,10 @@ mod tests {
             Some(PublishError::PublishedWithAnotherBody(id))
         );
         assert_eq!(
-            another_seeker.err(),
+            another_owner.err(),
             Some(PublishError::PublishedByAnother {
                 id,
-                seeker: client("john-seeker")
+                owner: client("john")
             })
         );
         assert_eq!(
@@ -1090,49 +1106,38 @@ mod tests {
     fn an_answer_is_judged_repeat_first_then_closed_then_final_then_by_its_reason() {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
-        let jane = client("jane-finder");
+        let jane = client("jane");
         let order_id = OrderId::new(Uuid::from_u128(1));
-        let answer = |order: Order, finder: &str, answer, reason: Option<&str>, now| {
+        let answer = |order: Order, counterparty: &str, answer, reason: Option<&str>, now| {
             let reason = reason.map(|reason| Reason::new(reason.to_string()));
-            order.answer(&client(finder), answer, reason, now).map(|outcome| outcome.into_parts())
+            order
+                .answer(&client(counterparty), answer, reason, now)
+                .map(|outcome| outcome.into_parts())
         };
 
-        let (yes, yes_batch) = answer(
-            camry_order(),
-            "jane-finder",
-            Answer::Yes,
-            None,
-            quarter_past,
-        )
-        .unwrap();
+        let (yes, yes_batch) =
+            answer(camry_order(), "jane", Answer::Yes, None, quarter_past).unwrap();
 
-        let repeat_after_close = answer(yes.clone(), "jane-finder", Answer::Yes, None, eleven);
-        let change_after_close =
-            answer(yes.clone(), "jane-finder", Answer::No, Some("Sold"), eleven);
+        let repeat_after_close = answer(yes.clone(), "jane", Answer::Yes, None, eleven);
+        let change_after_close = answer(yes.clone(), "jane", Answer::No, Some("Sold"), eleven);
 
-        let change = answer(
-            yes.clone(),
-            "jane-finder",
-            Answer::No,
-            Some("Sold"),
-            quarter_past,
-        );
+        let change = answer(yes.clone(), "jane", Answer::No, Some("Sold"), quarter_past);
         let other_reason = answer(
             yes.clone(),
-            "jane-finder",
+            "jane",
             Answer::Yes,
             Some("Have a few"),
             quarter_past,
         );
-        let bare_no = answer(yes.clone(), "joe-finder", Answer::No, None, quarter_past);
+        let bare_no = answer(yes.clone(), "joe", Answer::No, None, quarter_past);
         let long_no = answer(
             yes.clone(),
-            "joe-finder",
+            "joe",
             Answer::No,
             Some(&"a".repeat(2001)),
             quarter_past,
         );
-        let stranger = answer(yes.clone(), "zoe-finder", Answer::Yes, None, quarter_past);
+        let stranger = answer(yes.clone(), "zoe", Answer::Yes, None, quarter_past);
 
         let answered = yes.offer(&jane).unwrap().clone();
         assert_eq!(
@@ -1174,22 +1179,23 @@ mod tests {
                 Some(AnswerError::ReasonLength(2001)),
                 Some(AnswerError::NotInAudience {
                     id: order_id,
-                    finder: client("zoe-finder")
+                    counterparty: client("zoe")
                 }),
             ]
         );
     }
 
     #[test]
-    fn a_finder_that_said_yes_tells_how_its_look_went_until_it_is_through_or_the_order_closes() {
+    fn a_counterparty_that_said_yes_tells_how_its_look_went_until_it_is_through_or_the_order_closes()
+     {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let half_past = datetime!(2026-01-01 9:30 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
         let order_id = OrderId::new(Uuid::from_u128(1));
-        let jane = client("jane-finder");
-        let looked = |order: &Order, finder: &str, missed: Option<&str>, now| {
+        let jane = client("jane");
+        let looked = |order: &Order, counterparty: &str, missed: Option<&str>, now| {
             let missed = missed.map(|missed| Reason::new(missed.to_string()));
-            let outcome = order.clone().mark_looked(&client(finder), missed, now);
+            let outcome = order.clone().mark_looked(&client(counterparty), missed, now);
 
             outcome.map(|outcome| outcome.into_parts())
         };
@@ -1197,8 +1203,8 @@ mod tests {
         let (yes, _) =
             camry_order().answer(&jane, Answer::Yes, None, quarter_past).unwrap().into_parts();
         let (missing, missed_batch) =
-            looked(&yes, "jane-finder", Some("Turned away"), quarter_past).unwrap();
-        let (looked_through, batch) = looked(&missing, "jane-finder", None, half_past).unwrap();
+            looked(&yes, "jane", Some("Turned away"), quarter_past).unwrap();
+        let (looked_through, batch) = looked(&missing, "jane", None, half_past).unwrap();
 
         let missed_offer = missing.offer(&jane).unwrap().clone();
         let offer = looked_through.offer(&jane).unwrap().clone();
@@ -1216,36 +1222,26 @@ mod tests {
         );
         assert_eq!(
             [
-                looked(
-                    &missing,
-                    "jane-finder",
-                    Some("Turned away again"),
-                    half_past
-                ),
-                looked(
-                    &looked_through,
-                    "jane-finder",
-                    Some("Turned away"),
-                    half_past
-                ),
-                looked(&looked_through, "jane-finder", None, eleven),
+                looked(&missing, "jane", Some("Turned away again"), half_past),
+                looked(&looked_through, "jane", Some("Turned away"), half_past),
+                looked(&looked_through, "jane", None, eleven),
             ],
             [&missing, &looked_through, &looked_through]
                 .map(|unchanged| Ok((unchanged.clone(), Batch::new())))
         );
         assert_eq!(
             [
-                looked(&yes, "zoe-finder", None, half_past),
-                looked(&yes, "jane-finder", None, eleven),
-                looked(&missing, "jane-finder", None, eleven),
-                looked(&yes, "joe-finder", None, half_past),
-                looked(&yes, "jane-finder", Some(""), half_past),
+                looked(&yes, "zoe", None, half_past),
+                looked(&yes, "jane", None, eleven),
+                looked(&missing, "jane", None, eleven),
+                looked(&yes, "joe", None, half_past),
+                looked(&yes, "jane", Some(""), half_past),
             ]
             .map(Result::err),
             [
                 Some(LookedError::NotInAudience {
                     id: order_id,
-                    finder: client("zoe-finder")
+                    counterparty: client("zoe")
                 }),
                 Some(LookedError::OrderNotActive {
                     id: order_id,
@@ -1265,16 +1261,16 @@ mod tests {
     }
 
     #[test]
-    fn only_its_seeker_cancels_an_order_and_only_while_it_is_active() {
+    fn only_its_owner_cancels_an_order_and_only_while_it_is_active() {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
         let order_id = OrderId::new(Uuid::from_u128(1));
-        let john = client("john-seeker");
+        let john = client("john");
 
         let (cancelled, cancelled_batch) =
             camry_order().cancel(&john, quarter_past).unwrap().into_parts();
         let cancelled_again = cancelled.clone().cancel(&john, eleven);
-        let by_another = camry_order().cancel(&client("mary-seeker"), quarter_past);
+        let by_another = camry_order().cancel(&client("mary"), quarter_past);
         let after_expiry = camry_order().cancel(&john, eleven);
 
         assert_eq!(
@@ -1307,7 +1303,7 @@ mod tests {
             [
                 Some(CancelError::NotOwner {
                     id: order_id,
-                    seeker: john
+                    owner: john
                 }),
                 Some(CancelError::OrderNotActive {
                     id: order_id,
@@ -1330,15 +1326,15 @@ mod tests {
     #[test]
     fn every_run_of_answers_cancels_clock_steps_and_expiries_keeps_the_order_rules() {
         let steps = [
-            Step::Answer("jane-finder", Answer::Yes, None),
-            Step::Answer("jane-finder", Answer::No, Some("Sold")),
-            Step::Answer("joe-finder", Answer::No, None),
-            Step::Answer("zoe-finder", Answer::Yes, None),
-            Step::Offer("zoe-finder"),
-            Step::Looked("jane-finder", None),
-            Step::Looked("jane-finder", Some("Turned away")),
-            Step::Cancel("john-seeker"),
-            Step::Cancel("mary-seeker"),
+            Step::Answer("jane", Answer::Yes, None),
+            Step::Answer("jane", Answer::No, Some("Sold")),
+            Step::Answer("joe", Answer::No, None),
+            Step::Answer("zoe", Answer::Yes, None),
+            Step::Offer("zoe"),
+            Step::Looked("jane", None),
+            Step::Looked("jane", Some("Turned away")),
+            Step::Cancel("john"),
+            Step::Cancel("mary"),
             Step::Expire,
             Step::Clock(datetime!(2026-01-01 9:30 UTC)),
             Step::Clock(datetime!(2026-01-01 11:00 UTC)),
@@ -1346,14 +1342,14 @@ mod tests {
         let take = |order: Order, now: OffsetDateTime, step: Step| {
             let before = order.clone();
             let outcome = match step {
-                Step::Answer(finder, answer, reason) => {
+                Step::Answer(counterparty, answer, reason) => {
                     let reason = reason.map(|reason| Reason::new(reason.to_string()));
-                    order.answer(&client(finder), answer, reason, now).ok()
+                    order.answer(&client(counterparty), answer, reason, now).ok()
                 }
-                Step::Offer(finder) => Some(order.offer_to(&client(finder), now)),
-                Step::Looked(finder, missed) => {
+                Step::Offer(counterparty) => Some(order.offer_to(&client(counterparty), now)),
+                Step::Looked(counterparty, missed) => {
                     let missed = missed.map(|missed| Reason::new(missed.to_string()));
-                    order.mark_looked(&client(finder), missed, now).ok()
+                    order.mark_looked(&client(counterparty), missed, now).ok()
                 }
                 Step::Cancel(by) => order.cancel(&client(by), now).ok(),
                 Step::Expire => Some(order.expire(now)),
@@ -1365,7 +1361,7 @@ mod tests {
             };
 
             for offer in before.offers().iter().filter(|offer| offer.answered().is_some()) {
-                let kept = after.offer(offer.finder()).and_then(Offer::answered);
+                let kept = after.offer(offer.counterparty()).and_then(Offer::answered);
                 assert_eq!(kept, offer.answered(), "{step:?} changed a given answer");
             }
 
@@ -1418,27 +1414,30 @@ mod tests {
     }
 
     #[test]
-    fn a_reservation_is_judged_by_its_id_first_then_by_the_order_and_the_finders_yes() {
+    fn a_reservation_is_judged_by_its_id_first_then_by_the_order_and_the_counterparties_yes() {
         let quarter_past = datetime!(2026-01-01 9:15 UTC);
         let eleven = datetime!(2026-01-01 11:00 UTC);
         let order_id = OrderId::new(Uuid::from_u128(1));
         let elsewhere = OrderId::new(Uuid::from_u128(2));
         let first_id = ReservationId::new(Uuid::from_u128(10));
         let second_id = ReservationId::new(Uuid::from_u128(11));
-        let jane = client("jane-finder");
-        let reserve =
-            |existing: Option<Reservation>, order: Option<Order>, finder: &str, count, now| {
-                Reservation::reserve(
-                    existing,
-                    order,
-                    second_id,
-                    order_id,
-                    &client(finder),
-                    count,
-                    now,
-                )
-                .map(|outcome| outcome.into_parts())
-            };
+        let jane = client("jane");
+        let reserve = |existing: Option<Reservation>,
+                       order: Option<Order>,
+                       counterparty: &str,
+                       count,
+                       now| {
+            Reservation::reserve(
+                existing,
+                order,
+                second_id,
+                order_id,
+                &client(counterparty),
+                count,
+                now,
+            )
+            .map(|outcome| outcome.into_parts())
+        };
 
         let (jane_said_yes, _) =
             camry_order().answer(&jane, Answer::Yes, None, quarter_past).unwrap().into_parts();
@@ -1456,14 +1455,8 @@ mod tests {
         let Write::ChangedOrder(after_first) = first_batch.writes()[0].clone() else {
             panic!("a reservation changes its order first");
         };
-        let (second, _) = reserve(
-            None,
-            Some(after_first.clone()),
-            "jane-finder",
-            1,
-            quarter_past,
-        )
-        .unwrap();
+        let (second, _) =
+            reserve(None, Some(after_first.clone()), "jane", 1, quarter_past).unwrap();
 
         let Reserved::New(first) = first else {
             panic!("a first reservation is new");
@@ -1486,27 +1479,27 @@ mod tests {
         };
         assert_eq!(second.numbers(), [SlotNumber::new(3)]);
 
-        let repeat = |order_id, finder: &str, count| {
+        let repeat = |order_id, counterparty: &str, count| {
             Reservation::reserve(
                 Some(first.clone()),
                 None,
                 first_id,
                 order_id,
-                &client(finder),
+                &client(counterparty),
                 count,
                 eleven,
             )
             .map(|outcome| outcome.into_parts())
         };
         assert_eq!(
-            repeat(order_id, "jane-finder", 2),
+            repeat(order_id, "jane", 2),
             Ok((Reserved::Repeat(first.clone()), Batch::new()))
         );
         assert_eq!(
             [
-                repeat(elsewhere, "jane-finder", 2),
-                repeat(order_id, "joe-finder", 2),
-                repeat(order_id, "jane-finder", 3),
+                repeat(elsewhere, "jane", 2),
+                repeat(order_id, "joe", 2),
+                repeat(order_id, "jane", 3),
             ]
             .map(Result::err),
             [
@@ -1516,7 +1509,7 @@ mod tests {
                 }),
                 Some(ReserveError::ByAnother {
                     id: first_id,
-                    finder: jane.clone()
+                    counterparty: jane.clone()
                 }),
                 Some(ReserveError::AnotherCount {
                     id: first_id,
@@ -1528,7 +1521,7 @@ mod tests {
         let (joe_said_no, _) = after_first
             .clone()
             .answer(
-                &client("joe-finder"),
+                &client("joe"),
                 Answer::No,
                 Some(Reason::new("Sold".to_string())),
                 quarter_past,
@@ -1537,38 +1530,20 @@ mod tests {
             .into_parts();
         assert_eq!(
             [
-                reserve(None, None, "jane-finder", 1, quarter_past),
-                reserve(
-                    None,
-                    Some(after_first.clone()),
-                    "zoe-finder",
-                    1,
-                    quarter_past
-                ),
-                reserve(None, Some(after_first.clone()), "jane-finder", 1, eleven),
-                reserve(
-                    None,
-                    Some(after_first.clone()),
-                    "joe-finder",
-                    1,
-                    quarter_past
-                ),
-                reserve(None, Some(joe_said_no), "joe-finder", 1, quarter_past),
-                reserve(
-                    None,
-                    Some(after_first.clone()),
-                    "jane-finder",
-                    0,
-                    quarter_past
-                ),
-                reserve(None, Some(after_first), "jane-finder", 1001, quarter_past),
+                reserve(None, None, "jane", 1, quarter_past),
+                reserve(None, Some(after_first.clone()), "zoe", 1, quarter_past),
+                reserve(None, Some(after_first.clone()), "jane", 1, eleven),
+                reserve(None, Some(after_first.clone()), "joe", 1, quarter_past),
+                reserve(None, Some(joe_said_no), "joe", 1, quarter_past),
+                reserve(None, Some(after_first.clone()), "jane", 0, quarter_past),
+                reserve(None, Some(after_first), "jane", 1001, quarter_past),
             ]
             .map(Result::err),
             [
                 Some(ReserveError::UnknownOrder(order_id)),
                 Some(ReserveError::NotInAudience {
                     id: order_id,
-                    finder: client("zoe-finder")
+                    counterparty: client("zoe")
                 }),
                 Some(ReserveError::OrderNotActive {
                     id: order_id,

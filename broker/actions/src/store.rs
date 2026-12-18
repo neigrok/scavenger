@@ -4,8 +4,8 @@ use broker_domain::event::{Event, LogId, Seq};
 use time::OffsetDateTime;
 
 use crate::repositories::{
-    EventRepository, FinderRepository, OrderRepository, ReservationRepository, ScheduleRepository,
-    SlotFileRepository, SlotRepository,
+    CounterpartyRepository, EventRepository, OrderRepository, ReservationRepository,
+    ScheduleRepository, SlotFileRepository, SlotRepository,
 };
 
 #[async_trait]
@@ -24,7 +24,7 @@ pub trait Snapshot: Send + Sync {
 
     fn log_id(&self) -> LogId;
 
-    fn finders(&self) -> &dyn FinderRepository;
+    fn counterparties(&self) -> &dyn CounterpartyRepository;
 
     fn orders(&self) -> &dyn OrderRepository;
 

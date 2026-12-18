@@ -1,9 +1,9 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::orders::OrderState;
+use counterparty::placing::port::Window;
 use maud::{Markup, html};
-use seeker::orders::OrderState;
-use seeker::port::Window;
 
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrdersQueryIn, QueryIn};
@@ -72,7 +72,7 @@ fn orders_head(query: &OrdersQueryIn, note: Markup, filtered: bool) -> Markup {
                         }
                     }
                 }
-                label { "Seeker" input name="seeker" value=[query.seeker.as_deref()]; }
+                label { "Owner" input name="owner" value=[query.owner.as_deref()]; }
                 label { "Series" input name="series" value=[query.series.as_deref()]; }
                 button type="submit" { "Filter" }
                 @if filtered {

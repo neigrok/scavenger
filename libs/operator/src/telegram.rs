@@ -93,7 +93,7 @@ impl TelegramOperator {
                         Err(mpsc::error::TrySendError::Full(text)) => {
                             warn!(
                                 text,
-                                "the finder is busy, so a message to it is passed over"
+                                "the counterparty is busy, so a message to it is passed over"
                             );
                         }
                         Err(mpsc::error::TrySendError::Closed(_)) => return,

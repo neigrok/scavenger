@@ -1,0 +1,25 @@
+[package]
+name = "shopper-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+counterparty.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shopper-actions.workspace = true
+shopper-domain.workspace = true
+sqlx = { workspace = true, features = ["sqlite"] }
+time.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+shopper-actions = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

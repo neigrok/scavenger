@@ -3,13 +3,13 @@ use axum::extract::{Path, State};
 use broker_actions::schedules::pause_schedule::{PauseSchedule, PauseScheduleError};
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::SeekerCaller;
+use crate::identity::Caller;
 use crate::router::ApiState;
 use crate::schedules::schemas::{ScheduleAsOfOut, parsed_schedule_id};
 
 pub async fn post_schedule_pause(
     State(state): State<ApiState>,
-    seeker: SeekerCaller,
+    caller: Caller,
     Path(id): Path<String>,
 ) -> Result<Json<ScheduleAsOfOut>, ApiError> {
     let Some(schedule_id) = parsed_schedule_id(&id) else {
@@ -19,7 +19,7 @@ pub async fn post_schedule_pause(
         ));
     };
 
-    let schedule = PauseSchedule::new(state.store()).run(seeker.client().id(), schedule_id).await?;
+    let schedule = PauseSchedule::new(state.store()).run(caller.id(), schedule_id).await?;
 
     Ok(Json(ScheduleAsOfOut::from(schedule)))
 }

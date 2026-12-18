@@ -17,7 +17,7 @@ pub struct PgOfferRepository {
 #[derive(sqlx::FromRow)]
 pub struct OfferRow {
     order_id: Uuid,
-    finder: String,
+    counterparty: String,
     offered_at: OffsetDateTime,
     answer: Option<String>,
     reason: Option<String>,
@@ -62,7 +62,7 @@ impl TryFrom<OfferRow> for Offer {
 
         Ok(Offer::new(
             OrderId::new(row.order_id),
-            ClientId::new(row.finder),
+            ClientId::new(row.counterparty),
             row.offered_at,
             answered,
         )
@@ -78,9 +78,9 @@ impl PgOfferRepository {
     pub async fn insert(&self, offer: &Offer) -> Result<(), StoreError> {
         let mut transaction = self.transaction.lock().await?;
 
-        sqlx::query("INSERT INTO offers (order_id, finder, offered_at) VALUES ($1, $2, $3)")
+        sqlx::query("INSERT INTO offers (order_id, counterparty, offered_at) VALUES ($1, $2, $3)")
             .bind(offer.order_id().value())
-            .bind(offer.finder().as_str())
+            .bind(offer.counterparty().as_str())
             .bind(offer.offered_at())
             .execute(&mut **transaction)
             .await
@@ -97,10 +97,10 @@ impl PgOfferRepository {
         sqlx::query(
             "UPDATE offers \
              SET answer = $3, reason = $4, answered_at = $5, looked_at = $6, missed = $7 \
-             WHERE order_id = $1 AND finder = $2",
+             WHERE order_id = $1 AND counterparty = $2",
         )
         .bind(offer.order_id().value())
-        .bind(offer.finder().as_str())
+        .bind(offer.counterparty().as_str())
         .bind(answered.map(|answered| answered.answer().name()))
         .bind(answered.and_then(Answered::reason).map(Reason::as_str))
         .bind(answered.map(Answered::at))
@@ -121,7 +121,7 @@ impl PgOfferRepository {
             let mut transaction = self.transaction.lock().await?;
             let ids: Vec<Uuid> = order_ids.iter().map(|id| id.value()).collect();
             sqlx::query_as(
-                "SELECT order_id, finder, offered_at, answer, reason, answered_at, looked_at, missed \
+                "SELECT order_id, counterparty, offered_at, answer, reason, answered_at, looked_at, missed \
                  FROM offers WHERE order_id = ANY($1) ORDER BY position",
             )
             .bind(ids)
@@ -134,7 +134,7 @@ impl PgOfferRepository {
         let mut offers: HashMap<OrderId, Vec<Offer>> = HashMap::new();
         for row in rows {
             let offer = Offer::try_from(row)?;
-            let holder = (offer.order_id(), offer.finder().clone());
+            let holder = (offer.order_id(), offer.counterparty().clone());
             let counts = slot_counts.get(&holder).copied().unwrap_or_default();
 
             let offer = offer.with_slot_counts(counts.findings, counts.open);

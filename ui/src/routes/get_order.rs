@@ -1,8 +1,8 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
+use counterparty::placing::port::Window;
+use counterparty::placing::slots::Slot;
 use maud::html;
-use seeker::port::Window;
-use seeker::slots::Slot;
 
 use crate::newest_first::NewestFirst;
 use crate::routes::inputs::{OrderPath, PageQueryIn, QueryIn};

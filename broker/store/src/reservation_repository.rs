@@ -16,7 +16,7 @@ pub struct PgReservationRepository {
 pub struct ReservationRow {
     id: Uuid,
     order_id: Uuid,
-    finder: String,
+    counterparty: String,
     first_slot: i64,
     count: i32,
     reserved_at: OffsetDateTime,
@@ -38,7 +38,7 @@ impl TryFrom<ReservationRow> for Reservation {
         Ok(Reservation::new(
             ReservationId::new(row.id),
             OrderId::new(row.order_id),
-            ClientId::new(row.finder),
+            ClientId::new(row.counterparty),
             SlotNumber::new(first),
             count,
             row.reserved_at,
@@ -55,12 +55,12 @@ impl PgReservationRepository {
         let mut transaction = self.transaction.lock().await?;
 
         sqlx::query(
-            "INSERT INTO reservations (id, order_id, finder, first_slot, count, reserved_at) \
+            "INSERT INTO reservations (id, order_id, counterparty, first_slot, count, reserved_at) \
              VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(reservation.id().value())
         .bind(reservation.order_id().value())
-        .bind(reservation.finder().as_str())
+        .bind(reservation.counterparty().as_str())
         .bind(reservation.first().value() as i64)
         .bind(reservation.count() as i32)
         .bind(reservation.reserved_at())
@@ -78,7 +78,7 @@ impl ReservationRepository for PgReservationRepository {
         let mut transaction = self.transaction.lock().await?;
 
         let row: Option<ReservationRow> = sqlx::query_as(
-            "SELECT id, order_id, finder, first_slot, count, reserved_at FROM reservations \
+            "SELECT id, order_id, counterparty, first_slot, count, reserved_at FROM reservations \
              WHERE id = $1",
         )
         .bind(id.value())

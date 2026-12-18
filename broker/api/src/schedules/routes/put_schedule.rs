@@ -5,14 +5,14 @@ use broker_actions::schedules::put_schedule::{PutSchedule, PutScheduleError};
 use broker_domain::schedule::Saved;
 
 use crate::api_error::{ApiError, ErrorCode};
-use crate::identity::SeekerCaller;
+use crate::identity::Caller;
 use crate::inputs::JsonBody;
 use crate::router::ApiState;
 use crate::schedules::schemas::{ScheduleAsOfOut, ScheduleIn, parsed_schedule_id};
 
 pub async fn put_schedule(
     State(state): State<ApiState>,
-    seeker: SeekerCaller,
+    caller: Caller,
     Path(id): Path<String>,
     body: JsonBody,
 ) -> Result<(StatusCode, Json<ScheduleAsOfOut>), ApiError> {
@@ -25,8 +25,7 @@ pub async fn put_schedule(
         ));
     };
 
-    let saved =
-        PutSchedule::new(state.store()).run(seeker.client().id(), schedule_id, terms).await?;
+    let saved = PutSchedule::new(state.store()).run(caller.id(), schedule_id, terms).await?;
 
     let events_seq = saved.events_seq();
     match saved.into_value() {

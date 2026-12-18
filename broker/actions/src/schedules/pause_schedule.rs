@@ -25,7 +25,7 @@ impl<'a> PauseSchedule<'a> {
 
     pub async fn run(
         &self,
-        seeker: &ClientId,
+        owner: &ClientId,
         id: ScheduleId,
     ) -> Result<AsOf<Schedule>, PauseScheduleError> {
         let turn = WriteTurn::begin(self.store).await?;
@@ -34,7 +34,7 @@ impl<'a> PauseSchedule<'a> {
         let Some(schedule) = turn.schedules().find(id).await? else {
             return Err(PauseScheduleError::NotFound(id));
         };
-        let paused = schedule.pause(seeker)?;
+        let paused = schedule.pause(owner)?;
 
         let (schedule, batch) = paused.into_parts();
         let events_seq = turn.commit(batch).await?;
