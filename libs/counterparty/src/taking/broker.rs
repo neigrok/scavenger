@@ -373,10 +373,27 @@ pub struct Envelope {
 }
 
 impl Envelope {
+    // the broker takes a title of one line and at most this many bytes
+    const TITLE: usize = 300;
+
+    // a title made of another's words, as a model's, is put on one line and cut to fit, so the broker always takes it
     pub fn new(observed_at: OffsetDateTime, title: &str) -> Self {
+        let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = match line.len() <= Self::TITLE {
+            true => line,
+            false => {
+                let room = Self::TITLE - '…'.len_utf8();
+                let fitting =
+                    line.char_indices().take_while(|(at, letter)| at + letter.len_utf8() <= room);
+                let cut = fitting.map(|(_, letter)| letter).collect::<String>();
+
+                format!("{}…", cut.trim_end())
+            }
+        };
+
         Self {
             observed_at,
-            title: title.to_owned(),
+            title,
             url: None,
             reference: None,
             roles: BTreeMap::new(),
@@ -534,6 +551,21 @@ mod tests {
         assert_eq!(
             reservations.map(|reservation| reservation == report),
             [true, false, false, false]
+        );
+    }
+    #[test]
+    fn a_title_is_put_on_one_line_and_cut_to_the_bytes_the_broker_takes_without_splitting_a_letter()
+    {
+        let at = OffsetDateTime::UNIX_EPOCH;
+
+        let short = Envelope::new(at, "Market: baby car seat,\n 12 listings");
+        let long = Envelope::new(at, &format!("Market: {}", "автолюлька ".repeat(40)));
+
+        assert_eq!(short.title(), "Market: baby car seat, 12 listings");
+        assert_eq!(long.title().len(), 300);
+        assert_eq!(
+            long.title(),
+            format!("Market: {}…", "автолюлька ".repeat(13) + "автолюль")
         );
     }
 }
