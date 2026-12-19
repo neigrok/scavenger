@@ -38,7 +38,7 @@ impl<'a> LlmReader<'a> {
     // answers
     pub fn shown(read: &ThreadsRead) -> String {
         let threads = read.threads().iter().zip(1..).map(|(thread, number)| {
-            let found = thread.found();
+            let post = thread.post();
             let messages = thread.messages().iter().zip(1..).map(|(message, number)| {
                 format!(
                     "{}[{number}] u/{}, {} points, {}: {}",
@@ -51,10 +51,9 @@ impl<'a> LlmReader<'a> {
             });
 
             format!(
-                "Thread {number}: \"{}\" in r/{}, {} replies\n{}",
-                found.title(),
-                found.subreddit(),
-                found.replies(),
+                "Thread {number}: \"{}\" in r/{}\n{}",
+                post.title(),
+                post.subreddit(),
                 messages.collect::<Vec<_>>().join("\n")
             )
         });
@@ -83,13 +82,15 @@ impl Reader for LlmReader<'_> {
     }
 
     async fn report(&self, inquiry: &Inquiry, read: &ThreadsRead) -> Result<Report, ReadError> {
+        // the threads first and the questions last, so that the model reads what it answers, and the language it
+        // answers in, right before it writes
         let prompt = Prompt::new(
             REPORTING.to_owned(),
             String::new(),
             format!(
-                "{}\n\nThreads:\n\n{}",
-                Self::asked(inquiry),
-                Self::shown(read)
+                "Threads:\n\n{}\n\n{}",
+                Self::shown(read),
+                Self::asked(inquiry)
             ),
             AnsweredIn::schema(inquiry.questions().len()),
         );
@@ -112,7 +113,7 @@ mod tests {
 
     use counterparty_domain::report::Claim;
     use llm::LlmError;
-    use reddit_domain::thread::{Found, Message, Thread, ThreadId};
+    use reddit_domain::thread::{Message, Post, RedditId, Reply, Thread};
     use time::macros::datetime;
 
     use super::*;
@@ -141,47 +142,55 @@ mod tests {
         let model = ScriptedModel::default();
         let questions = ["Was it recalled?", "What breaks?"].map(str::to_owned);
         let inquiry = Inquiry::new("Big stroller", &questions);
-        let found = Found::new(
-            ThreadId::new("1abc").unwrap(),
+
+        let id = |id: &str| RedditId::new(id).unwrap();
+        let url = "https://www.reddit.com/r/strollers/comments/1abc/big/";
+        let said = |author: &str, text: &str, score: i64, url: &str| {
+            Message::new(author, text, score, datetime!(2024-08-27 10:00 UTC), url)
+        };
+        let post = Post::new(
+            id("1abc"),
             "strollers",
             "Big stroller after a year?",
-            12,
             false,
+            3,
+            said("john_doe", "How is it?", 20, url),
         );
-        let url = "https://www.reddit.com/r/strollers/comments/1abc/big/";
-        let said = |author: &str, text: &str, url: &str, depth: usize| {
-            Message::new(
-                author,
-                text,
-                10,
-                datetime!(2024-08-27 10:00 UTC),
-                url,
-                depth,
-            )
-        };
         let replies = [
-            said(
-                "jane_doe",
-                "Has the wheel held up?",
-                &format!("{url}c1/"),
-                1,
+            Reply::new(
+                id("c1"),
+                id("1abc"),
+                said(
+                    "jane_doe",
+                    "Has the wheel held up?",
+                    10,
+                    &format!("{url}c1/"),
+                ),
             ),
-            said("john_doe", "The wheel squeaks.", &format!("{url}c2/"), 2),
+            Reply::new(
+                id("c2"),
+                id("c1"),
+                said("john_doe", "The wheel squeaks.", 5, &format!("{url}c2/")),
+            ),
+            Reply::new(
+                id("c3"),
+                id("1abc"),
+                said("jack_doe", "Never had a problem.", 3, &format!("{url}c3/")),
+            ),
         ];
-        let thread = Thread::new(found, said("john_doe", "How is it?", url, 0), &replies);
-        let read = ThreadsRead::new(vec![thread]);
+        let read = ThreadsRead::new(vec![Thread::new(post, &replies)]);
 
         let report = LlmReader::new(&model).report(&inquiry, &read).await.unwrap();
 
         assert_eq!(
             *model.asked.lock().unwrap(),
-            [
-                "The thing: Big stroller\n\nQuestions:\n1. Was it recalled?\n2. What breaks?\n\nThreads:\n\n\
-              Thread 1: \"Big stroller after a year?\" in r/strollers, 12 replies\n\
-              [1] u/john_doe, 10 points, Aug 2024: How is it?\n  \
+            ["Threads:\n\n\
+              Thread 1: \"Big stroller after a year?\" in r/strollers\n\
+              [1] u/john_doe, 20 points, Aug 2024: How is it?\n  \
               [2] u/jane_doe, 10 points, Aug 2024: Has the wheel held up?\n    \
-              [3] u/john_doe, 10 points, Aug 2024: The wheel squeaks."
-            ]
+              [3] u/john_doe, 5 points, Aug 2024: The wheel squeaks.\n  \
+              [4] u/jack_doe, 3 points, Aug 2024: Never had a problem.\n\n\
+              The thing: Big stroller\n\nQuestions:\n1. Was it recalled?\n2. What breaks?"]
         );
         assert_eq!(report.answers()[0].claims(), []);
         assert_eq!(report.answers()[1].in_short(), Some("The wheel."));

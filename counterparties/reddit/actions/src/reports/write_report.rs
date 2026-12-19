@@ -5,7 +5,8 @@ use counterparty::taking::open_orders::OpenOrder;
 use counterparty_domain::report::{Inquiry, Report, Searches};
 use futures_util::future::join_all;
 use reddit_domain::read::ThreadsRead;
-use reddit_domain::shortlist::Shortlist;
+use reddit_domain::search::{Query, Searched, Shortlist};
+use reddit_domain::thread::Thread;
 use time::OffsetDateTime;
 use tracing::{info, warn};
 
@@ -41,17 +42,18 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
 
         let inquiry = order.query();
         let written = self.reader.searches(inquiry).await?;
-        let searches = Searches::new(inquiry, &written);
+        let searches = Searches::written(inquiry, &written);
+        let queries =
+            searches.queries().iter().map(|written| Query::new(written)).collect::<Vec<_>>();
 
         // a search or a thread that fails is passed over, unless all do: then Reddit turns the counterparty away, and
         // the look is tried again
         let mut searched = Vec::new();
         let mut failures = Vec::new();
-        for result in
-            join_all(searches.queries().iter().map(|query| self.reddit.search(query))).await
-        {
+        let found = join_all(queries.iter().map(|query| self.reddit.search(query))).await;
+        for (query, result) in queries.into_iter().zip(found) {
             match result {
-                Ok(found) => searched.push(found),
+                Ok(posts) => searched.push(Searched::new(query, posts)),
                 Err(error) => failures.push(error),
             }
         }
@@ -61,13 +63,26 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
             return Err(error.into());
         }
 
+        // archives count a post's replies when they archive it, often before anybody replied: counted again, the
+        // shortlist can tell a thread from a question. Uncounted, it goes by what the archives had
+        let posts = searched.iter().flat_map(Searched::posts).cloned().collect::<Vec<_>>();
+        let searched = match self.reddit.recount(&posts).await {
+            Ok(recounted) => {
+                searched.into_iter().map(|searched| searched.recounted(&recounted)).collect()
+            }
+            Err(error) => {
+                warn!(order = %order.id(), %error, "replies not counted again on Reddit");
+                searched
+            }
+        };
+
         let shortlist = Shortlist::new(&searched);
         let mut threads = Vec::new();
-        for result in
-            join_all(shortlist.threads().iter().map(|found| self.reddit.read(found))).await
-        {
+        let replied =
+            join_all(shortlist.posts().iter().map(|post| self.reddit.replies(post))).await;
+        for (post, result) in shortlist.posts().iter().zip(replied) {
             match result {
-                Ok(thread) => threads.push(thread),
+                Ok(replies) => threads.push(Thread::new(post.clone(), &replies)),
                 Err(error) => failures.push(error),
             }
         }
@@ -81,7 +96,8 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
             warn!(order = %order.id(), %error, "passed over on Reddit");
         }
 
-        // with nothing to read, each question stands without a claim: that nothing was found is an answer too
+        // the threads with something to tell; with none, each question stands without a claim: that nothing was found is
+        // an answer too
         let read = ThreadsRead::new(threads);
         let report = match read.is_empty() {
             true => Report::new(inquiry, &[], &read).map_err(ReadError::from)?,
@@ -94,7 +110,7 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
         info!(
             order = %order.id(),
             searches = searches.queries().len(),
-            shortlisted = shortlist.threads().len(),
+            shortlisted = shortlist.posts().len(),
             read = read.threads().len(),
             claims = report.claims(),
             "reported"
@@ -134,10 +150,7 @@ mod tests {
 
         assert_eq!(*reader.reported.lock().await, 1);
         assert_eq!(uploads.len(), 1);
-        assert_eq!(
-            *reddit.searched.lock().await,
-            ["Big stroller", "Big stroller recall"]
-        );
+        assert_eq!(*reddit.searched.lock().await, ["Big stroller recall"]);
         assert_eq!(
             report["answers"][0]["claims"][0],
             serde_json::json!({
@@ -164,7 +177,7 @@ mod tests {
 
         assert_eq!(
             looked.err().map(|error| error.to_string()),
-            Some("Reddit: too many requests, 429".to_owned())
+            Some("Reddit: Arctic Shift answered 429, then PullPush answered 503".to_owned())
         );
         assert_eq!(*reader.reported.lock().await, 0);
         assert!(broker.uploads.lock().await.is_empty());

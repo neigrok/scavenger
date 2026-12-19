@@ -75,9 +75,9 @@ rules='{
   "counterparties/reddit": {
     "reddit-domain": [],
     "reddit-actions": ["reddit-domain"],
-    "reddit-api": ["reddit-domain", "reddit-actions"],
+    "reddit-archives": ["reddit-domain", "reddit-actions"],
     "reddit-model": ["reddit-domain", "reddit-actions"],
-    "reddit": ["reddit-domain", "reddit-actions", "reddit-api", "reddit-model"]
+    "reddit": ["reddit-domain", "reddit-actions", "reddit-archives", "reddit-model"]
   },
   "counterparties/youtube": {
     "youtube-domain": [],

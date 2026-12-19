@@ -6,7 +6,9 @@ use counterparty::taking::open_orders::OpenOrders;
 use counterparty::taking::stop;
 use llm::claude::{Claude, Config as LlmConfig};
 use reddit_actions::reports::write_report::WriteReport;
-use reddit_api::reddit_api::RedditApi;
+use reddit_archives::arctic_shift::ArcticShift;
+use reddit_archives::fallback::Fallback;
+use reddit_archives::pull_push::PullPush;
 use reddit_model::llm_reader::LlmReader;
 
 use crate::config::Settings;
@@ -16,7 +18,6 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     // every setting is read before anything starts, so a missing one fails first
     let broker_token = settings.broker_token()?;
     let llm_key = settings.llm_key()?;
-    let app = settings.reddit_app()?;
 
     let broker = Api::new(BrokerConfig {
         base: settings.broker(),
@@ -37,7 +38,12 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         8000,
     ));
     let reader = LlmReader::new(&claude);
-    let reddit = RedditApi::new(app);
+
+    // Reddit itself answers nothing without an app of one's own: its archives are read instead, Arctic Shift first,
+    // which is quicker and more up to date, and PullPush when it fails or can't, as for a search in no subreddit
+    let arctic_shift = ArcticShift::new(&settings.arctic_shift());
+    let pull_push = PullPush::new(&settings.pull_push());
+    let reddit = Fallback::new(&arctic_shift, &pull_push);
 
     let look = WriteReport::new(&reddit, &reader);
     let judge = JudgeReportOrder::new("owners and others on Reddit");

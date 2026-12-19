@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use clients::clients_file::ClientsFile;
-use reddit_api::reddit_api::App;
 use serde::Deserialize;
 
 use crate::error::Error;
@@ -19,7 +18,7 @@ pub struct Cli {
     pub config: PathBuf,
 }
 
-// reddit.toml: the broker, the model, and the Reddit app. The environment says only where things are, as a container's differ:
+// reddit.toml: the broker and the model. The environment says only where things are, as a container's differ:
 // BROKER_URL and BROKER_CLIENTS
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,9 +29,8 @@ struct ConfigFile {
     llm_key: Option<String>,
     model: Option<String>,
     fallback_model: Option<String>,
-    reddit_id: Option<String>,
-    reddit_secret: Option<String>,
-    reddit_user: Option<String>,
+    arctic_shift: Option<String>,
+    pull_push: Option<String>,
 }
 
 // what the counterparty runs with: a place from the environment first, then reddit.toml, then its default
@@ -93,26 +91,17 @@ impl Settings {
         })
     }
 
-    // the Reddit app's id and secret, as Reddit issued them, and the account that registered it, which Reddit asks to
-    // be named in every request
-    pub fn reddit_app(&self) -> Result<App, Error> {
-        let missing = |key: &'static str| Error::Missing {
-            key,
-            path: self.path.display().to_string(),
-        };
+    // the archives Reddit is read from, where they are now: each has moved before
+    pub fn arctic_shift(&self) -> String {
+        let address = self.file.arctic_shift.clone();
 
-        let id = self.file.reddit_id.clone().ok_or_else(|| missing("reddit_id"))?;
-        let secret = self.file.reddit_secret.clone().ok_or_else(|| missing("reddit_secret"))?;
-        let user = self.file.reddit_user.clone().ok_or_else(|| missing("reddit_user"))?;
+        address.unwrap_or_else(|| "https://arctic-shift.photon-reddit.com".to_owned())
+    }
 
-        Ok(App {
-            id,
-            secret,
-            user_agent: format!(
-                "server:scavenger:{} (by /u/{user})",
-                env!("CARGO_PKG_VERSION")
-            ),
-        })
+    pub fn pull_push(&self) -> String {
+        let address = self.file.pull_push.clone();
+
+        address.unwrap_or_else(|| "https://api.pullpush.io".to_owned())
     }
 
     pub fn model(&self) -> String {

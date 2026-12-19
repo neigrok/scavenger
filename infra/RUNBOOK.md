@@ -70,9 +70,9 @@ and tells where a video's captions are; each build takes yt-dlp's latest release
 searches start failing, a rebuild is the first thing to try
 ([counterparties/youtube/README.md](../counterparties/youtube/README.md) §4).
 
-The Reddit counterparty brings reports from threads. Reddit answers nothing without OAuth, so it needs a Reddit app of
-its own, a script app, whose id and secret go in its settings with the account that made it
-([counterparties/reddit/README.md](../counterparties/reddit/README.md) §4).
+The Reddit counterparty brings reports from threads, read in two public archives of Reddit, Arctic Shift and then
+PullPush, which need no account. Both are kept by volunteers: when both fail, its log says what each answered, and the
+look is tried again ([counterparties/reddit/README.md](../counterparties/reddit/README.md) §3, §4).
 
 The researcher brings research: which things would do, for someone who named none. It asks the other counterparties
 what it needs to know, by orders of its own, so it too needs no more than a Claude key

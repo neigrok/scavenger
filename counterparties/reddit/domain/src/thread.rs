@@ -1,11 +1,14 @@
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
 use time::OffsetDateTime;
 use time::macros::format_description;
 
-// a thread's id as Reddit writes it, in base 36: "1h2x3yz"
+// a post's or a comment's id as Reddit writes it, in base 36: "1h2x3yz"
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ThreadId(String);
+pub struct RedditId(String);
 
-impl ThreadId {
+impl RedditId {
     pub fn new(id: &str) -> Option<Self> {
         let base36 = id
             .chars()
@@ -22,48 +25,6 @@ impl ThreadId {
     }
 }
 
-// a thread as a search shows it
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Found {
-    id: ThreadId,
-    subreddit: String,
-    title: String,
-    replies: u32,
-    adult: bool,
-}
-
-impl Found {
-    pub fn new(id: ThreadId, subreddit: &str, title: &str, replies: u32, adult: bool) -> Self {
-        Self {
-            id,
-            subreddit: subreddit.to_owned(),
-            title: title.to_owned(),
-            replies,
-            adult,
-        }
-    }
-
-    pub fn id(&self) -> &ThreadId {
-        &self.id
-    }
-
-    pub fn subreddit(&self) -> &str {
-        &self.subreddit
-    }
-
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    pub fn replies(&self) -> u32 {
-        self.replies
-    }
-
-    pub fn adult(&self) -> bool {
-        self.adult
-    }
-}
-
 // what one person said in a thread, in one line: the post that opened it, at depth 0, or a reply, one deeper than what
 // it answers
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,22 +38,19 @@ pub struct Message {
 }
 
 impl Message {
-    pub fn new(
-        author: &str,
-        text: &str,
-        score: i64,
-        posted: OffsetDateTime,
-        url: &str,
-        depth: usize,
-    ) -> Self {
+    pub fn new(author: &str, text: &str, score: i64, posted: OffsetDateTime, url: &str) -> Self {
         Self {
             author: author.to_owned(),
             text: text.split_whitespace().collect::<Vec<_>>().join(" "),
             score,
             posted,
             url: url.to_owned(),
-            depth,
+            depth: 0,
         }
+    }
+
+    pub fn with_depth(self, depth: usize) -> Self {
+        Self { depth, ..self }
     }
 
     pub fn author(&self) -> &str {
@@ -133,39 +91,146 @@ impl Message {
     }
 }
 
-// a thread as it is read: the post that opened it, then its replies as Reddit ranks them, each after what it answers,
-// up to about twenty minutes of reading
+// a thread as a search finds it: the post that opened it, and its replies counted as the archive last saw them
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Post {
+    id: RedditId,
+    subreddit: String,
+    title: String,
+    adult: bool,
+    replies: u32,
+    message: Message,
+}
+
+impl Post {
+    pub fn new(
+        id: RedditId,
+        subreddit: &str,
+        title: &str,
+        adult: bool,
+        replies: u32,
+        message: Message,
+    ) -> Self {
+        Self {
+            id,
+            subreddit: subreddit.to_owned(),
+            title: title.to_owned(),
+            adult,
+            replies,
+            message,
+        }
+    }
+
+    pub fn with_replies(self, replies: u32) -> Self {
+        Self { replies, ..self }
+    }
+
+    pub fn id(&self) -> &RedditId {
+        &self.id
+    }
+
+    pub fn subreddit(&self) -> &str {
+        &self.subreddit
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn adult(&self) -> bool {
+        self.adult
+    }
+
+    pub fn replies(&self) -> u32 {
+        self.replies
+    }
+
+    pub fn message(&self) -> &Message {
+        &self.message
+    }
+}
+
+// a reply as an archive keeps it, in no order: its id, and the id of what it answers, the post's or a comment's
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    id: RedditId,
+    answers: RedditId,
+    message: Message,
+}
+
+impl Reply {
+    pub fn new(id: RedditId, answers: RedditId, message: Message) -> Self {
+        Self {
+            id,
+            answers,
+            message,
+        }
+    }
+}
+
+// a thread as it is read: the post, then its replies as people ranked them, each followed by its own, up to about
+// twenty minutes of reading. A reply to one the archive doesn't have is left out, as nothing would tell what it answers
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
-    found: Found,
+    post: Post,
     messages: Vec<Message>,
 }
 
 impl Thread {
     const MOST_WORDS: usize = 3000;
 
-    pub fn new(found: Found, opening: Message, replies: &[Message]) -> Self {
-        let mut words = opening.text().split_whitespace().count();
-        let mut messages = vec![opening];
+    pub fn new(post: Post, replies: &[Reply]) -> Self {
+        let mut answered: BTreeMap<&RedditId, Vec<&Reply>> = BTreeMap::new();
+        for reply in replies {
+            answered.entry(&reply.answers).or_default().push(reply);
+        }
+        for answers in answered.values_mut() {
+            answers.sort_by_key(|reply| Reverse(reply.message.score));
+        }
 
-        for reply in replies.iter().filter(|reply| !reply.says_nothing()) {
+        let mut words = post.message.text.split_whitespace().count();
+        let mut messages = vec![post.message.clone()];
+
+        // the best of the replies on top, so it is read first. One that says nothing is left out, and its own take its
+        // place, so none looks like an answer to the reply above it
+        let mut unread = answered
+            .get(&post.id)
+            .into_iter()
+            .flatten()
+            .rev()
+            .map(|reply| (*reply, 1))
+            .collect::<Vec<_>>();
+        while let Some((reply, depth)) = unread.pop() {
             if words >= Self::MOST_WORDS {
                 break;
             }
 
-            words += reply.text().split_whitespace().count();
-            messages.push(reply.clone());
+            let own_depth = match reply.message.says_nothing() {
+                true => depth,
+                false => {
+                    words += reply.message.text.split_whitespace().count();
+                    messages.push(reply.message.clone().with_depth(depth));
+                    depth + 1
+                }
+            };
+
+            let own = answered.get(&reply.id).into_iter().flatten().rev();
+            unread.extend(own.map(|own| (*own, own_depth)));
         }
 
-        Self { found, messages }
+        Self { post, messages }
     }
 
-    pub fn found(&self) -> &Found {
-        &self.found
+    pub fn post(&self) -> &Post {
+        &self.post
     }
 
     pub fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    pub fn replies(&self) -> usize {
+        self.messages.len() - 1
     }
 }
 
@@ -176,49 +241,85 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_thread_reads_its_post_then_replies_that_say_something_until_twenty_minutes_of_reading() {
-        let found = Found::new(
-            ThreadId::new("1abc").unwrap(),
-            "strollers",
-            "Big stroller?",
-            4,
-            false,
-        );
-        let said = |author: &str, text: &str| {
+    fn a_thread_reads_its_best_replies_first_each_followed_by_its_own_and_stops_after_twenty_minutes_of_reading()
+     {
+        let id = |id: &str| RedditId::new(id).unwrap();
+        let said = |author: &str, text: &str, score: i64| {
             Message::new(
                 author,
                 text,
-                10,
+                score,
                 datetime!(2024-08-27 10:00 UTC),
                 "https://www.reddit.com/r/a/",
-                1,
             )
         };
-        let opening = said("john_doe", "Is the  big stroller\n\nworth it?");
+        let post = Post::new(
+            id("post"),
+            "strollers",
+            "Big stroller?",
+            false,
+            9,
+            said("john_doe", "Is the  big stroller\n\nworth it?", 20),
+        );
         let replies = [
-            said("jane_doe", "The wheel squeaks."),
-            said("AutoModerator", "Please read the rules."),
-            said("[deleted]", "[deleted]"),
-            said("jack_doe", "[removed]"),
-            said("jim_doe", &"word ".repeat(3000)),
-            said("joe_doe", "Never heard."),
+            Reply::new(
+                id("c1"),
+                id("post"),
+                said("jane_doe", "The wheel squeaks.", 10),
+            ),
+            Reply::new(id("c2"), id("c1"), said("john_doe", "Ours too.", 5)),
+            Reply::new(
+                id("c3"),
+                id("post"),
+                said("jack_doe", "Never had a problem.", 40),
+            ),
+            Reply::new(
+                id("c4"),
+                id("post"),
+                said("AutoModerator", "Please read the rules.", 1),
+            ),
+            Reply::new(id("c5"), id("post"), said("[deleted]", "[deleted]", 30)),
+            Reply::new(
+                id("c6"),
+                id("c5"),
+                said("jill_doe", "The fold is stiff.", 2),
+            ),
+            Reply::new(id("c7"), id("gone"), said("jim_doe", "Agreed.", 50)),
+            Reply::new(
+                id("c8"),
+                id("post"),
+                said("joe_doe", &"word ".repeat(3000), 3),
+            ),
+            Reply::new(
+                id("c9"),
+                id("post"),
+                said("jay_doe", "Too late to be read.", 2),
+            ),
         ];
 
-        let thread = Thread::new(found, opening, &replies);
-        let read = thread.messages().iter().map(|message| (message.author(), message.text().len()));
+        let thread = Thread::new(post, &replies);
+        let read = thread.messages().iter().map(|message| (message.depth(), message.author()));
 
         assert_eq!(
             read.collect::<Vec<_>>(),
-            [("john_doe", 29), ("jane_doe", 18), ("jim_doe", 14999)]
+            [
+                (0, "john_doe"),
+                (1, "jack_doe"),
+                (1, "jill_doe"),
+                (1, "jane_doe"),
+                (2, "john_doe"),
+                (1, "joe_doe"),
+            ]
         );
         assert_eq!(thread.messages()[0].text(), "Is the big stroller worth it?");
         assert_eq!(thread.messages()[0].month(), "Aug 2024");
+        assert_eq!(thread.replies(), 5);
     }
 
     #[test]
-    fn a_thread_id_is_reddits_base_36() {
+    fn an_id_is_reddits_base_36() {
         let ids = ["1h2x3yz", "", "1H2X", "1h2/x", "abcdefghijklmn"]
-            .map(|id| ThreadId::new(id).is_some());
+            .map(|id| RedditId::new(id).is_some());
 
         assert_eq!(ids, [true, false, false, false, false]);
     }

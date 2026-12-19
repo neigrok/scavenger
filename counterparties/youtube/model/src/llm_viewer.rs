@@ -82,13 +82,15 @@ impl Viewer for LlmViewer<'_> {
     }
 
     async fn report(&self, inquiry: &Inquiry, watched: &Watched) -> Result<Report, ViewError> {
+        // the videos first and the questions last, so that the model reads what it answers, and the language it
+        // answers in, right before it writes
         let prompt = Prompt::new(
             REPORTING.to_owned(),
             String::new(),
             format!(
-                "{}\n\nVideos:\n\n{}",
-                Self::asked(inquiry),
-                Self::shown(watched)
+                "Videos:\n\n{}\n\n{}",
+                Self::shown(watched),
+                Self::asked(inquiry)
             ),
             AnsweredIn::schema(inquiry.questions().len()),
         );
@@ -160,12 +162,11 @@ mod tests {
 
         assert_eq!(
             *model.asked.lock().unwrap(),
-            [
-                "The thing: Big stroller\n\nQuestions:\n1. Was it recalled?\n2. What breaks?\n\nVideos:\n\n\
+            ["Videos:\n\n\
               Video 1: \"Big stroller review\" on John Doe, Aug 2024, 10:00 long, 1000 views\n\
               [0:03] today the big stroller\n\
-              [4:12] the wheel squeaks"
-            ]
+              [4:12] the wheel squeaks\n\n\
+              The thing: Big stroller\n\nQuestions:\n1. Was it recalled?\n2. What breaks?"]
         );
         assert_eq!(report.answers()[0].claims(), []);
         assert_eq!(report.answers()[1].in_short(), Some("The wheel."));

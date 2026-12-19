@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use counterparty::taking::look::LookError;
-use reddit_domain::thread::{Found, Thread};
+use reddit_domain::search::Query;
+use reddit_domain::thread::{Post, Reply};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
@@ -22,12 +23,15 @@ impl From<RedditError> for LookError {
     }
 }
 
-// Reddit as a reader sees it: what a search shows, and what is said in a thread
+// Reddit as a reader sees it, kept in an archive: the posts a search finds, and the replies under a post
 #[async_trait]
 pub trait Reddit: Send + Sync {
-    // the threads a search shows, in its order
-    async fn search(&self, query: &str) -> Result<Vec<Found>, RedditError>;
+    // the posts that hold the query's words, in the archive's order
+    async fn search(&self, query: &Query) -> Result<Vec<Post>, RedditError>;
 
-    // the thread with its post and its replies
-    async fn read(&self, found: &Found) -> Result<Thread, RedditError>;
+    // the posts with their replies counted as they stand now, where the archive knows them
+    async fn recount(&self, posts: &[Post]) -> Result<Vec<Post>, RedditError>;
+
+    // the replies under the post, in no order: each names what it answers
+    async fn replies(&self, post: &Post) -> Result<Vec<Reply>, RedditError>;
 }

@@ -1,3 +1,3 @@
 pub mod read;
-pub mod shortlist;
+pub mod search;
 pub mod thread;

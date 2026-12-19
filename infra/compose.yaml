@@ -224,7 +224,7 @@ services:
         target: /etc/youtube/clients.toml
         read_only: true
 
-  # writes reports from Reddit threads, read through Reddit's API as an app: it keeps nothing, so it has no volume
+  # writes reports from Reddit threads, read in Reddit's public archives: it keeps nothing, so it has no volume
   reddit:
     build:
       context: ..

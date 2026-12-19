@@ -6,17 +6,23 @@ what people in a city went through. It answers the same orders as the [open web]
 [YouTube](../youtube/README.md) counterparties, beside them, so an order gets a report from each, and finds nothing to
 buy.
 
+Reddit is read in two archives that keep it as it is posted, free and without an account:
+[Arctic Shift](https://arctic-shift.photon-reddit.com) first, and [PullPush](https://pullpush.io) when Arctic Shift
+can't answer. Reddit's own API answers nothing without an app it approved.
+
 ```
  broker log ──follow──► a report order is offered ──read by its fields──► no, with a reason
                                                                     └──► yes
                                                                           │
  the model ◄── the thing and its questions ◄──────────────────────────────┘
      │
-     └──► up to two searches more ──► Reddit's API, three searches at once
-                                          │
-              six threads at most ◄───────┘
+     └──► up to three short searches ──► Arctic Shift, or PullPush ──► every post with the words, newest first
+                                                                            │
+       replies counted again on Arctic Shift ◄──────────────────────────────┘
                     │
-                    └──► the post and its top replies ──► the model ──► claims at the message they are said in ──► report.json
+                    └──► eight threads at most, by title and replies ──► the post and its best replies
+                                                                              │
+     report.json ◄── claims at the message they are said in ◄── the model ◄───┘
 ```
 
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `reddit`,
@@ -37,54 +43,61 @@ a second is never posted.
 
 ## 2. The report
 
-1. **The searches.** The thing is searched for by its name as the order gives it, whatever the model writes. The model
-   adds up to two searches for what that one would miss: a known fault, how it holds up after a year, a recall, a
-   comparison the questions ask for, or a place, as `subreddit:dubai` before the words. Three at most, none twice
-   (`counterparty_domain::report::Searches`).
-2. **The threads.** Each search shows 25, by relevance, of all time. The first of each search goes before the second
-   of any, none twice, and six at most are read. A thread with fewer than three replies is only a question, and one
-   for adults is passed over (`reddit_domain::shortlist`).
-3. **The messages.** A thread is read as its post, then its top hundred replies as Reddit ranks them, five deep, each
-   after the message it answers. A reply deleted or removed, and the AutoModerator's, say nothing and are left out.
-   Each message is one line, and a thread is read up to about three thousand words (`reddit_domain::thread`).
-4. **The claims.** The model answers each question under its number with claims, each beginning with the thread's
-   number and the message's, the post being the first. **A claim stands only on a message read**
-   (`reddit_domain::read`), and its `url` opens that message: `https://www.reddit.com/r/…/comments/…/…/c1/`. Its `when`
-   is the month the message was posted, from Reddit, not from the model. The model says who speaks, as they say it of
-   themselves, with the community, so a reader can weigh it.
+1. **The searches.** The archives find only posts that hold every word, so the model writes up to three searches of two
+   or three words, as people title a post: the thing's plainest name, then what the questions call for, such as a
+   fault, a cost, or a place, as `corolla dubai` or `subreddit:dubai corolla`. The order's own name is searched only
+   when the model writes nothing: "Toyota Corolla 2016 (used, in the UAE)" is in no title
+   (`counterparty_domain::report::Searches::written`, `reddit_domain::search::Query`).
+2. **The threads.** Each search brings up to a hundred posts, newest first. The archives count a post's replies when
+   they keep it, mostly before anybody replied, so all of them are counted again on Arctic Shift in one request. A post
+   is worth reading when its title holds a word of the search and it has three replies or more; those go best first,
+   by the words their titles share, then by replies, and none for adults. The best of each search goes before the
+   second best of any, none twice, eight at most (`reddit_domain::search`).
+3. **The messages.** A thread is read as its post, then its replies, each after the message it answers, the most
+   upvoted first. A reply deleted or removed, and the AutoModerator's, say nothing and are left out, and their replies
+   take their place. Each message is one line, and a thread is read up to about three thousand words
+   (`reddit_domain::thread`). Threads with three replies or more are read, six at most (`reddit_domain::read`).
+4. **The claims.** The model is shown the threads, then the questions, and answers each under its number with claims,
+   each beginning with the thread's number and the message's, the post being the first. **A claim stands only on a
+   message read** (`reddit_domain::read`), and its `url` opens that message:
+   `https://www.reddit.com/r/…/comments/…/…/c1/`. Its `when` is the month the message was posted, from the archive, not
+   from the model. The model says who speaks, as they say it of themselves, with the community, so a reader can weigh
+   it.
 
-**Failing.** A search or a thread that fails is passed over and logged. When every search fails, or every thread read,
-Reddit is turning the counterparty away, and the look is tried again after 5 s, then 15 s, and so on, until the order
-ends. Searches that find no thread to read make a report with nothing under each question: that nothing was found is an
-answer too.
+**Failing.** A search or a thread that fails is passed over and logged; replies not counted again leave the archive's
+counts. When every search fails, or every thread read, both archives are turning the counterparty away, and the look is
+tried again after 5 s, then 15 s, and so on, until the order ends. Searches that find no thread to read make a report
+with nothing under each question: that nothing was found is an answer too.
 
 ## 3. Crates
 
 ```
-domain/    pure: thread ids, threads and their messages, which threads to read, which claims stand on them
+domain/    pure: thread ids, threads and their messages, searches and which threads to read, which claims stand on them
 actions/   write an order's report once; the ports to Reddit and to the model
-api/       Reddit's API as an app reading on nobody's behalf: its token, a search's threads, a thread's messages
+archives/  Arctic Shift, PullPush, and the one asked when the other fails
 model/     the model and its two instructions: what to search for, and what the threads say
 app/       the binary: config, wiring
 ```
 
-The app asks Reddit for a token with its id and secret (`grant_type=client_credentials`), keeps it until a minute
-before it ends, and asks for another then: Reddit gives an app reading on nobody's behalf no refresh. A token refused
-mid-way is dropped and asked for again on the next request. Reddit allows an app about a hundred requests a minute; an
-order takes ten or so, four at a time for all orders together. Every request names the app and the account that made
-it, `server:scavenger:0.1.0 (by /u/…)`, as Reddit asks.
+**Arctic Shift** searches words only within a subreddit, reads a thread's comments as a tree in a second or two, and
+counts the replies of up to five hundred posts in one request. Under load it answers `422 Timeout. Maybe slow down a
+bit`. **PullPush** searches words across all of Reddit in fifteen to thirty seconds, keeps counts as they were when it
+archived a post, and its comment reads time out often. So a search without a subreddit goes to PullPush, everything
+else to Arctic Shift first, and each archive is asked at its own pace for all orders together: Arctic Shift one request
+at a time, PullPush two, half a second apart, and slower while either pushes back (`web::limiter`). An order takes about
+a minute.
 
 ## 4. Running it
 
-Reddit answers nothing without OAuth. Make a **script** app at https://www.reddit.com/prefs/apps while signed in to the
-account it will be named by; Reddit may ask for its API access to be approved first. Copy `reddit.example.toml` to
-`reddit.toml` and fill it in: a Claude API key, the app's id (the line under its name), its secret, and the account's
-name. Add a counterparty `reddit` to `infra/clients.toml` and restart the broker.
+No Reddit account or app is needed. Copy `reddit.example.toml` to `reddit.toml` and put a Claude API key in it; the
+archives' addresses are set there too, should either move. Add a counterparty `reddit` to `infra/clients.toml` and
+restart the broker.
 
 ```
 cargo run -p reddit
 docker compose -f infra/compose.yaml up -d --build reddit
 ```
 
-A wrong id or secret stops nothing: each look says `Reddit: the app's id and secret are refused, 401` in the log and is
-tried again, so a corrected `reddit.toml` and a restart are enough.
+Both archives are kept by volunteers and promise no uptime. When both are down, each look says what each answered in
+the log, as `Reddit: Arctic Shift answered 422: Timeout. Maybe slow down a bit, then PullPush gave no answer: timeout`,
+and is tried again.

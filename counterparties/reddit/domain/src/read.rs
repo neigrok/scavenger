@@ -23,15 +23,28 @@ impl Quoted {
     }
 }
 
-// the threads read for an inquiry, numbered from 1 in the order the model reads them, which a claim has to stand on
+// the threads read for an inquiry that have something to tell, numbered from 1 in the order the model reads them,
+// which a claim has to stand on
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadsRead {
     threads: Vec<Thread>,
 }
 
 impl ThreadsRead {
+    // a report rests on this many at most, the first of the shortlist
+    const MOST: usize = 6;
+    // a thread with fewer is only a question
+    const FEWEST_REPLIES: usize = 3;
+
     pub fn new(threads: Vec<Thread>) -> Self {
-        Self { threads }
+        let threads = threads
+            .into_iter()
+            .filter(|thread| thread.replies() >= Self::FEWEST_REPLIES)
+            .take(Self::MOST);
+
+        Self {
+            threads: threads.collect(),
+        }
     }
 
     pub fn threads(&self) -> &[Thread] {
@@ -66,38 +79,42 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::thread::{Found, Message, ThreadId};
+    use crate::thread::{Message, Post, RedditId, Reply};
 
     #[test]
-    fn a_claim_stands_on_a_message_read_and_opens_on_it() {
-        let found = Found::new(
-            ThreadId::new("1abc").unwrap(),
-            "strollers",
-            "Big stroller?",
-            4,
-            false,
-        );
-        let said = |author: &str, url: &str, depth: usize| {
-            Message::new(
-                author,
-                "The wheel squeaks.",
-                10,
-                datetime!(2024-08-27 10:00 UTC),
-                url,
-                depth,
+    fn threads_with_three_replies_or_more_are_read_six_at_most_and_a_claim_stands_on_a_message_in_them()
+     {
+        let id = |id: &str| RedditId::new(id).unwrap();
+        let thread = |post: &str, replies: usize| {
+            let url = format!("https://www.reddit.com/r/strollers/comments/{post}/big/");
+            let said = |url: &str| {
+                Message::new(
+                    "john_doe",
+                    "The wheel squeaks.",
+                    10,
+                    datetime!(2024-08-27 10:00 UTC),
+                    url,
+                )
+            };
+            let replies = (1..=replies).map(|number| {
+                Reply::new(
+                    id(&format!("c{number}")),
+                    id(post),
+                    said(&format!("{url}c{number}/")),
+                )
+            });
+            Thread::new(
+                Post::new(id(post), "strollers", "Big stroller?", false, 3, said(&url)),
+                &replies.collect::<Vec<_>>(),
             )
         };
-        let opening = said(
-            "john_doe",
-            "https://www.reddit.com/r/strollers/comments/1abc/big/",
-            0,
-        );
-        let reply = said(
-            "jane_doe",
-            "https://www.reddit.com/r/strollers/comments/1abc/big/c1/",
-            1,
-        );
-        let read = ThreadsRead::new(vec![Thread::new(found, opening, &[reply])]);
+        let quiet = thread("quiet", 2);
+        let busy = [
+            "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
+        ]
+        .map(|post| thread(post, 3));
+
+        let read = ThreadsRead::new([vec![quiet], busy.to_vec()].concat());
         let quoted = |thread: usize, message: usize| {
             let claim = read.claim(&Quoted::new(
                 thread,
@@ -108,24 +125,26 @@ mod tests {
             claim.map(|claim| (claim.url().to_owned(), claim.when().map(str::to_owned)))
         };
 
-        let claims = [
-            quoted(1, 2),
-            quoted(1, 1),
-            quoted(1, 3),
-            quoted(2, 1),
-            quoted(0, 1),
-            quoted(1, 0),
-        ];
-
         assert_eq!(
-            claims,
+            read.threads().iter().map(|thread| thread.post().id().as_str()).collect::<Vec<_>>(),
+            ["first", "second", "third", "fourth", "fifth", "sixth"]
+        );
+        assert_eq!(
+            [
+                quoted(1, 2),
+                quoted(1, 1),
+                quoted(1, 5),
+                quoted(7, 1),
+                quoted(0, 1),
+                quoted(1, 0)
+            ],
             [
                 Some((
-                    "https://www.reddit.com/r/strollers/comments/1abc/big/c1/".to_owned(),
+                    "https://www.reddit.com/r/strollers/comments/first/big/c1/".to_owned(),
                     Some("Aug 2024".to_owned())
                 )),
                 Some((
-                    "https://www.reddit.com/r/strollers/comments/1abc/big/".to_owned(),
+                    "https://www.reddit.com/r/strollers/comments/first/big/".to_owned(),
                     Some("Aug 2024".to_owned())
                 )),
                 None,

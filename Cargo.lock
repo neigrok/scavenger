@@ -3284,7 +3284,7 @@ dependencies = [
  "counterparty",
  "llm",
  "reddit-actions",
- "reddit-api",
+ "reddit-archives",
  "reddit-model",
  "serde",
  "thiserror",
@@ -3310,18 +3310,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "reddit-api"
+name = "reddit-archives"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
  "reddit-actions",
  "reddit-domain",
  "serde",
  "serde_json",
  "time",
  "tokio",
+ "tracing",
  "ureq",
+ "web",
 ]
 
 [[package]]

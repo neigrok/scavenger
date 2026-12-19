@@ -1,14 +1,15 @@
 use async_trait::async_trait;
 use counterparty_domain::report::{Inquiry, Proposed, Report};
 use reddit_domain::read::{Quoted, ThreadsRead};
-use reddit_domain::thread::{Found, Message, Thread, ThreadId};
+use reddit_domain::search::Query;
+use reddit_domain::thread::{Message, Post, RedditId, Reply};
 use time::macros::datetime;
 use tokio::sync::Mutex;
 
 use crate::reader::{ReadError, Reader};
 use crate::reddit::{Reddit, RedditError};
 
-// shows one thread for whatever is searched, in which an owner's wheel squeaks; or turns every search away
+// finds one post for whatever is searched, under which owners say the wheel squeaks; or turns every search away
 #[derive(Default)]
 pub struct FakeReddit {
     pub turns_away: bool,
@@ -26,49 +27,75 @@ impl FakeReddit {
             ..Self::default()
         }
     }
+
+    pub fn url() -> &'static str {
+        "https://www.reddit.com/r/strollers/comments/1abc/big_stroller/"
+    }
+
+    pub fn id(id: &str) -> RedditId {
+        match RedditId::new(id) {
+            Some(id) => id,
+            None => unreachable!("the fake's ids are ids"),
+        }
+    }
 }
 
 #[async_trait]
 impl Reddit for FakeReddit {
-    async fn search(&self, query: &str) -> Result<Vec<Found>, RedditError> {
-        self.searched.lock().await.push(query.to_owned());
+    async fn search(&self, query: &Query) -> Result<Vec<Post>, RedditError> {
+        self.searched.lock().await.push(query.words().to_owned());
 
         if self.turns_away {
-            return Err(RedditError::new("too many requests, 429"));
+            return Err(RedditError::new(
+                "Arctic Shift answered 429, then PullPush answered 503",
+            ));
         }
 
-        let Some(id) = ThreadId::new("1abc") else {
-            unreachable!("the thread's id is an id")
-        };
+        let said = Message::new(
+            "john_doe",
+            "How is it after a year?",
+            20,
+            datetime!(2024-08-27 10:00 UTC),
+            Self::url(),
+        );
 
-        Ok(vec![Found::new(
-            id,
+        Ok(vec![Post::new(
+            Self::id("1abc"),
             "strollers",
             "Big stroller after a year?",
-            12,
             false,
+            0,
+            said,
         )])
     }
 
-    async fn read(&self, found: &Found) -> Result<Thread, RedditError> {
-        let posted = datetime!(2024-08-27 10:00 UTC);
-        let url = "https://www.reddit.com/r/strollers/comments/1abc/big_stroller/";
-        let opening = Message::new("john_doe", "How is it after a year?", 20, posted, url, 0);
-        let reply = Message::new(
-            "jane_doe",
-            "The wheel squeaks.",
-            10,
-            posted,
-            &format!("{url}c1/"),
-            1,
+    // the replies the post turns out to have
+    async fn recount(&self, posts: &[Post]) -> Result<Vec<Post>, RedditError> {
+        Ok(posts.iter().map(|post| post.clone().with_replies(3)).collect())
+    }
+
+    async fn replies(&self, post: &Post) -> Result<Vec<Reply>, RedditError> {
+        let replies = ["The wheel squeaks.", "Ours too.", "Grease the axle."].iter().zip(1..).map(
+            |(text, number)| {
+                let url = format!("{}c{number}/", Self::url());
+                let said = Message::new(
+                    "jane_doe",
+                    text,
+                    10 - number,
+                    datetime!(2024-08-27 10:00 UTC),
+                    &url,
+                );
+
+                Reply::new(Self::id(&format!("c{number}")), post.id().clone(), said)
+            },
         );
 
-        Ok(Thread::new(found.clone(), opening, &[reply]))
+        Ok(replies.collect())
     }
 }
 
-// searches for recalls besides, and quotes the squeaking wheel of the first thread's reply, as the answer to the first
-// question
+// searches for recalls besides, and quotes the squeaking wheel of the first thread's first reply, as the answer to the
+// first question
 #[derive(Default)]
 pub struct FakeReader {
     pub reported: Mutex<u32>,

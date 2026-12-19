@@ -47,7 +47,7 @@ members = [
     "counterparties/researcher/app",
     "counterparties/reddit/domain",
     "counterparties/reddit/actions",
-    "counterparties/reddit/api",
+    "counterparties/reddit/archives",
     "counterparties/reddit/model",
     "counterparties/reddit/app",
     "counterparties/youtube/domain",
@@ -124,7 +124,7 @@ shopper-store = { path = "counterparties/shopper/store" }
 shopper-chat = { path = "counterparties/shopper/chat" }
 shopper-models = { path = "counterparties/shopper/models" }
 reddit-actions = { path = "counterparties/reddit/actions" }
-reddit-api = { path = "counterparties/reddit/api" }
+reddit-archives = { path = "counterparties/reddit/archives" }
 reddit-domain = { path = "counterparties/reddit/domain" }
 reddit-model = { path = "counterparties/reddit/model" }
 youtube-actions = { path = "counterparties/youtube/actions" }

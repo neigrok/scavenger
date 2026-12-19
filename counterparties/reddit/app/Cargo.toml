@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 reddit-actions.workspace = true
-reddit-api.workspace = true
+reddit-archives.workspace = true
 reddit-model.workspace = true
 clients.workspace = true
 counterparty.workspace = true
