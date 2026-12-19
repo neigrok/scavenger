@@ -150,6 +150,7 @@ pub enum ChatKind {
 pub struct User {
     id: UserId,
     name: String,
+    username: Option<String>,
 }
 
 impl User {
@@ -159,6 +160,11 @@ impl User {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    // the @name others find them by, when they took one
+    pub fn username(&self) -> Option<&str> {
+        self.username.as_deref()
     }
 }
 
@@ -233,6 +239,7 @@ struct UserIn {
     id: UserId,
     first_name: String,
     last_name: Option<String>,
+    username: Option<String>,
 }
 
 impl From<UpdateIn> for Update {
@@ -312,7 +319,11 @@ impl From<UserIn> for User {
             None => user.first_name,
         };
 
-        Self { id: user.id, name }
+        Self {
+            id: user.id,
+            name,
+            username: user.username,
+        }
     }
 }
 
@@ -324,7 +335,7 @@ mod tests {
 
     #[test]
     fn an_update_reads_as_a_message_a_press_the_bot_added_to_a_group_or_is_still_taken_by_its_id() {
-        let john = json!({"id": 100, "is_bot": false, "first_name": "John", "last_name": "Doe"});
+        let john = json!({"id": 100, "is_bot": false, "first_name": "John", "last_name": "Doe", "username": "johndoe"});
         let johns_chat =
             json!({"id": 100, "type": "private", "first_name": "John", "last_name": "Doe"});
         let bot_left =
@@ -388,6 +399,7 @@ mod tests {
         let john = User {
             id: UserId::new(100),
             name: "John Doe".to_owned(),
+            username: Some("johndoe".to_owned()),
         };
         let johns_chat = Chat {
             id: ChatId::new(100),

@@ -29,9 +29,13 @@ designed in [DESIGN.md](DESIGN.md).
 
 ## 1. Scope
 
-**Serves:** a few people, listed in `shopper.toml` by name and Telegram id, each in a private chat with the bot.
-Anyone else who writes gets one line naming their id, so whoever runs it can add them, and nothing more. A group the
-bot is added to is left.
+**Serves:** a few people, each in a private chat with the bot: those listed in `shopper.toml` by name and Telegram id,
+and those the owner lets in. Anyone else who writes is told the owner was asked, and the owner gets their name,
+@username and first words in the maintenance bot, with **Let in** and **Turn away** buttons. Let in, they are told so
+and what they wrote is answered; turned away, they are told so once and passed over from then on. What they write
+while they wait is kept, and asks the owner again, which is the same question while it is open. Everyone is kept in
+the `people` table; a listed person is let in at every start, whatever the owner said. A group the bot is added to is
+left.
 
 **Wants:** whatever some counterparty covers. The agent can ask which places there are, and what each is for.
 
@@ -381,7 +385,7 @@ the new bot once before it can write to them.
 | `llm_key` | the model key: `claude-sonnet-5-5` talks, sifts and compares |
 | `broker` · `clients` · `client` | the broker, its clients file and the shopper's client in it: `http://127.0.0.1:7700`, `infra/clients.toml` and `shopper`; `BROKER_URL` and `BROKER_CLIENTS` stand over the first two |
 | `database` | its SQLite file; `SHOPPER_DATABASE` stands over it |
-| `[[person]]` | `name`, `telegram` (their user id) |
+| `[[person]]` | `name`, `telegram` (their user id): let in at every start; none need be listed |
 | `maintenance` | maintenance, which keeps the operator's chat and hears of the shopper's troubles: `http://127.0.0.1:7702`; `MAINTENANCE_URL` stands over it |
 
 Its broker client `shopper` is in `infra/clients.toml` like every other.
@@ -416,7 +420,9 @@ It shares, with the other bots:
 - `libs/llm`: one structured answer, for the sift and the comparison, and the agent's conversation: cached tools,
   instructions and reference, how things stand as a system message, and a turn whose calls a toolbox answers until
   the model replies without one, at most a cap of them;
-- `libs/telegram-bot`: the Bot API, which `libs/operator` stands on too: updates, read and confirmed by their id;
+- `libs/operator`: maintenance, which keeps the owner's chat with the maintenance bot: troubles told, and the
+  question whether to let someone in put by a key of its own, whose answer comes back as said;
+- `libs/telegram-bot`: the Bot API: updates, read and confirmed by their id;
   texts, Markdown, photos and albums; pages of headings, checklists, photos, buttons and folds, sent, with a sound or
   without, and edited;
   reactions, answered presses, and leaving a chat.

@@ -10,7 +10,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::{Command, Operator, OperatorError, Question};
+use crate::{Command, Operator, OperatorError, Question, Said};
 
 // the operator as the maintenance service keeps their chat: a service tells and asks over HTTP, and listens for
 // what the operator says to it
@@ -37,7 +37,18 @@ struct CodeOut<'a> {
 #[derive(Serialize)]
 struct QuestionOut<'a> {
     text: &'a str,
+    choices: &'a [String],
     secret: bool,
+}
+
+impl<'a> From<&'a Question> for QuestionOut<'a> {
+    fn from(question: &'a Question) -> Self {
+        Self {
+            text: question.text(),
+            choices: question.choices(),
+            secret: question.is_secret(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -109,15 +120,15 @@ impl MaintenanceOperator {
         }
     }
 
-    // listens for good: an answer goes to the question waiting for it, a command to `commands`; each is
-    // forgotten in maintenance once it is taken here
-    pub async fn listen(&self, commands: mpsc::Sender<Command>) {
+    // listens for good: an answer goes to the question waiting for it, and the rest to `said`; each is forgotten in
+    // maintenance once it is taken here
+    pub async fn listen(&self, said: mpsc::Sender<Said>) {
         self.name_commands().await;
 
         loop {
             let read = self.request(Method::GET, "/said").query(&[("wait", Self::WAIT.as_secs())]);
-            let said = match self.read::<SaidListIn>("read what the operator said", read).await {
-                Ok(said) => said.said,
+            let waiting = match self.read::<SaidListIn>("read what the operator said", read).await {
+                Ok(waiting) => waiting.said,
                 Err(error) => {
                     warn!(%error, "what the operator said can't be read yet");
                     tokio::time::sleep(Self::PAUSE).await;
@@ -125,20 +136,28 @@ impl MaintenanceOperator {
                 }
             };
 
-            for each in said {
-                match each.what {
+            for each in waiting {
+                let unawaited = match each.what {
                     WhatIn::Answer { key, answer } => {
                         match self.waiting.lock().await.remove(&key) {
-                            // an asker that stopped waiting takes no answer
-                            Some(waiting) => waiting.send(answer).ok().unwrap_or_default(),
-                            None => warn!(key, "an answer came to a question nobody waits for"),
+                            Some(asker) => {
+                                if asker.send(answer).is_err() {
+                                    warn!("a question was given up before its answer came");
+                                }
+                                None
+                            }
+                            None => Some(Said::Answer { key, answer }),
                         }
                     }
                     WhatIn::Command { name, words } => {
-                        if commands.send(Command::new(&name, &words)).await.is_err() {
-                            return;
-                        }
+                        Some(Said::Command(Command::new(&name, &words)))
                     }
+                };
+
+                if let Some(unawaited) = unawaited
+                    && said.send(unawaited).await.is_err()
+                {
+                    return;
                 }
 
                 let forget = self.request(Method::DELETE, &format!("/said/{}", each.id));
@@ -235,11 +254,9 @@ impl Operator for MaintenanceOperator {
         let (answer, answered) = oneshot::channel();
         self.waiting.lock().await.insert(key.clone(), answer);
 
-        let asked = QuestionOut {
-            text: question.text(),
-            secret: question.is_secret(),
-        };
-        let put = self.request(Method::PUT, &format!("/questions/{key}")).json(&asked);
+        let put = self
+            .request(Method::PUT, &format!("/questions/{key}"))
+            .json(&QuestionOut::from(question));
         if let Err(error) = self.send("ask the operator", put).await {
             self.waiting.lock().await.remove(&key);
 
@@ -247,6 +264,15 @@ impl Operator for MaintenanceOperator {
         }
 
         answered.await.map_err(|_| OperatorError::Gone)
+    }
+
+    async fn put(&self, key: &str, question: &Question) -> Result<(), OperatorError> {
+        let put = self
+            .request(Method::PUT, &format!("/questions/{key}"))
+            .json(&QuestionOut::from(question));
+        self.send("ask the operator", put).await?;
+
+        Ok(())
     }
 }
 

@@ -4,9 +4,11 @@ pub mod testing;
 
 use async_trait::async_trait;
 
+// answered in words, or by pressing one of its choices
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     text: String,
+    choices: Vec<String>,
     secret: bool,
 }
 
@@ -14,7 +16,15 @@ impl Question {
     pub fn new(text: &str) -> Self {
         Self {
             text: text.to_owned(),
+            choices: Vec::new(),
             secret: false,
+        }
+    }
+
+    pub fn with_choices(self, choices: &[&str]) -> Self {
+        Self {
+            choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+            ..self
         }
     }
 
@@ -28,6 +38,10 @@ impl Question {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn choices(&self) -> &[String] {
+        &self.choices
     }
 
     pub fn is_secret(&self) -> bool {
@@ -59,6 +73,13 @@ impl Command {
     }
 }
 
+// what the operator said to a service that nobody waited for: the answer to a question it put, or a command
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    Answer { key: String, answer: String },
+    Command(Command),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OperatorError {
     #[error("maintenance can't be reached at {address}: {reason}")]
@@ -78,4 +99,7 @@ pub trait Operator: Send + Sync {
 
     // waits for the answer, which comes as the operator's chat is listened to
     async fn ask(&self, question: &Question) -> Result<String, OperatorError>;
+
+    // asks without waiting: put again by its key, it is the same question, and its answer comes once, as said
+    async fn put(&self, key: &str, question: &Question) -> Result<(), OperatorError>;
 }

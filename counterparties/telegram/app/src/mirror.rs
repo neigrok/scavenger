@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use counterparty::taking::open_orders::OpenOrders;
-use operator::{Command, Operator};
+use operator::{Command, Operator, Said};
 use telegram_account::account::TelegramAccount;
 use telegram_actions::account::sign_in::SignIn;
 use telegram_actions::chats::watch_chats::WatchChats;
@@ -59,7 +59,7 @@ impl<'a> Mirror<'a> {
     pub async fn run(
         &mut self,
         mut changes: mpsc::Receiver<Change>,
-        mut commands: mpsc::Receiver<Command>,
+        mut said: mpsc::Receiver<Said>,
     ) {
         let mut catch_up = tokio::time::interval(Duration::from_secs(300));
         let mut walk = tokio::time::interval(Duration::from_secs(5));
@@ -67,7 +67,11 @@ impl<'a> Mirror<'a> {
         loop {
             tokio::select! {
                 Some(change) = changes.recv() => self.take_change(change).await,
-                Some(command) = commands.recv() => self.answer_operator(&command).await,
+                Some(said) = said.recv() => match said {
+                    Said::Command(command) => self.answer_operator(&command).await,
+                    // the counterparty puts no question: its asks wait for their answers
+                    Said::Answer { .. } => warn!("the operator answered a question the counterparty no longer waits for"),
+                },
                 _ = catch_up.tick() => self.catch_up().await,
                 _ = walk.tick() => self.walk_back().await,
             }

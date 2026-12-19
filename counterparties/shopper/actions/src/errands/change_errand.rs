@@ -44,6 +44,9 @@ impl<'a> ChangeErrand<'a> {
                 Ok(()) => return Ok(errand),
                 Err(CommitError::OutdatedErrand(_) | CommitError::OutdatedStep(_)) => continue,
                 Err(CommitError::Store(error)) => return Err(error.into()),
+                Err(CommitError::OutdatedPerson(_)) => {
+                    unreachable!("a batch of errands and steps holds no person")
+                }
             }
         }
     }

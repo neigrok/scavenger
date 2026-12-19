@@ -73,6 +73,8 @@ pub enum Heard {
     // someone wrote in their own chat with the bot; a sticker, or a photo without a caption, has no words
     Message {
         message: MessageId,
+        name: String,
+        username: Option<String>,
         words: Option<String>,
         replying_to: Option<MessageId>,
     },

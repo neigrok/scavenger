@@ -1,6 +1,7 @@
 use crate::candidate::Candidate;
 use crate::errand::{Errand, ErrandId};
 use crate::market::Market;
+use crate::people::Person;
 use crate::showing::Showing;
 use crate::step::Step;
 
@@ -22,6 +23,10 @@ pub enum Write {
     Showing(Showing),
     // kept over an older one of its segment from its counterparty
     Market(Market),
+    // someone who wrote for the first time: known before, they are left as they were
+    NewPerson(Person),
+    // kept only over the version before it
+    ChangedPerson(Person),
 }
 
 // what is kept together or not at all

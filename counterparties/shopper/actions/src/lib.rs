@@ -6,6 +6,8 @@ pub mod findings;
 pub mod log;
 pub mod messages;
 pub mod models;
+pub mod owner;
+pub mod people;
 pub mod repositories;
 pub mod steps;
 #[cfg(any(test, feature = "testing"))]

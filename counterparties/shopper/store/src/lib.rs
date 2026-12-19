@@ -7,6 +7,7 @@ pub mod errands;
 pub mod live_messages;
 pub mod markets;
 pub mod messages;
+pub mod people;
 pub mod showings;
 pub mod steps;
 
@@ -23,6 +24,7 @@ use crate::errands::ErrandStore;
 use crate::live_messages::LiveMessageStore;
 use crate::markets::MarketStore;
 use crate::messages::MessageStore;
+use crate::people::PersonStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
 
@@ -60,6 +62,10 @@ impl Database {
 
     pub fn messages(&self) -> MessageStore {
         MessageStore::new(self.pool.clone())
+    }
+
+    pub fn people(&self) -> PersonStore {
+        PersonStore::new(self.pool.clone())
     }
 
     pub fn answers(&self) -> AnswerStore {

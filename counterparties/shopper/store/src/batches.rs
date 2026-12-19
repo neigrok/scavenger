@@ -6,6 +6,7 @@ use sqlx::SqlitePool;
 use crate::candidates::CandidateTable;
 use crate::errands::ErrandStore;
 use crate::markets::MarketStore;
+use crate::people::PersonStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
 
@@ -44,6 +45,10 @@ impl Batches for BatchStore {
                 Write::UnneededStep(step) => StepStore::delete(&mut transaction, step).await?,
                 Write::Showing(showing) => ShowingStore::insert(&mut transaction, showing).await?,
                 Write::Market(market) => MarketStore::put(&mut transaction, market).await?,
+                Write::NewPerson(person) => PersonStore::insert(&mut transaction, person).await?,
+                Write::ChangedPerson(person) => {
+                    PersonStore::replace(&mut transaction, person).await?
+                }
             }
         }
 

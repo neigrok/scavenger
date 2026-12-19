@@ -9,7 +9,7 @@ use shopper_domain::errand::{Errand, ErrandId, TurnId};
 use shopper_domain::goal::{Goal, NewWant, Terms};
 use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::message::{Message, MessageId, MessageNumber};
-use shopper_domain::people::TelegramId;
+use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::picks::{Ending, Fit, Glance, Pick, Picks};
 use shopper_domain::progress::Progress;
 use shopper_domain::showing::{LiveMessage, Showing};
@@ -23,10 +23,11 @@ use tokio::sync::Mutex;
 use crate::agent::{Agent, AgentError, Briefing};
 use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
 use crate::models::{Case, Comparer, ModelError, Sifter};
+use crate::owner::{Owner, OwnerError};
 use crate::repositories::{
     AnswerRepository, Batches, CommitError, CursorRepository, ErrandRepository,
-    LiveMessageRepository, MarketRepository, MessageRepository, ShowingRepository, StepRepository,
-    StoreError,
+    LiveMessageRepository, MarketRepository, MessageRepository, PersonRepository,
+    ShowingRepository, StepRepository, StoreError,
 };
 
 // a person's n-th errand, named by what it looks for, with a want for each of these
@@ -147,6 +148,7 @@ struct Kept {
     showings: Vec<Showing>,
     live_messages: Vec<LiveMessage>,
     markets: Vec<Market>,
+    people: Vec<Person>,
     // what someone else commits just before the next commit
     ahead: Option<Batch>,
 }
@@ -304,6 +306,28 @@ impl MarketRepository for FakeErrands {
 }
 
 #[async_trait]
+impl PersonRepository for FakeErrands {
+    async fn find(&self, telegram: TelegramId) -> Result<Option<Person>, StoreError> {
+        let kept = self.kept.lock().await;
+
+        Ok(kept.people.iter().find(|person| person.telegram() == telegram).cloned())
+    }
+
+    async fn let_in(&self) -> Result<Vec<Person>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mut let_in = kept
+            .people
+            .iter()
+            .filter(|person| person.access() == Access::LetIn)
+            .cloned()
+            .collect::<Vec<_>>();
+        let_in.sort_by(|one, other| one.name().cmp(other.name()));
+
+        Ok(let_in)
+    }
+}
+
+#[async_trait]
 impl Batches for FakeErrands {
     async fn commit(&self, batch: &Batch) -> Result<(), CommitError> {
         let mut kept = self.kept.lock().await;
@@ -344,10 +368,17 @@ impl Kept {
                         return Err(CommitError::OutdatedStep(step.id()));
                     }
                 }
+                Write::ChangedPerson(person) => {
+                    let kept = self.people.iter().find(|kept| kept.telegram() == person.telegram());
+                    if kept.is_none_or(|kept| kept.version() + 1 != person.version()) {
+                        return Err(CommitError::OutdatedPerson(person.telegram()));
+                    }
+                }
                 Write::Candidate { .. }
                 | Write::NeededStep(_)
                 | Write::Showing(_)
-                | Write::Market(_) => {}
+                | Write::Market(_)
+                | Write::NewPerson(_) => {}
             }
         }
 
@@ -389,6 +420,17 @@ impl Kept {
                         self.markets.retain(|kept| !is_same(kept));
                         self.markets.push(market.clone());
                     }
+                }
+                Write::NewPerson(person) => {
+                    if self.people.iter().all(|kept| kept.telegram() != person.telegram()) {
+                        self.people.push(person.clone());
+                    }
+                }
+                Write::ChangedPerson(person) => {
+                    self.people
+                        .iter_mut()
+                        .filter(|kept| kept.telegram() == person.telegram())
+                        .for_each(|kept| *kept = person.clone());
                 }
             }
         }
@@ -692,5 +734,30 @@ impl Comparer for FakeModels {
         });
 
         Ok(Picks::new("Any of them", picks.collect(), Vec::new()))
+    }
+}
+
+// an owner who keeps everyone they were asked about
+#[derive(Default)]
+pub struct FakeOwner {
+    asked: Mutex<Vec<Person>>,
+}
+
+impl FakeOwner {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn asked(&self) -> Vec<Person> {
+        self.asked.lock().await.clone()
+    }
+}
+
+#[async_trait]
+impl Owner for FakeOwner {
+    async fn ask_to_let_in(&self, person: &Person) -> Result<(), OwnerError> {
+        self.asked.lock().await.push(person.clone());
+
+        Ok(())
     }
 }

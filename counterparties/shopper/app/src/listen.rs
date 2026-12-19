@@ -4,11 +4,10 @@ use shopper_actions::chat::Chat;
 use shopper_actions::errands::press_button::{PressButtonError, Pressed};
 use shopper_actions::messages::hear::{Hear, HearError, Reaction};
 use shopper_chat::telegram::TelegramInbox;
-use shopper_domain::people::Person;
-use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use crate::error::Error;
+use crate::people::Turns;
 use crate::timing::Bell;
 
 // how long the bot waits for something to come, and so the longest a stop waits for it
@@ -21,7 +20,7 @@ pub async fn listen(
     mut inbox: TelegramInbox,
     hear: &Hear<'_>,
     chat: &dyn Chat,
-    turns: &[(&Person, Notify)],
+    turns: &Turns,
     bell: &Bell<'_>,
 ) -> Result<(), Error> {
     while !bell.is_stopping() {
@@ -37,11 +36,7 @@ pub async fn listen(
         for heard in &heard {
             match hear.run(heard, bell.now()).await {
                 Ok(Reaction::Kept(message)) => {
-                    let person = message.person();
-                    let woken = turns.iter().find(|(writer, _)| writer.telegram() == person);
-                    if let Some((_, wake)) = woken {
-                        wake.notify_one();
-                    }
+                    turns.wake(message.person());
 
                     // seen at once, while the turn is only beginning
                     if let Err(error) = chat.notice(message).await {
@@ -75,8 +70,14 @@ pub async fn listen(
                 Ok(Reaction::Pressed(Pressed::Unknown)) => {
                     warn!("a person pressed a button of a message that isn't kept")
                 }
-                Ok(Reaction::ToldTheirId) => {
-                    info!("someone off the list wrote, and was told their id")
+                Ok(Reaction::AskedOwner) => {
+                    info!("someone off the list wrote, and the owner was asked to let them in")
+                }
+                Ok(Reaction::OwnerUnreachable(error)) => {
+                    warn!(%error, "someone off the list wrote, and the owner can't be asked yet")
+                }
+                Ok(Reaction::PassedOver) => {
+                    info!("someone the owner turned away wrote, and was passed over")
                 }
                 Ok(Reaction::LeftGroup) => info!("the bot left a group it was in"),
                 Err(HearError::Chat(error) | HearError::Press(PressButtonError::Chat(error))) => {

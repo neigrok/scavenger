@@ -19,8 +19,8 @@ llm_key = "sk-ant-..."
 # clients = "infra/clients.toml"
 # client = "shopper"
 
-# The people it serves, each in a private chat with the bot, by their Telegram user id. Anyone else who writes
-# is told their id, to be added here. Each [[person]] takes the lines below it, so they come last.
+# The people it serves from the start, each in a private chat with the bot, by their Telegram user id. Anyone else
+# who writes asks you in the maintenance bot to be let in. Each [[person]] takes the lines below it, so they come last.
 [[person]]
 name = "John Doe"
 telegram = 123456789

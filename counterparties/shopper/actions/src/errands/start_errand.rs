@@ -61,6 +61,9 @@ impl<'a> StartErrand<'a> {
                 Ok(Start::Before(before))
             }
             Err(CommitError::Store(error)) => Err(error.into()),
+            Err(CommitError::OutdatedPerson(_)) => {
+                unreachable!("a batch of errands and steps holds no person")
+            }
         }
     }
 }

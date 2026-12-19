@@ -5,7 +5,7 @@ use shopper_domain::batch::Batch;
 use shopper_domain::errand::{Errand, ErrandId};
 use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::message::{Message, MessageId};
-use shopper_domain::people::TelegramId;
+use shopper_domain::people::{Person, TelegramId};
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId};
 use time::OffsetDateTime;
@@ -24,6 +24,14 @@ impl StoreError {
             reason: reason.to_owned(),
         }
     }
+}
+
+#[async_trait]
+pub trait PersonRepository: Send + Sync {
+    async fn find(&self, telegram: TelegramId) -> Result<Option<Person>, StoreError>;
+
+    // everyone the shopper serves, by name
+    async fn let_in(&self) -> Result<Vec<Person>, StoreError>;
 }
 
 #[async_trait]
@@ -109,6 +117,9 @@ pub enum CommitError {
     OutdatedErrand(ErrandId),
     #[error("step {} was changed by someone else since it was read", .0.uuid())]
     OutdatedStep(StepId),
+    // told without their Telegram id, which stays out of the logs
+    #[error("a person was changed by someone else since they were read")]
+    OutdatedPerson(TelegramId),
     #[error(transparent)]
     Store(#[from] StoreError),
 }

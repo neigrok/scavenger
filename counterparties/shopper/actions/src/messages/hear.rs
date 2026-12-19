@@ -1,10 +1,12 @@
+use shopper_domain::batch::{Batch, Write};
 use shopper_domain::message::{Message, MessageId};
-use shopper_domain::people::People;
+use shopper_domain::people::{Access, Person};
 use time::OffsetDateTime;
 
 use crate::chat::{Chat, ChatError, Heard};
 use crate::errands::press_button::{PressButton, PressButtonError, Pressed};
-use crate::repositories::{MessageRepository, StoreError};
+use crate::owner::{Owner, OwnerError};
+use crate::repositories::{Batches, CommitError, MessageRepository, PersonRepository, StoreError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HearError {
@@ -17,47 +19,65 @@ pub enum HearError {
 }
 
 // what the shopper did with what the bot heard
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reaction {
     // a person's words wait for their answer
     Kept(MessageId),
     AskedForWords,
     Pressed(Pressed),
-    ToldTheirId,
+    // someone off the list waits for the owner to let them in, and what they wrote waits with them
+    AskedOwner,
+    OwnerUnreachable(OwnerError),
+    // someone the owner turned away, who is answered no more
+    PassedOver,
     LeftGroup,
 }
 
-// takes what the bot heard: a person's words wait for their answer, a press is done at once, anyone else is told their
-// id, a group is left
+// takes what the bot heard: a person's words wait for their answer, a press is done at once, someone off the list
+// asks the owner to be let in, a group is left
 pub struct Hear<'a> {
-    people: &'a People,
+    people: &'a dyn PersonRepository,
     messages: &'a dyn MessageRepository,
+    batches: &'a dyn Batches,
+    owner: &'a dyn Owner,
     press_button: PressButton<'a>,
     chat: &'a dyn Chat,
 }
 
 impl<'a> Hear<'a> {
     pub fn new(
-        people: &'a People,
+        people: &'a dyn PersonRepository,
         messages: &'a dyn MessageRepository,
+        batches: &'a dyn Batches,
+        owner: &'a dyn Owner,
         press_button: PressButton<'a>,
         chat: &'a dyn Chat,
     ) -> Self {
         Self {
             people,
             messages,
+            batches,
+            owner,
             press_button,
             chat,
         }
     }
 
     pub async fn run(&self, heard: &Heard, now: OffsetDateTime) -> Result<Reaction, HearError> {
-        let (id, words, replying_to) = match heard {
+        let (id, name, username, words, replying_to) = match heard {
             Heard::Message {
                 message,
+                name,
+                username,
                 words,
                 replying_to,
-            } => (*message, words, *replying_to),
+            } => (
+                *message,
+                name,
+                username.as_deref(),
+                words.as_deref(),
+                *replying_to,
+            ),
             Heard::Press {
                 id,
                 message,
@@ -73,22 +93,67 @@ impl<'a> Hear<'a> {
         };
 
         let from = id.person();
-        if self.people.find(from).is_none() {
-            let told = format!(
-                "I work only for the people on my list. Your Telegram id is {from}: send it to whoever runs me, \
-                 to be added."
-            );
-            self.chat.say(from, &told).await?;
-            return Ok(Reaction::ToldTheirId);
-        }
+        let (person, is_new) = match self.people.find(from).await? {
+            Some(person) => (person, false),
+            None => {
+                let asking = Person::asking(from, name, username, words);
+                let mut batch = Batch::new();
+                batch.write(Write::NewPerson(asking.clone()));
+                match self.batches.commit(&batch).await {
+                    Ok(()) => {}
+                    Err(CommitError::Store(error)) => return Err(error.into()),
+                    Err(
+                        CommitError::OutdatedPerson(_)
+                        | CommitError::OutdatedErrand(_)
+                        | CommitError::OutdatedStep(_),
+                    ) => {
+                        unreachable!("someone new is kept, or left as they were")
+                    }
+                }
 
-        let Some(words) = words else {
-            self.chat.say(from, "I read only words: say it in a message.").await?;
-            return Ok(Reaction::AskedForWords);
+                (asking, true)
+            }
         };
 
-        let message = Message::new(id, words).with_replying_to(replying_to);
-        self.messages.add(&message).await?;
+        // words kept while someone waits for the owner are answered once they are let in
+        if let (Access::LetIn | Access::Asked, Some(words)) = (person.access(), words) {
+            let message = Message::new(id, words).with_replying_to(replying_to);
+            self.messages.add(&message).await?;
+        }
+
+        match person.access() {
+            Access::LetIn => {}
+            Access::TurnedAway => return Ok(Reaction::PassedOver),
+            Access::Asked => {
+                // asked again each time they write, so an owner who couldn't be reached is asked once they can
+                let asked = self.owner.ask_to_let_in(&person).await;
+
+                let told = match (&asked, is_new) {
+                    (Ok(()), true) => {
+                        "I serve only the people my owner lets in. I've asked them about you, and I'll write as soon as \
+                         they answer."
+                    }
+                    (Ok(()), false) => {
+                        "My owner hasn't answered yet. I'll write as soon as they do."
+                    }
+                    (Err(_), _) => {
+                        "I serve only the people my owner lets in, and I can't reach them just now. Write to me again \
+                         a little later."
+                    }
+                };
+                self.chat.say(from, told).await?;
+
+                return match asked {
+                    Ok(()) => Ok(Reaction::AskedOwner),
+                    Err(error) => Ok(Reaction::OwnerUnreachable(error)),
+                };
+            }
+        }
+
+        if words.is_none() {
+            self.chat.say(from, "I read only words: say it in a message.").await?;
+            return Ok(Reaction::AskedForWords);
+        }
 
         Ok(Reaction::Kept(id))
     }
@@ -97,21 +162,33 @@ impl<'a> Hear<'a> {
 #[cfg(test)]
 mod tests {
     use shopper_domain::message::MessageNumber;
-    use shopper_domain::people::{Person, TelegramId};
+    use shopper_domain::people::{TelegramId, Verdict};
     use time::macros::datetime;
 
     use super::*;
     use crate::chat::GroupId;
-    use crate::testing::{FakeChat, FakeErrands, FakeMessages};
+    use crate::testing::{FakeChat, FakeErrands, FakeMessages, FakeOwner};
 
     #[tokio::test]
-    async fn a_persons_words_are_kept_and_anyone_else_is_told_their_id_or_left() {
-        let people = People::new(vec![Person::new("John Doe", TelegramId::new(100))]).unwrap();
+    async fn a_persons_words_are_kept_someone_new_asks_the_owner_and_someone_turned_away_is_passed_over()
+     {
+        let store = FakeErrands::new();
         let messages = FakeMessages::new();
+        let owner = FakeOwner::new();
         let chat = FakeChat::new();
-        let errands = FakeErrands::new();
-        let press_button = PressButton::new(&errands, &errands, &errands, &errands, &chat);
-        let hear = Hear::new(&people, &messages, press_button, &chat);
+        let mut kept = Batch::new();
+        kept.write(Write::NewPerson(Person::new(
+            "John Doe",
+            TelegramId::new(100),
+        )));
+        let turned_away = Person::asking(TelegramId::new(400), "Richard Roe", None, None);
+        kept.write(Write::NewPerson(
+            turned_away.judged(Verdict::TurnAway).unwrap(),
+        ));
+        store.commit(&kept).await.unwrap();
+
+        let press_button = PressButton::new(&store, &store, &store, &store, &chat);
+        let hear = Hear::new(&store, &messages, &store, &owner, press_button, &chat);
 
         let message = |person, number| {
             MessageId::new(
@@ -120,22 +197,19 @@ mod tests {
                 MessageNumber::new(number),
             )
         };
+        let written = |person, number, name: &str, words: Option<&str>| Heard::Message {
+            message: message(person, number),
+            name: name.to_owned(),
+            username: Some("someone".to_owned()),
+            words: words.map(str::to_owned),
+            replying_to: None,
+        };
         let heard = [
-            Heard::Message {
-                message: message(100, 1),
-                words: Some("A grey sofa".to_owned()),
-                replying_to: None,
-            },
-            Heard::Message {
-                message: message(100, 2),
-                words: None,
-                replying_to: None,
-            },
-            Heard::Message {
-                message: message(300, 1),
-                words: Some("Hello".to_owned()),
-                replying_to: None,
-            },
+            written(100, 1, "John Doe", Some("A grey sofa")),
+            written(100, 2, "John Doe", None),
+            written(300, 1, "Jane Roe", Some("Hello")),
+            written(300, 2, "Jane Roe", Some("A red bike")),
+            written(400, 1, "Richard Roe", Some("Hi")),
             Heard::Group(GroupId::new(-500)),
         ];
         let now = datetime!(2026-01-01 10:00 UTC);
@@ -144,25 +218,41 @@ mod tests {
             reactions.push(hear.run(heard, now).await.unwrap());
         }
 
-        let kept = messages.recent(TelegramId::new(100), 10).await.unwrap();
-        let kept = kept.iter().map(Message::text).collect::<Vec<_>>();
+        let johns = messages.recent(TelegramId::new(100), 10).await.unwrap();
+        let janes = messages.recent(TelegramId::new(300), 10).await.unwrap();
+        let richards = messages.recent(TelegramId::new(400), 10).await.unwrap();
+        let texts = |kept: &[Message]| {
+            kept.iter().map(|message| message.text().to_owned()).collect::<Vec<_>>()
+        };
+        let asked = owner.asked().await;
+        let asked =
+            asked.iter().map(|person| (person.name(), person.greeting())).collect::<Vec<_>>();
 
         assert_eq!(
             reactions,
             [
                 Reaction::Kept(message(100, 1)),
                 Reaction::AskedForWords,
-                Reaction::ToldTheirId,
+                Reaction::AskedOwner,
+                Reaction::AskedOwner,
+                Reaction::PassedOver,
                 Reaction::LeftGroup
             ]
         );
-        assert_eq!(kept, ["A grey sofa"]);
+        assert_eq!(texts(&johns), ["A grey sofa"]);
+        assert_eq!(texts(&janes), ["Hello", "A red bike"]);
+        assert_eq!(texts(&richards), Vec::<String>::new());
+        assert_eq!(
+            asked,
+            [("Jane Roe", Some("Hello")), ("Jane Roe", Some("Hello"))]
+        );
         assert_eq!(
             chat.done().await,
             [
                 "to 100: I read only words: say it in a message.",
-                "to 300: I work only for the people on my list. Your Telegram id is 300: send it to whoever runs \
-                 me, to be added.",
+                "to 300: I serve only the people my owner lets in. I've asked them about you, and I'll write as soon \
+                 as they answer.",
+                "to 300: My owner hasn't answered yet. I'll write as soon as they do.",
                 "left -500",
             ]
         );

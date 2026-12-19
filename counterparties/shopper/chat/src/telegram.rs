@@ -58,8 +58,17 @@ impl TelegramInbox {
                     };
 
                     match chat.kind() {
+                        // a private chat is named after its person, who is its sender
                         ChatKind::Private => heard.push(Heard::Message {
                             message: in_chat(message.id()),
+                            name: message
+                                .sender()
+                                .map_or(chat.name(), |sender| sender.name())
+                                .to_owned(),
+                            username: message
+                                .sender()
+                                .and_then(|sender| sender.username())
+                                .map(str::to_owned),
                             words: message.text().map(str::to_owned),
                             replying_to: message.replying_to().map(in_chat),
                         }),

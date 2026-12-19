@@ -11,6 +11,7 @@ pub struct FakeOperator {
     pub told: Mutex<Vec<String>>,
     pub codes: Mutex<Vec<String>>,
     pub asked: Mutex<Vec<Question>>,
+    pub put: Mutex<Vec<(String, Question)>>,
     pub answers: Mutex<VecDeque<String>>,
 }
 
@@ -41,5 +42,11 @@ impl Operator for FakeOperator {
         self.asked.lock().await.push(question.clone());
 
         self.answers.lock().await.pop_front().ok_or(OperatorError::Gone)
+    }
+
+    async fn put(&self, key: &str, question: &Question) -> Result<(), OperatorError> {
+        self.put.lock().await.push((key.to_owned(), question.clone()));
+
+        Ok(())
     }
 }

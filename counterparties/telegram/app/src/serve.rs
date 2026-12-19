@@ -39,9 +39,9 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
             ("sign_out", "signs the account out, to sign it in anew"),
         ]);
     let operator = Arc::new(operator);
-    let (commanded, commands) = mpsc::channel(16);
+    let (said_by_operator, said) = mpsc::channel(16);
     let listening = Arc::clone(&operator);
-    tokio::spawn(async move { listening.listen(commanded).await });
+    tokio::spawn(async move { listening.listen(said_by_operator).await });
 
     let account = TelegramAccount::open(api, &settings.session()).await?;
     let (changed, changes) = mpsc::channel(256);
@@ -106,7 +106,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     mirror.sign_in().await?;
 
     tokio::select! {
-        () = mirror.run(changes, commands) => {}
+        () = mirror.run(changes, said) => {}
         () = reading.run() => {}
         () = desk.run() => {}
         stopped = stop::asked() => stopped?,
