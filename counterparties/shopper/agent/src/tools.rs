@@ -21,7 +21,7 @@ use shopper_domain::errand::{Errand, ErrandId, TurnId};
 use shopper_domain::goal::{Goal, GoalError};
 use shopper_domain::people::TelegramId;
 use time::OffsetDateTime;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::errand_text::ErrandText;
 use crate::wire::{
@@ -199,6 +199,45 @@ enum ToolError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Broker(#[from] BrokerError),
+}
+
+impl ToolError {
+    // the shopper couldn't do what was asked: its store, the broker or the chat failed. Anything else is a call it
+    // refuses, which the model is told of and mends in the same turn
+    fn is_failure(&self) -> bool {
+        match self {
+            ToolError::Store(_)
+            | ToolError::Broker(_)
+            | ToolError::Start(StartErrandError::Store(_))
+            | ToolError::Change(ChangeErrandError::Store(_))
+            | ToolError::Stop(StopErrandError::Store(_))
+            | ToolError::Watch(WatchErrandError::Store(_))
+            | ToolError::Show(
+                ShowCandidatesError::Broker(_)
+                | ShowCandidatesError::Chat(_)
+                | ShowCandidatesError::Store(_),
+            ) => true,
+            ToolError::Unknown(_)
+            | ToolError::Json(_)
+            | ToolError::UnknownErrand(_)
+            | ToolError::UnknownCandidate { .. }
+            | ToolError::Count(_)
+            | ToolError::NoSegment(_)
+            | ToolError::UnknownSource { .. }
+            | ToolError::UnknownListing { .. }
+            | ToolError::Goal(_)
+            | ToolError::WatchDays(_)
+            | ToolError::Start(StartErrandError::TooMany { .. })
+            | ToolError::Change(ChangeErrandError::Unknown(_) | ChangeErrandError::Change(_))
+            | ToolError::Stop(StopErrandError::Unknown(_))
+            | ToolError::Watch(WatchErrandError::Unknown(_) | WatchErrandError::Unwatchable(_))
+            | ToolError::Show(
+                ShowCandidatesError::Unknown(_)
+                | ShowCandidatesError::UnknownCandidate { .. }
+                | ShowCandidatesError::Count { .. },
+            ) => false,
+        }
+    }
 }
 
 impl TurnTools<'_> {
@@ -445,29 +484,17 @@ impl Toolbox for TurnTools<'_> {
     async fn answer(&self, call: &ToolCall) -> ToolOutcome {
         match self.run(call).await {
             Ok(answer) => ToolOutcome::Done(answer),
+            Err(error) if error.is_failure() => {
+                warn!(tool = call.name(), %error, "a tool's call failed");
+
+                ToolOutcome::Failed(error.to_string())
+            }
             Err(error) => {
-                match &error {
-                    // why they can't be taken may quote the person's words
-                    ToolError::Json(_) | ToolError::Goal(_) | ToolError::Change(_) => {
-                        warn!(tool = call.name(), "a tool's call can't be taken");
-                    }
-                    ToolError::Unknown(_)
-                    | ToolError::UnknownErrand(_)
-                    | ToolError::UnknownCandidate { .. }
-                    | ToolError::Count(_)
-                    | ToolError::NoSegment(_)
-                    | ToolError::UnknownSource { .. }
-                    | ToolError::UnknownListing { .. }
-                    | ToolError::Start(_)
-                    | ToolError::Stop(_)
-                    | ToolError::WatchDays(_)
-                    | ToolError::Watch(_)
-                    | ToolError::Show(_)
-                    | ToolError::Store(_)
-                    | ToolError::Broker(_) => {
-                        warn!(tool = call.name(), %error, "a tool's call failed");
-                    }
-                }
+                // why it was refused may quote the person's words, so the model alone is told
+                info!(
+                    tool = call.name(),
+                    "the agent's call was refused, and it was told why"
+                );
 
                 ToolOutcome::Failed(error.to_string())
             }
