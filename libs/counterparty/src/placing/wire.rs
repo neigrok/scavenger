@@ -9,7 +9,7 @@ use crate::placing::ids::{ClientId, FileName, InvalidFileName, LogId, OrderId, S
 use crate::placing::log::{Cursor, EventKind, EventPage, EventType, LoggedEvent, UnreadableEvent};
 use crate::placing::orders::{
     Answer, Answered, Content, Looked, NewOrder, Offer, Order, OrderEnd, OrderRead, OrderState,
-    Summary,
+    Summary, Thread,
 };
 use crate::placing::port::{AsOf, Listed};
 use crate::placing::schedules::{Schedule, SchedulePhase, ScheduleState, ScheduleTerms};
@@ -98,6 +98,19 @@ pub struct OrderReadIn {
     order: OrderIn,
     offers: Vec<OfferIn>,
     summary: SummaryIn,
+    events_seq: u64,
+}
+
+#[derive(Deserialize)]
+pub struct ThreadIn {
+    order: OrderIn,
+    summary: SummaryIn,
+    serving: Vec<ThreadIn>,
+}
+
+#[derive(Deserialize)]
+pub struct ThreadAsOfIn {
+    thread: ThreadIn,
     events_seq: u64,
 }
 
@@ -317,20 +330,46 @@ impl TryFrom<OrderReadIn> for OrderRead {
     fn try_from(read: OrderReadIn) -> Result<Self, WireError> {
         let order = Order::try_from(read.order)?;
         let offers = read.offers.into_iter().map(Offer::try_from).collect::<Result<_, _>>()?;
-        let summary = Summary::new(
-            read.summary.answers.yes,
-            read.summary.answers.no,
-            read.summary.answers.none,
-            read.summary.findings,
-            read.summary.slots_open,
-        );
 
         Ok(OrderRead::new(
             order,
             offers,
-            summary,
+            Summary::from(read.summary),
             Seq::new(read.events_seq),
         ))
+    }
+}
+
+impl From<SummaryIn> for Summary {
+    fn from(summary: SummaryIn) -> Self {
+        Summary::new(
+            summary.answers.yes,
+            summary.answers.no,
+            summary.answers.none,
+            summary.findings,
+            summary.slots_open,
+        )
+    }
+}
+
+impl TryFrom<ThreadIn> for Thread {
+    type Error = WireError;
+
+    fn try_from(thread: ThreadIn) -> Result<Self, WireError> {
+        let order = Order::try_from(thread.order)?;
+        let serving = thread.serving.into_iter().map(Thread::try_from).collect::<Result<_, _>>()?;
+
+        Ok(Thread::new(order, Summary::from(thread.summary), serving))
+    }
+}
+
+impl TryFrom<ThreadAsOfIn> for AsOf<Thread> {
+    type Error = WireError;
+
+    fn try_from(read: ThreadAsOfIn) -> Result<Self, WireError> {
+        let thread = Thread::try_from(read.thread)?;
+
+        Ok(AsOf::new(thread, Seq::new(read.events_seq)))
     }
 }
 

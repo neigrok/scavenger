@@ -11,7 +11,7 @@ use crate::views::finding_card::finding_card;
 use crate::views::formats::{short_id, state_badge};
 use crate::views::layout::{page, read_status};
 use crate::views::links::ListLink;
-use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table};
+use crate::views::orders::{cancel_button, offers_table, order_facts, slots_table, thread_tree};
 use crate::views::pager::{count_line, pager};
 use crate::views::trouble::BrokerTrouble;
 
@@ -23,6 +23,7 @@ pub async fn get_order(
     let broker = state.broker();
 
     let read = broker.order(order_id).await?;
+    let thread = broker.thread(order_id).await?;
     let counted = broker.slots(order_id, Window::new(0, 1)).await?;
     let newest_first = NewestFirst::new(query.upto, counted.total(), 20);
     let slots = match newest_first.window() {
@@ -44,6 +45,14 @@ pub async fn get_order(
         section {
             h2 { "Content" }
             pre.content { (order.content().text()) }
+        }
+        @if thread.value().below() > 0 {
+            section {
+                h2 { "Thread" }
+                section.threads {
+                    (thread_tree(thread.value(), Some(order_id)))
+                }
+            }
         }
         section {
             h2 { "Offers" }

@@ -11,13 +11,13 @@ use crate::placing::counterparties::{Counterparty, CounterpartyState};
 use crate::placing::findings::{FileDownload, Finding, FindingFilter};
 use crate::placing::ids::{FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::placing::log::{Cursor, EventPage};
-use crate::placing::orders::{NewOrder, Order, OrderFilter, OrderRead};
+use crate::placing::orders::{NewOrder, Order, OrderFilter, OrderRead, OrderState, Thread};
 use crate::placing::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
 use crate::placing::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
 use crate::placing::slots::Slot;
 use crate::placing::wire::{
     CounterpartyIn, EventPageIn, ListedIn, NewOrderOut, OrderIn, OrderReadIn, RefusalIn, RunOut,
-    ScheduleAsOfIn, ScheduleIn, ScheduleTermsOut, SlotAsOfIn, SlotIn,
+    ScheduleAsOfIn, ScheduleIn, ScheduleTermsOut, SlotAsOfIn, SlotIn, ThreadAsOfIn, ThreadIn,
 };
 
 pub struct Token(String);
@@ -221,6 +221,31 @@ impl Broker for HttpBroker {
         let request = self.request(Method::GET, &path).timeout(Duration::from_secs(10));
 
         self.read::<OrderReadIn, _>(&path, request).await
+    }
+
+    async fn threads(
+        &self,
+        state: Option<OrderState>,
+        window: Window,
+    ) -> Result<Listed<Thread>, BrokerError> {
+        let path = "/threads";
+        let mut request = self
+            .request(Method::GET, path)
+            .query(&[("offset", window.offset()), ("limit", window.limit())])
+            .timeout(Duration::from_secs(10));
+
+        if let Some(state) = state {
+            request = request.query(&[("state", state.name())]);
+        }
+
+        self.read::<ListedIn<ThreadIn>, _>(path, request).await
+    }
+
+    async fn thread(&self, order: OrderId) -> Result<AsOf<Thread>, BrokerError> {
+        let path = format!("/orders/{}/thread", order.uuid());
+        let request = self.request(Method::GET, &path).timeout(Duration::from_secs(10));
+
+        self.read::<ThreadAsOfIn, _>(&path, request).await
     }
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError> {
@@ -516,6 +541,38 @@ mod tests {
         axum::Json(json!({"schedule": schedule, "events_seq": 43}))
     }
 
+    async fn threads(RawQuery(query): RawQuery) -> axum::Json<Value> {
+        let order = |id: &str, owner: &str, serves: Value, want: Value| {
+            json!({
+                "id": id,
+                "owner": owner,
+                "published_at": "2026-01-01T10:00:00.000Z",
+                "active_until": "2026-01-01T12:00:00.000Z",
+                "content": {"want": want},
+                "series": null,
+                "serves": serves,
+                "state": "active",
+                "ended_at": null,
+            })
+        };
+        let summary =
+            json!({"answers": {"yes": 1, "no": 0, "none": 2}, "findings": 3, "slots_open": 0});
+        let starter = "11111111-1111-1111-1111-111111111111";
+        let thread = json!({
+            "order": order(starter, "john", Value::Null, json!(query)),
+            "summary": summary,
+            "serving": [{
+                "order": order("22222222-2222-2222-2222-222222222222", "jane", json!(starter), json!("Tyres")),
+                "summary": summary,
+                "serving": [],
+            }],
+        });
+
+        axum::Json(
+            json!({"items": [thread], "offset": 0, "limit": 50, "total": 7, "events_seq": 42}),
+        )
+    }
+
     async fn broker(secret: &str) -> HttpBroker {
         let router = Router::new()
             .route("/counterparties", get(counterparties))
@@ -528,6 +585,7 @@ mod tests {
             )
             .route("/events", get(events))
             .route("/orders/{order}", get(order))
+            .route("/threads", get(threads))
             .route("/orders/{order}/slots/{n}/files/{*name}", get(file));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -572,6 +630,44 @@ mod tests {
             )]
         );
         assert_eq!((listed.total(), listed.events_seq()), (30, Seq::new(42)));
+    }
+
+    #[tokio::test]
+    async fn reads_threads_in_the_state_asked_each_order_under_the_one_it_serves() {
+        let broker = broker("big-secret").await;
+
+        let listed = broker.threads(Some(OrderState::Active), Window::new(0, 50)).await.unwrap();
+
+        let starter = &listed.items()[0];
+        let read = [starter, &starter.serving()[0]].map(|thread| {
+            (
+                thread.order().owner().as_str(),
+                thread.order().serves(),
+                thread.order().content().text(),
+                thread.summary().findings(),
+                thread.below(),
+            )
+        });
+        assert_eq!(
+            read,
+            [
+                (
+                    "john",
+                    None,
+                    r#"{"want":"offset=0&limit=50&state=active"}"#,
+                    3,
+                    1
+                ),
+                (
+                    "jane",
+                    Some(OrderId::new(uuid!("11111111-1111-1111-1111-111111111111"))),
+                    r#"{"want":"Tyres"}"#,
+                    3,
+                    0
+                ),
+            ]
+        );
+        assert_eq!((listed.total(), listed.events_seq()), (7, Seq::new(42)));
     }
 
     #[tokio::test]

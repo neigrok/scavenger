@@ -410,6 +410,41 @@ impl Summary {
     }
 }
 
+// an order with its summary, and the threads of the orders serving it, in the order they were placed
+#[derive(Clone, Debug)]
+pub struct Thread {
+    order: Order,
+    summary: Summary,
+    serving: Vec<Thread>,
+}
+
+impl Thread {
+    pub fn new(order: Order, summary: Summary, serving: Vec<Thread>) -> Self {
+        Self {
+            order,
+            summary,
+            serving,
+        }
+    }
+
+    pub fn order(&self) -> &Order {
+        &self.order
+    }
+
+    pub fn summary(&self) -> Summary {
+        self.summary
+    }
+
+    pub fn serving(&self) -> &[Thread] {
+        &self.serving
+    }
+
+    // every order below this one, down the chain
+    pub fn below(&self) -> usize {
+        self.serving.iter().map(|serving| 1 + serving.below()).sum()
+    }
+}
+
 pub struct OrderRead {
     order: Order,
     offers: Vec<Offer>,

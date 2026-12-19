@@ -422,6 +422,12 @@ serves ends: it hears of that end in the log (`order.ended`) like of any order i
 placed for it. It does so too as it registers, for the ends it missed while away, so a chain of orders ends link
 by link however deep it runs. A counterparty that is down holds up the end of its own orders until it is back.
 
+The links make **threads**: an order that serves none starts one, and every order serving it, or serving one that
+does, down the chain, is in it. A thread is read whole: `{"order": …, "summary": …, "serving": [thread, …]}`,
+each order with its summary (§4.2) and, under it, the threads of the orders serving it, in publishing order.
+`/threads` lists them by the order that starts each, `state` filtering on that order;
+`/orders/{id}/thread` answers `{"thread": …, "events_seq": …}`, from the top of the chain the order is in.
+
 ---
 
 ## 6. Scheduler
@@ -552,6 +558,8 @@ counterparty, and a slot only for its holder.
 | `GET` | `/events?after=&types=&log_id=&limit=` | the global log (§7) |
 | `GET` | `/orders?state=&owner=&series=&serves=&offset=&limit=` | orders, in publishing order |
 | `GET` | `/orders/{id}` | the order, its offers and its summary (§4.2) |
+| `GET` | `/threads?state=&offset=&limit=` | the orders that serve none, in publishing order, each with its thread (§5.3) |
+| `GET` | `/orders/{id}/thread` | the whole thread the order is in, from the order at its top (§5.3) |
 | `GET` | `/orders/{id}/slots?state=&holder=&offset=&limit=` | an order's slots, by number |
 | `GET` | `/orders/{id}/slots/{n}` | one slot, with its envelope once ready |
 | `GET` | `/orders/{id}/slots/{n}/files/{name}` | a file, once its slot is ready (§4.5) |

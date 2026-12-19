@@ -1,5 +1,7 @@
 mod get_order;
+mod get_order_thread;
 mod get_orders;
+mod get_threads;
 mod post_order_cancel;
 mod post_order_looked;
 mod post_orders;
@@ -17,6 +19,11 @@ pub fn routes() -> Router<ApiState> {
             get(get_orders::get_orders).post(post_orders::post_orders),
         )
         .route("/orders/{id}", get(get_order::get_order))
+        .route(
+            "/orders/{id}/thread",
+            get(get_order_thread::get_order_thread),
+        )
+        .route("/threads", get(get_threads::get_threads))
         .route(
             "/orders/{id}/cancel",
             post(post_order_cancel::post_order_cancel),

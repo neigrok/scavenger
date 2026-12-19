@@ -38,6 +38,12 @@ pub trait OrderRepository: Send + Sync {
     async fn list_active(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
 
     async fn list_due(&self, now: OffsetDateTime) -> Result<Vec<Order>, StoreError>;
+
+    // the orders serving these, and the ones serving those, down the chain, in the order they were placed
+    async fn list_below(&self, served: &[OrderId]) -> Result<Vec<Order>, StoreError>;
+
+    // the order at the top of the chain this one serves: the order itself, when it serves none
+    async fn find_starter(&self, id: OrderId) -> Result<Option<Order>, StoreError>;
 }
 
 #[async_trait]
@@ -75,7 +81,16 @@ pub struct OrderFilter {
     pub state: Option<OrderState>,
     pub owner: Option<ClientId>,
     pub series: Option<ScheduleId>,
-    pub serves: Option<OrderId>,
+    pub serves: Serves,
+}
+
+// what the orders a filter lists serve: anything, nothing (the ones that start a thread), or one order
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Serves {
+    #[default]
+    Anything,
+    Nothing,
+    Order(OrderId),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

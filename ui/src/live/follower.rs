@@ -159,7 +159,9 @@ mod tests {
     use counterparty::placing::findings::{FileDownload, Finding, FindingFilter};
     use counterparty::placing::ids::{ClientId, FileName, OrderId, ScheduleId};
     use counterparty::placing::log::{EventKind, LoggedEvent, UnreadableEvent};
-    use counterparty::placing::orders::{NewOrder, Order, OrderFilter, OrderRead};
+    use counterparty::placing::orders::{
+        NewOrder, Order, OrderFilter, OrderRead, OrderState, Thread,
+    };
     use counterparty::placing::port::{AsOf, Connection, Listed, Window};
     use counterparty::placing::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
     use counterparty::placing::slots::Slot;
@@ -199,6 +201,18 @@ mod tests {
         }
 
         async fn order(&self, _: OrderId) -> Result<OrderRead, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn threads(
+            &self,
+            _: Option<OrderState>,
+            _: Window,
+        ) -> Result<Listed<Thread>, BrokerError> {
+            unreachable!("the follower reads only the log")
+        }
+
+        async fn thread(&self, _: OrderId) -> Result<AsOf<Thread>, BrokerError> {
             unreachable!("the follower reads only the log")
         }
 

@@ -12,7 +12,8 @@ use uuid::uuid;
 use crate::harness::{FakeBroker, OrderOf, get, get_from_host, post};
 
 #[tokio::test]
-async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
+async fn lists_orders_as_threads_or_filtered_each_naming_the_one_it_serves_and_refuses_a_state_it_doesnt_know()
+ {
     let red_bicycle = OrderOf {
         id: uuid!("11111111-1111-1111-1111-111111111111"),
         owner: "john",
@@ -44,15 +45,181 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         content: r#"{"want":"Green lamp"}"#,
         end: None,
     };
+    let lamp_shade = OrderOf {
+        id: uuid!("55555555-5555-5555-5555-555555555555"),
+        owner: "jane",
+        series: None,
+        published_at: datetime!(2026-01-01 12:10 UTC),
+        active_until: datetime!(2026-01-01 12:50 UTC),
+        content: r#"{"want":"Lamp shade"}"#,
+        end: None,
+    };
+    let warm_bulb = OrderOf {
+        id: uuid!("66666666-6666-6666-6666-666666666666"),
+        owner: "joe",
+        series: None,
+        published_at: datetime!(2026-01-01 12:20 UTC),
+        active_until: datetime!(2026-01-01 12:40 UTC),
+        content: r#"{"want":"Warm bulb"}"#,
+        end: None,
+    };
     let broker = Arc::new(FakeBroker::with_orders(
-        vec![red_bicycle.build(), blue_kettle.build(), green_lamp.build()],
+        vec![
+            red_bicycle.build(),
+            blue_kettle.build(),
+            green_lamp.build(),
+            lamp_shade.build().with_serves(Some(OrderId::new(uuid!(
+                "33333333-3333-3333-3333-333333333333"
+            )))),
+            warm_bulb.build().with_serves(Some(OrderId::new(uuid!(
+                "55555555-5555-5555-5555-555555555555"
+            )))),
+        ],
         vec![],
         vec![],
     ));
 
+    let threaded = get(broker.clone(), "/orders").await;
+    let shade = get(
+        broker.clone(),
+        "/orders/55555555-5555-5555-5555-555555555555",
+    )
+    .await;
     let listed = get(broker.clone(), "/orders?owner=ui").await;
     let refused = get(broker.clone(), "/orders?state=lost&owner=ui").await;
     let mistyped = get(broker.clone(), "/orders?owner=John%20Doe").await;
+
+    let thread_of_the_lamp = [
+        "33333333",
+        "ui",
+        "active",
+        "2026-01-01 12:00:00 UTC, until 2026-01-01 13:00:00 UTC",
+        "0 yes · 0 no · 0 unanswered · 0 findings",
+        "2 below",
+        r#"{"want":"Green lamp"}"#,
+        "55555555",
+        "jane",
+        "active",
+        "2026-01-01 12:10:00 UTC, until 2026-01-01 12:50:00 UTC",
+        "0 yes · 0 no · 0 unanswered · 0 findings",
+        "1 below",
+        r#"{"want":"Lamp shade"}"#,
+        "66666666",
+        "joe",
+        "active",
+        "2026-01-01 12:20:00 UTC, until 2026-01-01 12:40:00 UTC",
+        "0 yes · 0 no · 0 unanswered · 0 findings",
+        r#"{"want":"Warm bulb"}"#,
+    ];
+    let links_of_the_lamp = [
+        "/orders/33333333-3333-3333-3333-333333333333",
+        "/orders?owner=ui",
+        "/orders/55555555-5555-5555-5555-555555555555",
+        "/orders?owner=jane",
+        "/orders/66666666-6666-6666-6666-666666666666",
+        "/orders?owner=joe",
+    ];
+
+    assert_eq!(threaded.status, StatusCode::OK);
+    assert_eq!(
+        threaded.main(),
+        [
+            &[
+                "Orders",
+                "Publish an order",
+                "1–3 of 3, newest first",
+                "State",
+                "any",
+                "active",
+                "expired",
+                "cancelled",
+                "Owner",
+                "Series",
+                "Filter",
+            ][..],
+            &thread_of_the_lamp,
+            &[
+                "22222222",
+                "ui",
+                "cancelled",
+                "2026-01-01 11:00:00 UTC, cancelled 2026-01-01 11:30:00 UTC",
+                "0 yes · 0 no · 0 unanswered · 0 findings",
+                r#"{"want": "Blue kettle", "note": "any colour, any size, as long as it boils water quietly"}"#,
+                "11111111",
+                "john",
+                "expired",
+                "2026-01-01 10:00:00 UTC, expired 2026-01-01 10:05:00 UTC",
+                "0 yes · 0 no · 0 unanswered · 0 findings",
+                r#"{"want":"Red bicycle"}"#,
+            ],
+        ]
+        .concat()
+    );
+    assert_eq!(
+        threaded.links(),
+        [
+            &["/orders/new"][..],
+            &links_of_the_lamp,
+            &[
+                "/orders/22222222-2222-2222-2222-222222222222",
+                "/orders?owner=ui",
+                "/orders/11111111-1111-1111-1111-111111111111",
+                "/orders?owner=john",
+            ],
+        ]
+        .concat()
+    );
+
+    assert_eq!(shade.status, StatusCode::OK);
+    assert_eq!(
+        shade.main(),
+        [
+            &[
+                "Order 55555555",
+                "active",
+                "Id",
+                "55555555-5555-5555-5555-555555555555",
+                "Owner",
+                "jane",
+                "Serves",
+                "33333333-3333-3333-3333-333333333333",
+                "Published",
+                "2026-01-01 12:10:00 UTC",
+                "Ends",
+                "until 2026-01-01 12:50:00 UTC",
+                "Content",
+                r#"{"want":"Lamp shade"}"#,
+                "Thread",
+            ][..],
+            &thread_of_the_lamp,
+            &[
+                "Offers",
+                "0 yes · 0 no · 0 unanswered — findings: 0, slots open: 0",
+                "Counterparty",
+                "Answer",
+                "Reason",
+                "Offered",
+                "Answered",
+                "Looked",
+                "Findings",
+                "Slots open",
+                "Slots",
+                "No slots yet.",
+            ],
+        ]
+        .concat()
+    );
+    assert_eq!(
+        shade.links(),
+        [
+            &[
+                "/orders?owner=jane",
+                "/orders/33333333-3333-3333-3333-333333333333",
+            ][..],
+            &links_of_the_lamp,
+        ]
+        .concat()
+    );
 
     assert_eq!(listed.status, StatusCode::OK);
     assert_eq!(
@@ -60,7 +227,7 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         [
             "Orders",
             "Publish an order",
-            "1–3 of 3, newest first",
+            "1–5 of 5, newest first",
             "State",
             "any",
             "active",
@@ -76,6 +243,22 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
             "State",
             "Content",
             "Ends",
+            "2026-01-01 12:20:00 UTC",
+            "66666666",
+            "serves",
+            "55555555",
+            "joe",
+            "active",
+            r#"{"want":"Warm bulb"}"#,
+            "until 2026-01-01 12:40:00 UTC",
+            "2026-01-01 12:10:00 UTC",
+            "55555555",
+            "serves",
+            "33333333",
+            "jane",
+            "active",
+            r#"{"want":"Lamp shade"}"#,
+            "until 2026-01-01 12:50:00 UTC",
             "2026-01-01 12:00:00 UTC",
             "33333333",
             "ui",
@@ -101,6 +284,12 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
         [
             "/orders/new",
             "/orders",
+            "/orders/66666666-6666-6666-6666-666666666666",
+            "/orders/55555555-5555-5555-5555-555555555555",
+            "/orders?owner=joe",
+            "/orders/55555555-5555-5555-5555-555555555555",
+            "/orders/33333333-3333-3333-3333-333333333333",
+            "/orders?owner=jane",
             "/orders/33333333-3333-3333-3333-333333333333",
             "/orders?owner=ui",
             "/orders/22222222-2222-2222-2222-222222222222",
@@ -137,8 +326,13 @@ async fn lists_orders_newest_first_and_refuses_a_state_it_doesnt_know() {
     assert_eq!(
         broker.asked(),
         [
+            "threads offset=0 limit=1",
+            "threads offset=0 limit=3",
+            "order 55555555-5555-5555-5555-555555555555",
+            "thread 55555555-5555-5555-5555-555555555555",
+            "slots of 55555555-5555-5555-5555-555555555555 offset=0 limit=1",
             "orders owner=ui offset=0 limit=1",
-            "orders owner=ui offset=0 limit=3"
+            "orders owner=ui offset=0 limit=5",
         ]
     );
 }
@@ -358,6 +552,7 @@ async fn shows_an_order_with_its_content_as_sent_its_offers_and_its_slots() {
         broker.asked(),
         [
             "order 11111111-1111-1111-1111-111111111111",
+            "thread 11111111-1111-1111-1111-111111111111",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=1",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=3",
         ]
@@ -698,8 +893,10 @@ async fn cancels_only_the_uis_own_active_orders() {
         broker.asked(),
         [
             "order 11111111-1111-1111-1111-111111111111",
+            "thread 11111111-1111-1111-1111-111111111111",
             "slots of 11111111-1111-1111-1111-111111111111 offset=0 limit=1",
             "order 22222222-2222-2222-2222-222222222222",
+            "thread 22222222-2222-2222-2222-222222222222",
             "slots of 22222222-2222-2222-2222-222222222222 offset=0 limit=1",
             "cancel 11111111-1111-1111-1111-111111111111",
             "cancel 22222222-2222-2222-2222-222222222222",

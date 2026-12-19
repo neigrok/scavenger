@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use broker_actions::repositories::{Listed, OrderFilter, OrderRepository, Page};
+use broker_actions::repositories::{Listed, OrderFilter, OrderRepository, Page, Serves};
 use broker_actions::store::StoreError;
 use broker_domain::client::ClientId;
 use broker_domain::order::{
@@ -160,8 +160,14 @@ fn matching_orders(
     if let Some(series) = filter.series {
         query.push(" AND series = ").push_bind(series.value());
     }
-    if let Some(serves) = filter.serves {
-        query.push(" AND serves = ").push_bind(serves.value());
+    match filter.serves {
+        Serves::Anything => {}
+        Serves::Nothing => {
+            query.push(" AND serves IS NULL");
+        }
+        Serves::Order(served) => {
+            query.push(" AND serves = ").push_bind(served.value());
+        }
     }
 
     query
@@ -249,5 +255,51 @@ impl OrderRepository for PgOrderRepository {
         };
 
         self.with_offers(rows).await
+    }
+
+    async fn list_below(&self, served: &[OrderId]) -> Result<Vec<Order>, StoreError> {
+        let served = served.iter().map(|id| id.value()).collect::<Vec<_>>();
+
+        let rows: Vec<OrderRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            QueryBuilder::<Postgres>::new(
+                "WITH RECURSIVE below AS (SELECT id FROM orders WHERE serves = ANY(",
+            )
+            .push_bind(served)
+            .push(
+                ") UNION ALL SELECT orders.id FROM orders JOIN below ON orders.serves = below.id) ",
+            )
+            .push(ORDER_COLUMNS)
+            .push(" WHERE id IN (SELECT id FROM below) ORDER BY position")
+            .build_query_as()
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        self.with_offers(rows).await
+    }
+
+    async fn find_starter(&self, id: OrderId) -> Result<Option<Order>, StoreError> {
+        let rows: Vec<OrderRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            QueryBuilder::<Postgres>::new(
+                "WITH RECURSIVE above AS (SELECT id, serves FROM orders WHERE id = ",
+            )
+            .push_bind(id.value())
+            .push(
+                " UNION ALL SELECT orders.id, orders.serves FROM orders JOIN above ON orders.id = above.serves) ",
+            )
+            .push(ORDER_COLUMNS)
+            .push(" WHERE id = (SELECT id FROM above WHERE serves IS NULL)")
+            .build_query_as()
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        let orders = self.with_offers(rows).await?;
+
+        Ok(orders.into_iter().next())
     }
 }

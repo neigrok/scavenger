@@ -6,3 +6,4 @@ pub mod event;
 pub mod order;
 pub mod schedule;
 pub mod slot;
+pub mod thread;

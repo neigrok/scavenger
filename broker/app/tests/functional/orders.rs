@@ -377,7 +377,9 @@ async fn a_counterparty_that_registers_late_is_offered_each_active_order_once_bu
 }
 
 #[sqlx::test(migrator = "broker_store::MIGRATOR")]
-async fn a_counterparty_places_orders_serving_one_it_took_until_that_one_ends(pool: PgPool) {
+async fn a_counterparty_places_orders_serving_one_it_took_which_thread_under_it_until_that_one_ends(
+    pool: PgPool,
+) {
     let broker = TestBroker::new(pool).await;
     let research = "00000000-0000-4000-8000-00000000000a";
     let tyres = "00000000-0000-4000-8000-00000000000b";
@@ -425,6 +427,9 @@ async fn a_counterparty_places_orders_serving_one_it_took_until_that_one_ends(po
             None,
         )
         .await;
+    let threads = broker.send(Method::GET, "/threads", "zoe", None).await;
+    let tyres_thread =
+        broker.send(Method::GET, &format!("/orders/{tyres}/thread"), "zoe", None).await;
 
     broker
         .send(
@@ -488,6 +493,37 @@ async fn a_counterparty_places_orders_serving_one_it_took_until_that_one_ends(po
             .map(|order| order["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [tyres]
+    );
+
+    let thread = json!({
+        "order": {
+            "id": research,
+            "owner": "john",
+            "published_at": "2026-01-01T09:00:00.000Z",
+            "active_until": "2026-01-01T10:00:00.000Z",
+            "content": { "want": "A safe car" },
+            "series": Value::Null,
+            "serves": Value::Null,
+            "state": "active",
+            "ended_at": Value::Null
+        },
+        "summary": { "answers": { "yes": 1, "no": 0, "none": 1 }, "findings": 0, "slots_open": 0 },
+        "serving": [{
+            "order": placed.1["order"],
+            "summary": { "answers": { "yes": 0, "no": 0, "none": 1 }, "findings": 0, "slots_open": 0 },
+            "serving": []
+        }]
+    });
+    assert_eq!(
+        threads,
+        (
+            StatusCode::OK,
+            json!({ "items": [thread], "offset": 0, "limit": 50, "total": 1, "events_seq": 5 })
+        )
+    );
+    assert_eq!(
+        tyres_thread,
+        (StatusCode::OK, json!({ "thread": thread, "events_seq": 5 }))
     );
     assert_eq!(
         after_its_end,

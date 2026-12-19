@@ -14,7 +14,8 @@ use crate::placing::findings::{
 use crate::placing::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::placing::log::{Cursor, EventKind, EventPage, LoggedEvent};
 use crate::placing::orders::{
-    Answer, Answered, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead, OrderState, Summary,
+    Answer, Answered, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead, OrderState,
+    Summary, Thread,
 };
 use crate::placing::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
 use crate::placing::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
@@ -310,6 +311,18 @@ impl Broker for FakeBroker {
             summary,
             Seq::new(500),
         ))
+    }
+
+    async fn threads(
+        &self,
+        _: Option<OrderState>,
+        _: Window,
+    ) -> Result<Listed<Thread>, BrokerError> {
+        unreachable!("a counterparty reads the orders it placed, not threads")
+    }
+
+    async fn thread(&self, _: OrderId) -> Result<AsOf<Thread>, BrokerError> {
+        unreachable!("a counterparty reads the orders it placed, not threads")
     }
 
     async fn slots(&self, _: OrderId, _: Window) -> Result<Listed<Slot>, BrokerError> {

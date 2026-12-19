@@ -1,4 +1,5 @@
-use counterparty::placing::orders::{Offer, Order, OrderEnd, Summary};
+use counterparty::placing::ids::OrderId;
+use counterparty::placing::orders::{Offer, Order, OrderEnd, Summary, Thread};
 use counterparty::placing::port::Connection;
 use counterparty::placing::slots::Slot;
 use maud::{Markup, html};
@@ -40,11 +41,61 @@ pub fn orders_table(orders: &[Order]) -> Markup {
                 @for order in orders.iter().rev() {
                     tr {
                         td { (readable_time(order.published_at())) }
-                        td { a href=(order_link(order.id())) { (short_id(order.id().uuid())) } }
+                        td {
+                            a href=(order_link(order.id())) { (short_id(order.id().uuid())) }
+                            @if let Some(served) = order.serves() {
+                                span.serves { "serves " a href=(order_link(served)) { (short_id(served.uuid())) } }
+                            }
+                        }
                         td { a href=(owner_link(order.owner())) { (order.owner().as_str()) } }
                         td { (state_badge(order.state().name())) }
                         td { code.glimpse { (order.content().glimpse(80)) } }
                         td { (order_end(order)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// threads, the newest started first, each order under the one it serves
+pub fn threads_list(threads: &[Thread]) -> Markup {
+    html! {
+        section.threads {
+            @for thread in threads.iter().rev() {
+                (thread_tree(thread, None))
+            }
+        }
+    }
+}
+
+// an order with, under it, the orders serving it; each folds away with what is below it, and the one this page is
+// about stands out
+pub fn thread_tree(thread: &Thread, here: Option<OrderId>) -> Markup {
+    let order = thread.order();
+    let summary = thread.summary();
+    let is_here = here == Some(order.id());
+
+    html! {
+        details.thread.here[is_here] open {
+            summary {
+                a href=(order_link(order.id())) { (short_id(order.id().uuid())) }
+                a href=(owner_link(order.owner())) { (order.owner().as_str()) }
+                (state_badge(order.state().name()))
+                span.when { (readable_time(order.published_at())) ", " (order_end(order)) }
+                span.counts {
+                    (summary.yes()) " yes · " (summary.no()) " no · " (summary.unanswered()) " unanswered · "
+                    (summary.findings()) " findings"
+                }
+                @if thread.below() > 0 {
+                    span.folded { (thread.below()) " below" }
+                }
+            }
+            code.glimpse { (order.content().glimpse(160)) }
+            @if !thread.serving().is_empty() {
+                div.serving {
+                    @for serving in thread.serving() {
+                        (thread_tree(serving, here))
                     }
                 }
             }

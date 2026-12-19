@@ -10,7 +10,7 @@ use crate::routes::inputs::{OrdersQueryIn, QueryIn};
 use crate::ui::UiState;
 use crate::views::layout::{connection_status, page, read_status};
 use crate::views::links::{ListLink, new_order_link};
-use crate::views::orders::orders_table;
+use crate::views::orders::{orders_table, threads_list};
 use crate::views::pager::{count_line, pager};
 use crate::views::trouble::BrokerTrouble;
 
@@ -29,6 +29,27 @@ pub async fn get_orders(
     };
     let broker = state.broker();
 
+    // unfiltered, the orders are read as threads; a filter answers the orders it matches, each naming the one it serves
+    if filter.is_empty() {
+        let counted = broker.threads(None, Window::new(0, 1)).await?;
+        let newest_first = NewestFirst::new(query.upto, counted.total(), 50);
+        let threads = match newest_first.window() {
+            Some(window) => broker.threads(None, window).await?.into_items(),
+            None => Vec::new(),
+        };
+
+        let body = html! {
+            (orders_head(&query, count_line(&newest_first, "No orders yet."), false))
+            @if !threads.is_empty() {
+                (threads_list(&threads))
+            }
+            (pager(&newest_first, &ListLink::orders(&filter)))
+        };
+
+        let status = read_status(broker.connection(), counted.events_seq());
+        return Ok(page("Orders", status, body).into_response());
+    }
+
     let counted = broker.orders(&filter, Window::new(0, 1)).await?;
     let newest_first = NewestFirst::new(query.upto, counted.total(), 50);
     let orders = match newest_first.window() {
@@ -36,12 +57,8 @@ pub async fn get_orders(
         None => Vec::new(),
     };
 
-    let empty = match filter.is_empty() {
-        true => "No orders yet.",
-        false => "No orders match.",
-    };
     let body = html! {
-        (orders_head(&query, count_line(&newest_first, empty), !filter.is_empty()))
+        (orders_head(&query, count_line(&newest_first, "No orders match."), true))
         @if !orders.is_empty() {
             (orders_table(&orders))
         }

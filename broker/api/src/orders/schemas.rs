@@ -4,6 +4,7 @@ use broker_domain::event::Seq;
 use broker_domain::order::{
     Answer, Answered, Looked, Offer, Order, OrderId, OrderState, OrderTerms, Reason, Summary,
 };
+use broker_domain::thread::Thread;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -106,6 +107,14 @@ pub struct OrdersQueryIn {
     pub owner: Option<ClientIdIn>,
     pub series: Option<IdIn>,
     pub serves: Option<IdIn>,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadsQueryIn {
+    pub state: Option<OrderStateIn>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
 }
@@ -268,6 +277,39 @@ impl OrderAsOfOut {
 impl From<AsOf<Order>> for OrderAsOfOut {
     fn from(order: AsOf<Order>) -> Self {
         OrderAsOfOut::new(order.value(), order.events_seq(), order.at())
+    }
+}
+
+// an order with its summary, and the threads of the orders serving it, in the order they were placed
+#[derive(Serialize)]
+pub struct ThreadOut {
+    order: OrderOut,
+    summary: SummaryOut,
+    serving: Vec<ThreadOut>,
+}
+
+impl ThreadOut {
+    pub fn new(thread: &Thread, at: OffsetDateTime) -> Self {
+        Self {
+            order: OrderOut::new(thread.order(), at),
+            summary: SummaryOut::from(thread.order().summary(at)),
+            serving: thread.serving().iter().map(|serving| ThreadOut::new(serving, at)).collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ThreadAsOfOut {
+    thread: ThreadOut,
+    events_seq: u64,
+}
+
+impl From<AsOf<Thread>> for ThreadAsOfOut {
+    fn from(thread: AsOf<Thread>) -> Self {
+        Self {
+            thread: ThreadOut::new(thread.value(), thread.at()),
+            events_seq: thread.events_seq().value(),
+        }
     }
 }
 

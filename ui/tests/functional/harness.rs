@@ -9,7 +9,8 @@ use counterparty::placing::findings::{Envelope, FileDownload, Finding, FindingFi
 use counterparty::placing::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use counterparty::placing::log::{Cursor, EventPage, LoggedEvent};
 use counterparty::placing::orders::{
-    Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead, Summary,
+    Answer, Answered, Content, NewOrder, Offer, Order, OrderEnd, OrderFilter, OrderRead,
+    OrderState, Summary, Thread,
 };
 use counterparty::placing::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
 use counterparty::placing::schedules::{Schedule, ScheduleFilter, SchedulePhase, ScheduleTerms};
@@ -122,6 +123,18 @@ impl FakeBroker {
 
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
+    }
+
+    // an order with the ones serving it, down the chain, each summed up as its read is
+    fn thread_of(&self, order: &Order, orders: &[Order]) -> Result<Thread, BrokerError> {
+        let serving = orders
+            .iter()
+            .filter(|serving| serving.serves() == Some(order.id()))
+            .map(|serving| self.thread_of(serving, orders))
+            .collect::<Result<Vec<_>, _>>()?;
+        let summary = self.stored_order(order.id())?.summary();
+
+        Ok(Thread::new(order.clone(), summary, serving))
     }
 
     fn moved_schedule(
@@ -237,6 +250,45 @@ impl Broker for FakeBroker {
         }
 
         self.stored_order(order)
+    }
+
+    async fn threads(
+        &self,
+        state: Option<OrderState>,
+        window: Window,
+    ) -> Result<Listed<Thread>, BrokerError> {
+        self.asked.lock().unwrap().push(format!(
+            "threads offset={} limit={}",
+            window.offset(),
+            window.limit()
+        ));
+
+        let orders = self.orders.lock().unwrap().clone();
+        let starters = orders
+            .iter()
+            .filter(|order| order.serves().is_none())
+            .filter(|order| state.is_none_or(|state| order.state() == state))
+            .collect::<Vec<_>>();
+        let page = starters
+            .iter()
+            .skip(window.offset() as usize)
+            .take(window.limit() as usize)
+            .map(|starter| self.thread_of(starter, &orders))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Listed::new(page, starters.len() as u64, Seq::new(500)))
+    }
+
+    async fn thread(&self, order: OrderId) -> Result<AsOf<Thread>, BrokerError> {
+        self.asked.lock().unwrap().push(format!("thread {}", order.uuid()));
+
+        let orders = self.orders.lock().unwrap().clone();
+        let mut starter = self.stored_order(order)?.order().clone();
+        while let Some(served) = starter.serves() {
+            starter = self.stored_order(served)?.order().clone();
+        }
+
+        Ok(AsOf::new(self.thread_of(&starter, &orders)?, Seq::new(500)))
     }
 
     async fn publish(&self, order: &NewOrder) -> Result<OrderRead, BrokerError> {

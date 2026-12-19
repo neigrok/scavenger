@@ -6,7 +6,7 @@ use crate::placing::counterparties::{Counterparty, CounterpartyState};
 use crate::placing::findings::{FileDownload, Finding, FindingFilter};
 use crate::placing::ids::{ClientId, FileName, LogId, OrderId, ScheduleId, Seq};
 use crate::placing::log::{Cursor, EventPage};
-use crate::placing::orders::{NewOrder, Order, OrderFilter, OrderRead};
+use crate::placing::orders::{NewOrder, Order, OrderFilter, OrderRead, OrderState, Thread};
 use crate::placing::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
 use crate::placing::slots::Slot;
 
@@ -37,6 +37,16 @@ pub trait Broker: Send + Sync {
     ) -> Result<Listed<Order>, BrokerError>;
 
     async fn order(&self, order: OrderId) -> Result<OrderRead, BrokerError>;
+
+    // the orders that serve none, in publishing order, each with every order below it
+    async fn threads(
+        &self,
+        state: Option<OrderState>,
+        window: Window,
+    ) -> Result<Listed<Thread>, BrokerError>;
+
+    // the whole thread an order is in, from the order at the top of the chain it serves
+    async fn thread(&self, order: OrderId) -> Result<AsOf<Thread>, BrokerError>;
 
     async fn slots(&self, order: OrderId, window: Window) -> Result<Listed<Slot>, BrokerError>;
 
