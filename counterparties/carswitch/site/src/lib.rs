@@ -1,6 +1,7 @@
 pub mod names;
 pub mod pages;
 pub mod solver;
+pub mod two_captcha;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use carswitch_domain::catalogue::{BodySlug, Catalogue};
 use carswitch_domain::delivery::AdPage;
 use carswitch_domain::index::Listing;
 use time::OffsetDateTime;
+use tracing::info;
 use web::Mismatch;
 use web::browser::{Chromium, Door, DoorError, Succeeded};
 use web::client::{Action, Ask, Client, ClientError, Document, Outcome, Road};
@@ -18,7 +20,8 @@ use web::limiter::Limiter;
 use web::session::{Cookie, Session};
 
 use crate::names::Names;
-use crate::solver::{CapSolver, NoSolver, Solver, SolverError};
+use crate::solver::{NoSolver, Solver, SolverError, Wall};
+use crate::two_captcha::TwoCaptcha;
 
 pub const SITE: &str = "https://carswitch.com";
 
@@ -41,7 +44,7 @@ pub struct Config {
     pub user_agent: String,
     pub chrome: Option<PathBuf>,
     pub headless: bool,
-    pub solver_key: Option<String>,
+    pub two_captcha_key: Option<String>,
     pub timeout: Duration,
     pub interval: Duration,
 }
@@ -52,7 +55,7 @@ impl Default for Config {
             user_agent: CHROME.to_owned(),
             chrome: None,
             headless: true,
-            solver_key: None,
+            two_captcha_key: None,
             timeout: Duration::from_secs(30),
             interval: Duration::from_secs(1),
         }
@@ -73,6 +76,10 @@ pub enum SiteError {
     Gone { url: String },
     #[error("carswitch.com challenged {url}, and nothing cleared it")]
     Challenged { url: String },
+    #[error(
+        "carswitch.com walled {url} with a page that names nothing a solver could answer it by"
+    )]
+    Unanswerable { url: String },
 }
 
 pub struct Site {
@@ -94,8 +101,15 @@ impl Site {
             None,
         ));
 
-        let solver: Arc<dyn Solver> = match &config.solver_key {
-            Some(key) => Arc::new(CapSolver::from_key(key.clone())),
+        // 2Captcha is asked again every 5 s, as it asks, for up to 3 minutes
+        let solver: Arc<dyn Solver> = match &config.two_captcha_key {
+            Some(key) => Arc::new(TwoCaptcha::new(
+                key,
+                TwoCaptcha::API,
+                &config.user_agent,
+                Duration::from_secs(5),
+                Duration::from_secs(180),
+            )),
             None => Arc::new(NoSolver),
         };
 
@@ -234,14 +248,16 @@ impl Site {
                             self.limiter.read();
                             return Ok(Some(document));
                         }
-                        Err(DoorError::Challenged { .. }) if !solved => {
-                            self.solve(url).await?;
+                        Err(DoorError::Challenged {
+                            page: Some(page), ..
+                        }) if !solved => {
+                            self.solve(&page).await?;
                             solved = true;
                         }
                         Err(error) => return Err(SiteError::Door(error)),
                     }
                 }
-                Outcome::Blocked(Action::Captcha) => {
+                Outcome::Blocked(Action::Captcha(page)) => {
                     self.limiter.challenged();
 
                     if solved {
@@ -250,7 +266,7 @@ impl Site {
                         });
                     }
 
-                    self.solve(url).await?;
+                    self.solve(&page).await?;
                     solved = true;
                 }
             }
@@ -263,10 +279,18 @@ impl Site {
         })
     }
 
-    async fn solve(&self, url: &str) -> Result<(), SiteError> {
-        let token = self.solver.token(url).await?;
+    // the wall the page draws goes to the solver, and the token it brings carries the requests after it
+    async fn solve(&self, page: &Document) -> Result<(), SiteError> {
+        let Some(wall) = Wall::read(page) else {
+            return Err(SiteError::Unanswerable {
+                url: page.url().to_owned(),
+            });
+        };
 
+        let token = self.solver.token(&wall).await?;
         self.session.keep(Cookie::new(token.name(), token.value(), HOST));
+
+        info!(url = page.url(), "a captcha was answered");
 
         Ok(())
     }
@@ -315,7 +339,8 @@ fn unread(error: SiteError) -> carswitch_actions::site::SiteError {
         | SiteError::Door(_)
         | SiteError::Solver(_)
         | SiteError::Gone { .. }
-        | SiteError::Challenged { .. }) => carswitch_actions::site::SiteError::Unread {
+        | SiteError::Challenged { .. }
+        | SiteError::Unanswerable { .. }) => carswitch_actions::site::SiteError::Unread {
             reason: other.to_string(),
         },
     }
@@ -453,11 +478,23 @@ mod tests {
 
     #[async_trait]
     impl Solver for FakeSolver {
-        async fn token(&self, url: &str) -> Result<Token, SolverError> {
-            self.asked.lock().unwrap().push(url.to_owned());
+        async fn token(&self, wall: &Wall) -> Result<Token, SolverError> {
+            self.asked.lock().unwrap().push(wall.url().to_owned());
 
             Ok(self.token.clone())
         }
+    }
+
+    // a captcha page, as AWS WAF draws one
+    fn walled() -> Document {
+        let html = r#"<script>window.gokuProps = {"key":"Big key","iv":"Big iv","context":"Big context"};</script>
+            <script src="https://a1.token.awswaf.com/a1/b2/challenge.js"></script>"#;
+
+        Document::new(
+            format!("{SITE}/uae/used-cars/search?sort=latest"),
+            405,
+            html.to_owned(),
+        )
     }
 
     #[tokio::test]
@@ -484,7 +521,7 @@ mod tests {
         );
 
         let road = Arc::new(FakeRoad::new(vec![
-            Outcome::Blocked(Action::Captcha),
+            Outcome::Blocked(Action::Captcha(walled())),
             Outcome::Page(page),
         ]));
         let door = Arc::new(FakeDoor::new(LISTED));
@@ -499,14 +536,17 @@ mod tests {
         assert_eq!(asks[0].cookie, None);
         assert_eq!(asks[1].cookie.as_deref(), Some("aws-waf-token=bought"));
         assert_eq!(door.reads(), 0);
-        assert_eq!(solver.asked().len(), 1);
+        assert_eq!(
+            solver.asked(),
+            [format!("{SITE}/uae/used-cars/search?sort=latest")]
+        );
     }
 
     #[tokio::test]
     async fn a_captcha_that_does_not_clear_leaves_the_page_unread() {
         let road = Arc::new(FakeRoad::new(vec![
-            Outcome::Blocked(Action::Captcha),
-            Outcome::Blocked(Action::Captcha),
+            Outcome::Blocked(Action::Captcha(walled())),
+            Outcome::Blocked(Action::Captcha(walled())),
         ]));
         let door = Arc::new(FakeDoor::new(LISTED));
         let solver = Arc::new(FakeSolver::new("aws-waf-token", "bought"));

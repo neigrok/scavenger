@@ -34,8 +34,9 @@ pub enum DoorError {
     Launch { reason: String },
     #[error("the browser could not read {url}: {reason}")]
     Read { url: String, reason: String },
+    // with the last page it was shown, which may hold what answers the wall
     #[error("the browser reached {url} but the wall did not clear")]
-    Challenged { url: String },
+    Challenged { url: String, page: Option<Document> },
 }
 
 #[async_trait]
@@ -320,6 +321,7 @@ impl Door for Chromium {
 
         let frame = navigating["frameId"].as_str().unwrap_or_default().to_owned();
         let deadline = Instant::now() + SETTLE;
+        let mut page = None;
 
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -329,6 +331,7 @@ impl Door for Chromium {
 
                 return Err(DoorError::Challenged {
                     url: url.to_owned(),
+                    page,
                 });
             }
 
@@ -344,6 +347,7 @@ impl Door for Chromium {
 
                     return Err(DoorError::Challenged {
                         url: url.to_owned(),
+                        page,
                     });
                 }
             };
@@ -380,6 +384,7 @@ impl Door for Chromium {
             if self.ready.ready(&document) {
                 return Ok(document);
             }
+            page = Some(document);
         }
     }
 }

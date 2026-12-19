@@ -32,7 +32,7 @@ struct ConfigFile {
     llm_key: Option<String>,
     order_model: Option<String>,
     fallback_model: Option<String>,
-    solver_key: Option<String>,
+    two_captcha_key: Option<String>,
     chrome: Option<PathBuf>,
     headless: Option<bool>,
     latest_every_minutes: Option<u64>,
@@ -114,9 +114,9 @@ impl Settings {
         self.file.fallback_model.clone().unwrap_or_else(|| "claude-sonnet-5-5".to_owned())
     }
 
-    // the captcha solver's key: without one, a challenged page stays unread
-    pub fn solver_key(&self) -> Option<String> {
-        self.file.solver_key.clone()
+    // 2Captcha's key, for the walls the browser can't clear: without one, such a page stays unread
+    pub fn two_captcha_key(&self) -> Option<String> {
+        self.file.two_captcha_key.clone()
     }
 
     pub fn chrome(&self) -> Option<PathBuf> {

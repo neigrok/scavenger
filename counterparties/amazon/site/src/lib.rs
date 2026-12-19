@@ -204,7 +204,7 @@ impl AmazonSite {
 
                     return Ok(None);
                 }
-                Outcome::Blocked(Action::Challenge | Action::Captcha) => {
+                Outcome::Blocked(Action::Challenge | Action::Captcha(_)) => {
                     self.limiter.challenged();
                     self.seed().await?;
                 }
@@ -239,7 +239,7 @@ impl AmazonSite {
                     return Ok(());
                 }
                 Outcome::Gone => return Ok(()),
-                Outcome::Blocked(Action::Challenge | Action::Captcha) => continue,
+                Outcome::Blocked(Action::Challenge | Action::Captcha(_)) => continue,
             }
         }
 

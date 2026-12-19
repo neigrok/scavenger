@@ -366,10 +366,15 @@ leaves goes into the jar, and the pages after it are the client's again. Two of 
 one request a second: that is two browser pages, not thirty. A browser started once is kept, since an expired
 token asks the same browser for another.
 
-**A captcha is solved.** When the wall asks for one, the page's address goes to the solver, and the token it
-answers with goes into the jar. `Solver` is a port in `site` with a CapSolver implementation, its key a config
-value; another provider is another implementation and nothing else changes. A challenge that neither clears
-itself nor is solved leaves the page unread, not gone (§10).
+**A captcha is solved.** A captcha, and a challenge the browser could not clear, come back as the page AWS WAF
+drew them on: `window.gokuProps` holds the key, iv and context the wall was drawn with, and its scripts sit on
+`awswaf.com`. Read into a `Wall`, that page goes to the solver, and the token it answers with goes into the jar.
+A page that names no wall leaves nothing to solve, and says so. `Solver` is a port in `site`; 2Captcha answers it
+(`two_captcha_key`, $1.45 per thousand): its `AmazonTaskProxyless` task takes the wall, is asked after every
+5 s for up to 3 minutes, and brings back a voucher that the wall's own `voucher` endpoint, beside its
+`challenge.js`, trades for the `aws-waf-token`. Another provider is another implementation, and nothing else
+changes. A wall's keys change with every page drawn, so a wall is answered as soon as it is read. A challenge
+that neither clears itself nor is solved leaves the page unread, not gone (§10).
 
 **One request a second**, as the `crawl-delay` in `robots.txt` asks, counting both roads, since a browser page
 and a client page cost the site the same. Both send the browser's headers, so the site sees one client, and the
@@ -412,7 +417,7 @@ their reservations, and its findings.
 | carswitch.com doesn't answer | the request waits and is tried again; refreshes and deliveries keep their places in the queue |
 | carswitch.com answers with a firewall challenge | the browser runs it, and a captcha goes to the solver; the token carries the session, so the pages after it are the client's; a challenge that clears neither leaves the page unread, not gone: the ad waits for its next refresh or delivery, and requests slow down (§8) |
 | the browser dies, or won't start | the client keeps taking the pages it can, and every challenged page is unread until the browser is started again; one challenge is paid |
-| the solver declines, or is out of credit | challenges stay unsolved, so pages come back unread and requests slow down; the log says how many tokens were bought |
+| the solver declines, or is out of credit | challenges stay unsolved, so pages come back unread and requests slow down; the error carries 2Captcha's own code and words, and the log says each captcha answered |
 | a page no longer parses | CarSwitch changed it: the error names the page and the field it lacks. The refresh or delivery that met it fails, and the next one tries again. |
 | the broker doesn't answer | the counterparty tries again; it lost nothing it had not committed |
 | `409 answer_final` | the counterparty's database lost an answer the broker kept. The broker's stands: a yes goes on with a fresh reading, a no ends there. |
@@ -427,7 +432,7 @@ cargo run -p carswitch
 ```
 
 The broker needs a `[[client]]` with id `carswitch` in `infra/clients.toml`, and a restart
-to read it; the counterparty reads its token from there. Its keys, the model's and the captcha solver's, live in
+to read it; the counterparty reads its token from there. Its keys, the model's and 2Captcha's, live in
 `carswitch.toml` only. In a container, `CARSWITCH_DATABASE`, `CARSWITCH_CHROME`, `BROKER_URL` and
 `BROKER_CLIENTS` say where things are, and `CARSWITCH_CONFIG` names another file.
 `docker compose -f infra/compose.yaml up -d` runs it with everything else
@@ -516,7 +521,8 @@ A refresh that adds or changes an ad is news, and every active order looks throu
 - **site's session, roads and limiter**: calls served by priority, one a second across both roads; a page taken
   by the client, and a challenged page handed to a fake browser; a captcha handed to a fake solver, its token
   carried by the request after it, and a captcha that does not clear leaving the page unread; the pause
-  doubling after challenges in a row.
+  doubling after challenges in a row; a wall read off its page; 2Captcha's task, its polling and the voucher's
+  trade against a local server, and a task it turns down named in its words.
 - **reader**: the spec's own example read as two alternatives; an unservable order keeping its reason; a city
   that is not a slug, and a transmission CarSwitch doesn't use, both refused; the schema naming the catalogue's
   slugs. The instructions are tried by hand against the real model on a dozen order texts with the queries they

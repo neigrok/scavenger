@@ -6,9 +6,9 @@ llm_key = "<sk-ant-...>"
 # order_model = "claude-opus-5-5"
 # fallback_model = "claude-sonnet-5-5"
 
-# The captcha solver that carswitch.com's challenges go to (README §8). Without one, a challenged page stays
+# The 2Captcha key that answers the walls the browser can't clear (README §8). Without one, such a page stays
 # unread.
-# solver_key = "<32 hex characters>"
+# two_captcha_key = "<32 hex characters>"
 
 # The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and
 # BROKER_CLIENTS stand over these.

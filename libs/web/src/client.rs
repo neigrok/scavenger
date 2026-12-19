@@ -52,10 +52,12 @@ impl Image {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// what a firewall answered with instead of the page: a challenge a browser's script clears, or a captcha, drawn on a page
+// of its own that holds what answers it
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Challenge,
-    Captcha,
+    Captcha(Document),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -390,7 +392,15 @@ fn fetch(agent: &Agent, ask: &Ask) -> Result<Reply, ClientError> {
         .collect();
 
     let outcome = match action.as_deref() {
-        Some("captcha") => Outcome::Blocked(Action::Captcha),
+        Some("captcha") => {
+            let html =
+                response.body_mut().read_to_string().map_err(|error| ClientError::Unreachable {
+                    url: ask.url.clone(),
+                    reason: error.to_string(),
+                })?;
+
+            Outcome::Blocked(Action::Captcha(Document::new(ask.url.clone(), code, html)))
+        }
         Some(_) => Outcome::Blocked(Action::Challenge),
         None if code == 202 => Outcome::Blocked(Action::Challenge),
         None if (300..400).contains(&code) || code == 404 => Outcome::Gone,
@@ -450,7 +460,15 @@ fn post(agent: &Agent, ask: &Ask, body: &str, content_type: &str) -> Result<Repl
         .collect();
 
     let outcome = match action.as_deref() {
-        Some("captcha") => Outcome::Blocked(Action::Captcha),
+        Some("captcha") => {
+            let html =
+                response.body_mut().read_to_string().map_err(|error| ClientError::Unreachable {
+                    url: ask.url.clone(),
+                    reason: error.to_string(),
+                })?;
+
+            Outcome::Blocked(Action::Captcha(Document::new(ask.url.clone(), code, html)))
+        }
         Some(_) => Outcome::Blocked(Action::Challenge),
         None if code == 202 => Outcome::Blocked(Action::Challenge),
         None if (300..400).contains(&code) || code == 404 => Outcome::Gone,

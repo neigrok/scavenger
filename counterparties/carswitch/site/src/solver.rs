@@ -1,7 +1,95 @@
-use std::time::{Duration, Instant};
-
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use scraper::{Html, Selector};
+use serde::Deserialize;
+use web::client::Document;
+
+// an AWS WAF wall, as the page it is drawn on holds it: the page it guards, the keys its scripts were drawn with, and
+// where its scripts are. The keys change with every page drawn, so a wall is answered as soon as it is read
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wall {
+    url: String,
+    key: String,
+    iv: String,
+    context: String,
+    challenge_script: String,
+    captcha_script: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GokuPropsIn {
+    key: String,
+    iv: String,
+    context: String,
+}
+
+impl Wall {
+    // `window.gokuProps = {"key":…,"iv":…,"context":…}` and the scripts from awswaf.com; a page without them is no wall
+    // a solver could answer
+    pub fn read(page: &Document) -> Option<Self> {
+        let html = page.html();
+        let props = &html[html.find("gokuProps")?..];
+        let props = &props[props.find('{')?..];
+        let props = &props[..=props.find('}')?];
+        let props = serde_json::from_str::<GokuPropsIn>(props).ok()?;
+
+        let scripts = Selector::parse("script[src]").ok()?;
+        let document = Html::parse_document(html);
+        let sources = document
+            .select(&scripts)
+            .filter_map(|script| script.value().attr("src"))
+            .collect::<Vec<_>>();
+        let challenge_script = sources.iter().find(|source| source.ends_with("/challenge.js"))?;
+        let captcha_script = sources.iter().find(|source| source.ends_with("/captcha.js"));
+
+        Some(Self {
+            url: page.url().to_owned(),
+            key: props.key,
+            iv: props.iv,
+            context: props.context,
+            challenge_script: (*challenge_script).to_owned(),
+            captcha_script: captcha_script.map(|source| (*source).to_owned()),
+        })
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn iv(&self) -> &str {
+        &self.iv
+    }
+
+    pub fn context(&self) -> &str {
+        &self.context
+    }
+
+    pub fn challenge_script(&self) -> &str {
+        &self.challenge_script
+    }
+
+    pub fn captcha_script(&self) -> Option<&str> {
+        self.captcha_script.as_deref()
+    }
+
+    // where an answered wall's voucher is traded for the token the site asks for: beside its challenge script
+    pub fn voucher_url(&self) -> String {
+        let folder = self.challenge_script.rsplit_once('/').map_or("", |(folder, _)| folder);
+
+        format!("{folder}/voucher")
+    }
+
+    // the site the wall guards, as its requests name their origin
+    pub fn origin(&self) -> &str {
+        let after_scheme = self.url.find("://").map_or(0, |at| at + 3);
+        let end = self.url[after_scheme..].find('/').map_or(self.url.len(), |at| after_scheme + at);
+
+        &self.url[..end]
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
@@ -36,132 +124,68 @@ pub enum SolverError {
     Declined { reason: String },
     #[error("the solver did not answer within {seconds} s")]
     TimedOut { seconds: u64 },
+    #[error("AWS WAF did not trade the solved voucher for a token at {url}: {reason}")]
+    Unredeemed { url: String, reason: String },
 }
 
+// answers a wall with the token that lets the next request through
 #[async_trait]
 pub trait Solver: Send + Sync {
-    async fn token(&self, url: &str) -> Result<Token, SolverError>;
+    async fn token(&self, wall: &Wall) -> Result<Token, SolverError>;
 }
 
 pub struct NoSolver;
 
 #[async_trait]
 impl Solver for NoSolver {
-    async fn token(&self, _url: &str) -> Result<Token, SolverError> {
+    async fn token(&self, _wall: &Wall) -> Result<Token, SolverError> {
         Err(SolverError::Unconfigured)
     }
 }
 
-pub struct CapSolver {
-    key: String,
-    interval: Duration,
-    budget: Duration,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-const CAPSOLVER: &str = "https://api.capsolver.com";
+    #[test]
+    fn a_wall_is_read_off_its_page_and_trades_its_voucher_beside_its_challenge_script() {
+        let html = r#"<html><head>
+            <script>window.awsWafCookieDomainList = []; window.gokuProps = {"key":"Big key","iv":"Big iv","context":"Big context"};</script>
+            <script src="https://a1.ap-south-1.token.awswaf.com/a1/b2/c3/challenge.js"></script>
+            <script src="https://a1.ap-south-1.captcha.awswaf.com/a1/b2/c3/captcha.js"></script>
+        </head></html>"#;
+        let page = Document::new(
+            "https://example.com/cars?page=2".to_owned(),
+            405,
+            html.to_owned(),
+        );
+        let bare = Document::new(
+            "https://example.com/cars".to_owned(),
+            405,
+            "<html></html>".to_owned(),
+        );
 
-impl CapSolver {
-    pub fn new(key: String, interval: Duration, budget: Duration) -> Self {
-        Self {
-            key,
-            interval,
-            budget,
-        }
-    }
+        let wall = Wall::read(&page).unwrap();
 
-    pub fn from_key(key: String) -> Self {
-        Self::new(key, Duration::from_secs(3), Duration::from_secs(120))
-    }
-}
-
-#[async_trait]
-impl Solver for CapSolver {
-    async fn token(&self, url: &str) -> Result<Token, SolverError> {
-        let key = self.key.clone();
-        let interval = self.interval;
-        let budget = self.budget;
-        let url = url.to_owned();
-
-        tokio::task::spawn_blocking(move || solve(&key, &url, interval, budget)).await.map_err(
-            |error| SolverError::Unreachable {
-                reason: error.to_string(),
-            },
-        )?
-    }
-}
-
-fn solve(key: &str, url: &str, interval: Duration, budget: Duration) -> Result<Token, SolverError> {
-    let created = post(
-        "/createTask",
-        &json!({
-            "clientKey": key,
-            "task": { "type": "AntiAwsWafTask", "websiteURL": url },
-        }),
-    )?;
-
-    let task_id = created["taskId"]
-        .as_str()
-        .ok_or_else(|| SolverError::Unreachable {
-            reason: format!("no task id in {created}"),
-        })?
-        .to_owned();
-
-    let deadline = Instant::now() + budget;
-
-    loop {
-        if Instant::now() >= deadline {
-            return Err(SolverError::TimedOut {
-                seconds: budget.as_secs(),
-            });
-        }
-
-        std::thread::sleep(interval);
-
-        let answered = post(
-            "/getTaskResult",
-            &json!({ "clientKey": key, "taskId": task_id }),
-        )?;
-
-        match answered["status"].as_str() {
-            Some("ready") => {
-                let cookie = answered["solution"]["cookie"].as_str().ok_or_else(|| {
-                    SolverError::Declined {
-                        reason: format!("no cookie in {answered}"),
-                    }
-                })?;
-
-                let (name, value) =
-                    cookie.split_once('=').ok_or_else(|| SolverError::Declined {
-                        reason: format!("no cookie pair in {cookie}"),
-                    })?;
-
-                return Ok(Token::new(name, value));
+        assert_eq!(
+            wall,
+            Wall {
+                url: "https://example.com/cars?page=2".to_owned(),
+                key: "Big key".to_owned(),
+                iv: "Big iv".to_owned(),
+                context: "Big context".to_owned(),
+                challenge_script: "https://a1.ap-south-1.token.awswaf.com/a1/b2/c3/challenge.js"
+                    .to_owned(),
+                captcha_script: Some(
+                    "https://a1.ap-south-1.captcha.awswaf.com/a1/b2/c3/captcha.js".to_owned()
+                ),
             }
-            Some("failed") => {
-                return Err(SolverError::Declined {
-                    reason: answered.to_string(),
-                });
-            }
-            _ => continue,
-        }
+        );
+        assert_eq!(
+            wall.voucher_url(),
+            "https://a1.ap-south-1.token.awswaf.com/a1/b2/c3/voucher"
+        );
+        assert_eq!(wall.origin(), "https://example.com");
+        assert_eq!(Wall::read(&bare), None);
     }
-}
-
-fn post(path: &str, body: &Value) -> Result<Value, SolverError> {
-    let url = format!("{CAPSOLVER}{path}");
-
-    let mut response = ureq::post(&url)
-        .header("content-type", "application/json")
-        .send_json(body)
-        .map_err(|error| SolverError::Unreachable {
-            reason: format!("{url}: {error}"),
-        })?;
-
-    let text = response.body_mut().read_to_string().map_err(|error| SolverError::Unreachable {
-        reason: format!("{url}: {error}"),
-    })?;
-
-    serde_json::from_str(&text).map_err(|error| SolverError::Unreachable {
-        reason: format!("{url} answered {text}: {error}"),
-    })
 }

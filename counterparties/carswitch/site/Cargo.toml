@@ -16,6 +16,7 @@ scraper.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 ureq = { workspace = true, features = ["rustls", "gzip", "json"] }
 
 [lints]

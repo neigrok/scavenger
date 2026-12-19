@@ -31,7 +31,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     })?;
 
     let site = Site::new(carswitch_site::Config {
-        solver_key: settings.solver_key(),
+        two_captcha_key: settings.two_captcha_key(),
         chrome: settings.chrome(),
         headless: settings.headless(),
         ..carswitch_site::Config::default()
