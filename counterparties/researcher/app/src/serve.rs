@@ -40,7 +40,8 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         &settings.model(),
         &settings.fallback_model(),
         "high",
-        16000,
+        // a round's thinking at high effort ran past 16000, and the cut reply was lost with it
+        32000,
     ));
     let researcher = LlmResearcher::new(Box::new(claude));
 
