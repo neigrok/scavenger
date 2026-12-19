@@ -1,0 +1,19 @@
+# The Reddit counterparty. Copy to reddit.toml (git ignores it) and fill it in: it holds the model key and the Reddit
+# app's secret, so it never leaves this machine.
+
+# The Claude API key, and the models that choose the searches and read the threads.
+llm_key = "<sk-ant-...>"
+# model = "claude-sonnet-5-5"
+# fallback_model = "claude-sonnet-5"
+
+# The Reddit app, a "script" app made at https://www.reddit.com/prefs/apps: its id is the line under its name, its
+# secret is "secret". reddit_user is the account that made it, which Reddit asks every request to name.
+reddit_id = "<the app's id>"
+reddit_secret = "<the app's secret>"
+reddit_user = "<the account's name, without u/>"
+
+# The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and
+# BROKER_CLIENTS stand over these.
+# broker = "http://127.0.0.1:7700"
+# clients = "infra/clients.toml"
+# client = "reddit"

@@ -224,6 +224,29 @@ services:
         target: /etc/youtube/clients.toml
         read_only: true
 
+  # writes reports from Reddit threads, read through Reddit's API as an app: it keeps nothing, so it has no volume
+  reddit:
+    build:
+      context: ..
+      dockerfile: counterparties/reddit/Dockerfile
+    image: scavenger/reddit
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/reddit/clients.toml
+    volumes:
+      - type: bind
+        source: ../counterparties/reddit/reddit.toml
+        target: /etc/reddit/reddit.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/reddit/clients.toml
+        read_only: true
+
   # finds out what would do for a research order, in rounds, by report and market orders of its own: it keeps nothing,
   # so it has no volume
   researcher:

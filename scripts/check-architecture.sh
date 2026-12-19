@@ -72,6 +72,13 @@ rules='{
     "shopper-models": ["shopper-domain", "shopper-actions"],
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent", "shopper-models"]
   },
+  "counterparties/reddit": {
+    "reddit-domain": [],
+    "reddit-actions": ["reddit-domain"],
+    "reddit-api": ["reddit-domain", "reddit-actions"],
+    "reddit-model": ["reddit-domain", "reddit-actions"],
+    "reddit": ["reddit-domain", "reddit-actions", "reddit-api", "reddit-model"]
+  },
   "counterparties/youtube": {
     "youtube-domain": [],
     "youtube-actions": ["youtube-domain"],
@@ -79,7 +86,7 @@ rules='{
     "youtube-model": ["youtube-domain", "youtube-actions"],
     "youtube": ["youtube-domain", "youtube-actions", "youtube-ytdlp", "youtube-model"]
   },
-  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain", "youtube-domain"],
+  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain", "reddit-domain", "youtube-domain"],
   "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

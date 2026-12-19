@@ -1,10 +1,10 @@
 use counterparty::taking::answers::NoneKept;
 use counterparty::taking::api::{Api, Config as BrokerConfig};
 use counterparty::taking::desk::Desk;
+use counterparty::taking::judge_report_order::JudgeReportOrder;
 use counterparty::taking::open_orders::OpenOrders;
 use counterparty::taking::stop;
 use llm::claude::{Claude, Config as LlmConfig};
-use youtube_actions::orders::judge_order::JudgeOrder;
 use youtube_actions::reports::write_report::WriteReport;
 use youtube_model::llm_viewer::LlmViewer;
 use youtube_ytdlp::yt_dlp::YtDlp;
@@ -39,8 +39,9 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     let youtube = YtDlp::new(&settings.yt_dlp());
 
     let look = WriteReport::new(&youtube, &viewer);
+    let judge = JudgeReportOrder::new("reviewers and owners on YouTube");
     let orders = OpenOrders::new();
-    let desk = Desk::new(&broker, &JudgeOrder, &NoneKept, &look, &orders);
+    let desk = Desk::new(&broker, &judge, &NoneKept, &look, &orders);
 
     tokio::select! {
         () = desk.run() => Ok(()),

@@ -37,7 +37,8 @@ one whose look takes minutes keeps none from being answered.
 2. **Answered.** An order for what the counterparty never brings, a market or a report where it brings only things on offer,
    is answered no, unread. Any other is read by its judge once. The answer is kept, then sent; a kept answer is sent
    again as it was, never read again, since an answer is final. A counterparty that reads its orders without a model keeps
-   none (`NoneKept`): judged again, an order gets the same answer.
+   none (`NoneKept`): judged again, an order gets the same answer. Every counterparty that writes reports reads a report
+   order with the same judge, by its fields (`JudgeReportOrder`), and says only whom it listens to.
 3. **Looked for.** After a yes, the counterparty's look goes through all its place has. The first time one gets to the end,
    the counterparty says so (`POST /orders/{id}/looked`), and the log has `looked through` with the seconds since the order
    was published. A look that goes on in parts, as research does in rounds, says `Underway` until its last: none of

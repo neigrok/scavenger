@@ -1,4 +1,3 @@
-pub mod orders;
 pub mod reports;
 #[cfg(test)]
 mod testing;

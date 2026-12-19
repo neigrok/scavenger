@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::answer::Answer;
 
 // what a report order wants to know of a thing, or of a kind of thing (docs/report-orders.md §1)
@@ -60,6 +62,35 @@ impl Inquiry {
             reason: format!("Looking up what {heard} say about {}.", self.about),
             query: self,
         }
+    }
+}
+
+// what a source is searched for: the thing as the order names it, then what the questions call for, as the model wrote
+// it. The thing comes first, so a search is made whatever the model writes
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Searches {
+    queries: Vec<String>,
+}
+
+impl Searches {
+    // each one is waited for, and what it brings is read
+    const MOST: usize = 3;
+
+    pub fn new(inquiry: &Inquiry, written: &[String]) -> Self {
+        let mut seen = BTreeSet::new();
+        let queries = [inquiry.about().to_owned()].into_iter().chain(written.iter().cloned());
+        let queries = queries
+            .map(|query| query.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|query| !query.is_empty() && seen.insert(query.to_lowercase()))
+            .take(Self::MOST);
+
+        Self {
+            queries: queries.collect(),
+        }
+    }
+
+    pub fn queries(&self) -> &[String] {
+        &self.queries
     }
 }
 
@@ -219,8 +250,6 @@ impl Report {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     struct Pages(BTreeSet<&'static str>);
@@ -268,6 +297,26 @@ mod tests {
                     "The order asks 7 questions, and a report answers 6 at most.".to_owned()
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn the_thing_is_searched_first_and_the_written_searches_after_it_three_at_most_and_none_twice()
+    {
+        let inquiry = Inquiry::new("Big stroller", &["Was it recalled?".to_owned()]);
+        let written = [
+            " big  STROLLER ",
+            "big stroller recall",
+            "",
+            "big stroller fold",
+            "big stroller wheel",
+        ];
+
+        let searches = Searches::new(&inquiry, &written.map(str::to_owned));
+
+        assert_eq!(
+            searches.queries(),
+            ["Big stroller", "big stroller recall", "big stroller fold"]
         );
     }
 

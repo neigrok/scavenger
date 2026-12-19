@@ -28,7 +28,8 @@ open web counterparty.
 
 ## 1. Answering an order
 
-A report order is read by its fields, without a model, as the open web counterparty reads it: a no when it has no
+A report order is read by its fields, without a model, by the judge every counterparty that writes reports shares
+(`counterparty::taking::judge_report_order`): a no when it has no
 `want`, no questions, or more than six, and an order for anything else is a no unread. The counterparty keeps nothing
 and has no database: what an order is answered is worked out again after a restart, and its report is reserved under
 an id made from the order and the counterparty, so a second is never posted.
@@ -37,10 +38,10 @@ an id made from the order and the counterparty, so a second is never posted.
 
 1. **The searches.** The thing is searched for by its name as the order gives it, whatever the model writes. The model
    adds up to two searches for what that one would miss: a recall, a known fault, a long-term review, a comparison
-   the questions ask for. Three at most, none twice (`youtube_domain::watchlist::Searches`).
+   the questions ask for. Three at most, none twice (`counterparty_domain::report::Searches`).
 2. **The videos.** Each search shows ten. The first of each search goes before the second of any, none twice, and
    six at most are read. A short under a minute, a stream, and a talk over an hour are passed over: the one says
-   nothing, the other is mostly about something else (`Shortlist`).
+   nothing, the other is mostly about something else (`youtube_domain::shortlist`).
 3. **The captions.** A video is read in the captions that say what is said as it is said: ones people wrote in the
    language it is spoken in, else YouTube's recognition of the speech, never a machine translation
    (`youtube_domain::tracks`). A video with neither is passed over. They are read in lines of half a minute, each from
@@ -64,7 +65,7 @@ answer too.
 ```
 domain/    pure: video ids and moments, which caption track to read, transcripts, what to search and watch, which
            claims stand on the videos
-actions/   judge an order, write its report once; the ports to YouTube and to the model
+actions/   write an order's report once; the ports to YouTube and to the model
 ytdlp/     YouTube through yt-dlp: a search's videos, a video's caption tracks, and the captions themselves
 model/     the model and its two instructions: what to search for, and what the videos say
 app/       the binary: config, wiring

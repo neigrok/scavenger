@@ -2939,8 +2939,6 @@ dependencies = [
  "counterparty",
  "counterparty-domain",
  "openweb-domain",
- "serde",
- "serde_json",
  "thiserror",
  "time",
  "tokio",
@@ -3276,6 +3274,78 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "reddit"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clients",
+ "counterparty",
+ "llm",
+ "reddit-actions",
+ "reddit-api",
+ "reddit-model",
+ "serde",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "reddit-actions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "counterparty",
+ "counterparty-domain",
+ "futures-util",
+ "reddit-domain",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "reddit-api"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "reddit-actions",
+ "reddit-domain",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
+name = "reddit-domain"
+version = "0.1.0"
+dependencies = [
+ "counterparty-domain",
+ "time",
+]
+
+[[package]]
+name = "reddit-model"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "counterparty-domain",
+ "llm",
+ "reddit-actions",
+ "reddit-domain",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+]
 
 [[package]]
 name = "redox_syscall"
@@ -5402,7 +5472,6 @@ dependencies = [
  "counterparty",
  "counterparty-domain",
  "futures-util",
- "serde",
  "serde_json",
  "thiserror",
  "time",

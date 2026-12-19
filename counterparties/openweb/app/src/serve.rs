@@ -1,10 +1,10 @@
 use counterparty::taking::answers::NoneKept;
 use counterparty::taking::api::{Api, Config as BrokerConfig};
 use counterparty::taking::desk::Desk;
+use counterparty::taking::judge_report_order::JudgeReportOrder;
 use counterparty::taking::open_orders::OpenOrders;
 use counterparty::taking::stop;
 use llm::claude::{Claude, Config as LlmConfig};
-use openweb_actions::orders::judge_order::JudgeOrder;
 use openweb_actions::reports::write_report::WriteReport;
 use openweb_researcher::llm_researcher::LlmResearcher;
 
@@ -36,8 +36,9 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     let researcher = LlmResearcher::new(&claude);
 
     let look = WriteReport::new(&researcher);
+    let judge = JudgeReportOrder::new("owners, tests and authorities");
     let orders = OpenOrders::new();
-    let desk = Desk::new(&broker, &JudgeOrder, &NoneKept, &look, &orders);
+    let desk = Desk::new(&broker, &judge, &NoneKept, &look, &orders);
 
     tokio::select! {
         () = desk.run() => Ok(()),

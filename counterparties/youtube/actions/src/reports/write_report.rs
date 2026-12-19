@@ -2,12 +2,12 @@ use async_trait::async_trait;
 use counterparty::taking::courier::{Courier, Parcel};
 use counterparty::taking::look::{Again, Look, LookError};
 use counterparty::taking::open_orders::OpenOrder;
-use counterparty_domain::report::{Inquiry, Report};
+use counterparty_domain::report::{Inquiry, Report, Searches};
 use futures_util::future::join_all;
 use time::OffsetDateTime;
 use tracing::{info, warn};
+use youtube_domain::shortlist::Shortlist;
 use youtube_domain::watched::Watched;
-use youtube_domain::watchlist::{Searches, Shortlist};
 
 use crate::viewer::{ViewError, Viewer};
 use crate::youtube::YouTube;

@@ -25,6 +25,7 @@ counterparties/       one folder per counterparty, named after the source it sea
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
   openweb/              reports from the open web: what owners, tests and authorities say about a thing
+  reddit/               reports from Reddit: what owners and others say in threads, each claim at its comment
   researcher/           finds out what would do for what matters to someone, in rounds, by orders of its own
   shopper/              a personal shopper over Telegram: places orders for people, and sends back the few things
                         worth choosing between

@@ -55,6 +55,12 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "youtube"
 token = "<64 hex characters from openssl rand -hex 32>"
 
+# The Reddit counterparty takes orders (counterparties/reddit/README.md).
+
+[[client]]
+id = "reddit"
+token = "<64 hex characters from openssl rand -hex 32>"
+
 # The researcher takes research orders, and places orders of its own (counterparties/researcher/README.md).
 
 [[client]]

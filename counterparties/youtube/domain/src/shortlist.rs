@@ -1,37 +1,6 @@
 use std::collections::BTreeSet;
 
-use counterparty_domain::report::Inquiry;
-
 use crate::video::{Found, Moment};
-
-// what YouTube is searched for: the thing as the order names it, then what the questions call for, as the model wrote
-// it. The thing comes first, so a search is made whatever the model writes
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Searches {
-    queries: Vec<String>,
-}
-
-impl Searches {
-    // each one is waited for, and the videos it brings are read
-    const MOST: usize = 3;
-
-    pub fn new(inquiry: &Inquiry, written: &[String]) -> Self {
-        let mut seen = BTreeSet::new();
-        let queries = [inquiry.about().to_owned()].into_iter().chain(written.iter().cloned());
-        let queries = queries
-            .map(|query| query.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|query| !query.is_empty() && seen.insert(query.to_lowercase()))
-            .take(Self::MOST);
-
-        Self {
-            queries: queries.collect(),
-        }
-    }
-
-    pub fn queries(&self) -> &[String] {
-        &self.queries
-    }
-}
 
 // the videos to watch of what the searches found: the first of each search before the second of any, none twice, no
 // short and no stream, and none so long it is mostly not about the thing
@@ -76,26 +45,6 @@ impl Shortlist {
 mod tests {
     use super::*;
     use crate::video::VideoId;
-
-    #[test]
-    fn the_thing_is_searched_first_and_the_written_searches_after_it_three_at_most_and_none_twice()
-    {
-        let inquiry = Inquiry::new("Big stroller", &["Was it recalled?".to_owned()]);
-        let written = [
-            " big  STROLLER ",
-            "big stroller recall",
-            "",
-            "big stroller fold",
-            "big stroller wheel",
-        ];
-
-        let searches = Searches::new(&inquiry, &written.map(str::to_owned));
-
-        assert_eq!(
-            searches.queries(),
-            ["Big stroller", "big stroller recall", "big stroller fold"]
-        );
-    }
 
     #[test]
     fn the_shortlist_takes_the_searches_in_turn_and_passes_over_shorts_streams_long_talks_and_repeats()

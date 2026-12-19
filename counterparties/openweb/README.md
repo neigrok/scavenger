@@ -21,8 +21,9 @@ and registers to take orders. Following the broker, answering, and seeing each o
 
 ## 1. Answering an order
 
-A report order says what to look up and what to ask in fields of their own, so it is read without a model, and its
-answer is worked out again after a restart rather than kept: the counterparty keeps nothing at all, and has no database.
+A report order says what to look up and what to ask in fields of their own, so it is read without a model, by the judge
+every counterparty that writes reports shares (`counterparty::taking::judge_report_order`), and its answer is worked
+out again after a restart rather than kept: the counterparty keeps nothing at all, and has no database.
 
 It is a no when it has no `want`, no questions, or more than six. An order for things on offer or for a market is a no,
 unread.
@@ -58,8 +59,8 @@ says so in them.
 
 ```
 domain/       pure: which claims stand on the pages the searches brought; the inquiry and the report are
-              libs/counterparty-domain's, shared with the YouTube counterparty
-actions/      judge an order, write its report once
+              libs/counterparty-domain's, shared with the YouTube and Reddit counterparties
+actions/      write an order's report once
 researcher/   the model and its instructions
 app/          the binary: config, wiring
 ```

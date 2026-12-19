@@ -30,7 +30,7 @@ all: reports on each alone don't compare them.
 
 - **Yes**, when the counterparty can look such things up. It then looks once and posts one finding (§3), even when it found
   nothing, and nothing else on the order. Each counterparty that says yes posts its own, from where it looks: the open
-  web, YouTube. The finding's slot is reserved under an id made from the order, the
+  web, YouTube, Reddit. The finding's slot is reserved under an id made from the order, the
   counterparty and nothing else, so a counterparty that restarts in between never posts a second.
 - **No**, with a reason, when it can't, or when the order has no `want` or no questions.
 
