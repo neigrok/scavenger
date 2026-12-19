@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use counterparty::taking::look::LookError;
-use openweb_domain::inquiry::Inquiry;
-use openweb_domain::report::{Report, Unfinished};
+use counterparty_domain::report::{Inquiry, Report, Unfinished};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]

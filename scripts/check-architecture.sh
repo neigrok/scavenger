@@ -72,7 +72,14 @@ rules='{
     "shopper-models": ["shopper-domain", "shopper-actions"],
     "shopper": ["shopper-domain", "shopper-actions", "shopper-store", "shopper-chat", "shopper-agent", "shopper-models"]
   },
-  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain"],
+  "counterparties/youtube": {
+    "youtube-domain": [],
+    "youtube-actions": ["youtube-domain"],
+    "youtube-ytdlp": ["youtube-domain", "youtube-actions"],
+    "youtube-model": ["youtube-domain", "youtube-actions"],
+    "youtube": ["youtube-domain", "youtube-actions", "youtube-ytdlp", "youtube-model"]
+  },
+  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain", "youtube-domain"],
   "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

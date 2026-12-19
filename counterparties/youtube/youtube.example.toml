@@ -1,0 +1,16 @@
+# The YouTube counterparty. Copy to youtube.toml (git ignores it) and fill it in: it holds the model key, so it never
+# leaves this machine.
+
+# The Claude API key, and the models that choose the searches and read the transcripts.
+llm_key = "<sk-ant-...>"
+# model = "claude-sonnet-5-5"
+# fallback_model = "claude-sonnet-5"
+
+# yt-dlp, by its path or by its name on PATH. The image has its own.
+# yt_dlp = "yt-dlp"
+
+# The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and
+# BROKER_CLIENTS stand over these.
+# broker = "http://127.0.0.1:7700"
+# clients = "infra/clients.toml"
+# client = "youtube"

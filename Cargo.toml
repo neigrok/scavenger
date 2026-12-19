@@ -45,6 +45,11 @@ members = [
     "counterparties/researcher/actions",
     "counterparties/researcher/model",
     "counterparties/researcher/app",
+    "counterparties/youtube/domain",
+    "counterparties/youtube/actions",
+    "counterparties/youtube/ytdlp",
+    "counterparties/youtube/model",
+    "counterparties/youtube/app",
     "counterparties/shopper/domain",
     "counterparties/shopper/models",
     "counterparties/shopper/actions",
@@ -113,6 +118,10 @@ shopper-agent = { path = "counterparties/shopper/agent" }
 shopper-store = { path = "counterparties/shopper/store" }
 shopper-chat = { path = "counterparties/shopper/chat" }
 shopper-models = { path = "counterparties/shopper/models" }
+youtube-actions = { path = "counterparties/youtube/actions" }
+youtube-domain = { path = "counterparties/youtube/domain" }
+youtube-model = { path = "counterparties/youtube/model" }
+youtube-ytdlp = { path = "counterparties/youtube/ytdlp" }
 
 async-trait = "0.1.92"
 clients = { path = "libs/clients" }

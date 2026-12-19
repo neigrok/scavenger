@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 openweb-actions.workspace = true
 openweb-domain.workspace = true
+counterparty-domain.workspace = true
 llm.workspace = true
 async-trait.workspace = true
 serde.workspace = true

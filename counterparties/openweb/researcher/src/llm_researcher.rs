@@ -1,9 +1,9 @@
 use async_trait::async_trait;
+use counterparty_domain::report::{Inquiry, Report};
 use llm::Prompt;
 use llm::web::WebLlm;
 use openweb_actions::researcher::{ResearchError, Researcher};
-use openweb_domain::inquiry::Inquiry;
-use openweb_domain::report::Report;
+use openweb_domain::pages::Pages;
 
 use crate::answered::Answered;
 
@@ -52,7 +52,8 @@ impl Researcher for LlmResearcher<'_> {
             ResearchError::new(&format!("the model's answer is not the schema: {error}"))
         })?;
 
-        let report = Report::new(inquiry, &answered.proposed(), answer.pages())?;
+        let pages = Pages::new(answer.pages());
+        let report = Report::new(inquiry, &answered.proposed(), &pages)?;
 
         Ok(report)
     }
@@ -63,9 +64,9 @@ mod tests {
     use std::collections::BTreeSet;
     use std::sync::Mutex;
 
+    use counterparty_domain::report::Claim;
     use llm::LlmError;
     use llm::web::WebAnswer;
-    use openweb_domain::report::Claim;
 
     use super::*;
 

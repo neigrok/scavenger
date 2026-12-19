@@ -17,6 +17,7 @@ cp counterparties/amazon/amazon.example.toml counterparties/amazon/amazon.toml
 cp counterparties/noon/noon.example.toml counterparties/noon/noon.toml
 cp counterparties/openweb/openweb.example.toml counterparties/openweb/openweb.toml
 cp counterparties/researcher/researcher.example.toml counterparties/researcher/researcher.toml
+cp counterparties/youtube/youtube.example.toml counterparties/youtube/youtube.toml
 cp counterparties/shopper/shopper.example.toml counterparties/shopper/shopper.toml
 openssl rand -hex 32
 ```
@@ -42,9 +43,9 @@ every connection without a password.
 The counterparties start after the broker is healthy, and each joins the same way:
 
 - **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`,
-  `openweb`, `researcher`), mounted read-only; it reads its own token from there;
+  `openweb`, `youtube`, `researcher`), mounted read-only; it reads its own token from there;
 - **how it runs**: its own `counterparties/<counterparty>/<counterparty>.toml`, mounted read-only, the only place its keys are;
-- **what it keeps**: its own volume (see Data); `openweb` and `researcher` keep nothing.
+- **what it keeps**: its own volume (see Data); `openweb`, `youtube` and `researcher` keep nothing.
 
 Their environment says only where things are: `BROKER_URL` and `BROKER_CLIENTS`, as the UI's does. Compose
 won't start a counterparty whose settings file is missing. On its first start, the Telegram counterparty asks for the
@@ -62,6 +63,11 @@ jar and a ladder of browser profiles for the challenges Akamai sends. No browser
 
 The open web counterparty brings reports, not things. It searches with Claude's own web search, so it needs no more than a
 Claude key ([counterparties/openweb/README.md](../counterparties/openweb/README.md) §4).
+
+The YouTube counterparty brings reports too, from what is said in videos. Its image has yt-dlp, which searches YouTube
+and tells where a video's captions are; each build takes yt-dlp's latest release, so when YouTube changes and its
+searches start failing, a rebuild is the first thing to try
+([counterparties/youtube/README.md](../counterparties/youtube/README.md) §4).
 
 The researcher brings research: which things would do, for someone who named none. It asks the other counterparties
 what it needs to know, by orders of its own, so it too needs no more than a Claude key
@@ -95,7 +101,7 @@ The broker refuses to start on an id listed twice, a token shared by two clients
 and says which client is wrong. It never logs a token.
 
 Every other app reads its own entry from the same file at start: the UI `ui`, the shopper `shopper`, and
-`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`, `openweb` and `researcher`. Each refuses to start if its entry is missing,
+`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`, `openweb`, `youtube` and `researcher`. Each refuses to start if its entry is missing,
 and says which. After changing an entry, restart the broker and that app:
 
 ```
@@ -130,7 +136,7 @@ docker compose -f infra/compose.yaml exec postgres psql --username broker
 
 ```
 docker compose -f infra/compose.yaml logs -f broker
-docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon openweb researcher
+docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon openweb youtube researcher
 ```
 
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a
@@ -145,9 +151,9 @@ broker. The bots would answer its orders too, and it wants their answers as it g
 run. Then, from the repository root:
 
 ```
-docker compose -f infra/compose.yaml stop ui telegram carswitch dubizzle amazon noon openweb researcher shopper
+docker compose -f infra/compose.yaml stop ui telegram carswitch dubizzle amazon noon openweb youtube researcher shopper
 cargo run -p contract -- play
-docker compose -f infra/compose.yaml start ui telegram carswitch dubizzle amazon noon openweb researcher shopper
+docker compose -f infra/compose.yaml start ui telegram carswitch dubizzle amazon noon openweb youtube researcher shopper
 ```
 
 It sends every write twice, as a client whose answer was lost would, and wants the same answer back. In

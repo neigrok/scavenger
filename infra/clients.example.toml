@@ -49,6 +49,18 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "openweb"
 token = "<64 hex characters from openssl rand -hex 32>"
 
+# The YouTube counterparty takes orders (counterparties/youtube/README.md).
+
+[[client]]
+id = "youtube"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+# The researcher takes research orders, and places orders of its own (counterparties/researcher/README.md).
+
+[[client]]
+id = "researcher"
+token = "<64 hex characters from openssl rand -hex 32>"
+
 # The UI places orders as this client (docs/ui.md).
 
 [[client]]

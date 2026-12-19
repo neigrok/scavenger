@@ -960,6 +960,7 @@ dependencies = [
 name = "counterparty-domain"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
  "time",
 ]
 
@@ -2960,6 +2961,7 @@ name = "openweb-researcher"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "counterparty-domain",
  "llm",
  "openweb-actions",
  "openweb-domain",
@@ -5372,6 +5374,78 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
+]
+
+[[package]]
+name = "youtube"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clients",
+ "counterparty",
+ "llm",
+ "serde",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing-subscriber",
+ "youtube-actions",
+ "youtube-model",
+ "youtube-ytdlp",
+]
+
+[[package]]
+name = "youtube-actions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "counterparty",
+ "counterparty-domain",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "youtube-domain",
+]
+
+[[package]]
+name = "youtube-domain"
+version = "0.1.0"
+dependencies = [
+ "counterparty-domain",
+ "time",
+]
+
+[[package]]
+name = "youtube-model"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "counterparty-domain",
+ "llm",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "youtube-actions",
+ "youtube-domain",
+]
+
+[[package]]
+name = "youtube-ytdlp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "ureq",
+ "youtube-actions",
+ "youtube-domain",
 ]
 
 [[package]]

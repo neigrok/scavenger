@@ -7,8 +7,8 @@ use tracing::info;
 
 use crate::repositories::{AdRepository, ChatRepository, PostRepository};
 
-// a market is one finding on its order, reserved under the counterparty's name alone, so a restart never posts a second
-const MARKET: &str = "telegram";
+// what an order's one market is reserved as, so a counterparty that restarts never posts a second
+const MARKET: &str = "market";
 
 // tells a market order what the chats' posts within reach offer that its query takes, once
 pub struct TellMarket<'a> {

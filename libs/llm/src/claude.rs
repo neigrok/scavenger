@@ -371,6 +371,24 @@ struct PromptOut<'a> {
 
 impl<'a> PromptOut<'a> {
     fn new(prompt: &'a Prompt, tools: &'a [Value], config: &Config, model: &'a str) -> Self {
+        // a mark caches what goes before it too, and a block without text can't carry one: without a reference, the
+        // instructions are what is cached
+        let system = match prompt.reference().is_empty() {
+            true => json!([{
+                "type": "text",
+                "text": prompt.instructions(),
+                "cache_control": { "type": "ephemeral" },
+            }]),
+            false => json!([
+                { "type": "text", "text": prompt.instructions() },
+                {
+                    "type": "text",
+                    "text": prompt.reference(),
+                    "cache_control": { "type": "ephemeral" },
+                },
+            ]),
+        };
+
         Self {
             model,
             max_tokens: config.tokens,
@@ -379,14 +397,7 @@ impl<'a> PromptOut<'a> {
                 "effort": config.effort,
                 "format": { "type": "json_schema", "schema": prompt.answer_schema() },
             }),
-            system: json!([
-                { "type": "text", "text": prompt.instructions() },
-                {
-                    "type": "text",
-                    "text": prompt.reference(),
-                    "cache_control": { "type": "ephemeral" },
-                },
-            ]),
+            system,
             messages: vec![MessageOut {
                 role: "user",
                 content: vec![BlockOut::Text {
@@ -421,6 +432,24 @@ impl<'a> ConversationOut<'a> {
         config: &Config,
         model: &'a str,
     ) -> Self {
+        // a block without text can't carry a mark: a conversation without a reference has none
+        let instructions = json!({
+            "type": "text",
+            "text": conversation.instructions(),
+            "cache_control": { "type": "ephemeral" },
+        });
+        let system = match conversation.reference().is_empty() {
+            true => json!([instructions]),
+            false => json!([
+                instructions,
+                {
+                    "type": "text",
+                    "text": conversation.reference(),
+                    "cache_control": { "type": "ephemeral" },
+                },
+            ]),
+        };
+
         let tool_choice = match (tools.is_empty(), calls) {
             (true, Calls::Left | Calls::Spent) => None,
             (false, Calls::Left) => Some(json!({ "type": "auto" })),
@@ -444,18 +473,7 @@ impl<'a> ConversationOut<'a> {
                 })
                 .collect(),
             tool_choice,
-            system: json!([
-                {
-                    "type": "text",
-                    "text": conversation.instructions(),
-                    "cache_control": { "type": "ephemeral" },
-                },
-                {
-                    "type": "text",
-                    "text": conversation.reference(),
-                    "cache_control": { "type": "ephemeral" },
-                },
-            ]),
+            system,
             messages: conversation.messages().iter().map(MessageOut::from).collect(),
         }
     }
@@ -560,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reference_is_the_part_a_provider_can_cache() {
+    fn the_reference_is_the_part_a_provider_can_cache_and_without_one_the_instructions_are() {
         let prompt = Prompt::new(
             "read the order".to_owned(),
             "the catalogue".to_owned(),
@@ -568,7 +586,15 @@ mod tests {
             json!({ "type": "object" }),
         );
 
+        let without_reference = Prompt::new(
+            "read the order".to_owned(),
+            String::new(),
+            "{\"want\":\"a Camry\"}".to_owned(),
+            json!({ "type": "object" }),
+        );
+
         let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-5");
+        let without = PromptOut::new(&without_reference, &[], &config(), "claude-opus-5-5");
 
         assert_eq!(
             serde_json::to_value(&body).unwrap(),
@@ -592,6 +618,14 @@ mod tests {
                     "content": [{ "type": "text", "text": "{\"want\":\"a Camry\"}" }],
                 }],
             })
+        );
+        assert_eq!(
+            serde_json::to_value(&without).unwrap()["system"],
+            json!([{
+                "type": "text",
+                "text": "read the order",
+                "cache_control": { "type": "ephemeral" },
+            }])
         );
     }
 

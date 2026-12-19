@@ -32,8 +32,8 @@ A segment has no price in it, since a price would cut off the market it asks abo
 
 - **Yes**, when the counterparty covers the place and the kind of thing, and tells markets. It then looks once and posts
   one finding (§3) that holds the segment's market as its place has it, even when that is nothing, and nothing
-  else on the order. The finding's slot is reserved under an id made from the order and the counterparty's own name, and
-  nothing else, so a counterparty that restarts in between never posts a second.
+  else on the order. The finding's slot is reserved under an id made from the order, the counterparty and nothing else,
+  so a counterparty that restarts in between never posts a second.
 - **No**, with a reason, when it doesn't.
 
 An owner may hold its judging until the market has come, so a counterparty tells it as soon as it can: in minutes.

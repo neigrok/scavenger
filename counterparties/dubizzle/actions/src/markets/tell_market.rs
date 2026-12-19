@@ -17,8 +17,8 @@ const PAGES: u32 = 8;
 // so many of the cheapest listings' pages are on their way at once. How many reach the site is the site's to say
 const AT_ONCE: usize = 6;
 
-// a market is one finding on its order, reserved under the counterparty's name alone, so a restart never posts a second
-const MARKET: &str = "dubizzle";
+// what an order's one market is reserved as, so a counterparty that restarts never posts a second
+const MARKET: &str = "market";
 
 // tells a market order what everything its searches list is offered for: reads all they list, opens the cheapest
 // listings' own pages, and hands the order the market, once

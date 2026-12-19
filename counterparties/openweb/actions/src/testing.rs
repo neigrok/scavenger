@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use openweb_domain::inquiry::Inquiry;
-use openweb_domain::report::{Claim, Proposed, Report};
+use counterparty_domain::report::{Claim, Inquiry, Proposed, Report};
+use openweb_domain::pages::Pages;
 use tokio::sync::Mutex;
 
 use crate::researcher::{ResearchError, Researcher};
@@ -28,7 +28,8 @@ impl Researcher for FakeResearcher {
         let recall = Claim::new("1,000 were recalled.", "A recall", Some("Jan 2026"), page);
 
         let recalled = Proposed::new(1, "It was.", vec![recall]);
-        let report = Report::new(inquiry, &[recalled], &BTreeSet::from([page.to_owned()]))?;
+        let pages = Pages::new(&BTreeSet::from([page.to_owned()]));
+        let report = Report::new(inquiry, &[recalled], &pages)?;
 
         Ok(report)
     }

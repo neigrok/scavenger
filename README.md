@@ -29,12 +29,13 @@ counterparties/       one folder per counterparty, named after the source it sea
   shopper/              a personal shopper over Telegram: places orders for people, and sends back the few things
                         worth choosing between
   telegram/             flea-market chats on Telegram, mirrored and read
+  youtube/              reports from YouTube: what reviewers and owners say in videos, at the moment they say it
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
   counterparty/         the broker from a counterparty's side: placing orders (its log, orders, schedules and their
                         runs, findings and their files, who takes orders), and taking them (every order answered
                         and looked for on its own)
-  counterparty-domain/  pure: the answer a counterparty gives an order, and the market it writes
+  counterparty-domain/  pure: the answer a counterparty gives an order, and the market and the report it writes
   order-content/        an order content's terms and segment as a model writes them, read the same way by all
   telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
                         presses

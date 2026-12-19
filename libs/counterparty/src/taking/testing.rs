@@ -57,6 +57,10 @@ impl FakeBroker {
 
 #[async_trait]
 impl Broker for FakeBroker {
+    fn counterparty(&self) -> &str {
+        "john-doe"
+    }
+
     async fn register(&self) -> Result<Registered, BrokerError> {
         Ok(Registered::new(
             Seq::new(7),

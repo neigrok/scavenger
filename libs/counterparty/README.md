@@ -66,7 +66,8 @@ at its price, say. `holds(name)` says if the order has it, which saves reading i
 a slot, uploads the parcel's files and makes it ready, once for each name. A look may have several on their way at once:
 
 - what the order holds is read from the broker's slots when the order is taken, so a restart repeats nothing;
-- the reservation's id comes from the order and the name, so a delivery cut off halfway goes on in its own slot;
+- the reservation's id comes from the order, the counterparty and the name, so a delivery cut off halfway goes on in its
+  own slot, and another counterparty's thing of the same name, a report say, has a slot of its own;
 - one made, though the broker's answer was lost, is found made.
 
 A slot whose thing is gone by then stays open, and the broker expires it when the order ends.

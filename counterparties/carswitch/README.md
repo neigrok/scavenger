@@ -286,7 +286,8 @@ Each ad that passes an order is delivered to it:
    the index knew, and the order is checked again on it: an ad whose price went up since it was indexed may
    no longer pass.
 2. **Once per price.** An ad is delivered on an order once at each price it is seen at. Its reservation id is
-   the UUID v5 of the order's id and the ad's `DeliveryKey`, `carswitch:<listing>:<price>`. A price drop is a new reservation, so a
+   made from the order's id, the counterparty and the ad's `DeliveryKey`, `carswitch:<listing>:<price>`
+   ([libs/counterparty](../../libs/counterparty/README.md)). A price drop is a new reservation, so a
    new slot and a new finding with a new `observed_at`; a price the order already had is skipped. The
    reservations an order already has are its slots' `reservation`s
    (`GET /orders/{id}/slots?holder=carswitch`), read once per order and then kept in memory while it is active.

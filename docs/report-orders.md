@@ -29,8 +29,9 @@ all: reports on each alone don't compare them.
 ## 2. The answer
 
 - **Yes**, when the counterparty can look such things up. It then looks once and posts one finding (§3), even when it found
-  nothing, and nothing else on the order. The finding's slot is reserved under an id made from the order and nothing
-  else, so a counterparty that restarts in between never posts a second.
+  nothing, and nothing else on the order. Each counterparty that says yes posts its own, from where it looks: the open
+  web, YouTube. The finding's slot is reserved under an id made from the order, the
+  counterparty and nothing else, so a counterparty that restarts in between never posts a second.
 - **No**, with a reason, when it can't, or when the order has no `want` or no questions.
 
 A person may be waiting, so a counterparty answers in well under a minute: the few things that weigh most, not all there is.
@@ -72,7 +73,7 @@ rests on is the claims:
 | `says` | string | one thing, in a line that stands by itself, with its numbers: which years, which parts, how many |
 | `who` | string | who says so, so a reader can weigh it: an authority, a test, owners on a forum, a shop |
 | `when` | string or null | when it was said, as far as the page tells |
-| `url` | string | the page it stands on, which the counterparty read it from |
+| `url` | string | where it is said, which the counterparty read it from: a page, or a video that plays from the moment it is said at |
 
 The weightiest claim comes first. A claim is what a page says, never what the counterparty believes or a model remembers, so a
 question without an answer has no claims: that nothing was found is an answer too.

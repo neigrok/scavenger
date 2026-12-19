@@ -160,7 +160,7 @@ text, so none is short for want of opening it.
 
 Its header says what the query was, which chats, and since when posts were read: the oldest ad within reach, so
 while the reading still goes back it says how far it got. The market is one finding, reserved under the name
-`telegram` alone, with `market.txt` and `listings.jsonl` written by `counterparty_domain::market` as every counterparty writes
+`market` alone, with `market.txt` and `listings.jsonl` written by `counterparty_domain::market` as every counterparty writes
 them. Then the order is done with: it is told once.
 
 ## 10. The bot

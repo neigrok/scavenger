@@ -26,14 +26,18 @@ impl fmt::Display for OrderId {
     }
 }
 
-// one item delivered on one order is one reservation: a delivery cut off resumes in the same slot
+// one item a counterparty delivers on one order is one reservation: a delivery cut off resumes in the same slot. The broker
+// knows a reservation by its id alone, so another counterparty delivering an item of the same name has another
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ReservationId(Uuid);
 
 impl ReservationId {
-    pub fn new(order: OrderId, item: &str) -> Self {
-        Self(Uuid::new_v5(&order.value(), item.as_bytes()))
+    pub fn new(order: OrderId, counterparty: &str, item: &str) -> Self {
+        // the counterparty's own ids within the order's
+        let namespace = Uuid::new_v5(&order.value(), counterparty.as_bytes());
+
+        Self(Uuid::new_v5(&namespace, item.as_bytes()))
     }
 
     pub fn value(self) -> Uuid {
@@ -459,6 +463,9 @@ impl BrokerError {
 
 #[async_trait]
 pub trait Broker: Send + Sync {
+    // the client the counterparty is to the broker, as its token says
+    fn counterparty(&self) -> &str;
+
     async fn register(&self) -> Result<Registered, BrokerError>;
 
     async fn order(&self, order: OrderId) -> Result<Option<Order>, BrokerError>;
@@ -512,21 +519,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_item_on_one_order_is_always_one_reservation() {
+    fn one_item_of_one_counterparty_on_one_order_is_always_one_reservation() {
         let order = OrderId::new(Uuid::from_u128(1));
         let other = OrderId::new(Uuid::from_u128(2));
+        let report = ReservationId::new(order, "openweb", "report");
+
+        let reservations = [
+            ReservationId::new(order, "openweb", "report"),
+            ReservationId::new(order, "openweb", "market"),
+            ReservationId::new(order, "youtube", "report"),
+            ReservationId::new(other, "openweb", "report"),
+        ];
 
         assert_eq!(
-            ReservationId::new(order, "telegram:1:20:450 AED"),
-            ReservationId::new(order, "telegram:1:20:450 AED")
-        );
-        assert_ne!(
-            ReservationId::new(order, "telegram:1:20:450 AED"),
-            ReservationId::new(order, "telegram:1:20:400 AED")
-        );
-        assert_ne!(
-            ReservationId::new(order, "telegram:1:20:450 AED"),
-            ReservationId::new(other, "telegram:1:20:450 AED")
+            reservations.map(|reservation| reservation == report),
+            [true, false, false, false]
         );
     }
 }

@@ -131,6 +131,10 @@ impl BrokerError {
 
 #[async_trait]
 impl Broker for Api {
+    fn counterparty(&self) -> &str {
+        &self.config.counterparty
+    }
+
     async fn register(&self) -> Result<Registered, BrokerError> {
         let body = json!({
             "title": self.config.title,

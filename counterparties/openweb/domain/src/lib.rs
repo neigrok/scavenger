@@ -1,2 +1,1 @@
-pub mod inquiry;
-pub mod report;
+pub mod pages;

@@ -114,7 +114,7 @@ The 100 cheapest are read on their own pages, as a delivery's are, so their line
 where a dead battery is. One gone since is left out; one whose page no longer reads keeps the search's line. One whose
 page didn't come fails the look, which is tried again whole, so a market is never told without its cheapest.
 
-The market is one finding, reserved under the name `dubizzle` alone, with `market.txt` and `listings.jsonl` written by
+The market is one finding, reserved under the name `market` alone, with `market.txt` and `listings.jsonl` written by
 `counterparty_domain::market` as every counterparty writes them. Then the order is done with: it is told once.
 
 ---

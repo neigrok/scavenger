@@ -1,8 +1,69 @@
-use std::collections::{BTreeMap, BTreeSet};
+use crate::answer::Answer;
 
-use crate::inquiry::Inquiry;
+// what a report order wants to know of a thing, or of a kind of thing (docs/report-orders.md §1)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inquiry {
+    about: String,
+    questions: Vec<String>,
+}
 
-// one thing a page says, and who says it there
+impl Inquiry {
+    // past this many a report outlasts a person's patience
+    pub const MOST_QUESTIONS: usize = 6;
+
+    pub fn new(about: &str, questions: &[String]) -> Self {
+        let questions = questions
+            .iter()
+            .map(|question| question.trim().to_owned())
+            .filter(|question| !question.is_empty())
+            .collect();
+
+        Self {
+            about: about.trim().to_owned(),
+            questions,
+        }
+    }
+
+    pub fn about(&self) -> &str {
+        &self.about
+    }
+
+    pub fn questions(&self) -> &[String] {
+        &self.questions
+    }
+
+    // a yes looks up what those a counterparty listens to say: "owners, tests and authorities"
+    pub fn answer(self, heard: &str) -> Answer<Inquiry> {
+        if self.about.is_empty() {
+            return Answer::No {
+                reason: "The order doesn't say what to look up.".to_owned(),
+            };
+        }
+
+        if self.questions.is_empty() {
+            return Answer::No {
+                reason: format!("The order asks no question about {}.", self.about),
+            };
+        }
+
+        if self.questions.len() > Self::MOST_QUESTIONS {
+            return Answer::No {
+                reason: format!(
+                    "The order asks {} questions, and a report answers {} at most.",
+                    self.questions.len(),
+                    Self::MOST_QUESTIONS
+                ),
+            };
+        }
+
+        Answer::Yes {
+            reason: format!("Looking up what {heard} say about {}.", self.about),
+            query: self,
+        }
+    }
+}
+
+// one thing said, who says it, and the address where it is said
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Claim {
     says: String,
@@ -38,16 +99,25 @@ impl Claim {
     }
 }
 
-// an answer proposed to a question, which is told by its place among the inquiry's, from 1
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proposed {
-    question: usize,
-    in_short: String,
-    claims: Vec<Claim>,
+// what a counterparty read, which a claim has to stand on: one that points anywhere else was remembered or made up
+pub trait Grounds {
+    // a claim as a model proposes it, pointing at what it stands on in its own way: an address, a video and a moment
+    type Proposed;
+
+    // the claim as it stands on what was read, or none when it points at nothing that was
+    fn claim(&self, proposed: &Self::Proposed) -> Option<Claim>;
 }
 
-impl Proposed {
-    pub fn new(question: usize, in_short: &str, claims: Vec<Claim>) -> Self {
+// an answer proposed to a question, which is told by its place among the inquiry's, from 1
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proposed<C> {
+    question: usize,
+    in_short: String,
+    claims: Vec<C>,
+}
+
+impl<C> Proposed<C> {
+    pub fn new(question: usize, in_short: &str, claims: Vec<C>) -> Self {
         Self {
             question,
             in_short: in_short.to_owned(),
@@ -85,7 +155,7 @@ impl Answered {
     }
 }
 
-// every question of an inquiry in its order, each with what was found: maybe nothing
+// every question of an inquiry in its order, each with what was found: maybe nothing (docs/report-orders.md §3)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     about: String,
@@ -95,11 +165,10 @@ pub struct Report {
 impl Report {
     const MOST_CLAIMS: usize = 4;
 
-    // a claim stands only on a page that was brought: one that cites any other was remembered or made up
-    pub fn new(
+    pub fn new<G: Grounds>(
         inquiry: &Inquiry,
-        proposed: &[Proposed],
-        pages: &BTreeSet<String>,
+        proposed: &[Proposed<G::Proposed>],
+        grounds: &G,
     ) -> Result<Self, Unfinished> {
         let broken_off = proposed
             .iter()
@@ -110,26 +179,12 @@ impl Report {
             });
         }
 
-        // a page is the same one however much of its address's start and end was left out
-        let bare = |url: &str| {
-            let url = url.trim_start_matches("https://").trim_start_matches("http://");
-            url.trim_start_matches("www.").trim_end_matches('/').to_owned()
-        };
-        let pages = pages.iter().map(|page| (bare(page), page)).collect::<BTreeMap<_, _>>();
-
         let answers = inquiry.questions().iter().zip(1..).map(|(question, number)| {
             let proposed = proposed.iter().find(|proposed| proposed.question == number);
             let claims = proposed
                 .iter()
                 .flat_map(|proposed| &proposed.claims)
-                .filter_map(|claim| {
-                    let page = pages.get(&bare(claim.url()))?;
-
-                    Some(Claim {
-                        url: (*page).clone(),
-                        ..claim.clone()
-                    })
-                })
+                .filter_map(|claim| grounds.claim(claim))
                 .take(Self::MOST_CLAIMS)
                 .collect::<Vec<_>>();
 
@@ -164,13 +219,63 @@ impl Report {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
+    struct Pages(BTreeSet<&'static str>);
+
+    impl Grounds for Pages {
+        type Proposed = Claim;
+
+        fn claim(&self, proposed: &Claim) -> Option<Claim> {
+            self.0.contains(proposed.url()).then(|| proposed.clone())
+        }
+    }
+
     #[test]
-    fn a_report_answers_each_question_with_four_claims_at_most_from_the_pages_brought() {
+    fn an_inquiry_needs_a_thing_and_a_few_questions_about_it() {
+        let asked = |about: &str, questions: &[&str]| {
+            let questions = questions.iter().map(|&question| question.to_owned());
+            let inquiry = Inquiry::new(about, &questions.collect::<Vec<_>>());
+            let answer = inquiry.answer("owners and tests");
+            let questions = answer.query().map(|inquiry| inquiry.questions().len());
+
+            (questions, answer.reason().to_owned())
+        };
+
+        let answers = [
+            asked("Big stroller", &["Was it recalled?", " "]),
+            asked(" ", &["Was it recalled?"]),
+            asked("Big stroller", &[""]),
+            asked("Big stroller", &["Why?"; 7]),
+        ];
+
+        assert_eq!(
+            answers,
+            [
+                (
+                    Some(1),
+                    "Looking up what owners and tests say about Big stroller.".to_owned()
+                ),
+                (None, "The order doesn't say what to look up.".to_owned()),
+                (
+                    None,
+                    "The order asks no question about Big stroller.".to_owned()
+                ),
+                (
+                    None,
+                    "The order asks 7 questions, and a report answers 6 at most.".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_report_answers_each_question_with_four_claims_at_most_that_stand_on_what_was_read() {
         let questions = ["Was it recalled?", "What breaks?", "Is it heavy?"].map(str::to_owned);
         let inquiry = Inquiry::new("Big stroller", &questions);
-        let pages = BTreeSet::from(["https://www.a.test/1".to_owned()]);
+        let pages = Pages(BTreeSet::from(["https://a.test/1"]));
         let claim = |says: &str, url: &str| Claim::new(says, "owners", None, url);
         let proposed = [
             Proposed::new(
@@ -195,7 +300,7 @@ mod tests {
 
         let report = Report::new(&inquiry, &proposed, &pages).unwrap();
         let answers = report.answers().iter().map(|answered| {
-            let claims = answered.claims().iter().map(|claim| (claim.says(), claim.url()));
+            let claims = answered.claims().iter().map(Claim::says);
             (
                 answered.question(),
                 answered.in_short(),
@@ -210,9 +315,7 @@ mod tests {
                 (
                     "What breaks?",
                     Some("The wheel, mostly."),
-                    ["the wheel", "the hood", "the frame", "the strap"]
-                        .map(|says| (says, "https://www.a.test/1"))
-                        .to_vec()
+                    vec!["the wheel", "the hood", "the frame", "the strap"]
                 ),
                 ("Is it heavy?", None, vec![]),
             ]
@@ -223,7 +326,7 @@ mod tests {
     fn claims_without_what_they_come_to_are_an_unfinished_report() {
         let questions = ["Was it recalled?", "What breaks?"].map(str::to_owned);
         let inquiry = Inquiry::new("Big stroller", &questions);
-        let pages = BTreeSet::from(["https://a.test/1".to_owned()]);
+        let pages = Pages(BTreeSet::from(["https://a.test/1"]));
         let recalled = Claim::new("1,000 were.", "A recall", None, "https://a.test/1");
         let nothing = Proposed::new(2, "", Vec::new());
 

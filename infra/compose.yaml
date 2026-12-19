@@ -200,6 +200,30 @@ services:
         target: /etc/openweb/clients.toml
         read_only: true
 
+  # writes reports from the transcripts of YouTube videos, found and read with yt-dlp: it keeps nothing, so it has no
+  # volume
+  youtube:
+    build:
+      context: ..
+      dockerfile: counterparties/youtube/Dockerfile
+    image: scavenger/youtube
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/youtube/clients.toml
+    volumes:
+      - type: bind
+        source: ../counterparties/youtube/youtube.toml
+        target: /etc/youtube/youtube.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/youtube/clients.toml
+        read_only: true
+
   # finds out what would do for a research order, in rounds, by report and market orders of its own: it keeps nothing,
   # so it has no volume
   researcher:

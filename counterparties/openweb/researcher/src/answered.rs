@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use openweb_domain::report::{Claim, Proposed};
+use counterparty_domain::report::{Claim, Proposed};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -61,7 +61,7 @@ impl Answered {
         })
     }
 
-    pub fn proposed(&self) -> Vec<Proposed> {
+    pub fn proposed(&self) -> Vec<Proposed<Claim>> {
         let answers = self.answers.iter().map(|(question, answer)| {
             let claims = answer.claims.iter().map(|claim| {
                 Claim::new(&claim.says, &claim.who, claim.when.as_deref(), &claim.page)

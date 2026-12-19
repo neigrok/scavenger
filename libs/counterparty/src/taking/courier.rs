@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use counterparty_domain::market::Market;
+use counterparty_domain::report::{Answered, Claim, Report};
 use serde::Serialize;
+use time::OffsetDateTime;
 
 use crate::taking::broker::{
     Broker, BrokerError, Envelope, File, OrderId, ReservationId, SlotNumber,
@@ -80,6 +82,18 @@ impl Parcel {
         Parcel::new(envelope).with_file(text, "market").with_file(listings, "listings")
     }
 
+    // a report as its finding holds it: report.json, each question in its order with what was found
+    // (docs/report-orders.md §3)
+    pub fn report(report: &Report, looked_at: OffsetDateTime) -> Self {
+        let envelope = Envelope::new(looked_at, &format!("Report: {}", report.about()));
+
+        // plain strings, which always serialize
+        let written = serde_json::to_vec(&ReportOut::from(report)).unwrap_or_default();
+        let file = File::new("report.json", "application/json", written);
+
+        Parcel::new(envelope).with_file(file, "report")
+    }
+
     pub fn envelope(&self) -> &Envelope {
         &self.envelope
     }
@@ -105,6 +119,58 @@ struct Listed<'a> {
 struct Amount<'a> {
     amount: String,
     currency: &'a str,
+}
+
+// report.json
+#[derive(Serialize)]
+struct ReportOut<'a> {
+    about: &'a str,
+    answers: Vec<AnsweredOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct AnsweredOut<'a> {
+    question: &'a str,
+    in_short: Option<&'a str>,
+    claims: Vec<ClaimOut<'a>>,
+}
+
+#[derive(Serialize)]
+struct ClaimOut<'a> {
+    says: &'a str,
+    who: &'a str,
+    when: Option<&'a str>,
+    url: &'a str,
+}
+
+impl<'a> From<&'a Report> for ReportOut<'a> {
+    fn from(report: &'a Report) -> Self {
+        Self {
+            about: report.about(),
+            answers: report.answers().iter().map(AnsweredOut::from).collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a Answered> for AnsweredOut<'a> {
+    fn from(answered: &'a Answered) -> Self {
+        Self {
+            question: answered.question(),
+            in_short: answered.in_short(),
+            claims: answered.claims().iter().map(ClaimOut::from).collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a Claim> for ClaimOut<'a> {
+    fn from(claim: &'a Claim) -> Self {
+        Self {
+            says: claim.says(),
+            who: claim.who(),
+            when: claim.when(),
+            url: claim.url(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +210,11 @@ impl<'a> Courier<'a> {
     pub fn holds(&self, item: &str) -> bool {
         let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
 
-        held.contains(&ReservationId::new(self.order, item))
+        held.contains(&ReservationId::new(
+            self.order,
+            self.broker.counterparty(),
+            item,
+        ))
     }
 
     pub async fn deliver(&self, item: &str, parcel: &Parcel) -> Result<Delivered, BrokerError> {
@@ -152,7 +222,7 @@ impl<'a> Courier<'a> {
             return Ok(Delivered::Held);
         }
 
-        let reservation = ReservationId::new(self.order, item);
+        let reservation = ReservationId::new(self.order, self.broker.counterparty(), item);
         let posted = async {
             let slot = self.broker.reserve(self.order, reservation).await?;
 
@@ -185,6 +255,8 @@ mod tests {
     use uuid::Uuid;
 
     use counterparty_domain::market::{Offer, Price};
+    use counterparty_domain::report::{Grounds, Inquiry, Proposed};
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::taking::broker::{Slot, SlotState};
@@ -199,7 +271,7 @@ mod tests {
                 order,
                 Slot::new(
                     SlotNumber::new(number),
-                    ReservationId::new(order, item),
+                    ReservationId::new(order, "john-doe", item),
                     state,
                 ),
             )
@@ -312,6 +384,61 @@ mod tests {
                         .to_owned()
                 ),
             ]
+        );
+    }
+
+    struct Read;
+
+    impl Grounds for Read {
+        type Proposed = Claim;
+
+        fn claim(&self, proposed: &Claim) -> Option<Claim> {
+            Some(proposed.clone())
+        }
+    }
+
+    #[test]
+    fn a_report_is_one_parcel_with_each_question_and_what_was_found_for_it() {
+        let questions = ["Was it recalled?", "What breaks?"].map(str::to_owned);
+        let inquiry = Inquiry::new("Big stroller", &questions);
+        let recall = Claim::new(
+            "1,000 were recalled.",
+            "A recall",
+            Some("Jan 2026"),
+            "https://example.com/recalls/1",
+        );
+        let report = Report::new(
+            &inquiry,
+            &[Proposed::new(1, "It was.", vec![recall])],
+            &Read,
+        );
+
+        let parcel = Parcel::report(&report.unwrap(), datetime!(2026-12-16 06:04 UTC));
+        let written = serde_json::from_slice::<Value>(parcel.files()[0].bytes()).unwrap();
+
+        assert_eq!(
+            parcel.envelope(),
+            &Envelope::new(datetime!(2026-12-16 06:04 UTC), "Report: Big stroller")
+                .with_role("report.json", "report")
+        );
+        assert_eq!(
+            written,
+            json!({
+                "about": "Big stroller",
+                "answers": [
+                    {
+                        "question": "Was it recalled?",
+                        "in_short": "It was.",
+                        "claims": [{
+                            "says": "1,000 were recalled.",
+                            "who": "A recall",
+                            "when": "Jan 2026",
+                            "url": "https://example.com/recalls/1",
+                        }],
+                    },
+                    { "question": "What breaks?", "in_short": null, "claims": [] },
+                ],
+            })
         );
     }
 }

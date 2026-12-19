@@ -37,7 +37,7 @@ machine.
   question. And each claim begins with its page: written last and as free text, the address was left empty in more than
   half of the reports, and the claims were lost with it.
 - **A claim stands only on a page a search brought.** The API tells which pages those were, and a claim that cites any
-  other address is dropped, since it was remembered or made up (`openweb_domain::report`). Only `https://`, `www.` and
+  other address is dropped, since it was remembered or made up (`openweb_domain::pages`). Only `https://`, `www.` and
   the last `/` may differ, and the claim then has the address as the search gave it.
 - **Four claims a question at most**, the weightiest first, as the model ranks them by
   [its instructions](researcher/src/instructions.md): a recall before many owners, many owners before one.
@@ -57,7 +57,8 @@ says so in them.
 ## 3. Crates
 
 ```
-domain/       pure: an inquiry and when it is answered, the report and which claims stand in it
+domain/       pure: which claims stand on the pages the searches brought; the inquiry and the report are
+              libs/counterparty-domain's, shared with the YouTube counterparty
 actions/      judge an order, write its report once
 researcher/   the model and its instructions
 app/          the binary: config, wiring

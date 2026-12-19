@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use counterparty::taking::broker::{Order, Wanted};
 use counterparty::taking::judge::{Judge, JudgeError};
 use counterparty_domain::answer::Answer;
-use openweb_domain::inquiry::Inquiry;
+use counterparty_domain::report::Inquiry;
 use serde::Deserialize;
 
 // a report order says what to look up and what to ask in fields of their own (docs/report-orders.md), so it is read
@@ -37,7 +37,9 @@ impl Judge<Inquiry> for JudgeOrder {
             }
         };
 
-        Ok(Inquiry::new(&content.want, &content.extra.questions).answer())
+        let inquiry = Inquiry::new(&content.want, &content.extra.questions);
+
+        Ok(inquiry.answer("owners, tests and authorities"))
     }
 }
 
