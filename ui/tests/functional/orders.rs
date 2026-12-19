@@ -452,11 +452,18 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
     .await;
 
     let rebound = get_from_host(broker.clone(), "rebind.attacker.test:7701", "/orders/new").await;
+    let drawn_as_report = get(broker.clone(), "/orders/new?answer=report").await;
+    let drawn_as_nothing_known = get(broker.clone(), "/orders/new?answer=gossip").await;
 
     let form_text = |note: &[&str], content: &str| {
         let mut text = vec!["Publish an order"];
         text.extend(note);
         text.extend([
+            "Start from",
+            "things on offer",
+            "a market",
+            "a report",
+            "research",
             "Content, a JSON object, sent as typed",
             content,
             "Active",
@@ -477,7 +484,29 @@ async fn publishes_an_order_once_keeping_the_form_through_refusals() {
             ("active_until".to_string(), String::new()),
         ]
     };
-    assert_eq!(drawn.main(), form_text(&[], r#"{"want": ""}"#));
+    let items = "{\n  \"answer\": \"items\",\n  \"want\": \"\"\n}";
+    let report = "{\n  \"answer\": \"report\",\n  \"want\": \"\",\n  \"extra\": {\n    \"questions\": [\"\"]\n  }\n}";
+    assert_eq!(drawn.main(), form_text(&[], items));
+    assert_eq!(
+        drawn.links(),
+        [
+            "/orders/new?answer=items",
+            "/orders/new?answer=market",
+            "/orders/new?answer=report",
+            "/orders/new?answer=research",
+        ]
+    );
+    assert_eq!(drawn_as_report.main(), form_text(&[], report));
+    assert_eq!(
+        (drawn_as_nothing_known.status, drawn_as_nothing_known.main()),
+        (
+            StatusCode::BAD_REQUEST,
+            form_text(
+                &[r#"Answer: "gossip" isn't items, market, report or research"#],
+                items
+            )
+        )
+    );
     assert_eq!(
         drawn.inputs(),
         id_input("55555555-5555-5555-5555-555555555551")

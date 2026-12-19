@@ -29,10 +29,10 @@ In the order of importance the owner gave them.
 | `/` | findings, newest first, filtered by `order`, `series`, `counterparty` and `ref` | |
 | `/orders` | orders, newest first, filtered by `state`, `owner` and `series` | |
 | `/orders/{id}` | the order: its content, times, state, summary, each offer with its answer, its reason, when its counterparty had looked and what it missed, its slots and its findings | cancel, when it is the UI's own and active |
-| `/orders/new` | the publish form: content and `active_until` | publish |
+| `/orders/new` | the publish form: content, started from the kind picked (`?answer=report`), and `active_until` | publish |
 | `/schedules` | schedules, newest first, filtered by `state` and `owner` | |
 | `/schedules/{id}` | the schedule: template, cron, `active_for`, state, `next_fire_at`, its latest order with that order's state, `last_error`, and its orders, newest first | change, pause or resume, end, when it is the UI's own and not ended |
-| `/schedules/new` · `/schedules/{id}/edit` | the schedule form: template, cron, `active_for` | create, change |
+| `/schedules/new` · `/schedules/{id}/edit` | the schedule form: template, a new one started from the kind picked as an order's, cron, `active_for` | create, change |
 | `/schedules/{id}/end` | asks once before ending the schedule | end |
 | `/log` | the log's latest events, oldest at the top; each links to what it changed | |
 
@@ -68,6 +68,9 @@ forward would wait up to 30 s when nothing after the cursor matches.
   interpret them.
 - **Forms send content as typed.** The UI checks that the typed text is a JSON object and places that text
   into the request body unchanged.
+- **A new form starts from a kind:** things on offer, a market, a report or research, each with its fields empty and
+  its `answer` written in, items too ([order-content.md](order-content.md)). An order that leaves `answer` out is
+  taken for items whatever its want asks, so "review" in a want reaches no counterparty that writes reports.
 - **Files are streamed through the UI** from the broker's file read, under `/files/{order}/{n}/{name}`,
   where `{name}` takes the rest of the path, each segment percent-encoded. The UI sends the broker's
   `Content-Type` and length, and sets `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`

@@ -310,8 +310,13 @@ async fn makes_a_schedule_then_changes_pauses_resumes_and_ends_it() {
         drawn.main(),
         [
             "Make a schedule",
+            "Start from",
+            "things on offer",
+            "a market",
+            "a report",
+            "research",
             "Template, the content of each order, a JSON object, sent as typed",
-            r#"{"want": ""}"#,
+            "{\n  \"answer\": \"items\",\n  \"want\": \"\"\n}",
             "Cron, five fields in UTC: minute hour day-of-month month day-of-week",
             "Active for, each order's duration, at least PT1M",
             "Make",
@@ -578,7 +583,14 @@ async fn keeps_the_schedule_form_when_the_broker_refuses_it() {
             "Active for, each order's duration, at least PT1M",
             "Make",
         ];
-        [&["Make a schedule"], note, &form].concat()
+        let start_from = [
+            "Start from",
+            "things on offer",
+            "a market",
+            "a report",
+            "research",
+        ];
+        [&["Make a schedule"], note, &start_from, &form].concat()
     };
     let form_inputs = |id: &str, cron: &str| {
         [("id", id), ("cron", cron), ("active_for", "P7D")]

@@ -5,6 +5,8 @@ use counterparty::placing::ids::ScheduleId;
 use counterparty::placing::orders::{Content, InvalidContent};
 use counterparty::placing::schedules::{Schedule, ScheduleTerms};
 
+use crate::forms::answer_kind::AnswerKind;
+
 #[derive(Deserialize)]
 pub struct ScheduleFormIn {
     #[serde(default)]
@@ -23,10 +25,10 @@ pub enum ScheduleFormError {
 }
 
 impl ScheduleFormIn {
-    pub fn new(id: ScheduleId) -> Self {
+    pub fn new(id: ScheduleId, kind: AnswerKind) -> Self {
         Self {
             id: id.uuid().to_string(),
-            template: "{\"want\": \"\"}".to_string(),
+            template: kind.content().to_string(),
             cron: "0 9 * * *".to_string(),
             active_for: "PT1H".to_string(),
         }

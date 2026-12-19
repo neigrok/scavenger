@@ -3,12 +3,14 @@ use counterparty::placing::port::Connection;
 use counterparty::placing::slots::Slot;
 use maud::{Markup, html};
 
+use crate::forms::answer_kind::AnswerKind;
 use crate::forms::publish_order_form::PublishFormIn;
 use crate::forms::quick_duration::QuickDuration;
-use crate::views::formats::{readable_time, short_id, state_badge};
+use crate::views::formats::{readable_time, short_id, start_from, state_badge};
 use crate::views::layout::{connection_status, page};
 use crate::views::links::{
-    cancel_link, counterparty_link, order_link, owner_link, publish_link, schedule_link,
+    cancel_link, counterparty_link, new_order_answering_link, order_link, owner_link, publish_link,
+    schedule_link,
 };
 
 pub fn order_end(order: &Order) -> Markup {
@@ -177,6 +179,7 @@ pub fn publish_page(connection: &Connection, form: &PublishFormIn, note: Markup)
             h1 { "Publish an order" }
             (note)
         }
+        (start_from(&AnswerKind::all().map(|kind| (kind, new_order_answering_link(kind)))))
         form.publish method="post" action=(publish_link()) {
             input type="hidden" name="id" value=(form.id);
             label {

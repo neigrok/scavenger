@@ -409,6 +409,14 @@ h1 .action {
   vertical-align: middle;
 }
 
+.start-from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  color: var(--muted);
+}
+
 form.publish {
   display: grid;
   gap: 1rem;

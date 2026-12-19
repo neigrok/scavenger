@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use crate::forms::answer_kind::AnswerKind;
 use crate::ui::UiState;
 use crate::views::log::EventFilter;
 use crate::views::trouble::trouble;
@@ -255,6 +256,27 @@ impl FindingsQueryIn {
             counterparty,
             typed(&self.reference),
         ))
+    }
+}
+
+// what a new order or schedule starts from: /orders/new?answer=report
+#[derive(Deserialize)]
+pub struct NewFormQueryIn {
+    pub answer: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Answer: {0:?} isn't items, market, report or research")]
+pub struct UnknownAnswer(String);
+
+impl NewFormQueryIn {
+    // things on offer when none is asked, as an order without one is
+    pub fn kind(&self) -> Result<AnswerKind, UnknownAnswer> {
+        let Some(answer) = self.answer.as_deref().filter(|answer| !answer.is_empty()) else {
+            return Ok(AnswerKind::Items);
+        };
+
+        AnswerKind::parsed(answer).ok_or_else(|| UnknownAnswer(answer.to_owned()))
     }
 }
 

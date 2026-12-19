@@ -4,6 +4,7 @@ use counterparty::placing::log::Cursor;
 use counterparty::placing::orders::OrderFilter;
 use counterparty::placing::schedules::ScheduleFilter;
 
+use crate::forms::answer_kind::AnswerKind;
 use crate::views::log::EventFilter;
 
 pub struct ListLink {
@@ -93,6 +94,10 @@ pub fn new_schedule_link() -> String {
     "/schedules/new".to_string()
 }
 
+pub fn new_schedule_answering_link(kind: AnswerKind) -> String {
+    format!("{}?answer={}", new_schedule_link(), kind.value())
+}
+
 pub fn make_schedule_link() -> String {
     "/schedules".to_string()
 }
@@ -119,6 +124,10 @@ pub fn order_link(order: OrderId) -> String {
 
 pub fn new_order_link() -> String {
     "/orders/new".to_string()
+}
+
+pub fn new_order_answering_link(kind: AnswerKind) -> String {
+    format!("{}?answer={}", new_order_link(), kind.value())
 }
 
 pub fn publish_link() -> String {

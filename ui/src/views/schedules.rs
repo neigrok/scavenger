@@ -6,12 +6,13 @@ use counterparty::placing::port::{BrokerError, Connection};
 use counterparty::placing::schedules::{Schedule, ScheduleMove, SchedulePhase, Unmovable};
 use maud::{Markup, html};
 
+use crate::forms::answer_kind::AnswerKind;
 use crate::forms::schedule_form::ScheduleFormIn;
-use crate::views::formats::{readable_time, short_id, state_badge};
+use crate::views::formats::{readable_time, short_id, start_from, state_badge};
 use crate::views::layout::{connection_status, page};
 use crate::views::links::{
-    edit_schedule_link, end_link, make_schedule_link, order_link, owner_schedules_link, pause_link,
-    resume_link, schedule_link,
+    edit_schedule_link, end_link, make_schedule_link, new_schedule_answering_link, order_link,
+    owner_schedules_link, pause_link, resume_link, schedule_link,
 };
 use crate::views::trouble::{failure_note, trouble};
 
@@ -157,6 +158,9 @@ pub fn schedule_form_page(
         section.list-head {
             h1 { (heading) }
             (note)
+        }
+        @if changed.is_none() {
+            (start_from(&AnswerKind::all().map(|kind| (kind, new_schedule_answering_link(kind)))))
         }
         form.publish method="post" action=(action) {
             @if changed.is_none() {

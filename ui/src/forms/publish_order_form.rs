@@ -5,6 +5,7 @@ use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
 use uuid::Uuid;
 
+use crate::forms::answer_kind::AnswerKind;
 use crate::forms::quick_duration::QuickDuration;
 
 #[derive(Deserialize)]
@@ -34,10 +35,10 @@ pub enum PublishFormError {
 }
 
 impl PublishFormIn {
-    pub fn new(id: OrderId) -> Self {
+    pub fn new(id: OrderId, kind: AnswerKind) -> Self {
         Self {
             id: id.uuid().to_string(),
-            content: "{\"want\": \"\"}".to_string(),
+            content: kind.content().to_string(),
             active_for: QuickDuration::OneHour.value().to_string(),
             active_until: String::new(),
         }

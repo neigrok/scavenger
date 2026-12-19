@@ -3,6 +3,20 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 use uuid::Uuid;
 
+use crate::forms::answer_kind::AnswerKind;
+
+// a new form drawn again from each kind's content, so what is wanted is said in it: what was typed is left behind
+pub fn start_from(links: &[(AnswerKind, String)]) -> Markup {
+    html! {
+        p.start-from {
+            "Start from"
+            @for (kind, link) in links {
+                a href=(link) { (kind.label()) }
+            }
+        }
+    }
+}
+
 pub fn readable_time(at: OffsetDateTime) -> String {
     let format = format_description!("[year]-[month]-[day] [hour]:[minute]:[second] UTC");
 
