@@ -18,7 +18,7 @@ broker/               the order broker, in Rust
   store/                Postgres: migrations and repositories
   api/                  HTTP: one file per route, identity, errors
   app/                  the binary: config, wiring, the clock tick, the scheduler
-contract/             plays the broker's contract against a running broker, over HTTP, once
+contract/             plays the broker's contract against a broker of its own, over HTTP, once
 counterparties/       one folder per counterparty, named after the source it searches or the part it plays
   amazon/               what amazon.ae sells, new or cheaper, for as long as an order is active
   carswitch/            used cars on carswitch.com
@@ -108,6 +108,6 @@ scripts/check-architecture.sh
 CI runs the same four on every push. The last one fails when a dependency points the wrong way: a bot on a
 broker crate, `domain` on anything that does IO, or a broker crate out of its order.
 
-Against the broker compose started, `cargo run -p contract -- play` plays five counterparties, two placing orders and
-three taking them, through the whole contract in about three minutes, restarting the broker once, then checks the event log
-([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).
+`cargo run -p contract -- play` starts a broker of its own and plays five counterparties against it, two placing
+orders and three taking them, through the whole contract in about three minutes, restarting the broker once, then
+checks the event log and removes the broker ([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).

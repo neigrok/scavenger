@@ -12,6 +12,7 @@ counterparty-domain.workspace = true
 llm = { workspace = true, features = ["sqlite"] }
 serde.workspace = true
 serde_json.workspace = true
+log.workspace = true
 sqlx = { workspace = true, features = ["sqlite"] }
 telegram-actions.workspace = true
 telegram-domain.workspace = true

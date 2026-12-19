@@ -5,7 +5,7 @@ use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing, Warning};
 use shopper_domain::progress::{
-    InquiryProgress, Look, MarketLook, MarketProgress, Phase, Progress, ResearchLook,
+    InquiryProgress, Look, MarketLook, MarketProgress, Phase, Progress, ResearchLook, SourceLook,
     SourceProgress, WantProgress, WatchProgress,
 };
 use shopper_domain::report::{Answered, Claim, Report};
@@ -196,15 +196,16 @@ fn source_tasks(want: &WantProgress) -> Vec<Task> {
         let found = source.found();
 
         match (source.look(), found) {
-            (Look::Underway, 0) => Task::new(&format!("{title}: looking…"), false),
-            (Look::Underway, _) => Task::new(&format!("{title}: {found} so far…"), false),
-            (Look::Over, 0) => Task::new(&format!("{title}: nothing"), true),
-            (Look::CutShort, 0) => Task::new(&format!("{title}: nothing in time"), true),
-            (Look::Failed, 0) if is_underway => {
+            (SourceLook::Underway, 0) => Task::new(&format!("{title}: looking…"), false),
+            (SourceLook::Underway, _) => Task::new(&format!("{title}: {found} so far…"), false),
+            (SourceLook::Over, 0) => Task::new(&format!("{title}: nothing"), true),
+            (SourceLook::CutShort, 0) => Task::new(&format!("{title}: nothing in time"), true),
+            (SourceLook::Failed, 0) if is_underway => {
                 Task::new(&format!("{title}: can't be read, trying again…"), false)
             }
-            (Look::Failed, 0) => Task::new(&format!("{title}: couldn't be read"), true),
-            (Look::Over | Look::CutShort | Look::Failed, _) => {
+            (SourceLook::Failed, 0) => Task::new(&format!("{title}: couldn't be read"), true),
+            (SourceLook::Unanswered, _) => Task::new(&format!("{title}: didn't answer"), true),
+            (SourceLook::Over | SourceLook::CutShort | SourceLook::Failed, _) => {
                 Task::new(&format!("{title}: {found} found"), true)
             }
         }
@@ -293,22 +294,39 @@ pub fn ending_page(
             let progress = Progress::new(errand);
             let unread = progress.unread();
             let mut looked = Vec::new();
+            let mut unanswered = Vec::new();
             for source in progress.wants().iter().flat_map(WantProgress::sources) {
                 // two wants were looked for in the same places
-                if !looked.contains(&source.title()) && !unread.contains(&source.title()) {
-                    looked.push(source.title());
+                let title = source.title();
+                if looked.contains(&title) || unanswered.contains(&title) || unread.contains(&title)
+                {
+                    continue;
+                }
+
+                match source.look() {
+                    SourceLook::Unanswered => unanswered.push(title),
+                    SourceLook::Underway
+                    | SourceLook::Over
+                    | SourceLook::CutShort
+                    | SourceLook::Failed => {
+                        looked.push(title);
+                    }
                 }
             }
 
-            let told = match (looked.join(", "), unread.join(", ")) {
-                (looked, unread) if looked.is_empty() && unread.is_empty() => {
-                    "Nobody I can ask sells this.".to_owned()
-                }
-                (looked, unread) if unread.is_empty() => format!("I found nothing on {looked}."),
-                (looked, unread) if looked.is_empty() => format!("I couldn't read {unread}."),
-                (looked, unread) => {
-                    format!("I found nothing on {looked}, and couldn't read {unread}.")
-                }
+            // a place that turned it down has nothing to say of it, and one that never answered is no place it looked
+            let found_nothing =
+                (!looked.is_empty()).then(|| format!("found nothing on {}", looked.join(", ")));
+            let unreadable =
+                (!unread.is_empty()).then(|| format!("couldn't read {}", unread.join(", ")));
+            let done = [found_nothing, unreadable].into_iter().flatten().collect::<Vec<_>>();
+            let done = match done.is_empty() {
+                true => "Nobody I can ask sells this".to_owned(),
+                false => format!("I {}", done.join(" and ")),
+            };
+            let told = match unanswered.is_empty() {
+                true => format!("{done}."),
+                false => format!("{done}, and {} didn't answer.", unanswered.join(", ")),
             };
             let page = page.with_block(Block::plain(&told)).with_block(Block::plain(
                 "Tell me what could be different, and I'll look again.",
@@ -791,7 +809,7 @@ mod tests {
             [
                 "[x] Big shop: 1 found",
                 "[x] Small shop: 1 found",
-                "[x] Old shop: nothing in time",
+                "[x] Old shop: didn't answer",
                 "[x] Shut shop: couldn't be read",
                 "[ ] Choosing among 2…",
             ]
@@ -1290,15 +1308,31 @@ mod tests {
     }
 
     #[test]
-    fn an_errand_that_found_nothing_tells_where_it_looked() {
+    fn an_errand_that_found_nothing_tells_where_it_looked_and_who_never_answered() {
         let errand = sofa_errand(&["grey sofa", "blue sofa"]);
         let orders = [0, 1].map(|want: usize| errand.searches()[want].order());
         let facts = orders.map(|order| Fact::Asked {
             order,
-            counterparties: counterparties(&["Big shop", "Shut shop"]),
+            counterparties: counterparties(&["Big shop", "Car shop", "Shut shop", "Silent shop"]),
         });
         let errand = told(errand, &facts);
-        let errand = told(errand, &orders.map(|order| failing(order, "Shut shop")));
+
+        let answers = orders.map(|order| {
+            [
+                Fact::SourceDone {
+                    order,
+                    counterparty: CounterpartyId::new("Big shop"),
+                },
+                Fact::SourceRefused {
+                    order,
+                    counterparty: CounterpartyId::new("Car shop"),
+                    reason: "I only know cars".to_owned(),
+                },
+                failing(order, "Shut shop"),
+                Fact::OrderEnded(order),
+            ]
+        });
+        let errand = told(errand, answers.as_flattened());
 
         let nothing = ending_page(&errand, &Ending::NothingFound, &HashMap::new());
 
@@ -1306,7 +1340,7 @@ mod tests {
             lines(nothing.blocks()),
             [
                 "# grey sofa or blue sofa",
-                "I found nothing on Big shop, and couldn't read Shut shop.",
+                "I found nothing on Big shop and couldn't read Shut shop, and Silent shop didn't answer.",
                 "Tell me what could be different, and I'll look again.",
                 "[🔔 Watch for new ones watch]",
             ]

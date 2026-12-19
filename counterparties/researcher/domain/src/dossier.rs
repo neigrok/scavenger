@@ -166,11 +166,14 @@ impl Dossier {
         markets.flatten().collect()
     }
 
-    // the claim a round cites by this number: all reports' claims are numbered in their order, from one
-    pub fn claim(&self, number: usize) -> Option<&Claim> {
+    // all reports' claims, in their order: a round cites each by its place here, from one
+    pub fn claims(&self) -> Vec<&Claim> {
         let reports = self.reports().into_iter();
-        let mut claims = reports.flat_map(Report::answers).flat_map(Answered::claims);
 
-        claims.nth(number.checked_sub(1)?)
+        reports.flat_map(Report::answers).flat_map(Answered::claims).collect()
+    }
+
+    pub fn claim(&self, number: usize) -> Option<&Claim> {
+        self.claims().get(number.checked_sub(1)?).copied()
     }
 }

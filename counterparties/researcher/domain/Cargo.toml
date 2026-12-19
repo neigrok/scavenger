@@ -7,8 +7,9 @@ publish.workspace = true
 
 [dependencies]
 counterparty-domain.workspace = true
+thiserror.workspace = true
 time.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v5"] }
 
 [dev-dependencies]
 time = { workspace = true, features = ["macros"] }

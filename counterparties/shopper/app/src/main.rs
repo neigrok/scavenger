@@ -13,7 +13,6 @@ mod wake;
 mod work;
 
 use clap::Parser;
-use operator::Operator;
 use operator::maintenance::MaintenanceOperator;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
@@ -38,13 +37,11 @@ async fn main() -> Result<(), Error> {
         .finish()
         .init();
 
-    // the operator hears of the shopper's troubles through maintenance, as of the counterparties'
     let outcome = serve::run(&settings, &operator).await;
 
-    if let Err(error) = &outcome
-        && let Err(not_told) = operator.tell(&format!("The shopper stopped: {error}")).await
-    {
-        tracing::warn!(error = %not_told, "the operator can't be told the shopper stopped");
+    // logged as every line is, so maintenance's watch tells the operator of it with the rest
+    if let Err(error) = &outcome {
+        tracing::error!(%error, "the shopper stopped");
     }
 
     outcome

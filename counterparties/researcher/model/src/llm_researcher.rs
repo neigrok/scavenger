@@ -361,9 +361,6 @@ impl ResearchedIn {
             let wants = wants.collect::<Result<Vec<_>, serde_json::Error>>();
             let wants =
                 wants.map_err(|error| format!("a want it concludes with doesn't read: {error}"))?;
-            if wants.is_empty() {
-                return Err("it concludes with nothing to look for".to_owned());
-            }
             let checks = conclusion.checks.iter().map(|check| {
                 let weight = match check.weight {
                     WeightIn::Safety => Weight::Safety,
@@ -373,12 +370,11 @@ impl ResearchedIn {
                 Check::new(&check.what, weight)
             });
 
-            return Ok(Researched::Concluded(Conclusion::new(
-                guide.collect(),
-                wants,
-                checks.collect(),
-                &conclusion.notes,
-            )));
+            let concluded =
+                Conclusion::new(guide.collect(), wants, checks.collect(), &conclusion.notes);
+            let founded = concluded.founded(dossier).map_err(|error| error.to_string())?;
+
+            return Ok(Researched::Concluded(founded));
         }
 
         if is_last {

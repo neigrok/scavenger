@@ -7,8 +7,11 @@ use grammers_session::types::{
     ChannelState, DcOption, PeerId, PeerInfo, UpdateState, UpdatesState,
 };
 use grammers_session::{BoxFuture, Session, SessionData};
+use log::LevelFilter;
+use sqlx::ConnectOptions;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -52,8 +55,10 @@ impl StoredSession {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
             .map_err(|error| failed("keep its file private")(&error))?;
 
-        let options =
-            SqliteConnectOptions::new().filename(path).journal_mode(SqliteJournalMode::Wal);
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .journal_mode(SqliteJournalMode::Wal)
+            .log_slow_statements(LevelFilter::Warn, Duration::from_secs(10));
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)

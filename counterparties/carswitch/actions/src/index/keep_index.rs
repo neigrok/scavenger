@@ -52,12 +52,14 @@ impl<'a> KeepIndex<'a> {
     pub async fn walk(&self) -> Result<(), SiteError> {
         let walked = WalkSite::new(self.site).run(self.catalogue.bodies()).await?;
 
+        // the site's total moves while it is walked, so a walk short by a few is whole
         if let Some(stated) = walked.stated()
-            && walked.ads().len() != stated as usize
+            && walked.ads().len() * 20 < stated as usize * 19
         {
             warn!(
                 ads = walked.ads().len(),
-                stated, "the walk is short of the total carswitch.com states"
+                stated,
+                "the walk is short by more than a twentieth of the total carswitch.com states"
             );
         }
 

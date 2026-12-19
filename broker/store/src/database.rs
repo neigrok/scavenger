@@ -5,6 +5,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use broker_actions::store::{Clock, EventEncoder, Snapshot, Store, StoreError, UnitOfWork};
 use broker_domain::event::Seq;
+use log::LevelFilter;
+use sqlx::ConnectOptions;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use sqlx::{Connection, PgPool};
@@ -80,7 +82,10 @@ impl Database {
         clock: Arc<dyn Clock>,
         encoder: Arc<dyn EventEncoder>,
     ) -> Result<Self, DatabaseError> {
-        let options = PgConnectOptions::from_str(url).map_err(DatabaseError::Url)?;
+        // a statement earns a warning once it is slow enough to hold up all that waits on it
+        let options = PgConnectOptions::from_str(url)
+            .map_err(DatabaseError::Url)?
+            .log_slow_statements(LevelFilter::Warn, Duration::from_secs(10));
         let address = format!(
             "{}:{}/{}",
             options.get_host(),

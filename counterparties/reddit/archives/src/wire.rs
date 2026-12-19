@@ -1,5 +1,6 @@
 use reddit_domain::thread::{Message, Post, RedditId, Reply};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use time::OffsetDateTime;
 
@@ -23,6 +24,32 @@ impl<T> DataIn<T> {
     }
 }
 
+impl DataIn<Vec<Value>> {
+    // each item read on its own, so one an archive wrote oddly is passed over, and never the page with it
+    pub fn items<Item: DeserializeOwned>(self) -> Vec<Item> {
+        let items = self.data.unwrap_or_default().into_iter();
+
+        items.filter_map(|item| serde_json::from_value(item).ok()).collect()
+    }
+}
+
+// a time as the archives keep it: seconds since 1970, a number mostly, and in some older posts a string of one
+#[derive(Default, Deserialize)]
+#[serde(transparent)]
+pub struct SecondsIn(Value);
+
+impl SecondsIn {
+    pub fn time(&self) -> Option<OffsetDateTime> {
+        let seconds = match &self.0 {
+            Value::Number(number) => number.as_f64()?,
+            Value::String(text) => text.trim().parse::<f64>().ok()?,
+            Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => return None,
+        };
+
+        OffsetDateTime::from_unix_timestamp(seconds as i64).ok()
+    }
+}
+
 // a post as Reddit wrote it, which both archives keep as it was
 #[derive(Deserialize)]
 pub struct PostIn {
@@ -30,7 +57,7 @@ pub struct PostIn {
     subreddit: String,
     title: String,
     author: String,
-    created_utc: f64,
+    created_utc: SecondsIn,
     permalink: String,
     #[serde(default)]
     selftext: String,
@@ -51,7 +78,7 @@ impl PostIn {
     // passed over
     pub fn post(&self) -> Option<Post> {
         let id = RedditId::new(&self.id)?;
-        let posted = OffsetDateTime::from_unix_timestamp(self.created_utc as i64).ok()?;
+        let posted = self.created_utc.time()?;
         let text = match self.is_self {
             true => &self.selftext,
             false => &self.url,
@@ -101,7 +128,7 @@ pub struct CommentIn {
     author: String,
     body: String,
     score: i64,
-    created_utc: f64,
+    created_utc: SecondsIn,
     // in a tree: "" when it has none, else a listing of them
     replies: Value,
 }
@@ -113,7 +140,7 @@ impl CommentIn {
         let id = RedditId::new(&self.id)?;
         let parent = self.parent_id.trim_start_matches("t1_").trim_start_matches("t3_");
         let answers = RedditId::new(parent)?;
-        let posted = OffsetDateTime::from_unix_timestamp(self.created_utc as i64).ok()?;
+        let posted = self.created_utc.time()?;
         let url = format!("{}{}/", post.message().url(), self.id);
 
         Some(Reply::new(
@@ -164,19 +191,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_post_reads_with_its_text_or_its_link_and_one_without_an_id_is_passed_over() {
+    fn a_post_reads_with_its_text_or_its_link_or_its_time_as_a_string_and_an_odd_one_is_passed_over_alone()
+     {
         let searched = r#"{"data":[
             {"id":"1abc","subreddit":"strollers","title":"Big stroller after a year?","selftext":"How is it?",
              "is_self":true,"url":"https://www.reddit.com/r/strollers/comments/1abc/big/","author":"john_doe",
              "score":120,"num_comments":45,"created_utc":1724752800.0,"permalink":"/r/strollers/comments/1abc/big/",
              "over_18":false},
             {"id":"2abc","subreddit":"strollers","title":"A test","is_self":false,"url":"https://example.com/test",
-             "author":"jane_doe","created_utc":1724752800,"permalink":"/r/strollers/comments/2abc/test/"},
+             "author":"jane_doe","created_utc":"1724752800","permalink":"/r/strollers/comments/2abc/test/"},
             {"id":"NOT-AN-ID","subreddit":"strollers","title":"Odd","author":"jack_doe","created_utc":1724752800,
-             "permalink":"/r/strollers/comments/x/odd/"}
+             "permalink":"/r/strollers/comments/x/odd/"},
+            {"id":"3abc","subreddit":"strollers","title":null,"author":"jill_doe","created_utc":1724752800,
+             "permalink":"/r/strollers/comments/3abc/untitled/"}
         ],"error":null}"#;
 
-        let posts = serde_json::from_str::<DataIn<Vec<PostIn>>>(searched).unwrap().data().unwrap();
+        let posts = serde_json::from_str::<DataIn<Vec<Value>>>(searched).unwrap().items::<PostIn>();
         let read = posts.iter().filter_map(PostIn::post).map(|post| {
             (
                 post.id().as_str().to_owned(),
@@ -234,7 +264,7 @@ mod tests {
             message,
         );
 
-        let tree = serde_json::from_str::<DataIn<Vec<ThingIn>>>(tree).unwrap().data().unwrap();
+        let tree = serde_json::from_str::<DataIn<Vec<Value>>>(tree).unwrap().items::<ThingIn>();
         let replies = ThingIn::replies(&tree, &post);
 
         assert_eq!(

@@ -8,8 +8,11 @@ use counterparty::taking::answers::{Answers, AnswersError};
 use counterparty::taking::broker::OrderId;
 use counterparty_domain::answer::Answer;
 use llm::remembered_answers::RememberedAnswers;
+use log::LevelFilter;
+use sqlx::ConnectOptions;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::time::Duration;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -33,7 +36,11 @@ impl Store {
             reason,
         };
 
-        let options = SqliteConnectOptions::new().filename(path).create_if_missing(true);
+        // a statement earns a warning once it is slow enough to hold up all that waits on it
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .log_slow_statements(LevelFilter::Warn, Duration::from_secs(10));
 
         let pool = SqlitePoolOptions::new()
             .max_connections(1)

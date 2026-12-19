@@ -123,11 +123,11 @@ impl<'a> Mirror<'a> {
 
         self.watched = joined.iter().map(|joined| joined.chat().clone()).collect();
 
+        // a chat it is a member of is watched as it should be; one it waits to be let into is the operator's to know
         let mut lines = Vec::new();
-
         for joined in &joined {
             match joined {
-                Joined::Member(chat) => lines.push(format!("Watching @{}.", chat.username())),
+                Joined::Member(chat) => info!(chat = chat.username(), "watching"),
                 Joined::Requested(chat) => lines.push(format!(
                     "Watching @{}, which the account asked to join: until its admins let it in, its posts are caught up every 5 minutes, not as they're written.",
                     chat.username()
@@ -135,7 +135,9 @@ impl<'a> Mirror<'a> {
             }
         }
 
-        self.operator.tell(&lines.join("\n")).await?;
+        if !lines.is_empty() {
+            self.operator.tell(&lines.join("\n")).await?;
+        }
 
         Ok(())
     }

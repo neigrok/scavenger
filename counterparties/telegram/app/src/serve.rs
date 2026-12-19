@@ -5,7 +5,6 @@ use counterparty::taking::open_orders::OpenOrders;
 use counterparty::taking::stop;
 use llm::claude::{Claude, Config as LlmConfig};
 use llm::remembering::Remembering;
-use operator::Operator;
 use operator::maintenance::MaintenanceOperator;
 use telegram_account::account::{Api, TelegramAccount};
 use telegram_actions::ads::keep_reading::KeepReading;
@@ -111,8 +110,6 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         () = desk.run() => {}
         stopped = stop::asked() => stopped?,
     }
-
-    operator.tell("The Telegram counterparty stopped.").await?;
 
     Ok(())
 }

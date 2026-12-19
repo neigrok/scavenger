@@ -1,5 +1,5 @@
 use crate::brief::Check;
-use crate::dossier::Claim;
+use crate::dossier::{Claim, Dossier};
 use crate::lookups::Lookups;
 
 // one thing research found that bears on the choice, with the claims it rests on: a source is never a model's to write
@@ -91,6 +91,30 @@ impl Conclusion {
     pub fn notes(&self) -> &str {
         &self.notes
     }
+
+    // a conclusion stands on the research it ends: something to look for, and a guide that cites what was found, if
+    // anything was. A model short of room has answered with placeholders that were neither
+    pub fn founded(self, dossier: &Dossier) -> Result<Self, UnfoundedError> {
+        if self.wants.is_empty() {
+            return Err(UnfoundedError::NothingToLookFor);
+        }
+
+        let claims = dossier.claims().len();
+        let is_cited = self.guide.iter().any(|line| !line.sources().is_empty());
+        if claims > 0 && !is_cited {
+            return Err(UnfoundedError::Uncited { claims });
+        }
+
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum UnfoundedError {
+    #[error("it concludes with nothing to look for")]
+    NothingToLookFor,
+    #[error("its guide cites none of the {claims} claims it was given")]
+    Uncited { claims: usize },
 }
 
 // what a round came to
@@ -99,4 +123,52 @@ pub enum Researched {
     // more to look up before it can say
     More(Lookups),
     Concluded(Conclusion),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brief::{Brief, Weight};
+    use crate::dossier::{Answered, Found, Report};
+    use crate::rounds::Round;
+
+    #[test]
+    fn a_conclusion_stands_only_with_something_to_look_for_and_a_guide_citing_what_was_found() {
+        let brief = Brief::new(
+            "A sofa that lasts",
+            "A family with a big dog",
+            Vec::new(),
+            "",
+        );
+        let claim = Claim::new(
+            "Leather takes claws best.",
+            "Owners",
+            None,
+            "https://example.com/sofas/1",
+        );
+        let answered = Answered::new("Which last?", None, vec![claim.clone()]);
+        let found = vec![Found::Report(Report::new("Sofas", vec![answered]))];
+        let dossier = Dossier::new(&brief, Round::new(4, true), Lookups::default(), found);
+        let leather = Want::new("Leather sofa", r#"{"want":"leather sofa"}"#, None);
+        let checks = vec![Check::new("Scratch-proof", Weight::Must)];
+        let concluded = |guide: Vec<GuideLine>, wants: Vec<Want>| {
+            Conclusion::new(guide, wants, checks.clone(), "A big dog").founded(&dossier)
+        };
+
+        let cited = concluded(
+            vec![GuideLine::new("Leather lasts.", vec![claim])],
+            vec![leather.clone()],
+        );
+        let uncited = concluded(
+            vec![GuideLine::new("Leather lasts.", Vec::new())],
+            vec![leather.clone()],
+        );
+        let placeholder = concluded(Vec::new(), vec![Want::new("x", r#"{"want":"x"}"#, None)]);
+        let nothing = concluded(Vec::new(), Vec::new());
+
+        assert_eq!(cited.map(|conclusion| conclusion.wants().len()), Ok(1));
+        assert_eq!(uncited, Err(UnfoundedError::Uncited { claims: 1 }));
+        assert_eq!(placeholder, Err(UnfoundedError::Uncited { claims: 1 }));
+        assert_eq!(nothing, Err(UnfoundedError::NothingToLookFor));
+    }
 }

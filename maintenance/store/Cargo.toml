@@ -11,6 +11,7 @@ maintenance-actions.workspace = true
 maintenance-domain.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+log.workspace = true
 sqlx = { workspace = true, features = ["sqlite"] }
 uuid.workspace = true
 

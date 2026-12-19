@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
-use tracing::warn;
+use tracing::{info, warn};
 
 pub const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
@@ -91,10 +91,18 @@ impl<P: Copy + Ord> Limiter<P> {
             (state.pause * 2).min(LONGEST_PAUSE)
         };
 
-        warn!(
-            pause_seconds = state.pause.as_secs_f64(),
-            "the site challenges, so it is asked one at a time"
-        );
+        // backing off is how a challenge is met; a site that still challenges at the longest pause has shut it out
+        let pause_seconds = state.pause.as_secs_f64();
+        match state.pause < LONGEST_PAUSE {
+            true => info!(
+                pause_seconds,
+                "the site challenges, so it is asked one at a time"
+            ),
+            false => warn!(
+                pause_seconds,
+                "the site keeps challenging, so it is asked only at the longest pause"
+            ),
+        }
     }
 
     pub fn read(&self) {

@@ -157,16 +157,15 @@ body. `RUST_LOG` (default `info`) sets the level.
 
 ## Contract run
 
-`contract/` plays the contract of [docs/order-broker.md](../docs/order-broker.md) against the broker
-compose started, over plain HTTP, as the clients `contract-1` to `contract-5`: the first two place orders, the other three
-take them. Add them to `infra/clients.toml` first, as in the example, and restart the
-broker. The bots would answer its orders too, and it wants their answers as it gave them, so stop them for the
-run. Then, from the repository root:
+`contract/` plays the contract of [docs/order-broker.md](../docs/order-broker.md) over plain HTTP, as the clients
+`contract-1` to `contract-5`: the first two place orders, the other three take them. It plays against a broker of its
+own, which `infra/compose.contract.yaml` runs as the compose project `scavenger-contract` on 127.0.0.1:7710 with the
+image `scavenger/broker`: it starts it, and removes it with all it kept once the run ends, whatever it came to. The
+live broker never sees its counterparties, and the bots go on as they are. Add the five clients to
+`infra/clients.toml` first, as in the example. Then, from the repository root:
 
 ```
-docker compose -f infra/compose.yaml stop ui telegram carswitch dubizzle amazon noon openweb youtube reddit researcher shopper
 cargo run -p contract -- play
-docker compose -f infra/compose.yaml start ui telegram carswitch dubizzle amazon noon openweb youtube reddit researcher shopper
 ```
 
 It sends every write twice, as a client whose answer was lost would, and wants the same answer back. In
@@ -177,8 +176,7 @@ order, it:
 - reserves after the yes and not after the no, uploads a page and photos, readies them, downloads one, and
   releases a slot;
 - registers the third counterparty, which is offered the order, says yes and reserves a slot;
-- restarts the broker (`docker compose -f infra/compose.yaml restart broker`) while that counterparty streams a
-  file, and finds the earlier file of that name untouched;
+- restarts its broker while that counterparty streams a file, and finds the earlier file of that name untouched;
 - places an order serving that one, by the counterparty that said yes, which the one that said no can't, nor one
   that outlives it;
 - cancels the order, which only its owner can do; then nothing serves it, and the counterparty cancels what it
@@ -189,8 +187,7 @@ order, it:
   caused, in that order.
 
 It prints one line per step with the seconds since it started, and stops at the first broken promise,
-saying what it wanted and what it got. Its orders all end and its schedule ends, so it can run again at
-any time; every run uses new ids.
+saying what it wanted and what it got. Every run starts from an empty broker, so it can run at any time.
 
 ## After a crash, a reboot or a sleep
 

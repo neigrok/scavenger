@@ -1,0 +1,49 @@
+# A broker of the contract's own, for `cargo run -p contract -- play`: the contract starts it, plays against it, and
+# removes it with all it kept, so the live broker never sees the contract's counterparties (RUNBOOK.md#contract-run)
+name: scavenger-contract
+
+services:
+  broker:
+    build:
+      context: ..
+      dockerfile: broker/Dockerfile
+    image: scavenger/broker
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://broker@postgres/broker
+      BROKER_CLIENTS: /etc/broker/clients.toml
+      BROKER_FILES: /data/files
+    ports:
+      - "127.0.0.1:7710:7700"
+    # a volume, not a tmpfs: the contract restarts the broker and wants its files kept across
+    volumes:
+      - files:/data
+      - type: bind
+        source: ./clients.toml
+        target: /etc/broker/clients.toml
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:7700/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  postgres:
+    image: postgres:19-trixie
+    environment:
+      POSTGRES_USER: broker
+      POSTGRES_DB: broker
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "broker", "--dbname", "broker"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  files:

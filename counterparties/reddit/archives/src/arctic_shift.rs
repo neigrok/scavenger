@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use reddit_actions::reddit::{Reddit, RedditError};
 use reddit_domain::search::Query;
 use reddit_domain::thread::{Post, Reply};
+use serde_json::Value;
 
 use crate::archive::Archive;
 use crate::wire::{CountIn, DataIn, PostIn, ThingIn};
@@ -57,11 +58,11 @@ impl Reddit for ArcticShift {
             )
             .await?;
 
-        let posts = serde_json::from_slice::<DataIn<Vec<PostIn>>>(&body).map_err(|error| {
+        let posts = serde_json::from_slice::<DataIn<Vec<Value>>>(&body).map_err(|error| {
             RedditError::new(&format!("Arctic Shift's posts don't read: {error}"))
         })?;
 
-        Ok(posts.data().unwrap_or_default().iter().filter_map(PostIn::post).collect())
+        Ok(posts.items::<PostIn>().iter().filter_map(PostIn::post).collect())
     }
 
     async fn recount(&self, posts: &[Post]) -> Result<Vec<Post>, RedditError> {
@@ -77,11 +78,10 @@ impl Reddit for ArcticShift {
                 )
                 .await?;
 
-            let counts =
-                serde_json::from_slice::<DataIn<Vec<CountIn>>>(&body).map_err(|error| {
-                    RedditError::new(&format!("Arctic Shift's counts don't read: {error}"))
-                })?;
-            let counts = counts.data().unwrap_or_default();
+            let counts = serde_json::from_slice::<DataIn<Vec<Value>>>(&body).map_err(|error| {
+                RedditError::new(&format!("Arctic Shift's counts don't read: {error}"))
+            })?;
+            let counts = counts.items::<CountIn>();
             recounted.extend(some.iter().filter_map(|post| CountIn::recounted(&counts, post)));
         }
 
@@ -98,12 +98,12 @@ impl Reddit for ArcticShift {
             )
             .await?;
 
-        let tree = serde_json::from_slice::<DataIn<Vec<ThingIn>>>(&body).map_err(|error| {
+        let tree = serde_json::from_slice::<DataIn<Vec<Value>>>(&body).map_err(|error| {
             RedditError::new(&format!(
                 "Arctic Shift's comments on {link} don't read: {error}"
             ))
         })?;
 
-        Ok(ThingIn::replies(&tree.data().unwrap_or_default(), post))
+        Ok(ThingIn::replies(&tree.items::<ThingIn>(), post))
     }
 }

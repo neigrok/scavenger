@@ -5,9 +5,12 @@ pub mod said;
 
 use std::path::Path;
 
+use log::LevelFilter;
 use maintenance_actions::repositories::StoreError;
+use sqlx::ConnectOptions;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use std::time::Duration;
 
 use crate::batches::BatchStore;
 use crate::commands::CommandStore;
@@ -30,10 +33,12 @@ impl Database {
             std::fs::create_dir_all(folder).map_err(|error| failed(&error))?;
         }
 
+        // a statement earns a warning once it is slow enough to hold up all that waits on it
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
+            .journal_mode(SqliteJournalMode::Wal)
+            .log_slow_statements(LevelFilter::Warn, Duration::from_secs(10));
 
         let pool = SqlitePoolOptions::new()
             .max_connections(4)

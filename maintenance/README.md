@@ -43,6 +43,10 @@ through: what happens to each container, and what it logs from now on. It tells 
   a stop someone asked for, as a deploy's, is no trouble;
 - a service whose health check fails, and that it is healthy again.
 
+Every service logs a warning only when someone gets less for it and nothing will mend it on its own: a trouble a
+service meets as it should, as a site's challenge it backs off from, is information. Starts and stops are the watch's
+to tell, so a service tells the operator only what the watch can't see, as a chat it waits to be let into.
+
 Its own service and the proxy go unwatched: telling their troubles would only add to them. Without
 `MAINTENANCE_DOCKER`, as in `cargo run`, nothing is watched.
 

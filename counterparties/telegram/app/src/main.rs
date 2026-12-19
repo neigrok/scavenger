@@ -5,8 +5,6 @@ mod search;
 mod serve;
 
 use clap::Parser;
-use operator::Operator;
-use operator::maintenance::MaintenanceOperator;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -34,21 +32,9 @@ async fn main() -> Result<(), Error> {
         Command::Search { words, limit } => search::run(&settings, words, *limit).await,
     };
 
-    // the operator hears of a failure through maintenance, as of everything else
-    if let Err(error) = &outcome
-        && let Ok(token) = settings.broker_token()
-        && let Ok(operator) = MaintenanceOperator::new(&settings.maintenance(), &token)
-    {
-        let told = operator
-            .tell(&format!(
-                "The Telegram counterparty's {} stopped: {error}",
-                command.name()
-            ))
-            .await;
-
-        if let Err(not_told) = told {
-            tracing::warn!(error = %not_told, "the operator can't be told the Telegram counterparty stopped");
-        }
+    // logged as every line is, so maintenance's watch tells the operator of it with the rest
+    if let Err(error) = &outcome {
+        tracing::error!(command = command.name(), %error, "the Telegram counterparty stopped");
     }
 
     outcome

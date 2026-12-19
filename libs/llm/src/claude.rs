@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::conversation::{
     Block, Calls, Conversation, Message, Reply, Talker, Tool, ToolAnswer, ToolCall, ToolOutcome,
@@ -257,6 +257,18 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
         reason: format!("the reply does not read: {error}"),
     })?;
 
+    // what each reply took, so a cut or an odd one can be told apart afterwards
+    if let Some(usage) = &replied.usage {
+        info!(
+            model = replied.model.as_deref().unwrap_or("unnamed"),
+            stop = replied.stop_reason.as_deref().unwrap_or("none"),
+            input = usage.input_tokens,
+            cached = usage.cache_read_input_tokens,
+            output = usage.output_tokens,
+            "the model replied"
+        );
+    }
+
     match replied.stop_reason.as_deref() {
         Some("end_turn" | "tool_use" | "stop_sequence") => {}
         Some("refusal") => {
@@ -317,9 +329,19 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
 
 #[derive(Deserialize)]
 struct ReplyIn {
+    model: Option<String>,
     stop_reason: Option<String>,
     stop_details: Option<Box<RawValue>>,
+    usage: Option<UsageIn>,
     content: Vec<Box<RawValue>>,
+}
+
+#[derive(Deserialize)]
+struct UsageIn {
+    input_tokens: u64,
+    output_tokens: u64,
+    #[serde(default)]
+    cache_read_input_tokens: u64,
 }
 
 #[derive(Deserialize)]

@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use reddit_actions::reddit::{Reddit, RedditError};
 use reddit_domain::search::Query;
 use reddit_domain::thread::{Post, Reply};
+use serde_json::Value;
 
 use crate::archive::Archive;
 use crate::wire::{CommentIn, DataIn, PostIn};
@@ -41,10 +42,10 @@ impl Reddit for PullPush {
 
         let body = self.archive.get("/reddit/search/submission/", &asked).await?;
 
-        let posts = serde_json::from_slice::<DataIn<Vec<PostIn>>>(&body)
+        let posts = serde_json::from_slice::<DataIn<Vec<Value>>>(&body)
             .map_err(|error| RedditError::new(&format!("PullPush's posts don't read: {error}")))?;
 
-        Ok(posts.data().unwrap_or_default().iter().filter_map(PostIn::post).collect())
+        Ok(posts.items::<PostIn>().iter().filter_map(PostIn::post).collect())
     }
 
     async fn recount(&self, _: &[Post]) -> Result<Vec<Post>, RedditError> {
@@ -63,12 +64,11 @@ impl Reddit for PullPush {
             )
             .await?;
 
-        let comments =
-            serde_json::from_slice::<DataIn<Vec<CommentIn>>>(&body).map_err(|error| {
-                RedditError::new(&format!("PullPush's comments on {id} don't read: {error}"))
-            })?;
+        let comments = serde_json::from_slice::<DataIn<Vec<Value>>>(&body).map_err(|error| {
+            RedditError::new(&format!("PullPush's comments on {id} don't read: {error}"))
+        })?;
 
-        let comments = comments.data().unwrap_or_default();
+        let comments = comments.items::<CommentIn>();
         Ok(comments.iter().filter_map(|comment| comment.reply(post)).collect())
     }
 }

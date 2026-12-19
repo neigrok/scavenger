@@ -150,6 +150,7 @@ dependencies = [
  "counterparty",
  "counterparty-domain",
  "llm",
+ "log",
  "serde",
  "serde_json",
  "sqlx",
@@ -507,6 +508,7 @@ dependencies = [
  "async-trait",
  "broker-actions",
  "broker-domain",
+ "log",
  "sqlx",
  "thiserror",
  "time",
@@ -704,6 +706,7 @@ dependencies = [
  "counterparty",
  "counterparty-domain",
  "llm",
+ "log",
  "serde",
  "serde_json",
  "sqlx",
@@ -1339,6 +1342,7 @@ dependencies = [
  "counterparty-domain",
  "dubizzle-domain",
  "llm",
+ "log",
  "serde",
  "serde_json",
  "sqlx",
@@ -2515,6 +2519,7 @@ name = "maintenance-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "log",
  "maintenance-actions",
  "maintenance-domain",
  "serde",
@@ -2773,6 +2778,7 @@ dependencies = [
  "counterparty",
  "counterparty-domain",
  "llm",
+ "log",
  "noon-domain",
  "serde",
  "serde_json",
@@ -3588,6 +3594,7 @@ name = "researcher-domain"
 version = "0.1.0"
 dependencies = [
  "counterparty-domain",
+ "thiserror",
  "time",
  "uuid",
 ]
@@ -4059,6 +4066,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "counterparty",
+ "log",
  "serde",
  "serde_json",
  "shopper-actions",
@@ -4431,6 +4439,7 @@ dependencies = [
  "base64 0.22.1",
  "grammers-client",
  "grammers-session",
+ "log",
  "serde_json",
  "sqlx",
  "telegram-actions",
@@ -4501,6 +4510,7 @@ dependencies = [
  "counterparty",
  "counterparty-domain",
  "llm",
+ "log",
  "serde",
  "serde_json",
  "sqlx",

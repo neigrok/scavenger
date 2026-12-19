@@ -302,6 +302,14 @@ impl Search {
         }
     }
 
+    // nobody took it up: each counterparty it was offered to turned it down or never answered, so nothing came of it
+    pub fn is_untaken(&self) -> bool {
+        self.sources.iter().all(|source| match source.state() {
+            SourceState::Asked | SourceState::NotForThis { .. } => true,
+            SourceState::Looking | SourceState::Done | SourceState::Failing { .. } => false,
+        })
+    }
+
     pub fn order(&self) -> OrderId {
         self.order
     }

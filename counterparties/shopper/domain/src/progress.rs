@@ -17,11 +17,23 @@ pub enum Look {
     Failed,
 }
 
+// how far one place is with a want
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceLook {
+    Underway,
+    Over,
+    // the choosing began before it was over
+    CutShort,
+    Failed,
+    // it never said whether it would look, and the choosing began without it
+    Unanswered,
+}
+
 // a place that has something to say of a want
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceProgress {
     title: String,
-    look: Look,
+    look: SourceLook,
     found: usize,
 }
 
@@ -30,7 +42,7 @@ impl SourceProgress {
         &self.title
     }
 
-    pub fn look(&self) -> Look {
+    pub fn look(&self) -> SourceLook {
         self.look
     }
 
@@ -253,21 +265,27 @@ impl Progress {
             let found = found.collect::<Vec<_>>();
 
             let source = |source: &Source| {
-                let look = match (source.state(), search.is_done()) {
-                    (SourceState::NotForThis { .. }, _) => return None,
-                    (SourceState::Done, _) => Look::Over,
-                    (SourceState::Failing { .. }, _) => Look::Failed,
-                    (SourceState::Asked | SourceState::Looking, true) => Look::CutShort,
-                    (SourceState::Asked | SourceState::Looking, false) => Look::Underway,
-                };
                 let found = found
                     .iter()
-                    .filter(|candidate| candidate.find().counterparty() == source.counterparty());
+                    .filter(|candidate| candidate.find().counterparty() == source.counterparty())
+                    .count();
+                // what it brought says it looked, if its answer was never heard
+                let is_heard = found > 0 || *source.state() != SourceState::Asked;
+                let look = match (source.state(), search.is_done()) {
+                    (SourceState::NotForThis { .. }, _) => return None,
+                    (SourceState::Done, _) => SourceLook::Over,
+                    (SourceState::Failing { .. }, _) => SourceLook::Failed,
+                    (SourceState::Asked | SourceState::Looking, true) if is_heard => {
+                        SourceLook::CutShort
+                    }
+                    (SourceState::Asked | SourceState::Looking, true) => SourceLook::Unanswered,
+                    (SourceState::Asked | SourceState::Looking, false) => SourceLook::Underway,
+                };
 
                 Some(SourceProgress {
                     title: source.title().to_owned(),
                     look,
-                    found: found.count(),
+                    found,
                 })
             };
 
@@ -396,7 +414,7 @@ impl Progress {
         let mut unread = Vec::new();
 
         for source in self.wants.iter().flat_map(WantProgress::sources) {
-            let is_unread = source.look == Look::Failed && source.found == 0;
+            let is_unread = source.look == SourceLook::Failed && source.found == 0;
 
             if is_unread && !unread.contains(&source.title()) {
                 unread.push(source.title());

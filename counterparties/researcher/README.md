@@ -42,6 +42,9 @@ number, and every market's text. A round before the last only asks, and the last
 - **Asking for nothing new** says it is ready, and the next round comes at once, as the last.
 - **Four rounds at most**. A round is the last too when the order would end before another could be waited for: 4
   minutes before its end are kept for concluding.
+- **A conclusion stands** only with something to look for and, once anything was found, a guide that cites at least
+  one claim it was given (`Conclusion::founded`). A round that answers otherwise, as a model short of room answers with
+  placeholders, has failed. A round may write 32000 tokens, its thinking with them.
 - **Concluding** delivers `research.json` and looks no more. Only then does it tell the broker it looked, so the order's
   owner knows the research is done by its finding.
 - **A round that fails** is tried again, after 5 s, 15 s, a minute and on, until the order ends.

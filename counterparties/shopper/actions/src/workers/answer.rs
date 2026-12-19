@@ -6,6 +6,7 @@ use shopper_domain::errand::{Errand, Stage};
 use shopper_domain::fact::Fact;
 use shopper_domain::message::MessageId;
 use shopper_domain::picks::{Ending, Pick};
+use shopper_domain::search::{Search, Sought, Source, SourceState};
 use shopper_domain::showing::Showing;
 use shopper_domain::step::Trouble;
 use shopper_domain::watch::Round;
@@ -45,6 +46,32 @@ impl<'a> Answer<'a> {
             ) => Vec::new(),
         };
         let shown = shown.into_iter().map(Pick::candidate).collect::<Vec<CandidateNumber>>();
+
+        // a want nobody took up is an order no place could read, or a place missing: the operator hears of it in
+        // counts, without the person's words
+        if let Round::First = answering {
+            let is_things = |search: &&Search| match search.sought() {
+                Sought::Things(_) => true,
+                Sought::Report { .. } | Sought::Market(_) | Sought::Research => false,
+            };
+            let wants = errand.searches().iter().filter(is_things).collect::<Vec<_>>();
+            let untaken = wants.iter().filter(|search| search.is_untaken()).collect::<Vec<_>>();
+            let sources = untaken.iter().flat_map(|search| search.sources()).map(Source::state);
+            let refused =
+                sources.clone().filter(|state| matches!(state, SourceState::NotForThis { .. }));
+            let silent = sources.filter(|state| **state == SourceState::Asked);
+
+            if !untaken.is_empty() {
+                let reason = format!(
+                    "{} of its {} wants: {} times turned down and {} never answered",
+                    untaken.len(),
+                    wants.len(),
+                    refused.count(),
+                    silent.count()
+                );
+                warn!(errand = %errand.id(), reason, "nobody took up what an errand looks for");
+            }
+        }
 
         let candidates = shown.iter().filter_map(|number| errand.candidate(*number));
         let candidates = candidates.collect::<Vec<_>>();
