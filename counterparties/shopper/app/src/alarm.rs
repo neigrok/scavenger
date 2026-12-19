@@ -5,12 +5,12 @@ use tracing::warn;
 
 // tells the operator of a trouble once, and again only when it comes back after it passed
 pub struct Alarm<'a> {
-    operator: Option<&'a dyn Operator>,
+    operator: &'a dyn Operator,
     raised: AtomicBool,
 }
 
 impl<'a> Alarm<'a> {
-    pub fn new(operator: Option<&'a dyn Operator>) -> Self {
+    pub fn new(operator: &'a dyn Operator) -> Self {
         Self {
             operator,
             raised: AtomicBool::new(false),
@@ -22,10 +22,7 @@ impl<'a> Alarm<'a> {
             return;
         }
 
-        let Some(operator) = self.operator else {
-            return;
-        };
-        if let Err(error) = operator.tell(trouble).await {
+        if let Err(error) = self.operator.tell(trouble).await {
             warn!(%error, "the operator can't be told of a trouble");
         }
     }

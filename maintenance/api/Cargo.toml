@@ -1,0 +1,20 @@
+[package]
+name = "maintenance-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+clients.workspace = true
+maintenance-actions.workspace = true
+maintenance-domain.workspace = true
+serde.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

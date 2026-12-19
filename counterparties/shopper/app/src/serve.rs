@@ -53,7 +53,7 @@ const MODEL_WORKERS: usize = 4;
 
 // hears the shopper's chats and answers each person in turns of their own, while their errands are worked side by side,
 // until stopped
-pub async fn run(settings: &Settings, operator: Option<&dyn Operator>) -> Result<(), Error> {
+pub async fn run(settings: &Settings, operator: &dyn Operator) -> Result<(), Error> {
     // every setting is read before the bot listens, so a missing one fails before anyone is answered
     let people = settings.people()?;
     let token = settings.bot_token()?;

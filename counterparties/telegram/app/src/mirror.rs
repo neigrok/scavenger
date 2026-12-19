@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use counterparty::taking::open_orders::OpenOrders;
-use operator::Operator;
+use operator::{Command, Operator};
 use telegram_account::account::TelegramAccount;
 use telegram_actions::account::sign_in::SignIn;
 use telegram_actions::chats::watch_chats::WatchChats;
@@ -59,7 +59,7 @@ impl<'a> Mirror<'a> {
     pub async fn run(
         &mut self,
         mut changes: mpsc::Receiver<Change>,
-        mut said: mpsc::Receiver<String>,
+        mut commands: mpsc::Receiver<Command>,
     ) {
         let mut catch_up = tokio::time::interval(Duration::from_secs(300));
         let mut walk = tokio::time::interval(Duration::from_secs(5));
@@ -67,7 +67,7 @@ impl<'a> Mirror<'a> {
         loop {
             tokio::select! {
                 Some(change) = changes.recv() => self.take_change(change).await,
-                Some(text) = said.recv() => self.answer_operator(&text).await,
+                Some(command) = commands.recv() => self.answer_operator(&command).await,
                 _ = catch_up.tick() => self.catch_up().await,
                 _ = walk.tick() => self.walk_back().await,
             }
@@ -206,15 +206,13 @@ impl<'a> Mirror<'a> {
         }
     }
 
-    async fn answer_operator(&mut self, text: &str) {
-        let (command, words) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
-
-        let answer = match command {
-            "/status" => self.status().await,
-            "/search" => self.search(words.trim()).await,
-            "/sign_out" => return self.sign_out().await,
-            _ => "I know /status, /search with the words to find, and /sign_out to sign the account out."
-                .to_owned(),
+    // the commands named to maintenance in serve, and no other, come here
+    async fn answer_operator(&mut self, command: &Command) {
+        let answer = match command.name() {
+            "status" => self.status().await,
+            "search" => self.search(command.words().trim()).await,
+            "sign_out" => return self.sign_out().await,
+            other => format!("/{other} is no command of the Telegram counterparty."),
         };
 
         if let Err(error) = self.operator.tell(&answer).await {

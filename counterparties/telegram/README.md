@@ -163,23 +163,18 @@ while the reading still goes back it says how far it got. The market is one find
 `market` alone, with `market.txt` and `listings.jsonl` written by `counterparty_domain::market` as every counterparty writes
 them. Then the order is done with: it is told once.
 
-## 10. The bot
+## 10. The operator
 
-Each counterparty has a bot of its own: Telegram lets one listener read a bot's chat. Make one with
-[@BotFather](https://t.me/BotFather), put its token in `telegram.toml`, write to it, and find your chat's id:
-
-```
-cargo run -p telegram -- bot-chats
-```
-
-Put it in `telegram.toml` as `operator_chat`. The bot reads only that chat. It tells the operator when the
-counterparty starts, stops or fails, asks for the sign-in, and answers:
+The counterparty reaches the operator through maintenance ([maintenance/README.md](../../maintenance/README.md)),
+which keeps the operator's chat with the maintenance bot, at `maintenance` or `MAINTENANCE_URL`
+(`http://127.0.0.1:7702`). It shows maintenance its broker token. Through it, it tells the operator when it stops
+or fails, asks for the sign-in, and names three commands, which maintenance brings it:
 
 - `/status`: the account signed in, each chat's mirrored posts and history, and the orders answered yes.
 - `/search <words>`: the newest posts that say all the words, with their links.
-- `/sign_out`: the account signs out, and the bot asks how to sign in again (§3).
+- `/sign_out`: the account signs out, and the operator is asked how to sign in again (§3).
 
-The bot is `libs/operator`, meant for every counterparty, on `libs/telegram-bot`, the Bot API every bot shares.
+The client is `libs/operator`, the one every service reaches maintenance with.
 
 ## 11. Running it
 
@@ -220,7 +215,7 @@ actions/  one file per action, over the ports: telegram (the account), repositor
 account/  grammers: the session, signing in, chats, pages of history, photos, live updates
 reader/   Claude: the post reader and the order reader, their instructions and schemas
 store/    sqlx SQLite: chats, posts with their full-text index, ads, answers; one repository per table
-app/      the binary: config, the mirror's loop with its operator, the daemon, search, bot-chats
+app/      the binary: config, the mirror's loop with its operator, the daemon, search
 ```
 
 `domain` ← `actions` ← `account` / `reader` / `store` ← `app`; `libs/counterparty` (its `taking` half) and

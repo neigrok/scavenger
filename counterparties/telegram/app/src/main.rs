@@ -6,9 +6,7 @@ mod serve;
 
 use clap::Parser;
 use operator::Operator;
-use operator::telegram::TelegramOperator;
-use telegram_bot::bot::Bot;
-use telegram_bot::ids::ChatId;
+use operator::maintenance::MaintenanceOperator;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -34,22 +32,13 @@ async fn main() -> Result<(), Error> {
     let outcome = match &command {
         Command::Watch => serve::run(&settings).await,
         Command::Search { words, limit } => search::run(&settings, words, *limit).await,
-        Command::BotChats => {
-            let bot = Bot::new(&settings.bot_token()?);
-
-            for chat in bot.recent_chats().await? {
-                println!("{}  {}", chat.id().value(), chat.name());
-            }
-
-            Ok(())
-        }
     };
 
-    // the operator hears of a failure from the bot, as of everything else
+    // the operator hears of a failure through maintenance, as of everything else
     if let Err(error) = &outcome
-        && let (Ok(token), Ok(chat)) = (settings.bot_token(), settings.operator_chat())
+        && let Ok(token) = settings.broker_token()
+        && let Ok(operator) = MaintenanceOperator::new(&settings.maintenance(), &token)
     {
-        let operator = TelegramOperator::new(Bot::new(&token), ChatId::new(chat));
         let told = operator
             .tell(&format!(
                 "The Telegram counterparty's {} stopped: {error}",

@@ -15,7 +15,7 @@ const RETRYING: Duration = Duration::from_secs(5);
 pub async fn follow(
     follow_log: &FollowLog<'_>,
     bell: &Bell<'_>,
-    operator: Option<&dyn Operator>,
+    operator: &dyn Operator,
 ) -> Result<(), Error> {
     let alarm = Alarm::new(operator);
 

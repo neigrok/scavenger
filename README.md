@@ -31,6 +31,13 @@ counterparties/       one folder per counterparty, named after the source it sea
                         worth choosing between
   telegram/             flea-market chats on Telegram, mirrored and read
   youtube/              reports from YouTube: what reviewers and owners say in videos, at the moment they say it
+maintenance/          keeps the operator's chat with the maintenance bot, for every service to tell and ask through
+  domain/               pure: questions and their answers, commands, the operator's words read against them
+  actions/              one file per action: tell, ask, hear what the operator writes or presses, read what was said
+  store/                SQLite: questions, what was said to each service, commands
+  chat/                 the maintenance bot: the operator's chat drawn and heard
+  api/                  HTTP: one file per route, identity by the broker's tokens, errors
+  app/                  the binary: config, wiring, the loop that hears the operator
 libs/                 what every bot shares
   clients/              infra/clients.toml, read the same way by the broker and by every client of it
   counterparty/         the broker from a counterparty's side: placing orders (its log, orders, schedules and their
@@ -40,7 +47,7 @@ libs/                 what every bot shares
   order-content/        an order content's terms and segment as a model writes them, read the same way by all
   telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
                         presses
-  operator/             a Telegram bot to the person running a bot: alerts, questions, sign-ins
+  operator/             maintenance from a service's side: tell the operator, show a code, ask, hear commands
   llm/                  Claude, behind a port: one structured answer, asked each prompt once while its answer
                         reads, one answer from the open web, or a conversation whose turns call tools
   web/                  a site read like a person reads it: a plain client, a client that presents a browser's

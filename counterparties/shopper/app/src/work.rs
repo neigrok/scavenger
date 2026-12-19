@@ -34,7 +34,7 @@ impl<'a> Working<'a> {
         batches: &'a dyn Batches,
         worker: &'a Worker<'a>,
         bell: &'a Bell<'a>,
-        operator: Option<&'a dyn Operator>,
+        operator: &'a dyn Operator,
     ) -> Self {
         Self {
             lane,
@@ -167,23 +167,14 @@ mod tests {
         let wake_errands = WakeErrands::new(&kept, &batches);
         let paint_errands = PaintErrands::new(&kept, &kept, &chat);
         let worker = Worker::new(&broker, &kept, &models, &models, &chat);
-        let lanes = [Lane::Broker, Lane::Models, Lane::Chat].map(|lane| {
-            Working::new(
-                lane,
-                &kept,
-                &kept,
-                &batches,
-                &worker,
-                &bell,
-                Some(&operator),
-            )
-        });
+        let lanes = [Lane::Broker, Lane::Models, Lane::Chat]
+            .map(|lane| Working::new(lane, &kept, &kept, &batches, &worker, &bell, &operator));
 
         let sofa = errand(100, 1, &["grey sofa"]);
         let bike = errand(100, 2, &["bike"]);
         let john = Person::new("John Doe", sofa.person());
         let mut loops: Vec<BoxFuture<'_, Result<(), Error>>> = vec![
-            follow(&follow_log, &bell, Some(&operator)).boxed(),
+            follow(&follow_log, &bell, &operator).boxed(),
             wake(&wake_errands, &bell).boxed(),
             paint(&john, &paint_errands, &bell).boxed(),
         ];

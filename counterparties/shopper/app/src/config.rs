@@ -22,16 +22,15 @@ pub struct Cli {
     pub config: PathBuf,
 }
 
-// shopper.toml: its bot, the maintenance bot, the broker, the model and its people. The environment says only
-// where things are, as a container's differ: SHOPPER_DATABASE, BROKER_URL and BROKER_CLIENTS
+// shopper.toml: its bot, the broker, the model and its people. The environment says only where things are, as a
+// container's differ: SHOPPER_DATABASE, BROKER_URL, MAINTENANCE_URL and BROKER_CLIENTS
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     bot_token: Option<String>,
-    operator_token: Option<String>,
-    operator_chat: Option<i64>,
     database: Option<PathBuf>,
     broker: Option<String>,
+    maintenance: Option<String>,
     clients: Option<PathBuf>,
     client: Option<String>,
     llm_key: Option<String>,
@@ -44,22 +43,6 @@ struct ConfigFile {
 struct PersonIn {
     name: String,
     telegram: i64,
-}
-
-// the maintenance bot, which hears of the shopper's troubles
-pub struct OperatorSettings {
-    token: String,
-    chat: i64,
-}
-
-impl OperatorSettings {
-    pub fn token(&self) -> &str {
-        &self.token
-    }
-
-    pub fn chat(&self) -> i64 {
-        self.chat
-    }
 }
 
 pub struct Settings {
@@ -91,22 +74,11 @@ impl Settings {
         })
     }
 
-    // its own bot: the maintenance bot's chat is read by the counterparties, and Telegram lets one reader at a time
     pub fn bot_token(&self) -> Result<String, Error> {
-        let Some(token) = self.file.bot_token.clone() else {
-            return Err(Error::Missing {
-                key: "bot_token",
-                path: self.path.clone(),
-            });
-        };
-
-        if self.file.operator_token.as_ref() == Some(&token) {
-            return Err(Error::SameBot {
-                path: self.path.clone(),
-            });
-        }
-
-        Ok(token)
+        self.file.bot_token.clone().ok_or_else(|| Error::Missing {
+            key: "bot_token",
+            path: self.path.clone(),
+        })
     }
 
     // the Telegram account that is the bot, as its token names it
@@ -122,22 +94,13 @@ impl Settings {
         Ok(TelegramId::new(account.value()))
     }
 
-    pub fn operator(&self) -> Result<Option<OperatorSettings>, Error> {
-        let unpaired = |given: &'static str, missing: &'static str| Error::Unpaired {
-            given,
-            missing,
-            path: self.path.clone(),
-        };
+    // the service that keeps the operator's chat, shown the token the broker is
+    pub fn maintenance(&self) -> String {
+        let from_env = std::env::var("MAINTENANCE_URL").ok();
 
-        match (&self.file.operator_token, self.file.operator_chat) {
-            (Some(token), Some(chat)) => Ok(Some(OperatorSettings {
-                token: token.clone(),
-                chat,
-            })),
-            (None, None) => Ok(None),
-            (Some(_), None) => Err(unpaired("operator_token", "operator_chat")),
-            (None, Some(_)) => Err(unpaired("operator_chat", "operator_token")),
-        }
+        from_env
+            .or(self.file.maintenance.clone())
+            .unwrap_or_else(|| "http://127.0.0.1:7702".to_owned())
     }
 
     pub fn people(&self) -> Result<People, Error> {

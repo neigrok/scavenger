@@ -1,0 +1,14 @@
+# The maintenance bot and your chat with it. Copy to maintenance.toml (git ignores it).
+
+# The bot every service reaches you through, from @BotFather. Only maintenance reads it: Telegram lets one reader
+# at a time.
+bot_token = "<bot id>:<35 characters>"
+
+# Your own chat with the bot: write to it, then `cargo run -p maintenance -- bot-chats` prints the chat's id.
+operator_chat = 123456789
+
+# Where it listens and keeps its questions, and the broker's clients file, whose tokens the services show it. The
+# environment comes first: MAINTENANCE_LISTEN, MAINTENANCE_DATABASE, BROKER_CLIENTS.
+# listen = "127.0.0.1:7702"
+# database = "maintenance/data/maintenance.db"
+# clients = "infra/clients.toml"

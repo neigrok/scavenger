@@ -1,12 +1,11 @@
 # The shopper. Copy to shopper.toml (git ignores it) and fill it in: it holds its bot's token, the model key and
 # the people it serves, so it never leaves this machine.
 
-# The bot people talk to the shopper through, from @BotFather: its own, not the counterparties' maintenance bot.
+# The bot people talk to the shopper through, from @BotFather: its own, not the maintenance bot.
 bot_token = "<bot id>:<35 characters>"
 
-# The maintenance bot, the counterparties' operator_chat bot, which hears of the shopper's troubles. Both or neither.
-# operator_token = "<bot id>:<35 characters>"
-# operator_chat = 123456789
+# Maintenance, which keeps the operator's chat and hears of the shopper's troubles. MAINTENANCE_URL stands over it.
+# maintenance = "http://127.0.0.1:7702"
 
 # Its SQLite file. SHOPPER_DATABASE stands over it in a container.
 # database = "data/shopper.db"

@@ -1,0 +1,58 @@
+# Maintenance
+
+Maintenance keeps the operator's chat with the maintenance bot. It is the only process that reads the bot, since
+Telegram lets one reader at a time, and every service reaches the operator through it over HTTP.
+
+## 1. What a service does through it
+
+A service shows maintenance the token it shows the broker, from `infra/clients.toml`, and:
+
+- **tells** the operator a line: `POST /notes {text}`. The line comes headed with the service's name.
+- **shows** a code to scan, drawn from a link: `POST /codes {link, caption}`.
+- **asks** a question by a key of its own: `PUT /questions/{key} {text, choices?, secret?}`. A question asked again
+  by the same key is the same question: it is shown once, answered once, and asked otherwise it is refused (409).
+  A question with choices is a message with a button each; one without waits for a reply in words. A secret answer
+  is wiped from the chat once it is read.
+- **names its commands**: `PUT /commands {commands: [{name, about}]}`, in place of those it named before. A name
+  another service holds is refused (409); `/help` and `/start` are the bot's own.
+- **reads what the operator said** to it: `GET /said?offset&limit&wait`, oldest first, each an answer
+  `{id, answer: {key, answer}}` or a command `{id, command: {name, words}}`. With `wait` (up to 30 s) it waits for
+  something to be said. What it has taken it forgets: `DELETE /said/{id}`, forgotten twice as good as once.
+
+`GET /health` asks nothing of the caller. `libs/operator` is the client every service uses.
+
+## 2. What the operator does
+
+In their chat with the bot, the operator:
+
+- presses a question's button, which answers it; the question is settled in place with the choice;
+- replies to a question in words, or writes without replying when one question alone waits for words;
+- writes `/name words` to give a service's command, and `/help` for the commands named.
+
+What they write is answered when it fits nothing: no question waits, several do and the reply names none, or no
+service named the command.
+
+## 3. Running it
+
+`maintenance/maintenance.toml`, next to its example, git-ignored, holds the bot's token and the operator's chat. To
+find the chat, write to the bot, then:
+
+```
+cargo run -p maintenance -- bot-chats
+```
+
+It listens on `MAINTENANCE_LISTEN` (`127.0.0.1:7702`), keeps its SQLite file at `MAINTENANCE_DATABASE`
+(`maintenance/data/maintenance.db`) and reads the services' tokens from `BROKER_CLIENTS` (`infra/clients.toml`).
+When it stops on an error, it tells the operator so itself.
+
+## 4. Layout
+
+```
+domain/   pure: questions, their forms and answers, commands, the operator's words read against them
+actions/  one file per action: tell, show a code, ask, name commands, read and forget what was said, hear words
+          and presses
+store/    SQLite: questions, what was said to each service, commands, each in its table; a batch in one transaction
+chat/     the maintenance bot: questions drawn as messages with buttons or waiting for a reply, codes as photos
+api/      HTTP: one file per route, identity by the broker's tokens, errors
+app/      the binary: config, wiring, the loop that hears the operator
+```

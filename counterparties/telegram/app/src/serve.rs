@@ -6,13 +6,11 @@ use counterparty::taking::stop;
 use llm::claude::{Claude, Config as LlmConfig};
 use llm::remembering::Remembering;
 use operator::Operator;
-use operator::telegram::TelegramOperator;
+use operator::maintenance::MaintenanceOperator;
 use telegram_account::account::{Api, TelegramAccount};
 use telegram_actions::ads::keep_reading::KeepReading;
 use telegram_actions::orders::judge_order::JudgeOrder;
 use telegram_actions::orders::look_for_order::LookForOrder;
-use telegram_bot::bot::Bot;
-use telegram_bot::ids::ChatId;
 use telegram_reader::ad_reader::LlmAdReader;
 use telegram_reader::order_reader::LlmOrderReader;
 use telegram_store::Database;
@@ -31,13 +29,19 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
     let database = Database::open(&settings.database()).await?;
 
-    let operator = Arc::new(TelegramOperator::new(
-        Bot::new(&settings.bot_token()?),
-        ChatId::new(settings.operator_chat()?),
-    ));
-    let (said_by_operator, said) = mpsc::channel(16);
+    let operator =
+        MaintenanceOperator::new(&settings.maintenance(), &broker_token)?.with_commands(&[
+            (
+                "status",
+                "the account, the chats mirrored and the orders answered",
+            ),
+            ("search", "the mirrored posts that say the words after it"),
+            ("sign_out", "signs the account out, to sign it in anew"),
+        ]);
+    let operator = Arc::new(operator);
+    let (commanded, commands) = mpsc::channel(16);
     let listening = Arc::clone(&operator);
-    tokio::spawn(async move { listening.listen(said_by_operator).await });
+    tokio::spawn(async move { listening.listen(commanded).await });
 
     let account = TelegramAccount::open(api, &settings.session()).await?;
     let (changed, changes) = mpsc::channel(256);
@@ -46,7 +50,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         chats.iter().map(|chat| format!("@{}", chat.trim_start_matches('@'))).collect::<Vec<_>>();
     let broker = counterparty::taking::api::Api::new(counterparty::taking::api::Config {
         base: settings.broker(),
-        token: broker_token,
+        token: broker_token.clone(),
         counterparty: settings.client(),
         title: "Telegram".to_owned(),
         description: format!(
@@ -102,7 +106,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     mirror.sign_in().await?;
 
     tokio::select! {
-        () = mirror.run(changes, said) => {}
+        () = mirror.run(changes, commands) => {}
         () = reading.run() => {}
         () = desk.run() => {}
         stopped = stop::asked() => stopped?,

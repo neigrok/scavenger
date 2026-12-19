@@ -57,6 +57,33 @@ services:
       timeout: 3s
       retries: 3
 
+  # keeps the operator's chat with the maintenance bot, for every service to tell and ask through (maintenance/README.md)
+  maintenance:
+    build:
+      context: ..
+      dockerfile: maintenance/Dockerfile
+    image: scavenger/maintenance
+    restart: unless-stopped
+    environment:
+      BROKER_CLIENTS: /etc/maintenance/clients.toml
+    ports:
+      - "127.0.0.1:7702:7702"
+    volumes:
+      - maintenance:/data
+      - type: bind
+        source: ../maintenance/maintenance.toml
+        target: /etc/maintenance/maintenance.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/maintenance/clients.toml
+        read_only: true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:7702/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
   telegram:
     build:
       context: ..
@@ -66,8 +93,11 @@ services:
     depends_on:
       broker:
         condition: service_healthy
+      maintenance:
+        condition: service_healthy
     environment:
       BROKER_URL: http://broker:7700
+      MAINTENANCE_URL: http://maintenance:7702
       BROKER_CLIENTS: /etc/telegram/clients.toml
     volumes:
       - telegram:/data
@@ -281,8 +311,11 @@ services:
     depends_on:
       broker:
         condition: service_healthy
+      maintenance:
+        condition: service_healthy
     environment:
       BROKER_URL: http://broker:7700
+      MAINTENANCE_URL: http://maintenance:7702
       BROKER_CLIENTS: /etc/shopper/clients.toml
     volumes:
       - shopper:/data
@@ -321,6 +354,7 @@ networks:
 volumes:
   data:
   postgres:
+  maintenance:
   telegram:
   carswitch:
   dubizzle:

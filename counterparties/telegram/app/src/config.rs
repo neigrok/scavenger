@@ -36,9 +36,6 @@ pub enum Command {
         #[arg(long, default_value_t = 20)]
         limit: u32,
     },
-
-    #[command(about = "List the chats that wrote to the bot lately, to find the operator's own")]
-    BotChats,
 }
 
 impl Command {
@@ -46,7 +43,6 @@ impl Command {
         match self {
             Command::Watch => "watch",
             Command::Search { .. } => "search",
-            Command::BotChats => "bot-chats",
         }
     }
 }
@@ -60,14 +56,12 @@ struct ConfigFile {
     api_hash: Option<String>,
     session: Option<PathBuf>,
     database: Option<PathBuf>,
-    bot_token: Option<String>,
-    #[serde(alias = "notify_chat")]
-    operator_chat: Option<i64>,
     chats: Option<Vec<String>>,
     region: Option<String>,
     horizon_days: Option<u32>,
     market_days: Option<u32>,
     broker: Option<String>,
+    maintenance: Option<String>,
     clients: Option<PathBuf>,
     client: Option<String>,
     llm_key: Option<String>,
@@ -109,18 +103,8 @@ impl Settings {
         self.file.api_hash.clone().ok_or_else(|| self.missing("api_hash"))
     }
 
-    pub fn bot_token(&self) -> Result<String, Error> {
-        self.file.bot_token.clone().ok_or_else(|| self.missing("bot_token"))
-    }
-
     pub fn llm_key(&self) -> Result<String, Error> {
         self.file.llm_key.clone().ok_or_else(|| self.missing("llm_key"))
-    }
-
-    pub fn operator_chat(&self) -> Result<i64, Error> {
-        self.file.operator_chat.ok_or_else(|| Error::NoOperatorChat {
-            path: self.path.display().to_string(),
-        })
     }
 
     pub fn chats(&self) -> Result<Vec<String>, Error> {
@@ -165,6 +149,15 @@ impl Settings {
         let from_env = std::env::var("BROKER_URL").ok();
 
         from_env.or(self.file.broker.clone()).unwrap_or_else(|| "http://127.0.0.1:7700".to_owned())
+    }
+
+    // the service that keeps the operator's chat, shown the token the broker is
+    pub fn maintenance(&self) -> String {
+        let from_env = std::env::var("MAINTENANCE_URL").ok();
+
+        from_env
+            .or(self.file.maintenance.clone())
+            .unwrap_or_else(|| "http://127.0.0.1:7702".to_owned())
     }
 
     pub fn client(&self) -> String {

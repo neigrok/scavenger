@@ -1,9 +1,8 @@
-pub mod telegram;
+pub mod maintenance;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
 use async_trait::async_trait;
-use telegram_bot::bot::BotError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -36,22 +35,47 @@ impl Question {
     }
 }
 
+// what the operator said to a service on their own: a command it named, with the words after it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    name: String,
+    words: String,
+}
+
+impl Command {
+    pub fn new(name: &str, words: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            words: words.to_owned(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OperatorError {
-    #[error(transparent)]
-    Bot(#[from] BotError),
-    #[error("the code can't be drawn: {reason}")]
-    Undrawable { reason: String },
-    #[error("the bot stopped listening before the operator answered")]
+    #[error("maintenance can't be reached at {address}: {reason}")]
+    Unreachable { address: String, reason: String },
+    #[error("maintenance refused to {doing}: {message}")]
+    Refused { doing: String, message: String },
+    #[error("the operator's chat stopped being listened to before the operator answered")]
     Gone,
 }
 
-// the person who runs a bot: told what happens, shown what to scan, asked what only they know
+// the person who runs the system: told what happens, shown what to scan, asked what only they know
 #[async_trait]
 pub trait Operator: Send + Sync {
     async fn tell(&self, text: &str) -> Result<(), OperatorError>;
 
     async fn show_code(&self, link: &str, caption: &str) -> Result<(), OperatorError>;
 
+    // waits for the answer, which comes as the operator's chat is listened to
     async fn ask(&self, question: &Question) -> Result<String, OperatorError>;
 }

@@ -377,12 +377,12 @@ the new bot once before it can write to them.
 
 | Key | Holds |
 |---|---|
-| `bot_token` | its own bot's token, from @BotFather: not the counterparties' maintenance bot |
+| `bot_token` | its own bot's token, from @BotFather: not the maintenance bot |
 | `llm_key` | the model key: `claude-sonnet-5-5` talks, sifts and compares |
 | `broker` · `clients` · `client` | the broker, its clients file and the shopper's client in it: `http://127.0.0.1:7700`, `infra/clients.toml` and `shopper`; `BROKER_URL` and `BROKER_CLIENTS` stand over the first two |
 | `database` | its SQLite file; `SHOPPER_DATABASE` stands over it |
 | `[[person]]` | `name`, `telegram` (their user id) |
-| `operator_token` · `operator_chat` | the maintenance bot and its chat, which hear of the shopper's troubles, as of the counterparties' |
+| `maintenance` | maintenance, which keeps the operator's chat and hears of the shopper's troubles: `http://127.0.0.1:7702`; `MAINTENANCE_URL` stands over it |
 
 Its broker client `shopper` is in `infra/clients.toml` like every other.
 

@@ -19,7 +19,7 @@ pub struct Answering<'a> {
     take_turn: TakeTurn<'a>,
     send_answers: SendAnswers<'a>,
     bell: &'a Bell<'a>,
-    operator: Option<&'a dyn Operator>,
+    operator: &'a dyn Operator,
 }
 
 impl<'a> Answering<'a> {
@@ -27,7 +27,7 @@ impl<'a> Answering<'a> {
         take_turn: TakeTurn<'a>,
         send_answers: SendAnswers<'a>,
         bell: &'a Bell<'a>,
-        operator: Option<&'a dyn Operator>,
+        operator: &'a dyn Operator,
     ) -> Self {
         Self {
             take_turn,
@@ -111,7 +111,7 @@ mod tests {
         let bell = Bell::new(&SystemClock, &stopping);
         let take_turn = TakeTurn::new(&messages, &answers, &errands, &errands, &errands, &agent);
         let send_answers = SendAnswers::new(&answers, &chat);
-        let answering = Answering::new(take_turn, send_answers, &bell, Some(&operator));
+        let answering = Answering::new(take_turn, send_answers, &bell, &operator);
 
         let writing = async {
             for number in 1..=4 {

@@ -2421,6 +2421,94 @@ dependencies = [
 ]
 
 [[package]]
+name = "maintenance"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "clap",
+ "clients",
+ "http-body-util",
+ "maintenance-actions",
+ "maintenance-api",
+ "maintenance-chat",
+ "maintenance-domain",
+ "maintenance-store",
+ "serde",
+ "serde_json",
+ "telegram-bot",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "maintenance-actions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "maintenance-domain",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "maintenance-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clients",
+ "maintenance-actions",
+ "maintenance-domain",
+ "serde",
+ "subtle",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "maintenance-chat"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "image",
+ "maintenance-actions",
+ "maintenance-domain",
+ "qrcode",
+ "telegram-bot",
+ "tracing",
+]
+
+[[package]]
+name = "maintenance-domain"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "maintenance-store"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "maintenance-actions",
+ "maintenance-domain",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "markup5ever"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2973,12 +3061,12 @@ name = "operator"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "image",
- "qrcode",
- "telegram-bot",
+ "reqwest",
+ "serde",
  "thiserror",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -4307,7 +4395,6 @@ dependencies = [
  "serde",
  "telegram-account",
  "telegram-actions",
- "telegram-bot",
  "telegram-domain",
  "telegram-reader",
  "telegram-store",

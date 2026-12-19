@@ -1,4 +1,5 @@
 use clients::clients_file::ClientsFileError;
+use operator::OperatorError;
 use shopper_actions::repositories::StoreError;
 use shopper_domain::people::PeopleError;
 
@@ -10,14 +11,6 @@ pub enum Error {
     Missing { key: &'static str, path: String },
     #[error("bot_token in {path} doesn't read as a bot's token, <bot id>:<secret>")]
     Token { path: String },
-    #[error("bot_token in {path} is the maintenance bot's: the shopper needs a bot of its own")]
-    SameBot { path: String },
-    #[error("{given} without {missing} in {path}: the maintenance bot needs both, or neither")]
-    Unpaired {
-        given: &'static str,
-        missing: &'static str,
-        path: String,
-    },
     #[error(
         "{error} in {path}: list each person once, as [[person]] with their name and telegram id"
     )]
@@ -30,6 +23,8 @@ pub enum Error {
     Broker(reqwest::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("the operator can't be reached: {0}")]
+    Operator(#[from] OperatorError),
     #[error("the shopper can't listen for the signals that stop it: {0}")]
     Signals(std::io::Error),
 }

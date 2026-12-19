@@ -5,4 +5,7 @@
 /counterparties/*/*.toml
 !/counterparties/*/*.example.toml
 /new_config.toml
+# maintenance's config holds the maintenance bot's token, and its data the operator's answers
+/maintenance/maintenance.toml
+/maintenance/data
 *.session

@@ -11,6 +11,14 @@ rules='{
     "broker-api": ["broker-domain", "broker-actions"],
     "broker": ["broker-domain", "broker-actions", "broker-store", "broker-files", "broker-api"]
   },
+  "maintenance": {
+    "maintenance-domain": [],
+    "maintenance-actions": ["maintenance-domain"],
+    "maintenance-store": ["maintenance-domain", "maintenance-actions"],
+    "maintenance-chat": ["maintenance-domain", "maintenance-actions"],
+    "maintenance-api": ["maintenance-domain", "maintenance-actions"],
+    "maintenance": ["maintenance-domain", "maintenance-actions", "maintenance-store", "maintenance-chat", "maintenance-api"]
+  },
   "counterparties/amazon": {
     "amazon-domain": [],
     "amazon-actions": ["amazon-domain"],
@@ -86,7 +94,7 @@ rules='{
     "youtube-model": ["youtube-domain", "youtube-actions"],
     "youtube": ["youtube-domain", "youtube-actions", "youtube-ytdlp", "youtube-model"]
   },
-  "domains": ["broker-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain", "reddit-domain", "youtube-domain"],
+  "domains": ["broker-domain", "maintenance-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain", "reddit-domain", "youtube-domain"],
   "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "uuid"]
 }'
 

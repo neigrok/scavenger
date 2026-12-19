@@ -16,10 +16,8 @@ chats = ["baraholkadubae"]
 api_id = 0
 api_hash = "<32 hex characters>"
 
-# The bot the counterparty talks to you through, from @BotFather. Write to it, then
-# `cargo run -p telegram -- bot-chats` prints your chat's id.
-bot_token = "<bot id>:<35 characters>"
-operator_chat = 123456789
+# Maintenance, which keeps your chat with the maintenance bot. MAINTENANCE_URL stands over it.
+# maintenance = "http://127.0.0.1:7702"
 
 # The Claude API key, and the models that read posts and orders.
 llm_key = "<sk-ant-...>"
