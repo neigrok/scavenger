@@ -55,9 +55,20 @@ impl TermsIn {
             "type": "object",
             "description": "What to look for: an order's content, as the reference describes it.",
             "properties": {
-                "want": { "type": "string" },
-                "category": { "type": "string" },
-                "location": { "type": "string" },
+                "want": {
+                    "type": "string",
+                    "description": "The thing itself, in a few words, as a seller would list it: \"Toyota Camry\", \
+                                    \"Maxi-Cosi Pebble 360\", \"infant car seat\". The place, the money and the rest \
+                                    go in fields of their own."
+                },
+                "category": {
+                    "type": "string",
+                    "description": "The kind of thing, in a word or two: \"cars\", \"baby car seat\"."
+                },
+                "location": {
+                    "type": "string",
+                    "description": "Where, in a word or two: \"Dubai\", \"UAE\"."
+                },
                 "budget": {
                     "type": "object",
                     "properties": {
@@ -69,10 +80,14 @@ impl TermsIn {
                 },
                 "constraints": {
                     "type": "array",
+                    "description": "What else it is or should be, one thing each: the years, the mileage, the size.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "key": { "type": "string" },
+                            "key": {
+                                "type": "string",
+                                "description": "What it is about, in a word: \"year\", \"km\", \"brand\"."
+                            },
                             "op": { "enum": ["eq", "in", "gte", "lte", "between", "contains", "near"] },
                             "value": {
                                 "anyOf": [
@@ -124,10 +139,10 @@ impl SegmentIn {
             properties.remove("budget");
         }
         schema["description"] = json!(
-            "All the things like this one, whose market its price is read against: the kind of thing, where, and \
-             what moves its price most, as the model or the years, in the terms' words. Wider than the terms: no \
-             budget, no constraint on price, condition or colour, since what is cheap is to be seen beside the rest. \
-             The same for the same kind of thing, as a market is read once for all who name it."
+            "All the things like this one, whose market its price is read against: the thing in `want`, the place in \
+             `location`, and what moves its price most, as the model or the years, in `constraints`. Wider than the \
+             terms: no budget, no constraint on price, condition or colour, since what is cheap is to be seen beside \
+             the rest. The same for the same kind of thing, as a market is read once for all who name it."
         );
 
         schema

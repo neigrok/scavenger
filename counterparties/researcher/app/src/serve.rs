@@ -40,7 +40,8 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
         &settings.model(),
         &settings.fallback_model(),
         "high",
-        // a round's thinking at high effort ran past 16000, and the cut reply was lost with it
+        // a round has written at most some 9000 with its thinking: the rest is room, since an answer that runs away into
+        // padding is given up as soon as it shows, not paid for to its last token
         32000,
     ));
     let researcher = LlmResearcher::new(Box::new(claude));

@@ -195,6 +195,7 @@ pub enum Phase {
     // what they asked, in a message of its own
     Told,
     NothingFound,
+    Unresearched,
     Failed,
     Stopped,
 }
@@ -224,6 +225,7 @@ impl Progress {
             (_, Some(Ending::Picked(picks))) => Phase::Picked(picks.picks().len()),
             (_, Some(Ending::Told)) => Phase::Told,
             (_, Some(Ending::NothingFound)) => Phase::NothingFound,
+            (_, Some(Ending::Unresearched)) => Phase::Unresearched,
             (_, Some(Ending::Failed)) => Phase::Failed,
             (
                 Stage::Sifting(_)
@@ -448,6 +450,7 @@ impl Progress {
             Phase::Picked(_)
             | Phase::Told
             | Phase::NothingFound
+            | Phase::Unresearched
             | Phase::Failed
             | Phase::Stopped => true,
         }

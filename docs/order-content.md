@@ -9,7 +9,7 @@ what is wanted. A counterparty that can't make sense of an order answers no, wit
 | Field | Type | Notes |
 |---|---|---|
 | `category` | string | free form: `"cars"`, `"furniture/sofa"`, `"baby stroller"` |
-| `want` | string | what is wanted, in plain words |
+| `want` | string | what is wanted, in a few words, as a seller would list it; the place, the money and the rest go in the fields below |
 | `location` | string | where, in plain words |
 | `budget` | object | the most the owner would pay for the item: `amount` (a decimal as a string, e.g. `"55000.00"`) and `currency` (ISO 4217, e.g. `"AED"`) |
 | `constraints` | list of constraint | |
@@ -28,7 +28,7 @@ rules an item out; a soft one is a preference.
 ```json
 {
   "category": "cars",
-  "want": "Toyota Camry 2020, under 55,000 AED",
+  "want": "Toyota Camry",
   "location": "Dubai",
   "budget": { "amount": "55000.00", "currency": "AED" },
   "constraints": [

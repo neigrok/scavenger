@@ -40,6 +40,9 @@ impl<'a> ErrandText<'a> {
             },
             (_, Some(Ending::Told)) => "answered with what was found out".to_owned(),
             (_, Some(Ending::NothingFound)) => "answered: nothing was found".to_owned(),
+            (_, Some(Ending::Unresearched)) => {
+                "couldn't be finished: its research came to no conclusion".to_owned()
+            }
             (_, Some(Ending::Failed)) => "couldn't be finished".to_owned(),
             (
                 Stage::Sifting(_)

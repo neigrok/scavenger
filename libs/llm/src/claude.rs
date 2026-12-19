@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::BufReader;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,6 +11,7 @@ use tracing::{info, warn};
 use crate::conversation::{
     Block, Calls, Conversation, Message, Reply, Talker, Tool, ToolAnswer, ToolCall, ToolOutcome,
 };
+use crate::streamed_reply::{StreamError, StreamedReply};
 use crate::web::{WebAnswer, WebLlm};
 use crate::{Llm, LlmError, Prompt};
 
@@ -56,7 +58,8 @@ impl Claude {
         format!("{} at {} effort", self.config.model, self.config.effort)
     }
 
-    // an overload, a rate limit or a lost connection is asked again; the API's refusal of a request is not
+    // an overload, a rate limit or a lost connection is asked again; the API's refusal of a request is not. The reply
+    // streams, so an answer that runs away is given up as soon as it shows
     fn post(&self, model: &str, betas: &[&str], body: &impl Serialize) -> Result<String, LlmError> {
         // a stalled connection is given up, so it can't hold its thread for good
         let agent = ureq::Agent::config_builder()
@@ -76,6 +79,23 @@ impl Claude {
 
             let (reason, retry_after) = match request.send_json(body) {
                 Err(error) => (format!("{model} gave no answer: {error}"), None),
+                Ok(mut response) if response.status().as_u16() < 400 => {
+                    let mut events = BufReader::new(response.body_mut().as_reader());
+
+                    match StreamedReply::read(&mut events) {
+                        Ok(message) => return Ok(message),
+                        Err(StreamError::BrokenOff { reason }) => {
+                            (format!("{model} broke off: {reason}"), None)
+                        }
+                        Err(
+                            error @ (StreamError::RanAway { .. } | StreamError::Unreadable { .. }),
+                        ) => {
+                            return Err(LlmError::Unusable {
+                                reason: error.to_string(),
+                            });
+                        }
+                    }
+                }
                 Ok(mut response) => {
                     let status = response.status().as_u16();
                     let retry_after = response
@@ -88,10 +108,6 @@ impl Claude {
                             reason: format!("{model}'s answer could not be read: {error}"),
                         }
                     })?;
-
-                    if status < 400 {
-                        return Ok(text);
-                    }
 
                     let reason = format!("{model} answered {status}: {text}");
                     if !(status == 408 || status == 429 || status >= 500) {
@@ -279,9 +295,34 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
                 ),
             });
         }
+        // how far its answer got tells thinking that ran on from an answer that did
         Some(cut @ ("max_tokens" | "model_context_window_exceeded")) => {
+            let answer = replied
+                .content
+                .iter()
+                .filter(|block| {
+                    serde_json::from_str::<KindIn>(block.get())
+                        .is_ok_and(|kind| kind.kind == "text")
+                })
+                .filter_map(|block| serde_json::from_str::<TextIn>(block.get()).ok())
+                .map(|text| text.text)
+                .collect::<String>();
+            let written = answer.chars().count();
+            let blank = answer.chars().filter(|letter| letter.is_whitespace()).count();
+
+            if written == 0 {
+                return Err(LlmError::Unusable {
+                    reason: format!(
+                        "the reply was cut short at {cut} while thinking, before its answer began"
+                    ),
+                });
+            }
+
             return Err(LlmError::Unusable {
-                reason: format!("the reply was cut short at {cut}"),
+                reason: format!(
+                    "the reply was cut short at {cut} with {written} characters of its answer written, {blank} of \
+                     them blank"
+                ),
             });
         }
         Some("pause_turn") => {
@@ -384,6 +425,7 @@ struct WebPageIn {
 struct PromptOut<'a> {
     model: &'a str,
     max_tokens: u32,
+    stream: bool,
     output_config: Value,
     #[serde(skip_serializing_if = "<[Value]>::is_empty")]
     tools: &'a [Value],
@@ -414,6 +456,7 @@ impl<'a> PromptOut<'a> {
         Self {
             model,
             max_tokens: config.tokens,
+            stream: true,
             tools,
             output_config: json!({
                 "effort": config.effort,
@@ -435,6 +478,7 @@ impl<'a> PromptOut<'a> {
 struct ConversationOut<'a> {
     model: &'a str,
     max_tokens: u32,
+    stream: bool,
     output_config: Value,
     fallbacks: &'static str,
     cache_control: Value,
@@ -481,6 +525,7 @@ impl<'a> ConversationOut<'a> {
         Self {
             model,
             max_tokens: config.tokens,
+            stream: true,
             output_config: json!({ "effort": config.effort }),
             fallbacks: "default",
             cache_control: json!({ "type": "ephemeral" }),
@@ -623,6 +668,7 @@ mod tests {
             json!({
                 "model": "claude-opus-5-5",
                 "max_tokens": 8000,
+                "stream": true,
                 "output_config": {
                     "effort": "high",
                     "format": { "type": "json_schema", "schema": { "type": "object" } },
@@ -708,6 +754,7 @@ mod tests {
         let mut expected = json!({
             "model": "claude-sonnet-5-5",
             "max_tokens": 8000,
+            "stream": true,
             "output_config": { "effort": "high" },
             "fallbacks": "default",
             "cache_control": { "type": "ephemeral" },
@@ -814,7 +861,8 @@ mod tests {
     fn a_refusal_is_declined_and_a_reply_that_stopped_short_unusable() {
         let answered = [
             r#"{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber"},"content":[]}"#,
-            r#"{"stop_reason":"max_tokens","content":[]}"#,
+            r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"}]}"#,
+            r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"{\"notes\": \"Big   \n\n"}]}"#,
             r#"{"stop_reason":"model_context_window_exceeded","content":[]}"#,
             r#"{"stop_reason":"pause_turn","content":[]}"#,
         ];
@@ -825,8 +873,9 @@ mod tests {
             errors,
             [
                 r#"the model declined: {"type":"refusal","category":"cyber"}"#,
-                "the model's answer is unusable: the reply was cut short at max_tokens",
-                "the model's answer is unusable: the reply was cut short at model_context_window_exceeded",
+                "the model's answer is unusable: the reply was cut short at max_tokens while thinking, before its answer began",
+                "the model's answer is unusable: the reply was cut short at max_tokens with 19 characters of its answer written, 6 of them blank",
+                "the model's answer is unusable: the reply was cut short at model_context_window_exceeded while thinking, before its answer began",
                 "the model's answer is unusable: the reply paused before it was done",
             ]
         );

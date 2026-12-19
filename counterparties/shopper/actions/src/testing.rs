@@ -546,7 +546,7 @@ impl Chat for FakeChat {
         let title = errand.goal().title();
         let picks = match ending {
             Ending::Picked(picks) => picks.picks(),
-            Ending::Told | Ending::NothingFound | Ending::Failed => {
+            Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed => {
                 return self.send(to, format!("to {to}: {title} ends in {ending:?}")).await;
             }
         };

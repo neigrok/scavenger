@@ -82,6 +82,7 @@ pub fn progress_page(progress: &Progress) -> Page {
         )),
         Phase::Told => Some(format!("{title}: I looked it up")),
         Phase::NothingFound => Some(format!("{title}: nothing found")),
+        Phase::Unresearched => Some(format!("{title}: I couldn't find out what would do")),
         Phase::Failed => Some(format!("{title}: I couldn't finish")),
         Phase::Stopped => Some(format!("{title}: stopped")),
     };
@@ -114,6 +115,7 @@ pub fn progress_page(progress: &Progress) -> Page {
         | Phase::Picked(_)
         | Phase::Told
         | Phase::NothingFound
+        | Phase::Unresearched
         | Phase::Failed
         | Phase::Stopped => "Choosing the best few".to_owned(),
     };
@@ -333,6 +335,12 @@ pub fn ending_page(
             ));
 
             return watch_block(errand).into_iter().fold(page, Page::with_block);
+        }
+        Ending::Unresearched => {
+            return page.with_block(Block::plain(
+                "I couldn't find out what would do for you, so I had nothing to look for. Ask me again, or name the \
+                 thing you'd like, and I'll look for it.",
+            ));
         }
         Ending::Failed => {
             return page.with_block(Block::plain(

@@ -487,6 +487,7 @@ pub enum EndingDocument {
     },
     Told,
     NothingFound,
+    Unresearched,
     Failed,
 }
 
@@ -540,6 +541,7 @@ impl From<&Ending> for EndingDocument {
             },
             Ending::Told => EndingDocument::Told,
             Ending::NothingFound => EndingDocument::NothingFound,
+            Ending::Unresearched => EndingDocument::Unresearched,
             Ending::Failed => EndingDocument::Failed,
         }
     }
@@ -567,6 +569,7 @@ impl From<EndingDocument> for Ending {
             }
             EndingDocument::Told => Ending::Told,
             EndingDocument::NothingFound => Ending::NothingFound,
+            EndingDocument::Unresearched => Ending::Unresearched,
             EndingDocument::Failed => Ending::Failed,
         }
     }

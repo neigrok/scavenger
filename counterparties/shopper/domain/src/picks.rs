@@ -323,6 +323,8 @@ pub enum Ending {
     // what they asked is answered by the reports it has
     Told,
     NothingFound,
+    // its research came to no conclusion, so there was nothing to look for
+    Unresearched,
     // a step it couldn't do without failed for good
     Failed,
 }
@@ -331,7 +333,7 @@ impl Ending {
     pub fn picks(&self) -> Option<&Picks> {
         match self {
             Ending::Picked(picks) => Some(picks),
-            Ending::Told | Ending::NothingFound | Ending::Failed => None,
+            Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed => None,
         }
     }
 }

@@ -3,6 +3,7 @@ pub mod conversation;
 #[cfg(feature = "sqlite")]
 pub mod remembered_answers;
 pub mod remembering;
+pub mod streamed_reply;
 pub mod web;
 
 use async_trait::async_trait;

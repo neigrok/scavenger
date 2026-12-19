@@ -42,7 +42,7 @@ impl<'a> Answer<'a> {
             (Round::First, Ending::Picked(picks)) => picks.picks().iter().collect(),
             (
                 Round::First | Round::News { .. },
-                Ending::Told | Ending::NothingFound | Ending::Failed,
+                Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed,
             ) => Vec::new(),
         };
         let shown = shown.into_iter().map(Pick::candidate).collect::<Vec<CandidateNumber>>();
@@ -106,7 +106,10 @@ impl<'a> Answer<'a> {
             (Round::News { .. }, Ending::Picked(picks)) => {
                 self.chat.show_news(errand, answering, picks, photos).await
             }
-            (Round::News { .. }, Ending::Told | Ending::NothingFound | Ending::Failed)
+            (
+                Round::News { .. },
+                Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed,
+            )
             | (Round::First, _) => self.chat.show_ending(errand, ending, photos).await,
         }
     }

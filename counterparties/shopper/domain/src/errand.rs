@@ -873,7 +873,7 @@ impl Errand {
             return self;
         }
 
-        self.at(Stage::Answering(Round::First, Ending::Failed))
+        self.at(Stage::Answering(Round::First, Ending::Unresearched))
     }
 
     // whether the search is over: every source is done, or they were waited for long enough, a market's a little longer.
@@ -2347,8 +2347,8 @@ mod tests {
         assert_eq!(
             [&ended, &untaken].map(words),
             [
-                "answering Failed: answer r1",
-                "answering Failed: cancel research, answer r1"
+                "answering Unresearched: answer r1",
+                "answering Unresearched: cancel research, answer r1"
             ]
         );
     }
