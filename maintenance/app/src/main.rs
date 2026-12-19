@@ -8,6 +8,7 @@ use maintenance::maintenance::Maintenance;
 use maintenance_actions::chat::OperatorChat;
 use maintenance_api::identity::Clients;
 use maintenance_chat::telegram::{TelegramChat, TelegramInbox};
+use maintenance_docker::engine::DockerEngine;
 use maintenance_store::Database;
 use telegram_bot::bot::Bot;
 use telegram_bot::ids::ChatId;
@@ -52,7 +53,12 @@ async fn main() -> Result<(), Error> {
         let database = Database::open(&settings.database()).await?;
         let maintenance = Maintenance::new(&database, chat.clone(), Clients::new(&clients));
 
-        maintenance.serve(settings.listen()?, inbox).await
+        // its own troubles go unwatched: telling them would only add to them
+        let engine = settings.docker().map(|address| {
+            DockerEngine::new(&address, &settings.project(), &["maintenance", "docker"])
+        });
+
+        maintenance.serve(settings.listen()?, inbox, engine).await
     }
     .await;
 

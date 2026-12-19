@@ -17,7 +17,8 @@ rules='{
     "maintenance-store": ["maintenance-domain", "maintenance-actions"],
     "maintenance-chat": ["maintenance-domain", "maintenance-actions"],
     "maintenance-api": ["maintenance-domain", "maintenance-actions"],
-    "maintenance": ["maintenance-domain", "maintenance-actions", "maintenance-store", "maintenance-chat", "maintenance-api"]
+    "maintenance-docker": ["maintenance-domain"],
+    "maintenance": ["maintenance-domain", "maintenance-actions", "maintenance-store", "maintenance-chat", "maintenance-api", "maintenance-docker"]
   },
   "counterparties/amazon": {
     "amazon-domain": [],

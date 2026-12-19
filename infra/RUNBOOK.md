@@ -80,8 +80,11 @@ what it needs to know, by orders of its own, so it too needs no more than a Clau
 
 Maintenance keeps the operator's chat with the maintenance bot, and every service reaches the operator through it,
 showing it the token it shows the broker: a service tells, shows a code to scan or asks, and the operator's answers
-and commands wait in maintenance until the service reads them. It runs from `maintenance/maintenance.toml`, mounted
-read-only, and keeps its SQLite file in its own volume ([maintenance/README.md](../maintenance/README.md)).
+and commands wait in maintenance until the service reads them. It also watches every container through `docker`, a
+read-only proxy of the Docker socket, and tells the operator of what goes wrong: a warning or error a service logs,
+folded to a line an hour, a crash, a failing health check, and each one's end. It runs from
+`maintenance/maintenance.toml`, mounted read-only, and keeps its SQLite file in its own volume
+([maintenance/README.md](../maintenance/README.md)).
 
 The shopper talks to its people through a bot of its own, apart from the maintenance bot, which hears of its
 troubles through maintenance. It runs from `counterparties/shopper/shopper.toml`, mounted read-only, reaches the broker as

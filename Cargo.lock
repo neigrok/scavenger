@@ -2432,6 +2432,7 @@ dependencies = [
  "maintenance-actions",
  "maintenance-api",
  "maintenance-chat",
+ "maintenance-docker",
  "maintenance-domain",
  "maintenance-store",
  "serde",
@@ -2439,6 +2440,7 @@ dependencies = [
  "telegram-bot",
  "tempfile",
  "thiserror",
+ "time",
  "tokio",
  "tokio-util",
  "toml",
@@ -2486,10 +2488,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "maintenance-docker"
+version = "0.1.0"
+dependencies = [
+ "maintenance-domain",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "maintenance-domain"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+ "time",
  "uuid",
 ]
 

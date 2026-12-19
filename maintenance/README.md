@@ -32,7 +32,21 @@ In their chat with the bot, the operator:
 What they write is answered when it fits nothing: no question waits, several do and the reply names none, or no
 service named the command.
 
-## 3. Running it
+## 3. The watch
+
+Maintenance watches every container of the compose project through `docker`, a socket proxy that lets only reading
+through: what happens to each container, and what it logs from now on. It tells the operator:
+
+- a warning or an error a service logged, as its message and error: the first of a kind at once, and its repeats
+  in one line once its hour is out, with the last of them; a kind quiet for an hour is told at once again;
+- a service that stopped on its own, with its exit code, and that it runs again once it has run for two minutes;
+  a stop someone asked for, as a deploy's, is no trouble;
+- a service whose health check fails, and that it is healthy again.
+
+Its own service and the proxy go unwatched: telling their troubles would only add to them. Without
+`MAINTENANCE_DOCKER`, as in `cargo run`, nothing is watched.
+
+## 4. Running it
 
 `maintenance/maintenance.toml`, next to its example, git-ignored, holds the bot's token and the operator's chat. To
 find the chat, write to the bot, then:
@@ -45,14 +59,15 @@ It listens on `MAINTENANCE_LISTEN` (`127.0.0.1:7702`), keeps its SQLite file at 
 (`maintenance/data/maintenance.db`) and reads the services' tokens from `BROKER_CLIENTS` (`infra/clients.toml`).
 When it stops on an error, it tells the operator so itself.
 
-## 4. Layout
+## 5. Layout
 
 ```
-domain/   pure: questions, their forms and answers, commands, the operator's words read against them
+domain/   pure: questions, their forms and answers, commands, the operator's words read against them, the watch
 actions/  one file per action: tell, show a code, ask, name commands, read and forget what was said, hear words
           and presses
 store/    SQLite: questions, what was said to each service, commands, each in its table; a batch in one transaction
 chat/     the maintenance bot: questions drawn as messages with buttons or waiting for a reply, codes as photos
+docker/   the Docker engine, read through its proxy: the project's containers, their events and their logs
 api/      HTTP: one file per route, identity by the broker's tokens, errors
-app/      the binary: config, wiring, the loop that hears the operator
+app/      the binary: config, wiring, the loop that hears the operator, the loop that keeps the watch
 ```

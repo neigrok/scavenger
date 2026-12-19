@@ -64,8 +64,11 @@ services:
       dockerfile: maintenance/Dockerfile
     image: scavenger/maintenance
     restart: unless-stopped
+    depends_on:
+      - docker
     environment:
       BROKER_CLIENTS: /etc/maintenance/clients.toml
+      MAINTENANCE_DOCKER: http://docker:2375
     ports:
       - "127.0.0.1:7702:7702"
     volumes:
@@ -83,6 +86,17 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
+
+  # the Docker engine for maintenance to watch, read only: the containers, what happens to them and what they log
+  docker:
+    image: tecnativa/docker-socket-proxy:v0.4.1
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      EVENTS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
 
   telegram:
     build:

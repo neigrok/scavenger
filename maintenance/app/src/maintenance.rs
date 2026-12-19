@@ -8,6 +8,7 @@ use maintenance_actions::repositories::{Batches, CommitError};
 use maintenance_api::identity::Clients;
 use maintenance_api::router::{ApiState, Stores, router};
 use maintenance_chat::telegram::TelegramInbox;
+use maintenance_docker::engine::DockerEngine;
 use maintenance_domain::batch::Batch;
 use maintenance_store::Database;
 use tokio::net::TcpListener;
@@ -17,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::Error;
 use crate::listen::Listen;
+use crate::watch::keep_watch;
 
 // the operator's chat, kept for every service: what they tell and ask comes over HTTP, what the operator says
 // comes from the bot
@@ -53,7 +55,13 @@ impl Maintenance {
         Listen::new(self.stores.clone(), self.chat.clone())
     }
 
-    pub async fn serve(self, address: SocketAddr, inbox: TelegramInbox) -> Result<(), Error> {
+    // the engine, when there is one, is watched for the services' troubles
+    pub async fn serve(
+        self,
+        address: SocketAddr,
+        inbox: TelegramInbox,
+        engine: Option<DockerEngine>,
+    ) -> Result<(), Error> {
         let listener =
             TcpListener::bind(address).await.map_err(|source| Error::Listen { address, source })?;
 
@@ -70,11 +78,16 @@ impl Maintenance {
         };
 
         let listening = tokio::spawn(self.listen().run(inbox, shutdown.clone()));
+        let watching = engine
+            .map(|engine| tokio::spawn(keep_watch(engine, self.chat.clone(), shutdown.clone())));
         tracing::info!(listen = %address, "maintenance started");
 
         let served = axum::serve(listener, self.router).with_graceful_shutdown(stop_signal).await;
         shutdown.cancel();
         listening.await.ok();
+        if let Some(watching) = watching {
+            watching.await.ok();
+        }
 
         served.map_err(Error::Serve)
     }

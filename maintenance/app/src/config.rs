@@ -31,7 +31,7 @@ pub enum Command {
 }
 
 // maintenance.toml: the bot and the operator's chat with it. The environment says only where things are, as a
-// container's differ: MAINTENANCE_LISTEN, MAINTENANCE_DATABASE and BROKER_CLIENTS
+// container's differ: MAINTENANCE_LISTEN, MAINTENANCE_DATABASE, MAINTENANCE_DOCKER and BROKER_CLIENTS
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -40,6 +40,8 @@ struct ConfigFile {
     listen: Option<SocketAddr>,
     database: Option<PathBuf>,
     clients: Option<PathBuf>,
+    docker: Option<String>,
+    project: Option<String>,
 }
 
 pub struct Settings {
@@ -101,6 +103,18 @@ impl Settings {
         from_env
             .or(self.file.clients.clone())
             .unwrap_or_else(|| PathBuf::from("infra/clients.toml"))
+    }
+
+    // the Docker engine's read-only proxy, whose containers are watched; without one nothing is
+    pub fn docker(&self) -> Option<String> {
+        let from_env = std::env::var("MAINTENANCE_DOCKER").ok();
+
+        from_env.or(self.file.docker.clone())
+    }
+
+    // the compose project whose containers are watched
+    pub fn project(&self) -> String {
+        self.file.project.clone().unwrap_or_else(|| "scavenger".to_owned())
     }
 
     fn missing(&self, key: &'static str) -> Error {

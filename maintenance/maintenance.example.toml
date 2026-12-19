@@ -12,3 +12,8 @@ operator_chat = 123456789
 # listen = "127.0.0.1:7702"
 # database = "maintenance/data/maintenance.db"
 # clients = "infra/clients.toml"
+
+# The Docker engine's read-only proxy, and the compose project whose containers are watched. Without a proxy nothing
+# is; MAINTENANCE_DOCKER stands over it.
+# docker = "http://docker:2375"
+# project = "scavenger"

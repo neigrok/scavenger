@@ -32,10 +32,12 @@ counterparties/       one folder per counterparty, named after the source it sea
   telegram/             flea-market chats on Telegram, mirrored and read
   youtube/              reports from YouTube: what reviewers and owners say in videos, at the moment they say it
 maintenance/          keeps the operator's chat with the maintenance bot, for every service to tell and ask through
-  domain/               pure: questions and their answers, commands, the operator's words read against them
+  domain/               pure: questions and their answers, commands, the operator's words read against them, the
+                        watch that folds the services' troubles
   actions/              one file per action: tell, ask, hear what the operator writes or presses, read what was said
   store/                SQLite: questions, what was said to each service, commands
   chat/                 the maintenance bot: the operator's chat drawn and heard
+  docker/               the Docker engine, read only: what happens to the containers and what they log
   api/                  HTTP: one file per route, identity by the broker's tokens, errors
   app/                  the binary: config, wiring, the loop that hears the operator
 libs/                 what every bot shares

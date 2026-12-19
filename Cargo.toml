@@ -59,6 +59,7 @@ members = [
     "maintenance/actions",
     "maintenance/store",
     "maintenance/chat",
+    "maintenance/docker",
     "maintenance/api",
     "maintenance/app",
     "counterparties/shopper/domain",
@@ -125,6 +126,7 @@ maintenance-domain = { path = "maintenance/domain" }
 maintenance-actions = { path = "maintenance/actions" }
 maintenance-store = { path = "maintenance/store" }
 maintenance-chat = { path = "maintenance/chat" }
+maintenance-docker = { path = "maintenance/docker" }
 maintenance-api = { path = "maintenance/api" }
 researcher-actions = { path = "counterparties/researcher/actions" }
 researcher-domain = { path = "counterparties/researcher/domain" }
