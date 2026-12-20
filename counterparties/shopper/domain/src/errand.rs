@@ -416,8 +416,10 @@ impl Errand {
 
         let (errand, mut batch) =
             told.settled(now).kept_watching(now).since(&before, now).into_parts();
-        if let Fact::Answered { showing, .. } = fact {
-            batch.write(Write::Showing(showing.clone()));
+        if let Fact::Answered { showings, .. } = fact {
+            for showing in showings {
+                batch.write(Write::Showing(showing.clone()));
+            }
         }
         // a market is kept for every errand that names its segment, whatever this one is at by now
         if let Fact::MarketTold {
@@ -976,9 +978,9 @@ impl Errand {
         .at(Stage::Sifting(round))
     }
 
-    // what research concluded would do is looked for, by the checks and the notes it gave
+    // what research concluded would do is looked for, judged by the needs and the notes it gave
     fn researched(self, conclusion: &Conclusion, now: OffsetDateTime) -> Self {
-        let research = self.research.clone().unwrap_or_default().concluded(conclusion.guide());
+        let research = self.research.clone().unwrap_or_default().concluded(conclusion);
         let Ok(goal) = self.goal.changed(&conclusion.change()) else {
             unreachable!("research only adds to a goal, which is left with its brief at least");
         };
@@ -1212,11 +1214,12 @@ mod tests {
 
     use super::*;
     use crate::candidate::{Find, FindingPlace, ItemId};
-    use crate::goal::{Check, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight};
+    use crate::goal::{NewInquiry, NewWant, Terms, WantChange, WantNumber};
     use crate::message::MessageNumber;
+    use crate::needs::{Judged, Meets, Need, Weight};
     use crate::picks::{Fit, Pick};
     use crate::report::Claim;
-    use crate::research::{Conclusion, GuideLine};
+    use crate::research::{Assessment, Conclusion, GuideLine};
     use crate::search::CounterpartyId;
     use crate::showing::Showing;
 
@@ -1290,11 +1293,11 @@ mod tests {
         Fact::Answered {
             revision: errand.goal().revision(),
             round: 0,
-            showing: Showing::new(
+            showings: vec![Showing::new(
                 MessageId::new(TelegramId::new(1), errand.person(), MessageNumber::new(501)),
                 errand.id(),
                 Vec::new(),
-            ),
+            )],
         }
     }
 
@@ -1821,7 +1824,7 @@ mod tests {
                 Fact::Answered {
                     revision: 1,
                     round: 1,
-                    showing: Showing::new(
+                    showings: vec![Showing::new(
                         MessageId::new(
                             TelegramId::new(1),
                             errand.person(),
@@ -1829,7 +1832,7 @@ mod tests {
                         ),
                         errand.id(),
                         vec![CandidateNumber::new(3)],
-                    ),
+                    )],
                 },
             )],
         );
@@ -2243,7 +2246,7 @@ mod tests {
             "A used car in Dubai that costs little to own",
             &[],
             &[],
-            vec![Check::new("No accident history", Weight::Must)],
+            vec![Need::new("Never crashed", Weight::Must, "a used car")],
             "",
         )
         .unwrap();
@@ -2271,16 +2274,24 @@ mod tests {
             Terms::new(r#"{"want":"used Toyota Yaris"}"#),
         )
         .with_segment(Some(yaris.clone()));
+        let crashed = Need::new("Never crashed", Weight::Must, "a used car");
+        let serviced = Need::new("Serviced CVT", Weight::Must, "its CVT fails unserviced");
+        let assessment = Assessment::new(
+            "Toyota Yaris",
+            vec![Judged::new(
+                &serviced,
+                Meets::Partly,
+                "needs fluid every 40,000 km",
+            )],
+        );
         let conclusion = Conclusion::new(
             vec![GuideLine::new(
                 "The Yaris costs least to run",
                 vec![claim.clone()],
             )],
             vec![yaris_want],
-            vec![
-                Check::new("No accident history", Weight::Must),
-                Check::new("Serviced CVT", Weight::Must),
-            ],
+            vec![assessment.clone()],
+            vec![crashed, serviced],
             "Cheap to own matters most",
         );
         let concluded = Fact::Researched {
@@ -2303,7 +2314,11 @@ mod tests {
             datetime!(2026-01-01 10:00 UTC) + Duration::minutes(30)
         );
         assert!(errand.can_be_watched());
-        assert_eq!(searching.goal().checks().len(), 2);
+        assert_eq!(searching.goal().needs().len(), 2);
+        assert_eq!(
+            searching.research().map(Research::assessments),
+            Some(&[assessment][..])
+        );
         assert_eq!(searching.goal().notes(), "Cheap to own matters most");
         assert_eq!(
             guide.unwrap(),

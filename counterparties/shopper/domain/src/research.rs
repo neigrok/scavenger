@@ -1,4 +1,5 @@
-use crate::goal::{Check, GoalChange, NewWant};
+use crate::goal::{GoalChange, NewWant};
+use crate::needs::{Judged, Need};
 use crate::report::Claim;
 
 // one thing research found that bears on the choice, with the claims it rests on: a source is never a model's to write
@@ -25,12 +26,39 @@ impl GuideLine {
     }
 }
 
-// what research came to: the guide its person reads, what to look for, and what to check of each thing found
+// what research found of one thing it chose, need by need, which holds of every one of them on offer
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assessment {
+    // the want's name as research gave it
+    name: String,
+    judged: Vec<Judged>,
+}
+
+impl Assessment {
+    pub fn new(name: &str, judged: Vec<Judged>) -> Self {
+        Self {
+            name: name.to_owned(),
+            judged,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn judged(&self) -> &[Judged] {
+        &self.judged
+    }
+}
+
+// what research came to: the guide its person reads, what to look for and what was found of each, what they need, and
+// what else matters to them
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conclusion {
     guide: Vec<GuideLine>,
     wants: Vec<NewWant>,
-    checks: Vec<Check>,
+    assessments: Vec<Assessment>,
+    needs: Vec<Need>,
     notes: String,
 }
 
@@ -38,13 +66,15 @@ impl Conclusion {
     pub fn new(
         guide: Vec<GuideLine>,
         wants: Vec<NewWant>,
-        checks: Vec<Check>,
+        assessments: Vec<Assessment>,
+        needs: Vec<Need>,
         notes: &str,
     ) -> Self {
         Self {
             guide,
             wants,
-            checks,
+            assessments,
+            needs,
             notes: notes.to_owned(),
         }
     }
@@ -57,11 +87,15 @@ impl Conclusion {
         &self.wants
     }
 
-    // what it makes of the goal: the wants are added, and the checks and the notes are given anew
+    pub fn assessments(&self) -> &[Assessment] {
+        &self.assessments
+    }
+
+    // what it makes of the goal: the wants are added, and the needs and the notes are given anew
     pub fn change(&self) -> GoalChange {
         GoalChange {
             added: self.wants.clone(),
-            checks: Some(self.checks.clone()),
+            needs: Some(self.needs.clone()),
             notes: Some(self.notes.clone()),
             ..GoalChange::default()
         }
@@ -74,6 +108,7 @@ impl Conclusion {
 pub struct Research {
     // once it concluded
     guide: Option<Vec<GuideLine>>,
+    assessments: Vec<Assessment>,
 }
 
 impl Research {
@@ -82,17 +117,22 @@ impl Research {
     }
 
     // research as it was kept
-    pub fn restored(guide: Option<Vec<GuideLine>>) -> Self {
-        Self { guide }
+    pub fn restored(guide: Option<Vec<GuideLine>>, assessments: Vec<Assessment>) -> Self {
+        Self { guide, assessments }
     }
 
-    pub fn concluded(self, guide: &[GuideLine]) -> Self {
+    pub fn concluded(self, conclusion: &Conclusion) -> Self {
         Self {
-            guide: Some(guide.to_vec()),
+            guide: Some(conclusion.guide.clone()),
+            assessments: conclusion.assessments.clone(),
         }
     }
 
     pub fn guide(&self) -> Option<&[GuideLine]> {
         self.guide.as_deref()
+    }
+
+    pub fn assessments(&self) -> &[Assessment] {
+        &self.assessments
     }
 }

@@ -4,6 +4,7 @@ use shopper_domain::goal::{Goal, Want};
 use shopper_domain::market::MarketText;
 use shopper_domain::picks::{Glance, Picks};
 use shopper_domain::report::Report;
+use shopper_domain::research::Research;
 
 // a candidate as a model reads it: the wants it was found for, and its text as its counterparty delivered it
 pub struct Thing<'a> {
@@ -62,6 +63,8 @@ pub struct Case<'a> {
     turned_down: Vec<&'a Candidate>,
     // what those who don't sell such things say of them
     reports: Vec<&'a Report>,
+    // what research found of the things it chose, when it chose them
+    research: Option<&'a Research>,
     // what such things are offered for
     markets: Vec<SegmentMarket<'a>>,
     // in a round of a watch, the things found since the person was shown the others
@@ -75,6 +78,7 @@ impl<'a> Case<'a> {
             things,
             turned_down,
             reports: Vec::new(),
+            research: None,
             markets: Vec::new(),
             news: Vec::new(),
         }
@@ -82,6 +86,10 @@ impl<'a> Case<'a> {
 
     pub fn with_reports(self, reports: Vec<&'a Report>) -> Self {
         Self { reports, ..self }
+    }
+
+    pub fn with_research(self, research: Option<&'a Research>) -> Self {
+        Self { research, ..self }
     }
 
     pub fn with_markets(self, markets: Vec<SegmentMarket<'a>>) -> Self {
@@ -106,6 +114,10 @@ impl<'a> Case<'a> {
 
     pub fn reports(&self) -> &[&'a Report] {
         &self.reports
+    }
+
+    pub fn research(&self) -> Option<&'a Research> {
+        self.research
     }
 
     pub fn markets(&self) -> &[SegmentMarket<'a>] {

@@ -69,14 +69,15 @@ mod tests {
     use shopper_domain::errand::{Errand, Stage};
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{
-        Check, Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
+        Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber,
     };
     use shopper_domain::market::{Market, Segment};
     use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::needs::{Judged, Meets, Need, Weight};
     use shopper_domain::people::TelegramId;
-    use shopper_domain::picks::{Checked, Fit, Glance, PassedOver, Pick, Picks, Standing, Warning};
+    use shopper_domain::picks::{Fit, Glance, PassedOver, Pick, Picks, Warning};
     use shopper_domain::report::{Answered, Claim, Report};
-    use shopper_domain::research::{Conclusion, GuideLine};
+    use shopper_domain::research::{Assessment, Conclusion, GuideLine};
     use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::showing::{LiveMessage, Showing};
     use shopper_domain::step::{Step, StepState, Trouble};
@@ -124,10 +125,10 @@ mod tests {
                 terms: None,
                 segment: Some(sofas.clone()),
             }],
-            checks: Some(vec![
-                Check::new("No sharp edges", Weight::Safety),
-                Check::new("Fits a wall of 2 m", Weight::Must),
-                Check::new("Washable cover", Weight::Nice),
+            needs: Some(vec![
+                Need::new("No sharp edges", Weight::Safety, "a toddler at home"),
+                Need::new("Fits a wall of 2 m", Weight::Must, "the wall is 2 m"),
+                Need::new("Washable cover", Weight::Nice, ""),
             ]),
             notes: Some("No leather".to_owned()),
             inquiries_added: ["Grey sofa", "Blue sofa"]
@@ -164,10 +165,11 @@ mod tests {
             .with_price(Some("900 AED"))
             .with_market(Some("300 AED under 3 like ones"))
             .with_speaks_against(Some("No photos of the back"))
-            .with_checks(vec![
-                Checked::new("No sharp edges", Standing::Shown(recall.clone())),
-                Checked::new("Fits a wall of 2 m", Standing::Claimed),
-                Checked::new("Washable cover", Standing::Unknown),
+            .with_judged(vec![
+                Judged::new(&sofa.goal().needs()[0], Meets::Yes, "round corners")
+                    .with_source(Some(recall.clone())),
+                Judged::new(&sofa.goal().needs()[1], Meets::Partly, "2 m to the last cm"),
+                Judged::new(&sofa.goal().needs()[2], Meets::Unknown, ""),
             ]);
         let sold = || vec![PassedOver::new("Sold", vec![CandidateNumber::new(2)])];
         let facts = [
@@ -225,7 +227,10 @@ mod tests {
                 Fact::Answered {
                     revision: 2,
                     round: 0,
-                    showing: Showing::new(message(501), sofa.id(), vec![first]),
+                    showings: vec![
+                        Showing::new(message(501), sofa.id(), vec![first]),
+                        Showing::new(message(502), sofa.id(), vec![first]),
+                    ],
                 },
             ],
         ]
@@ -280,7 +285,10 @@ mod tests {
         assert_eq!(errands.recent(john, 5).await.unwrap(), [sofa.clone()]);
         assert_eq!(
             database.showings().recent(john, 5).await.unwrap(),
-            [Showing::new(message(501), sofa.id(), vec![first])]
+            [
+                Showing::new(message(501), sofa.id(), vec![first]),
+                Showing::new(message(502), sofa.id(), vec![first]),
+            ]
         );
     }
 
@@ -298,7 +306,11 @@ mod tests {
             "A sofa for a family with a big dog",
             &[],
             &[],
-            vec![Check::new("No sharp edges", Weight::Safety)],
+            vec![Need::new(
+                "No sharp edges",
+                Weight::Safety,
+                "a toddler at home",
+            )],
             "",
         )
         .unwrap();
@@ -316,10 +328,19 @@ mod tests {
         );
         let want = NewWant::new("Leather sofa", Terms::new(r#"{"want":"leather sofa"}"#))
             .with_segment(Some(sofas));
+        let scratch_proof = Need::new("Scratch-proof", Weight::Must, "a big dog");
+        let leather = Assessment::new(
+            "Leather sofa",
+            vec![
+                Judged::new(&scratch_proof, Meets::Partly, "scuffs, but lasts")
+                    .with_source(Some(claim.clone())),
+            ],
+        );
         let conclusion = Conclusion::new(
             vec![GuideLine::new("Leather lasts", vec![claim])],
             vec![want],
-            vec![Check::new("Scratch-proof", Weight::Must)],
+            vec![leather],
+            vec![scratch_proof],
             "A big dog",
         );
         let research = sofa.id().research_order();

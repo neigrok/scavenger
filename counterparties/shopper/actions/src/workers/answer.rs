@@ -1,22 +1,18 @@
-use std::collections::HashMap;
-
 use counterparty::placing::port::Broker;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::{Errand, Stage};
 use shopper_domain::fact::Fact;
-use shopper_domain::message::MessageId;
 use shopper_domain::picks::{Ending, Pick};
 use shopper_domain::search::{Search, Sought, Source, SourceState};
-use shopper_domain::showing::Showing;
 use shopper_domain::step::Trouble;
 use shopper_domain::watch::Round;
 use tracing::warn;
 
-use crate::chat::{Chat, ChatError, Photo};
+use crate::chat::Chat;
 use crate::findings::Findings;
 use crate::workers::work::{broker_trouble, chat_trouble};
 
-// tells a person what their errand came to, in a message of its own
+// tells a person what their errand came to, in messages of their own
 pub struct Answer<'a> {
     findings: Findings<'a>,
     chat: &'a dyn Chat,
@@ -77,40 +73,23 @@ impl<'a> Answer<'a> {
         let candidates = candidates.collect::<Vec<_>>();
         let photos = self.findings.photos(&candidates).await.map_err(broker_trouble)?;
 
-        let message = match self.show(errand, answering, ending, &photos).await {
-            // one photo Telegram won't take would keep the whole answer back
-            Err(ChatError::Refused { reason, .. }) if !photos.is_empty() => {
-                warn!(errand = %errand.id(), reason, "the picks go out without their photos");
-                self.show(errand, answering, ending, &HashMap::new()).await
-            }
-            shown => shown,
-        };
-        let message = message.map_err(chat_trouble)?;
-
-        Ok(Fact::Answered {
-            revision,
-            round,
-            showing: Showing::new(message, errand.id(), shown),
-        })
-    }
-
-    // the first answer whole, or what a round of its watch found
-    async fn show(
-        &self,
-        errand: &Errand,
-        answering: &Round,
-        ending: &Ending,
-        photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError> {
-        match (answering, ending) {
+        // the first answer whole, or what a round of its watch found
+        let showings = match (answering, ending) {
             (Round::News { .. }, Ending::Picked(picks)) => {
-                self.chat.show_news(errand, answering, picks, photos).await
+                self.chat.show_news(errand, answering, picks, &photos).await
             }
             (
                 Round::News { .. },
                 Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed,
             )
-            | (Round::First, _) => self.chat.show_ending(errand, ending, photos).await,
-        }
+            | (Round::First, _) => self.chat.show_ending(errand, ending, &photos).await,
+        };
+        let showings = showings.map_err(chat_trouble)?;
+
+        Ok(Fact::Answered {
+            revision,
+            round,
+            showings,
+        })
     }
 }

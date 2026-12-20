@@ -1,6 +1,6 @@
 use order_content::terms::SegmentIn;
-use researcher_domain::brief::{Brief, Check, Weight};
-use researcher_domain::conclusion::{Conclusion, GuideLine, Want};
+use researcher_domain::brief::{Brief, Need, Weight};
+use researcher_domain::conclusion::{Conclusion, GuideLine, Judged, Want};
 use researcher_domain::dossier::{Answered, Claim, Report};
 use researcher_domain::lookups::{Inquiry, Lookups, Market};
 use serde::{Deserialize, Serialize};
@@ -20,15 +20,17 @@ struct BriefExtraIn {
     #[serde(default)]
     brief: String,
     #[serde(default)]
-    checks: Vec<CheckIn>,
+    needs: Vec<NeedIn>,
     #[serde(default)]
     notes: String,
 }
 
 #[derive(Deserialize)]
-struct CheckIn {
+struct NeedIn {
     what: String,
     weight: WeightIn,
+    #[serde(default)]
+    why: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -41,20 +43,20 @@ enum WeightIn {
 
 impl BriefIn {
     pub fn brief(&self) -> Brief {
-        let checks = self.extra.checks.iter().map(|check| {
-            let weight = match check.weight {
+        let needs = self.extra.needs.iter().map(|need| {
+            let weight = match need.weight {
                 WeightIn::Safety => Weight::Safety,
                 WeightIn::Must => Weight::Must,
                 WeightIn::Nice => Weight::Nice,
             };
 
-            Check::new(&check.what, weight)
+            Need::new(&need.what, weight, &need.why)
         });
 
         Brief::new(
             &self.want,
             &self.extra.brief,
-            checks.collect(),
+            needs.collect(),
             &self.extra.notes,
         )
     }
@@ -197,7 +199,7 @@ pub struct ResearchOut<'a> {
     about: &'a str,
     guide: Vec<GuideLineOut<'a>>,
     wants: Vec<WantOut<'a>>,
-    checks: Vec<CheckOut<'a>>,
+    needs: Vec<NeedOut<'a>>,
     notes: &'a str,
 }
 
@@ -220,12 +222,23 @@ struct WantOut<'a> {
     name: &'a str,
     terms: &'a RawValue,
     segment: Option<&'a RawValue>,
+    judged: Vec<JudgedOut<'a>>,
 }
 
 #[derive(Serialize)]
-struct CheckOut<'a> {
+struct NeedOut<'a> {
     what: &'a str,
     weight: &'static str,
+    why: &'a str,
+}
+
+#[derive(Serialize)]
+struct JudgedOut<'a> {
+    // the need's `what`
+    need: &'a str,
+    meets: &'static str,
+    why: &'a str,
+    claim: Option<ClaimOut<'a>>,
 }
 
 impl<'a> ResearchOut<'a> {
@@ -237,18 +250,20 @@ impl<'a> ResearchOut<'a> {
                 name: want.name(),
                 terms: serde_json::from_str(want.terms())?,
                 segment,
+                judged: want.judged().iter().map(JudgedOut::from).collect(),
             })
         });
-        let checks = conclusion.checks().iter().map(|check| CheckOut {
-            what: check.what(),
-            weight: check.weight().name(),
+        let needs = conclusion.needs().iter().map(|need| NeedOut {
+            what: need.what(),
+            weight: need.weight().name(),
+            why: need.why(),
         });
 
         Ok(Self {
             about: brief.want(),
             guide: conclusion.guide().iter().map(GuideLineOut::from).collect(),
             wants: wants.collect::<Result<_, serde_json::Error>>()?,
-            checks: checks.collect(),
+            needs: needs.collect(),
             notes: conclusion.notes(),
         })
     }
@@ -256,16 +271,31 @@ impl<'a> ResearchOut<'a> {
 
 impl<'a> From<&'a GuideLine> for GuideLineOut<'a> {
     fn from(line: &'a GuideLine) -> Self {
-        let claims = line.sources().iter().map(|claim| ClaimOut {
+        Self {
+            says: line.says(),
+            claims: line.sources().iter().map(ClaimOut::from).collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a Judged> for JudgedOut<'a> {
+    fn from(judged: &'a Judged) -> Self {
+        Self {
+            need: judged.need().what(),
+            meets: judged.meets().name(),
+            why: judged.why(),
+            claim: judged.source().map(ClaimOut::from),
+        }
+    }
+}
+
+impl<'a> From<&'a Claim> for ClaimOut<'a> {
+    fn from(claim: &'a Claim) -> Self {
+        Self {
             says: claim.says(),
             who: claim.who(),
             when: claim.when(),
             url: claim.url(),
-        });
-
-        Self {
-            says: line.says(),
-            claims: claims.collect(),
         }
     }
 }

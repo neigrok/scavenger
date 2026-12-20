@@ -3,12 +3,13 @@ use std::collections::HashMap;
 use shopper_actions::chat::{Button, Photo};
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
-use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Standing, Warning};
+use shopper_domain::needs::Meets;
+use shopper_domain::picks::{Ending, Pick, Picks, Warning};
 use shopper_domain::progress::{
     InquiryProgress, Look, MarketLook, MarketProgress, Phase, Progress, ResearchLook, SourceLook,
     SourceProgress, WantProgress, WatchProgress,
 };
-use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::report::{Claim, Report};
 use shopper_domain::research::{GuideLine, Research};
 use shopper_domain::watch::Round;
 use telegram_bot::messages::{Button as BotButton, Upload};
@@ -26,8 +27,8 @@ const UNWATCH: &str = "unwatch";
 const LIKED: &str = "liked";
 const DISLIKED: &str = "disliked";
 
-// how many reasons not to pick the others are told, those of the nearest misses: the rest only would tire their reader
-const REASONS: usize = 8;
+// how many reasons not to pick the others are told, those of the nearest misses
+const REASONS: usize = 5;
 
 pub fn button_data(button: Button) -> String {
     match button {
@@ -124,20 +125,21 @@ pub fn progress_page(progress: &Progress) -> Page {
         tasks.push(Task::new(&choosing, false));
     }
 
-    let checks = progress.checks().iter().map(|check| check.what()).collect::<Vec<_>>();
-    let checks = match checks.is_empty() {
-        true => None,
-        false => Some(Span::Italic(format!("I'll check: {}", checks.join("; ")))),
+    // what each thing found is judged by, so they can say at once what is wrong with it
+    let needs = progress.needs().iter().map(|need| match need.why() {
+        "" => Block::plain(&format!("• {}", need.what())),
+        why => Block::plain(&format!("• {}, as {why}", need.what())),
+    });
+    let needs = match progress.needs().is_empty() {
+        true => Vec::new(),
+        false => [Block::plain("What you need of it:")].into_iter().chain(needs).collect(),
     };
+    let stop = BotButton::press("Stop", &button_data(Button::Stop));
 
     let page = Page::new()
         .with_block(Block::Heading(title.to_owned()))
         .with_block(Block::Checklist(tasks));
-    let page = match checks {
-        Some(checks) => page.with_block(Block::Paragraph(vec![checks])),
-        None => page,
-    };
-    let stop = BotButton::press("Stop", &button_data(Button::Stop));
+    let page = needs.into_iter().fold(page, Page::with_block);
 
     page.with_block(Block::Buttons(vec![stop]))
 }
@@ -270,14 +272,10 @@ fn market_task(market: &MarketProgress, is_one: bool) -> Task {
     }
 }
 
-// what an errand came to: the advice and what to know before buying, then the few picked, each with what it takes to
-// choose, why not the others, and what all of it rests on
-pub fn ending_page(
-    errand: &Errand,
-    ending: &Ending,
-    photos: &HashMap<CandidateNumber, Photo>,
-) -> Page {
-    let page = Page::new().with_block(Block::Heading(errand.goal().title().to_owned()));
+// what an errand came to, in plain words: the advice and what to know before buying, why these were looked for and why
+// not the others. Each pick follows in a message of its own
+pub fn ending_page(errand: &Errand, ending: &Ending) -> Page {
+    let page = Page::new().with_block(Block::plain(errand.goal().title()));
 
     let picks = match ending {
         Ending::Picked(picks) => picks,
@@ -349,44 +347,80 @@ pub fn ending_page(
         }
     };
 
-    let page = match (picks.advice(), picks.picks()) {
-        ("", _) => page.with_block(Block::plain("Of all I found, nothing would do.")),
-        (advice, _) => page.with_block(Block::plain(advice)),
+    let page = match picks.advice() {
+        "" => page.with_block(Block::plain("Of all I found, nothing would do.")),
+        advice => page.with_block(Block::plain(advice)),
     };
     let page = picks.warnings().iter().map(warning_block).fold(page, Page::with_block);
-    let page = (1..).zip(picks.picks()).fold(page, |page, (place, pick)| {
-        pick_blocks(errand, place, pick, photos).into_iter().fold(page, Page::with_block)
-    });
 
     let guide = errand.research().and_then(Research::guide).unwrap_or_default();
-    let folds = [
-        guide_block(guide),
-        passed_over_block(picks),
-        said_block(&errand.reports()),
-    ];
-    let folds = folds.into_iter().flatten().collect::<Vec<_>>();
-    let page = match folds.is_empty() {
-        true => page,
-        false => folds.into_iter().fold(page.with_block(Block::Divider), Page::with_block),
-    };
+    let page = guide_blocks(guide).into_iter().fold(page, Page::with_block);
+    let page = passed_over_blocks(picks).into_iter().fold(page, Page::with_block);
 
     watch_block(errand).into_iter().fold(page, Page::with_block)
 }
 
-// what a round of an errand's watch found that beats what its person had: each new pick as picks are shown, at the
-// place it took, with what is new to know, and the picks as they now are a press away
-pub fn news_page(
-    errand: &Errand,
-    round: &Round,
-    picks: &Picks,
-    photos: &HashMap<CandidateNumber, Photo>,
-) -> Page {
+// one pick as a message of its own: its photo, what it is and costs, how well it meets their needs out of 100 and why,
+// need by need with whose word it is, what speaks for and against it, and the buttons to open and mark it
+pub fn pick_page(errand: &Errand, place: usize, pick: &Pick, photo: Option<&Photo>) -> Page {
+    let price = match (pick.price(), pick.market()) {
+        (Some(price), Some(market)) => format!("{price} ({market})"),
+        (Some(price), None) => price.to_owned(),
+        (None, _) => "no price given".to_owned(),
+    };
+    let named = Block::plain(&format!("{place}. {} · {price}", pick.name()));
+    let score =
+        pick.score().map(|score| Block::plain(&format!("Meets your needs: {}/100", score.value())));
+
+    let judged = pick.judged().iter().map(|judged| {
+        let mark = match judged.meets() {
+            Meets::Yes => "✓",
+            Meets::Partly => "~",
+            Meets::No => "✗",
+            Meets::Unknown => "?",
+        };
+        let why = match (judged.meets(), judged.why()) {
+            (Meets::Unknown, "") => "nobody says",
+            (_, why) => why,
+        };
+        let line = match why {
+            "" => format!("{mark} {}", judged.need().what()),
+            why => format!("{mark} {}: {why}", judged.need().what()),
+        };
+
+        match judged.source() {
+            Some(claim) => {
+                Block::Paragraph(vec![Span::Plain(format!("{line} ")), source_link(claim)])
+            }
+            None => Block::plain(&line),
+        }
+    });
+
+    let speaks_for = Block::plain(&format!("+ {}", pick.speaks_for()));
+    let speaks_against = pick.speaks_against().map(|against| Block::plain(&format!("− {against}")));
+    let candidate = errand.candidate(pick.candidate());
+
+    photo
+        .map(photo_block)
+        .into_iter()
+        .chain([named])
+        .chain(score)
+        .chain(judged)
+        .chain([speaks_for])
+        .chain(speaks_against)
+        .chain(candidate.map(candidate_buttons))
+        .fold(Page::new(), Page::with_block)
+}
+
+// what a round of an errand's watch found that beats what its person had, in plain words: what is new to know, and the
+// picks as they now are. Each new pick follows in a message of its own
+pub fn news_page(errand: &Errand, round: &Round, picks: &Picks) -> Page {
     let title = errand.goal().title();
     let heading = match round.newcomers(picks).len() {
         1 => format!("🔔 {title}: a new one"),
         news => format!("🔔 {title}: {news} new ones"),
     };
-    let page = Page::new().with_block(Block::Heading(heading));
+    let page = Page::new().with_block(Block::plain(&heading));
     let page = match picks.advice() {
         "" => page,
         advice => page.with_block(Block::plain(advice)),
@@ -398,16 +432,17 @@ pub fn news_page(
         warnings.filter(|warning| warned.iter().all(|before| before.text() != warning.text()));
     let page = warnings.map(warning_block).fold(page, Page::with_block);
 
-    let news =
-        (1..).zip(picks.picks()).filter(|(_, pick)| round.news().contains(&pick.candidate()));
-    let page = news.fold(page, |page, (place, pick)| {
-        pick_blocks(errand, place, pick, photos).into_iter().fold(page, Page::with_block)
-    });
-
     let picked = (1..).zip(picks.picks()).map(|(place, pick)| {
         let price = pick.price().unwrap_or("no price given");
-        Block::plain(&format!("{place}. {} · {price}", pick.name()))
+        let score = pick.score().map(|score| format!(" · {}/100", score.value()));
+        Block::plain(&format!(
+            "{place}. {} · {price}{}",
+            pick.name(),
+            score.unwrap_or_default()
+        ))
     });
+    let picked = [Block::plain("Your picks now:")].into_iter().chain(picked);
+
     let is_picked =
         |pick: &&Pick| picks.picks().iter().any(|now| now.candidate() == pick.candidate());
     let before = round.picks_before().map_or(&[][..], Picks::picks);
@@ -420,10 +455,7 @@ pub fn news_page(
         ))),
     };
 
-    page.with_block(Block::Divider).with_block(Block::Fold {
-        summary: format!("Your picks now: {}", picks.picks().len()),
-        blocks: picked.chain(dropped).collect(),
-    })
+    picked.chain(dropped).fold(page, Page::with_block)
 }
 
 fn warning_block(warning: &Warning) -> Block {
@@ -444,80 +476,53 @@ fn watch_block(errand: &Errand) -> Option<Block> {
     Some(Block::Buttons(vec![watch]))
 }
 
-// a question answered: each thing asked in short, with who says so a press away
+// a question answered: each thing asked in short, with who says so
 fn told_blocks(report: &Report, is_one_of_several: bool) -> Vec<Block> {
-    let about = Block::Paragraph(vec![Span::Bold(report.about().to_owned())]);
+    let about = Block::plain(report.about());
     let about = [about].into_iter().filter(|_| is_one_of_several);
 
     let answers = report.answers().iter().flat_map(|answered| {
         let in_short = answered.in_short().unwrap_or("I found nothing on this.");
-        let question = Block::Paragraph(vec![Span::Bold(answered.question().to_owned())]);
-        let claims = answered.claims();
-        let sources = match claims.is_empty() {
-            true => None,
-            false => Some(Block::Fold {
-                summary: format!("Who says so: {}", claims.len()),
-                blocks: claims.iter().map(claim_block).collect(),
-            }),
-        };
+        let told = [Block::plain(answered.question()), Block::plain(in_short)];
 
-        [question, Block::plain(in_short)].into_iter().chain(sources)
+        told.into_iter().chain(sources_block("Who says so:", answered.claims()))
     });
 
     about.chain(answers).collect()
 }
 
 // why research chose what was looked for, each line with who says so
-fn guide_block(guide: &[GuideLine]) -> Option<Block> {
+fn guide_blocks(guide: &[GuideLine]) -> Vec<Block> {
     if guide.is_empty() {
+        return Vec::new();
+    }
+
+    let lines = guide.iter().map(|line| {
+        let says = Span::Plain(format!("• {}", line.says()));
+        let sources = line
+            .sources()
+            .iter()
+            .flat_map(|claim| [Span::Plain(" ".to_owned()), source_link(claim)]);
+
+        Block::Paragraph([says].into_iter().chain(sources).collect())
+    });
+
+    [Block::plain("Why I looked for these:")].into_iter().chain(lines).collect()
+}
+
+// a line of who says so, each a link to where they say it
+fn sources_block(lead: &str, claims: &[Claim]) -> Option<Block> {
+    if claims.is_empty() {
         return None;
     }
 
-    let line = |line: &GuideLine| {
-        let mut spans = vec![Span::Plain(format!("• {}", line.says()))];
-        for (place, claim) in line.sources().iter().enumerate() {
-            let between = match place {
-                0 => " ",
-                _ => ", ",
-            };
-            spans.push(Span::Plain(between.to_owned()));
-            spans.push(source_link(claim));
-        }
-
-        Block::Paragraph(spans)
-    };
-
-    Some(Block::Fold {
-        summary: "Why I looked for these".to_owned(),
-        blocks: guide.iter().map(line).collect(),
-    })
-}
-
-// all that was said of such things, for whoever wants to see what the picks rest on
-fn said_block(reports: &[&Report]) -> Option<Block> {
-    let count = reports.iter().map(|report| report.claims().count()).sum::<usize>();
-    if count == 0 {
-        return None;
+    let mut spans = vec![Span::Plain(lead.to_owned())];
+    for claim in claims {
+        spans.push(Span::Plain(" ".to_owned()));
+        spans.push(source_link(claim));
     }
 
-    let answered = |answered: &Answered| {
-        let question = Block::Paragraph(vec![Span::Bold(answered.question().to_owned())]);
-        [question].into_iter().chain(answered.claims().iter().map(claim_block)).collect::<Vec<_>>()
-    };
-    let answers = reports.iter().flat_map(|report| report.answers());
-    let answers = answers.filter(|answered| !answered.claims().is_empty());
-
-    Some(Block::Fold {
-        summary: format!("What owners and tests say: {count}"),
-        blocks: answers.flat_map(answered).collect(),
-    })
-}
-
-fn claim_block(claim: &Claim) -> Block {
-    Block::Paragraph(vec![
-        Span::Plain(format!("• {} ", claim.says())),
-        source_link(claim),
-    ])
+    Some(Block::Paragraph(spans))
 }
 
 fn source_link(claim: &Claim) -> Span {
@@ -532,80 +537,32 @@ fn source_link(claim: &Claim) -> Span {
     }
 }
 
-fn pick_blocks(
-    errand: &Errand,
-    place: usize,
-    pick: &Pick,
-    photos: &HashMap<CandidateNumber, Photo>,
-) -> Vec<Block> {
-    let number = pick.candidate();
-    let candidate = errand.candidate(number);
-
-    let name = Span::Bold(format!("{place}. {}", pick.name()));
-    let price = match (pick.price(), pick.market()) {
-        (Some(price), Some(market)) => format!("{price} ({market})"),
-        (Some(price), None) => price.to_owned(),
-        (None, _) => "no price given".to_owned(),
-    };
-    let speaks_against = pick.speaks_against().map(|against| Block::plain(&format!("− {against}")));
-
-    let shown = pick.checks().iter().filter_map(|checked| match checked.standing() {
-        Standing::Shown(claim) => Some(Block::Paragraph(vec![
-            Span::Italic(format!("Shown: {} ", checked.what())),
-            source_link(claim),
-        ])),
-        Standing::Claimed | Standing::Unknown => None,
-    });
-    let checked = |standing: &Standing| {
-        let checks = pick.checks().iter().filter(|checked| checked.standing() == standing);
-        checks.map(|checked| checked.what()).collect::<Vec<_>>().join("; ")
-    };
-    let checks = [
-        ("The seller says", checked(&Standing::Claimed)),
-        ("Not said", checked(&Standing::Unknown)),
-    ]
-    .into_iter()
-    .filter(|(_, what)| !what.is_empty())
-    .map(|(said, what)| Block::Paragraph(vec![Span::Italic(format!("{said}: {what}"))]));
-
-    [Block::Divider]
-        .into_iter()
-        .chain(photos.get(&number).map(photo_block))
-        .chain([
-            Block::Paragraph(vec![name, Span::Plain(format!(" · {price}"))]),
-            Block::plain(&format!("+ {}", pick.speaks_for())),
-        ])
-        .chain(speaks_against)
-        .chain(shown)
-        .chain(checks)
-        .chain(candidate.map(candidate_buttons))
-        .collect()
-}
-
-fn passed_over_block(picks: &Picks) -> Option<Block> {
+// why not the others, the nearest misses first: the rest only would tire their reader
+fn passed_over_blocks(picks: &Picks) -> Vec<Block> {
     let count = picks.passed_over().iter().map(|passed| passed.candidates().len()).sum::<usize>();
     if count == 0 {
-        return None;
+        return Vec::new();
     }
 
-    let line = |passed: &PassedOver| {
-        Block::plain(&format!("{}: {}", passed.why(), passed.candidates().len()))
-    };
     let (nearest, others) = picks.passed_over().split_at(picks.passed_over().len().min(REASONS));
+    let nearest = nearest.iter().map(|passed| {
+        Block::plain(&format!(
+            "• {}: {}",
+            passed.why(),
+            passed.candidates().len()
+        ))
+    });
     let others = others.iter().map(|passed| passed.candidates().len()).sum::<usize>();
     let others = match others {
         0 => None,
-        others => Some(Block::plain(&format!("Further off: {others}"))),
+        others => Some(Block::plain(&format!("• further off: {others}"))),
     };
-    let summary = match picks.picks().is_empty() {
-        true => format!("Why none of the {count}"),
-        false => format!("Why not the other {count}"),
+    let lead = match picks.picks().is_empty() {
+        true => Block::plain(&format!("Why none of the {count}:")),
+        false => Block::plain(&format!("Why not the other {count}:")),
     };
 
-    Some(Block::Fold {
-        summary,
-        blocks: nearest.iter().map(line).chain(others).collect(),
-    })
+    [lead].into_iter().chain(nearest).chain(others).collect()
 }
 
 // things on offer by their sellers' titles, with nothing said of them
@@ -614,13 +571,10 @@ pub fn candidates_page(
     photos: &HashMap<CandidateNumber, Photo>,
 ) -> Page {
     let blocks = candidates.iter().flat_map(|candidate| {
-        let title = Span::Bold(candidate.find().title().to_owned());
+        let title = Block::plain(candidate.find().title());
         let photo = photos.get(&candidate.number()).map(photo_block);
 
-        photo
-            .into_iter()
-            .chain([Block::Paragraph(vec![title]), candidate_buttons(candidate)])
-            .collect::<Vec<_>>()
+        photo.into_iter().chain([title, candidate_buttons(candidate)]).collect::<Vec<_>>()
     });
 
     blocks.fold(Page::new(), Page::with_block)
@@ -652,10 +606,12 @@ mod tests {
     use shopper_domain::errand::Stage;
     use shopper_domain::fact::Fact;
     use shopper_domain::goal::{
-        Check, Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
+        Goal, GoalChange, NewInquiry, NewWant, Terms, WantChange, WantNumber,
     };
     use shopper_domain::market::Segment;
-    use shopper_domain::picks::{Checked, Fit, Glance};
+    use shopper_domain::needs::{Judged, Need, Weight};
+    use shopper_domain::picks::{Fit, Glance, PassedOver};
+    use shopper_domain::report::Answered;
     use shopper_domain::research::Conclusion;
     use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::step::Work;
@@ -724,15 +680,15 @@ mod tests {
     fn sofa_errand(wants: &[&str]) -> Errand {
         let (errand, _) = errand(100, 1, wants).started().into_parts();
         let now = errand.started_at();
-        let checks = GoalChange {
-            checks: Some(vec![
-                Check::new("fits a wall of 2 m", Weight::Must),
-                Check::new("washable cover", Weight::Nice),
+        let needs = GoalChange {
+            needs: Some(vec![
+                Need::new("fits a wall of 2 m", Weight::Must, "the wall is 2 m"),
+                Need::new("washable cover", Weight::Nice, ""),
             ]),
             ..GoalChange::default()
         };
 
-        errand.changed(&checks, now).unwrap().into_parts().0
+        errand.changed(&needs, now).unwrap().into_parts().0
     }
 
     fn counterparties(titles: &[&str]) -> Vec<(CounterpartyId, String)> {
@@ -798,7 +754,9 @@ mod tests {
                 "# sofa",
                 "[ ] Asking around…",
                 "[ ] Choosing the best few",
-                "_I'll check: fits a wall of 2 m; washable cover_",
+                "What you need of it:",
+                "• fits a wall of 2 m, as the wall is 2 m",
+                "• washable cover",
                 "[Stop stop]",
             ]
         );
@@ -862,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_is_answered_in_short_with_who_says_so_folded_under_it() {
+    fn a_question_is_answered_in_short_with_who_says_so_under_it() {
         let sofa = sofa_errand(&["sofa"]);
         let inquiry = NewInquiry::new("Grey sofa", &questions());
         let goal = Goal::new("Does it last?", "", &[], &[inquiry], Vec::new(), "").unwrap();
@@ -884,8 +842,8 @@ mod tests {
             ],
         );
 
-        let answer = ending_page(&told, &Ending::Told, &HashMap::new());
-        let nothing = ending_page(&asking, &Ending::NothingFound, &HashMap::new());
+        let answer = ending_page(&told, &Ending::Told);
+        let nothing = ending_page(&asking, &Ending::NothingFound);
 
         assert_eq!(
             lines(progress_page(&Progress::new(&asking)).blocks()),
@@ -898,19 +856,18 @@ mod tests {
         assert_eq!(
             lines(answer.blocks()),
             [
-                "# Does it last?",
-                "*What breaks?*",
+                "Does it last?",
+                "What breaks?",
                 "The legs.",
-                "> Who says so: 1",
-                "> • The legs come off. [A test, Jan 2026 https://example.com/tests/1]",
-                "*Is it washable?*",
+                "Who says so: [A test, Jan 2026 https://example.com/tests/1]",
+                "Is it washable?",
                 "I found nothing on this.",
             ]
         );
         assert_eq!(
             lines(nothing.blocks()),
             [
-                "# Does it last?",
+                "Does it last?",
                 "I looked, and found nothing said of it.",
                 "Ask me another way, and I'll look again.",
             ]
@@ -937,30 +894,35 @@ mod tests {
             ],
         );
 
-        let sturdy = Checked::new("sturdy", Standing::Shown(legs()));
-        let pick =
-            Pick::new(CandidateNumber::new(1), "Grey sofa", "It fits").with_checks(vec![sturdy]);
-        let picks = Picks::new("Take it.", vec![pick], Vec::new())
+        let needs = errand.goal().needs();
+        let pick = Pick::new(CandidateNumber::new(1), "Grey sofa", "It fits").with_judged(vec![
+            Judged::new(&needs[0], Meets::Yes, "1.9 m wide"),
+            Judged::new(&needs[1], Meets::Partly, "only the cushions").with_source(Some(legs())),
+        ]);
+        let picks = Picks::new("Take it.", vec![pick.clone()], Vec::new())
             .with_warnings(vec![Warning::new("Look at the legs.", legs())]);
 
-        let page = ending_page(&errand, &Ending::Picked(picks), &HashMap::new());
+        let header = ending_page(&errand, &Ending::Picked(picks));
+        let picked = pick_page(&errand, 1, &pick, None);
 
         assert_eq!(
-            lines(page.blocks()),
+            lines(header.blocks()),
             [
-                "# sofa",
+                "sofa",
                 "Take it.",
                 "⚠️ Look at the legs. [A test, Jan 2026 https://example.com/tests/1]",
-                "---",
-                "*1. Grey sofa* · no price given",
-                "+ It fits",
-                "_Shown: sturdy _[A test, Jan 2026 https://example.com/tests/1]",
-                "[✅ liked/1] [❌ disliked/1]",
-                "---",
-                "> What owners and tests say: 1",
-                "> *What breaks?*",
-                "> • The legs come off. [A test, Jan 2026 https://example.com/tests/1]",
                 "[🔔 Watch for new ones watch]",
+            ]
+        );
+        assert_eq!(
+            lines(picked.blocks()),
+            [
+                "1. Grey sofa · no price given",
+                "Meets your needs: 83/100",
+                "✓ fits a wall of 2 m: 1.9 m wide",
+                "~ washable cover: only the cushions [A test, Jan 2026 https://example.com/tests/1]",
+                "+ It fits",
+                "[✅ liked/1] [❌ disliked/1]",
             ]
         );
     }
@@ -988,6 +950,7 @@ mod tests {
             ],
             vec![leather],
             Vec::new(),
+            Vec::new(),
             "",
         );
         let searching = told(
@@ -1004,7 +967,7 @@ mod tests {
 
         let [researching, searching] = [researching, searching]
             .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
-        let answer = ending_page(&answered, &Ending::Picked(picks), &HashMap::new());
+        let answer = ending_page(&answered, &Ending::Picked(picks));
 
         assert_eq!(
             researching,
@@ -1021,16 +984,11 @@ mod tests {
         assert_eq!(
             lines(answer.blocks()),
             [
-                "# A sofa that lasts",
+                "A sofa that lasts",
                 "Take it.",
-                "---",
-                "*1. Leather sofa* · no price given",
-                "+ It fits",
-                "[✅ liked/1] [❌ disliked/1]",
-                "---",
-                "> Why I looked for these",
-                "> • Leather takes claws best [A test, Jan 2026 https://example.com/tests/1]",
-                "> • Most cost 2,000 AED on Big shop",
+                "Why I looked for these:",
+                "• Leather takes claws best [A test, Jan 2026 https://example.com/tests/1]",
+                "• Most cost 2,000 AED on Big shop",
                 "[🔔 Watch for new ones watch]",
             ]
         );
@@ -1106,61 +1064,67 @@ mod tests {
             .with_price(Some("900 AED"))
             .with_market(Some("300 AED under like ones"))
             .with_speaks_against(Some("No photo of the back"))
-            .with_checks(vec![
-                Checked::new("fits a wall of 2 m", Standing::Claimed),
-                Checked::new("washable cover", Standing::Unknown),
+            .with_judged(vec![
+                Judged::new(&errand.goal().needs()[0], Meets::Partly, "2 m to the cm"),
+                Judged::new(&errand.goal().needs()[1], Meets::Unknown, ""),
             ]);
         let second = Pick::new(number(1), "Blue, two seats", "It can be had today");
         let others = vec![PassedOver::new("Too wide", vec![number(3), number(4)])];
-        let picks = Picks::new("I'd take the first.", vec![first, second], others);
+        let picks = Picks::new("I'd take the first.", vec![second, first], others);
         let photo = Photo::new("1.jpg", "image/jpeg", b"a photo".to_vec());
-        let photos = HashMap::from([(number(2), photo)]);
 
-        let picked = ending_page(&errand, &Ending::Picked(picks), &photos);
+        let header = ending_page(&errand, &Ending::Picked(picks.clone()));
+        let picked = (1..).zip(picks.picks()).map(|(place, pick)| {
+            let photo = (place == 1).then_some(&photo);
+            lines(pick_page(&errand, place, pick, photo).blocks())
+        });
         let many = (3..=12)
             .map(|other| PassedOver::new(&format!("Costs {other},000 AED"), vec![number(other)]));
         let none = Ending::Picked(Picks::new("", Vec::new(), many.collect()));
-        let none = ending_page(&errand, &none, &photos);
+        let none = ending_page(&errand, &none);
 
         assert_eq!(
-            lines(picked.blocks()),
+            lines(header.blocks()),
             [
-                "# sofa",
+                "sofa",
                 "I'd take the first.",
-                "---",
-                "a photo",
-                "*1. Grey, three seats* · 900 AED (300 AED under like ones)",
-                "+ The only one under 2 m",
-                "− No photo of the back",
-                "_The seller says: fits a wall of 2 m_",
-                "_Not said: washable cover_",
-                "[Open https://shop.test/2] [✅ liked/2] [❌ disliked/2]",
-                "---",
-                "*2. Blue, two seats* · no price given",
-                "+ It can be had today",
-                "[✅ liked/1] [❌ disliked/1]",
-                "---",
-                "> Why not the other 2",
-                "> Too wide: 2",
+                "Why not the other 2:",
+                "• Too wide: 2",
                 "[🔔 Watch for new ones watch]",
+            ]
+        );
+        assert_eq!(
+            picked.collect::<Vec<_>>(),
+            [
+                vec![
+                    "a photo",
+                    "1. Grey, three seats · 900 AED (300 AED under like ones)",
+                    "Meets your needs: 42/100",
+                    "~ fits a wall of 2 m: 2 m to the cm",
+                    "? washable cover: nobody says",
+                    "+ The only one under 2 m",
+                    "− No photo of the back",
+                    "[Open https://shop.test/2] [✅ liked/2] [❌ disliked/2]",
+                ],
+                vec![
+                    "2. Blue, two seats · no price given",
+                    "+ It can be had today",
+                    "[✅ liked/1] [❌ disliked/1]",
+                ],
             ]
         );
         assert_eq!(
             lines(none.blocks()),
             [
-                "# sofa",
+                "sofa",
                 "Of all I found, nothing would do.",
-                "---",
-                "> Why none of the 10",
-                "> Costs 3,000 AED: 1",
-                "> Costs 4,000 AED: 1",
-                "> Costs 5,000 AED: 1",
-                "> Costs 6,000 AED: 1",
-                "> Costs 7,000 AED: 1",
-                "> Costs 8,000 AED: 1",
-                "> Costs 9,000 AED: 1",
-                "> Costs 10,000 AED: 1",
-                "> Further off: 2",
+                "Why none of the 10:",
+                "• Costs 3,000 AED: 1",
+                "• Costs 4,000 AED: 1",
+                "• Costs 5,000 AED: 1",
+                "• Costs 6,000 AED: 1",
+                "• Costs 7,000 AED: 1",
+                "• further off: 5",
                 "[🔔 Watch for new ones watch]",
             ]
         );
@@ -1272,7 +1236,8 @@ mod tests {
         let Stage::Answering(round, Ending::Picked(picks)) = answering.stage() else {
             panic!("the round has nothing to tell");
         };
-        let news = news_page(&answering, round, picks, &HashMap::new());
+        let news = news_page(&answering, round, picks);
+        let blue = pick_page(&answering, 1, &picks.picks()[0], None);
         let [watched, looking, told, unwatched] = [watched, looking, told, unwatched]
             .map(|errand| lines(progress_page(&Progress::new(&errand)).blocks()));
 
@@ -1290,16 +1255,19 @@ mod tests {
         assert_eq!(
             lines(news.blocks()),
             [
-                "# 🔔 sofa: a new one",
+                "🔔 sofa: a new one",
                 "The blue one is the same for 100 AED less.",
-                "---",
-                "*1. Blue sofa* · 800 AED",
+                "Your picks now:",
+                "1. Blue sofa · 800 AED",
+                "No longer picked: Grey sofa",
+            ]
+        );
+        assert_eq!(
+            lines(blue.blocks()),
+            [
+                "1. Blue sofa · 800 AED",
                 "+ It fits for less",
                 "[✅ liked/2] [❌ disliked/2]",
-                "---",
-                "> Your picks now: 1",
-                "> 1. Blue sofa · 800 AED",
-                "> No longer picked: Grey sofa",
             ]
         );
         assert_eq!(
@@ -1342,12 +1310,12 @@ mod tests {
         });
         let errand = told(errand, answers.as_flattened());
 
-        let nothing = ending_page(&errand, &Ending::NothingFound, &HashMap::new());
+        let nothing = ending_page(&errand, &Ending::NothingFound);
 
         assert_eq!(
             lines(nothing.blocks()),
             [
-                "# grey sofa or blue sofa",
+                "grey sofa or blue sofa",
                 "I found nothing on Big shop and couldn't read Shut shop, and Silent shop didn't answer.",
                 "Tell me what could be different, and I'll look again.",
                 "[🔔 Watch for new ones watch]",

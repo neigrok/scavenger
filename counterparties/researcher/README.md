@@ -30,7 +30,7 @@ things on offer, a market or a report is a no, unread.
 ## 2. Rounds
 
 A round is one call to Opus 5.5 at high effort, with [its instructions](model/src/research.md) and the order content
-reference. It reads the brief, the checks and the notes, what was asked so far, every claim of every report by its
+reference. It reads the brief, the needs and the notes, what was asked so far, every claim of every report by its
 number, and every market's text. A round before the last only asks, and the last only concludes
 (`domain/src/rounds.rs`): each is held to its own schema, since the two in one are more than the API compiles.
 
@@ -42,7 +42,13 @@ number, and every market's text. A round before the last only asks, and the last
 - **Asking for nothing new** says it is ready, and the next round comes at once, as the last.
 - **Four rounds at most**. A round is the last too when the order would end before another could be waited for: 4
   minutes before its end are kept for concluding.
-- **A conclusion stands** only with something to look for and, once anything was found, a guide that cites at least
+- **The first round is wide**: six to eight contenders across classes and makers, each asked of what bears on the
+  needs, those of safety first. A question on a need of safety or a must that found nothing is asked again another way,
+  of the maker's spec sheet or a crash test body, never read as fine.
+- **The conclusion is held to the needs**: each want is judged on every need, `yes`, `partly`, `no` or `unknown`, with
+  the claim it rests on, and a want that fails a need of safety is dropped. The guide says why these for this person,
+  and which contenders lost on which need.
+- **A conclusion stands** only with something safe to look for and, once anything was found, a guide that cites at least
   one claim it was given (`Conclusion::founded`). A round that answers otherwise, as a model short of room answers with
   placeholders, has failed. A round may write 32000 tokens, its thinking with them.
 - **Concluding** delivers `research.json` and looks no more. Only then does it tell the broker it looked, so the order's

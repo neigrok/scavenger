@@ -5,9 +5,10 @@ use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::ErrandId;
 use shopper_domain::goal::{
-    Check, GoalChange, InquiryNumber, NewInquiry, NewWant, Terms, WantChange, WantNumber, Weight,
+    GoalChange, InquiryNumber, NewInquiry, NewWant, Terms, WantChange, WantNumber,
 };
 use shopper_domain::market::Segment;
+use shopper_domain::needs::{Need, Weight};
 use shopper_domain::watch::Watch;
 use time::Duration;
 use uuid::Uuid;
@@ -24,7 +25,7 @@ pub struct StartErrandIn {
     #[serde(default)]
     look_up: Vec<InquiryIn>,
     #[serde(default)]
-    checks: Vec<CheckIn>,
+    needs: Vec<NeedIn>,
     #[serde(default)]
     notes: String,
 }
@@ -38,10 +39,10 @@ impl StartErrandIn {
                 "brief": { "type": "string", "description": BRIEF },
                 "wants": { "type": "array", "items": WantIn::schema(), "description": WANTS },
                 "look_up": { "type": "array", "items": InquiryIn::schema(), "description": LOOK_UP },
-                "checks": CheckIn::list_schema(),
+                "needs": NeedIn::list_schema(),
                 "notes": notes_schema()
             },
-            "required": ["title", "wants", "look_up", "checks"],
+            "required": ["title", "wants", "look_up", "needs"],
             "additionalProperties": false
         })
     }
@@ -62,8 +63,8 @@ impl StartErrandIn {
         self.look_up.iter().map(InquiryIn::inquiry).collect()
     }
 
-    pub fn checks(&self) -> Vec<Check> {
-        self.checks.iter().map(CheckIn::check).collect()
+    pub fn needs(&self) -> Vec<Need> {
+        self.needs.iter().map(NeedIn::need).collect()
     }
 
     pub fn notes(&self) -> &str {
@@ -98,7 +99,7 @@ pub struct ChangeErrandIn {
     look_up: Vec<InquiryIn>,
     #[serde(default)]
     drop_look_up: Vec<u32>,
-    checks: Option<Vec<CheckIn>>,
+    needs: Option<Vec<NeedIn>>,
     notes: Option<String>,
 }
 
@@ -149,7 +150,7 @@ impl ChangeErrandIn {
                     "items": { "type": "integer" },
                     "description": "The numbers of what no longer has to be known, as of a model just dropped."
                 },
-                "checks": CheckIn::list_schema(),
+                "needs": NeedIn::list_schema(),
                 "notes": notes_schema()
             },
             "required": ["errand"],
@@ -178,7 +179,7 @@ impl ChangeErrandIn {
                 })
             })
             .collect::<Result<Vec<_>, ContentError>>()?;
-        let checks = self.checks.as_ref().map(|checks| checks.iter().map(CheckIn::check));
+        let needs = self.needs.as_ref().map(|needs| needs.iter().map(NeedIn::need));
 
         Ok(GoalChange {
             title: self.title.clone(),
@@ -188,7 +189,7 @@ impl ChangeErrandIn {
             dropped: self.drop.iter().copied().map(WantNumber::new).collect(),
             inquiries_added: self.look_up.iter().map(InquiryIn::inquiry).collect(),
             inquiries_dropped: self.drop_look_up.iter().copied().map(InquiryNumber::new).collect(),
-            checks: checks.map(Iterator::collect),
+            needs: needs.map(Iterator::collect),
             notes: self.notes.clone(),
         })
     }
@@ -278,9 +279,10 @@ impl InquiryIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CheckIn {
+pub struct NeedIn {
     what: String,
     weight: WeightIn,
+    why: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -291,35 +293,47 @@ enum WeightIn {
     Nice,
 }
 
-impl CheckIn {
+impl NeedIn {
     pub fn list_schema() -> Value {
         json!({
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "what": { "type": "string" },
-                    "weight": { "type": "string", "enum": ["safety", "must", "nice"] }
+                    "what": {
+                        "type": "string",
+                        "description": "What the thing has to do for them, a few words that are so or aren't of \
+                                        each one found: \"safe for a baby in the back\", \"steady at 140 km/h\", \
+                                        \"free of latex and BPA\", \"never crashed\"."
+                    },
+                    "weight": { "type": "string", "enum": ["safety", "must", "nice"] },
+                    "why": {
+                        "type": "string",
+                        "description": "Why it matters to them, a few words: what they said, or what follows from \
+                                        who they are and how they will use it: \"a baby rides in the back\", \
+                                        \"a daily Dubai highway\", \"you said so\"."
+                    }
                 },
-                "required": ["what", "weight"],
+                "required": ["what", "weight", "why"],
                 "additionalProperties": false
             },
-            "description": "What a careful buyer who knows the subject would verify of each thing found, 2 to 6 of \
-                            them, or none when they only ask a question, the weightiest first, a few words each, in the person's language. Each is so or \
-                            isn't: \"free of latex and BPA\", \"GCC specs, not an import\", \"accident-free\". They \
-                            see this list. `safety` is what could hurt someone, `must` is what makes it useless if \
-                            it fails, `nice` is the rest. Given anew, it replaces the whole list."
+            "description": "What they need of what they buy, by which every thing found is judged and scored: 3 to 8 \
+                            of them, or none when they only ask a question, the weightiest first, in the person's \
+                            language. Think of their life as well as their words: a family, a climate, the roads, \
+                            the use. `safety` is what could hurt someone, and a thing that fails one is never \
+                            advised; `must` is what makes it useless if it fails; `nice` is the rest. They see this \
+                            list. Given anew, it replaces the whole list."
         })
     }
 
-    pub fn check(&self) -> Check {
+    pub fn need(&self) -> Need {
         let weight = match self.weight {
             WeightIn::Safety => Weight::Safety,
             WeightIn::Must => Weight::Must,
             WeightIn::Nice => Weight::Nice,
         };
 
-        Check::new(self.what.trim(), weight)
+        Need::new(&self.what, weight, &self.why)
     }
 }
 
@@ -581,6 +595,6 @@ pub fn notes_schema() -> Value {
         "type": "string",
         "description": "What else matters to this person, in plain words, for whoever chooses among the things found: \
                         who it is for, what they like and dislike, and why. Websites never see it. Don't repeat the \
-                        terms or the checks in it. Given anew, it replaces the whole of it."
+                        terms or the needs in it. Given anew, it replaces the whole of it."
     })
 }

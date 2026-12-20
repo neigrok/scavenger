@@ -83,17 +83,16 @@ impl<'a> Ask<'a> {
             // docs/research-orders.md §1
             Sought::Research => {
                 let goal = errand.goal();
-                let checks = goal
-                    .checks()
-                    .iter()
-                    .map(|check| json!({ "what": check.what(), "weight": check.weight().name() }));
+                let needs = goal.needs().iter().map(|need| {
+                    json!({ "what": need.what(), "weight": need.weight().name(), "why": need.why() })
+                });
 
                 json!({
                     "answer": "research",
                     "want": goal.title(),
                     "extra": {
                         "brief": goal.brief(),
-                        "checks": checks.collect::<Vec<_>>(),
+                        "needs": needs.collect::<Vec<_>>(),
                         "notes": goal.notes(),
                     },
                 })

@@ -4035,6 +4035,7 @@ dependencies = [
  "shopper-domain",
  "telegram-bot",
  "time",
+ "tokio",
  "tracing",
 ]
 

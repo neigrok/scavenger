@@ -1,9 +1,10 @@
 use serde::Deserialize;
 use shopper_actions::models::{Case, Thing};
 use shopper_domain::candidate::CandidateNumber;
-use shopper_domain::goal::Weight;
+use shopper_domain::needs::{Judged, Weight};
 use shopper_domain::picks::PassedOver;
 use shopper_domain::report::{Claim, Report};
+use shopper_domain::research::Research;
 
 // a case as its models read it, in words, each thing numbered by its place among those given
 pub struct CaseText<'a> {
@@ -38,17 +39,20 @@ impl<'a> CaseText<'a> {
         });
         let wants = wants.collect::<Vec<_>>().join("\n");
 
-        let checks = (1..).zip(goal.checks()).map(|(number, check)| {
-            let weight = match check.weight() {
+        let needs = (1..).zip(goal.needs()).map(|(number, need)| {
+            let weight = match need.weight() {
                 Weight::Safety => "safety",
                 Weight::Must => "must",
                 Weight::Nice => "nice to have",
             };
-            format!("{number}. ({weight}) {}", check.what())
+            match need.why() {
+                "" => format!("{number}. ({weight}) {}", need.what()),
+                why => format!("{number}. ({weight}) {}, as {why}", need.what()),
+            }
         });
-        let checks = match checks.collect::<Vec<_>>().as_slice() {
-            [] => "Nothing in particular is to be checked.".to_owned(),
-            checks => format!("What to check of each thing:\n{}", checks.join("\n")),
+        let needs = match needs.collect::<Vec<_>>().as_slice() {
+            [] => "Nothing in particular is known of what they need of it.".to_owned(),
+            needs => format!("What they need of it, and why:\n{}", needs.join("\n")),
         };
 
         let notes = match goal.notes() {
@@ -64,7 +68,7 @@ impl<'a> CaseText<'a> {
         };
 
         format!(
-            "They are after: {}\n\nAny of these would do:\n{wants}\n\n{checks}\n\n{notes}\n\n{turned_down}",
+            "They are after: {}\n\nAny of these would do:\n{wants}\n\n{needs}\n\n{notes}\n\n{turned_down}",
             goal.title()
         )
     }
@@ -89,12 +93,43 @@ impl<'a> CaseText<'a> {
 
                 for claim in answered.claims() {
                     number += 1;
-                    let when = claim.when().map(|when| format!(", {when}")).unwrap_or_default();
-                    lines.push(format!(
-                        "  [{number}] {} ({}{when})",
-                        claim.says(),
-                        claim.who()
-                    ));
+                    lines.push(format!("  [{number}] {}", said(claim)));
+                }
+            }
+        }
+
+        Some(lines.join("\n"))
+    }
+
+    // what research found before anything was looked for, each claim numbered on from those of the reports
+    pub fn research(&self) -> Option<String> {
+        let research = self.case.research()?;
+        let guide = research.guide().unwrap_or_default();
+        if guide.is_empty() && research.assessments().is_empty() {
+            return None;
+        }
+
+        let mut number = self.case.reports().iter().flat_map(|report| report.claims()).count();
+        let mut lines =
+            vec!["What research found of such things, before any was looked for:".to_owned()];
+        for line in guide {
+            lines.push(format!("- {}", line.says()));
+
+            for claim in line.sources() {
+                number += 1;
+                lines.push(format!("  [{number}] {}", said(claim)));
+            }
+        }
+
+        for assessment in research.assessments() {
+            lines.push(format!("\nOf every {}, need by need:", assessment.name()));
+
+            for judged in assessment.judged() {
+                lines.push(format!("- {}: {}", judged.need().what(), verdict(judged)));
+
+                if let Some(claim) = judged.source() {
+                    number += 1;
+                    lines.push(format!("  [{number}] {}", said(claim)));
                 }
             }
         }
@@ -122,9 +157,14 @@ impl<'a> CaseText<'a> {
         ))
     }
 
-    // the claim a model calls by this number, if it was given one
+    // the claim a model calls by this number, if it was given one: those of the reports first, then research's
     pub fn claim(&self, number: usize) -> Option<&'a Claim> {
-        let mut claims = self.case.reports().iter().copied().flat_map(Report::claims);
+        let reported = self.case.reports().iter().copied().flat_map(Report::claims);
+        let guide = self.case.research().and_then(Research::guide).unwrap_or_default();
+        let guided = guide.iter().flat_map(|line| line.sources());
+        let assessments = self.case.research().map(Research::assessments).unwrap_or_default();
+        let judged = assessments.iter().flat_map(|assessment| assessment.judged());
+        let mut claims = reported.chain(guided).chain(judged.filter_map(Judged::source));
 
         claims.nth(number.checked_sub(1)?)
     }
@@ -153,8 +193,8 @@ impl<'a> CaseText<'a> {
 
         // many texts in another language draw a model into it, unless the last word is of the person's own
         format!(
-            "{} things:\n\n{things}\n\nThat was all of them. Write in the language of \"{}\" and of what to check, \
-             whatever language the texts are in.",
+            "{} things:\n\n{things}\n\nThat was all of them. Write in the language of \"{}\" and of what they \
+             need, whatever language the texts are in.",
             self.things.len(),
             self.case.goal().title()
         )
@@ -174,6 +214,22 @@ impl<'a> CaseText<'a> {
         });
 
         passed_over.filter(|passed_over| !passed_over.candidates().is_empty()).collect()
+    }
+}
+
+// a claim as a model reads it: what is said, by whom and when
+pub fn said(claim: &Claim) -> String {
+    match claim.when() {
+        Some(when) => format!("{} ({}, {when})", claim.says(), claim.who()),
+        None => format!("{} ({})", claim.says(), claim.who()),
+    }
+}
+
+// how a thing stands on a need, as a model reads it
+pub fn verdict(judged: &Judged) -> String {
+    match judged.why() {
+        "" => judged.meets().name().to_owned(),
+        why => format!("{}, {why}", judged.meets().name()),
     }
 }
 

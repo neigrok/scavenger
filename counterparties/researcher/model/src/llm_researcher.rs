@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use llm::{Llm, Prompt};
 use order_content::terms::{ContentError, SegmentIn, TermsIn};
 use researcher_actions::researcher::{ResearchError, Researcher};
-use researcher_domain::brief::{Check, Weight};
-use researcher_domain::conclusion::{Conclusion, GuideLine, Researched, Want};
+use researcher_domain::brief::{Need, Weight};
+use researcher_domain::conclusion::{Conclusion, GuideLine, Judged, Meets, Researched, Want};
 use researcher_domain::dossier::Dossier;
 use researcher_domain::lookups::{Inquiry, Lookups, Market};
 use researcher_domain::rounds::Rounds;
@@ -60,13 +60,16 @@ impl<'a> DossierText<'a> {
         let brief = self.dossier.brief();
         let round = self.dossier.round();
 
-        let checks = brief
-            .checks()
-            .iter()
-            .map(|check| format!("- {} ({})", check.what(), check.weight().name()));
-        let checks = match checks.collect::<Vec<_>>().as_slice() {
-            [] => "No checks are set yet.".to_owned(),
-            checks => format!("The checks set so far:\n{}", checks.join("\n")),
+        let needs = brief.needs().iter().map(|need| match need.why() {
+            "" => format!("- ({}) {}", need.weight().name(), need.what()),
+            why => format!("- ({}) {}, as {why}", need.weight().name(), need.what()),
+        });
+        let needs = match needs.collect::<Vec<_>>().as_slice() {
+            [] => "Nothing is known yet of what they need of it.".to_owned(),
+            needs => format!(
+                "What they need of it so far, and why:\n{}",
+                needs.join("\n")
+            ),
         };
         let notes = match brief.notes() {
             "" => "No notes are kept yet.".to_owned(),
@@ -141,7 +144,7 @@ impl<'a> DossierText<'a> {
         };
 
         format!(
-            "They are after: {}\n\n{matters}\n\n{checks}\n\n{notes}\n\n{rounds}\n\n{inquiries}\n\n{markets_asked}\
+            "They are after: {}\n\n{matters}\n\n{needs}\n\n{notes}\n\n{rounds}\n\n{inquiries}\n\n{markets_asked}\
              \n\n{found}\n\n{markets}",
             brief.want()
         )
@@ -178,7 +181,7 @@ struct MarketIn {
 struct ConclusionIn {
     guide: Vec<GuideLineIn>,
     wants: Vec<WantIn>,
-    checks: Vec<CheckIn>,
+    needs: Vec<NeedIn>,
     notes: String,
 }
 
@@ -195,13 +198,34 @@ struct WantIn {
     name: String,
     terms: TermsIn,
     segment: Option<SegmentIn>,
+    judged: Vec<JudgedIn>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CheckIn {
+struct NeedIn {
     what: String,
     weight: WeightIn,
+    why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JudgedIn {
+    // the need's `what`, as the conclusion gives it
+    need: String,
+    meets: MeetsIn,
+    why: String,
+    claim: Option<usize>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MeetsIn {
+    Yes,
+    Partly,
+    No,
+    Unknown,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -247,39 +271,70 @@ impl ResearchedIn {
                                                 it: \"Yoyo 3\"."
                             },
                             "terms": TermsIn::schema(),
-                            "segment": { "anyOf": [SegmentIn::schema(), { "type": "null" }] }
+                            "segment": { "anyOf": [SegmentIn::schema(), { "type": "null" }] },
+                            "judged": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "need": {
+                                            "type": "string",
+                                            "description": "The need's `what`, word for word."
+                                        },
+                                        "meets": {
+                                            "type": "string",
+                                            "enum": ["yes", "partly", "no", "unknown"]
+                                        },
+                                        "why": {
+                                            "type": "string",
+                                            "description": "A few words of what makes it so, at most 80 characters: \
+                                                            \"side airbags in the back too\"."
+                                        },
+                                        "claim": {
+                                            "anyOf": [{ "type": "integer" }, { "type": "null" }],
+                                            "description": "The number of the claim it rests on."
+                                        }
+                                    },
+                                    "required": ["need", "meets", "why", "claim"],
+                                    "additionalProperties": false
+                                },
+                                "description": "How every one of it stands on each need, all of them."
+                            }
                         },
-                        "required": ["name", "terms", "segment"],
+                        "required": ["name", "terms", "segment", "judged"],
                         "additionalProperties": false
                     },
                     "minItems": 1,
                     "description": "The things that would do, best first, each searched for by its own name."
                 },
-                "checks": {
+                "needs": {
                     "type": "array",
                     "items": {
                         "type": "object",
                         "properties": {
                             "what": { "type": "string" },
-                            "weight": { "type": "string", "enum": ["safety", "must", "nice"] }
+                            "weight": { "type": "string", "enum": ["safety", "must", "nice"] },
+                            "why": { "type": "string" }
                         },
-                        "required": ["what", "weight"],
+                        "required": ["what", "weight", "why"],
                         "additionalProperties": false
                     },
-                    "description": "What a careful buyer who knows the subject would verify of each thing found, 2 \
-                                    to 6 of them, the weightiest first, a few words each, in the person's language. \
-                                    Each is so or isn't: \"free of latex and BPA\", \"GCC specs, not an import\", \
-                                    \"accident-free\". `safety` is what could hurt someone, `must` is what makes it \
-                                    useless if it fails, `nice` is the rest. The whole list."
+                    "description": "What they need of what they buy, by which every thing found is judged and \
+                                    scored, the whole list, 3 to 8 of them, the weightiest first, in the person's \
+                                    language. `what` is a few words that are so or aren't of each thing: \"safe for a \
+                                    baby in the back\", \"steady at 140 km/h\", \"never crashed\". `why` is a few \
+                                    words of why it matters to them: \"a baby rides in the back\", \"you said so\". \
+                                    `safety` is what could hurt someone, and a thing that fails one is never looked \
+                                    for; `must` is what makes it useless without it; `nice` is the rest."
                 },
                 "notes": {
                     "type": "string",
                     "description": "What else matters to them, in plain words, for whoever chooses among the things \
                                     found: who it is for, what they like and dislike, and why. Websites never see it. \
-                                    Don't repeat the terms or the checks in it. The whole of it."
+                                    Don't repeat the terms or the needs in it. The whole of it."
                 }
             },
-            "required": ["guide", "wants", "checks", "notes"],
+            "required": ["guide", "wants", "needs", "notes"],
             "additionalProperties": false
         });
         if is_last {
@@ -350,28 +405,42 @@ impl ResearchedIn {
                 let sources = line.claims.iter().filter_map(|number| dossier.claim(*number));
                 GuideLine::new(&line.says, sources.cloned().collect())
             });
-            let wants = conclusion.wants.iter().map(|want| {
-                let segment = want.segment.as_ref().map(SegmentIn::json).transpose()?;
-                Ok(Want::new(
-                    &want.name,
-                    &want.terms.json()?,
-                    segment.as_deref(),
-                ))
-            });
-            let wants = wants.collect::<Result<Vec<_>, ContentError>>();
-            let wants =
-                wants.map_err(|error| format!("a want it concludes with doesn't read: {error}"))?;
-            let checks = conclusion.checks.iter().map(|check| {
-                let weight = match check.weight {
+            let needs = conclusion.needs.iter().map(|need| {
+                let weight = match need.weight {
                     WeightIn::Safety => Weight::Safety,
                     WeightIn::Must => Weight::Must,
                     WeightIn::Nice => Weight::Nice,
                 };
-                Check::new(&check.what, weight)
+                Need::new(&need.what, weight, &need.why)
             });
+            let needs = needs.collect::<Vec<_>>();
 
-            let concluded =
-                Conclusion::new(guide.collect(), wants, checks.collect(), &conclusion.notes);
+            // a verdict on a need the conclusion doesn't name is on nothing
+            let wants = conclusion.wants.iter().map(|want| {
+                let segment = want.segment.as_ref().map(SegmentIn::json).transpose()?;
+                let judged = want.judged.iter().filter_map(|judged| {
+                    let need = needs.iter().find(|need| need.what() == judged.need.trim())?;
+                    let meets = match judged.meets {
+                        MeetsIn::Yes => Meets::Yes,
+                        MeetsIn::Partly => Meets::Partly,
+                        MeetsIn::No => Meets::No,
+                        MeetsIn::Unknown => Meets::Unknown,
+                    };
+                    let source = judged.claim.and_then(|number| dossier.claim(number)).cloned();
+
+                    Some(Judged::new(need, meets, &judged.why, source))
+                });
+
+                Ok(
+                    Want::new(&want.name, &want.terms.json()?, segment.as_deref())
+                        .with_judged(judged.collect()),
+                )
+            });
+            let wants = wants.collect::<Result<Vec<_>, ContentError>>();
+            let wants =
+                wants.map_err(|error| format!("a want it concludes with doesn't read: {error}"))?;
+
+            let concluded = Conclusion::new(guide.collect(), wants, needs, &conclusion.notes);
             let founded = concluded.founded(dossier).map_err(|error| error.to_string())?;
 
             return Ok(Researched::Concluded(founded));
@@ -430,13 +499,18 @@ mod tests {
     }
 
     fn sofa_brief() -> Brief {
-        let checks = vec![Check::new("No sharp edges", Weight::Safety)];
+        let needs = vec![Need::new(
+            "No sharp edges",
+            Weight::Safety,
+            "a toddler at home",
+        )];
 
-        Brief::new("A sofa that lasts", "A family with a big dog", checks, "")
+        Brief::new("A sofa that lasts", "A family with a big dog", needs, "")
     }
 
     #[tokio::test]
-    async fn a_round_reads_all_that_was_found_by_number_and_its_guide_cites_the_claims_it_names() {
+    async fn a_round_reads_all_that_was_found_by_number_and_its_conclusion_cites_the_claims_it_names_and_drops_what_is_unsafe()
+     {
         let url = "https://example.com/sofas/1";
         let leather = Claim::new("Leather takes claws best.", "Owners", None, url);
         let velvet = Claim::new("Velvet tears.", "A test", Some("Jan 2026"), url);
@@ -458,12 +532,26 @@ mod tests {
                 "look_up": [], "markets": [],
                 "conclusion": {
                     "guide": [{"says": " Leather lasts. ", "claims": [1, 9]}],
-                    "wants": [{"name": "Leather sofa", "terms": {"want": "leather sofa"}, "segment": null}],
-                    "checks": [{"what": "Scratch-proof", "weight": "must"}],
+                    "wants": [
+                        {"name": "Leather sofa", "terms": {"want": "leather sofa"}, "segment": null, "judged": [
+                            {"need": " Scratch-proof ", "meets": "yes", "why": "takes claws", "claim": 1},
+                            {"need": "Cheap", "meets": "no", "why": "dear", "claim": null}
+                        ]},
+                        {"name": "Velvet sofa", "terms": {"want": "velvet sofa"}, "segment": null, "judged": [
+                            {"need": "No sharp edges", "meets": "no", "why": "brass corners", "claim": 9}
+                        ]}
+                    ],
+                    "needs": [
+                        {"what": "No sharp edges", "weight": "safety", "why": "a toddler at home"},
+                        {"what": "Scratch-proof", "weight": "must", "why": "a big dog"}
+                    ],
                     "notes": "A big dog"
                 }
             }"#,
         );
+
+        let sharp = Need::new("No sharp edges", Weight::Safety, "a toddler at home");
+        let scratch_proof = Need::new("Scratch-proof", Weight::Must, "a big dog");
 
         let asked = model.asked.clone();
         let researched = LlmResearcher::new(Box::new(model)).research(&dossier).await.unwrap();
@@ -473,8 +561,8 @@ mod tests {
             asked[0].input(),
             "They are after: A sofa that lasts\n\n\
              What matters to them: A family with a big dog\n\n\
-             The checks set so far:\n\
-             - No sharp edges (safety)\n\n\
+             What they need of it so far, and why:\n\
+             - (safety) No sharp edges, as a toddler at home\n\n\
              No notes are kept yet.\n\n\
              This is round 2 of 4 at most: ask, or ask for nothing to conclude next.\n\n\
              Asked of the web so far:\n\
@@ -494,13 +582,18 @@ mod tests {
         assert_eq!(
             researched,
             Researched::Concluded(Conclusion::new(
-                vec![GuideLine::new("Leather lasts.", vec![leather])],
-                vec![Want::new(
-                    "Leather sofa",
-                    r#"{"want":"leather sofa"}"#,
-                    None
-                )],
-                vec![Check::new("Scratch-proof", Weight::Must)],
+                vec![GuideLine::new("Leather lasts.", vec![leather.clone()])],
+                vec![
+                    Want::new("Leather sofa", r#"{"want":"leather sofa"}"#, None).with_judged(
+                        vec![Judged::new(
+                            &scratch_proof,
+                            Meets::Yes,
+                            "takes claws",
+                            Some(leather)
+                        ),]
+                    )
+                ],
+                vec![sharp, scratch_proof.clone()],
                 "A big dog",
             ))
         );

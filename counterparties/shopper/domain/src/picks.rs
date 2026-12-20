@@ -1,4 +1,7 @@
+use std::cmp::Reverse;
+
 use crate::candidate::CandidateNumber;
+use crate::needs::{Judged, Score};
 use crate::report::Claim;
 
 // how well a thing suits its person as far as a glance tells, from 0, something else altogether, to 10
@@ -99,39 +102,6 @@ impl Shortlist {
     }
 }
 
-// how a check stands for a thing on offer
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Standing {
-    // somebody who doesn't sell it says so of every such thing
-    Shown(Claim),
-    // its seller says so, and nobody else
-    Claimed,
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Checked {
-    what: String,
-    standing: Standing,
-}
-
-impl Checked {
-    pub fn new(what: &str, standing: Standing) -> Self {
-        Self {
-            what: what.to_owned(),
-            standing,
-        }
-    }
-
-    pub fn what(&self) -> &str {
-        &self.what
-    }
-
-    pub fn standing(&self) -> &Standing {
-        &self.standing
-    }
-}
-
 // a candidate advised, with what speaks for and against it
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
@@ -142,7 +112,8 @@ pub struct Pick {
     market: Option<String>,
     speaks_for: String,
     speaks_against: Option<String>,
-    checks: Vec<Checked>,
+    // how it stands on each of its person's needs
+    judged: Vec<Judged>,
 }
 
 impl Pick {
@@ -154,7 +125,7 @@ impl Pick {
             market: None,
             speaks_for: speaks_for.to_owned(),
             speaks_against: None,
-            checks: Vec::new(),
+            judged: Vec::new(),
         }
     }
 
@@ -179,8 +150,8 @@ impl Pick {
         }
     }
 
-    pub fn with_checks(self, checks: Vec<Checked>) -> Self {
-        Self { checks, ..self }
+    pub fn with_judged(self, judged: Vec<Judged>) -> Self {
+        Self { judged, ..self }
     }
 
     pub fn candidate(&self) -> CandidateNumber {
@@ -207,8 +178,17 @@ impl Pick {
         self.speaks_against.as_deref()
     }
 
-    pub fn checks(&self) -> &[Checked] {
-        &self.checks
+    pub fn judged(&self) -> &[Judged] {
+        &self.judged
+    }
+
+    pub fn score(&self) -> Option<Score> {
+        Score::new(&self.judged)
+    }
+
+    // the first need that could hurt someone and doesn't hold for it, if any
+    pub fn failed_safety(&self) -> Option<&Judged> {
+        self.judged.iter().find(|judged| judged.fails_safety())
     }
 }
 
@@ -251,12 +231,28 @@ impl Picks {
     // more of them, and none is read
     const MOST_WARNINGS: usize = 3;
 
+    // best first by how well each meets the needs. A thing that fails a need of safety is never advised, whatever was
+    // said for it: it is the nearest miss, with that need as why
     pub fn new(advice: &str, picks: Vec<Pick>, passed_over: Vec<PassedOver>) -> Self {
+        let (unsafe_picks, mut picks): (Vec<Pick>, Vec<Pick>) =
+            picks.into_iter().partition(|pick| pick.failed_safety().is_some());
+        picks.sort_by_key(|pick| Reverse(pick.score()));
+
+        let unsafe_picks = unsafe_picks.iter().filter_map(|pick| {
+            let failed = pick.failed_safety()?;
+            let why = match failed.why() {
+                "" => failed.need().what().to_owned(),
+                why => format!("{}: {why}", failed.need().what()),
+            };
+
+            Some(PassedOver::new(&why, vec![pick.candidate()]))
+        });
+
         Self {
             advice: advice.to_owned(),
             warnings: Vec::new(),
             picks: picks.into_iter().take(Self::MOST).collect(),
-            passed_over,
+            passed_over: unsafe_picks.chain(passed_over).collect(),
         }
     }
 
@@ -335,5 +331,62 @@ impl Ending {
             Ending::Picked(picks) => Some(picks),
             Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::needs::{Meets, Need, Weight};
+
+    #[test]
+    fn a_thing_that_fails_a_need_of_safety_is_never_advised_and_the_rest_go_best_first_by_their_score()
+     {
+        let rear_seats = Need::new(
+            "Safe for a baby in the back",
+            Weight::Safety,
+            "a baby rides in the back",
+        );
+        let cheap = Need::new("Cheap to own", Weight::Must, "you said so");
+
+        let small_car = Pick::new(CandidateNumber::new(1), "Small car", "The cheapest")
+            .with_judged(vec![
+                Judged::new(&rear_seats, Meets::No, "front airbags only"),
+                Judged::new(&cheap, Meets::Yes, "2,000 AED a year"),
+            ]);
+        let older_car = Pick::new(CandidateNumber::new(2), "Older car", "Cheap").with_judged(vec![
+            Judged::new(&rear_seats, Meets::Unknown, ""),
+            Judged::new(&cheap, Meets::Yes, "2,200 AED a year"),
+        ]);
+        let family_car = Pick::new(CandidateNumber::new(3), "Family car", "The safest")
+            .with_judged(vec![
+                Judged::new(&rear_seats, Meets::Yes, "seven airbags"),
+                Judged::new(&cheap, Meets::Partly, "3,000 AED a year"),
+            ]);
+        let too_old = PassedOver::new("Too old", vec![CandidateNumber::new(4)]);
+
+        let picks = Picks::new(
+            "Take the small car.",
+            vec![small_car, older_car, family_car],
+            vec![too_old],
+        );
+
+        let picked = picks.picks().iter().map(|pick| (pick.name(), pick.score().map(Score::value)));
+        let passed_over =
+            picks.passed_over().iter().map(|passed| (passed.why(), passed.candidates()));
+        assert_eq!(
+            picked.collect::<Vec<_>>(),
+            [("Family car", Some(80)), ("Older car", Some(55))]
+        );
+        assert_eq!(
+            passed_over.collect::<Vec<_>>(),
+            [
+                (
+                    "Safe for a baby in the back: front airbags only",
+                    &[CandidateNumber::new(1)][..]
+                ),
+                ("Too old", &[CandidateNumber::new(4)][..]),
+            ]
+        );
     }
 }

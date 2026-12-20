@@ -9,7 +9,7 @@ use shopper_domain::message::MessageId;
 use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Picks};
 use shopper_domain::progress::Progress;
-use shopper_domain::showing::LiveMessage;
+use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::watch::Round;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -141,22 +141,23 @@ pub trait Chat: Send + Sync {
         progress: &Progress,
     ) -> Result<(), ChatError>;
 
-    // what an errand came to, its picks with their photos
+    // what an errand came to, in a message of its own and one for each pick, with its photo: each message as what it
+    // shows, in the order sent
     async fn show_ending(
         &self,
         errand: &Errand,
         ending: &Ending,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError>;
+    ) -> Result<Vec<Showing>, ChatError>;
 
-    // what a round of an errand's watch found that beats what its person had
+    // what a round of an errand's watch found that beats what its person had, as an ending is shown
     async fn show_news(
         &self,
         errand: &Errand,
         round: &Round,
         picks: &Picks,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError>;
+    ) -> Result<Vec<Showing>, ChatError>;
 
     // things on offer as they are, with no judgement on them
     async fn show_candidates(

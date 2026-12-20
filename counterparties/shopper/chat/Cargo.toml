@@ -11,6 +11,7 @@ shopper-actions.workspace = true
 shopper-domain.workspace = true
 telegram-bot.workspace = true
 time.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

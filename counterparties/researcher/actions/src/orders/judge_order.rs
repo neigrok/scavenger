@@ -34,7 +34,7 @@ impl Judge<Brief> for JudgeOrder {
 #[cfg(test)]
 mod tests {
     use counterparty::taking::testing::order;
-    use researcher_domain::brief::{Check, Weight};
+    use researcher_domain::brief::{Need, Weight};
 
     use super::*;
 
@@ -43,18 +43,22 @@ mod tests {
         let whole = order(
             1,
             r#"{"answer":"research","want":"A big sofa","extra":{"brief":"A family with a big dog",
-                "checks":[{"what":"No sharp edges","weight":"safety"}],"notes":"They like grey"}}"#,
+                "needs":[{"what":"No sharp edges","weight":"safety","why":"a toddler at home"}],"notes":"They like grey"}}"#,
         );
         let blank = order(2, r#"{"answer":"research","want":" "}"#);
 
         let brief = JudgeOrder.judge(&whole).await.unwrap();
         let unread = JudgeOrder.judge(&blank).await.unwrap();
 
-        let checks = vec![Check::new("No sharp edges", Weight::Safety)];
+        let needs = vec![Need::new(
+            "No sharp edges",
+            Weight::Safety,
+            "a toddler at home",
+        )];
         let expected = Brief::new(
             "A big sofa",
             "A family with a big dog",
-            checks,
+            needs,
             "They like grey",
         );
         assert_eq!(brief.query(), Some(&expected));

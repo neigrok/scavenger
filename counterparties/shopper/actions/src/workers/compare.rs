@@ -73,6 +73,7 @@ impl<'a> Compare<'a> {
 
         let case = Case::new(errand.goal(), things, turned_down)
             .with_reports(errand.reports())
+            .with_research(errand.research())
             .with_markets(segment_markets)
             .with_news(comparing.news().to_vec());
         let picks = self.comparer.compare(&case).await.map_err(model_trouble)?;

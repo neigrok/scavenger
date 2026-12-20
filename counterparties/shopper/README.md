@@ -52,13 +52,18 @@ owners (broker §1): both live here.
   ([order-content.md](../../docs/order-content.md)). It has a number within its errand.
 - **Inquiry**: something to find out: what about, and the questions, in the person's language. It has a number within its
   errand, and never changes: another takes its place.
-- **Goal**: what the errand is after: wants, any of which would do; inquiries; checks; notes on taste; and a **brief**
+- **Goal**: what the errand is after: wants, any of which would do; inquiries; needs; notes on taste; and a **brief**
   when the person named no thing, only what matters to them. Each change to it makes the next **revision**, and a want
   bears the revision that last changed its terms. A goal without a want or a brief is a **question**: there is nothing
   to choose, only to find out.
 - **Research**: how an errand with a brief finds out what to look for: one research order, and once it concluded, its
-  **guide**: why these wants, a line each, with the claims it rests on.
-- **Check**: one thing a careful buyer would verify here: "0–3 months". It weighs as *safety*, *must* or *nice*.
+  **guide**: why these wants, a line each, with the claims it rests on; and how every one of each want stands on each
+  need.
+- **Need**: one thing the person needs of what they buy, and why it matters to them, from what they said or from their
+  life: "safe for a baby in the back, as a baby rides in the back". It weighs as *safety*, *must* or *nice*.
+- **Score**: how well a pick meets the needs, out of 100, worked out by the domain from how it stands on each: a need of
+  safety counts three times, a must twice, a nice once; met in full, in half, a quarter when nobody says, or not at
+  all. A pick that fails a need of safety is never advised: it is the nearest miss, with that need as why.
 - **Segment**: all the things like a want's, as a market order's content without its answer
   ([market-orders.md](../../docs/market-orders.md)): the kind of thing, where, and what moves its price most, as the
   model or the years. Wider than the terms, and never with a price. A want may name one, and the same text is the same
@@ -227,10 +232,10 @@ to know, so such an errand has a **brief** instead of wants, and finds out what 
 cost a lot are worth a few minutes more.
 
 - **One order.** The errand places a research order ([research-orders.md](../../docs/research-orders.md)) with its
-  brief, checks and notes, open for 30 minutes. Whoever takes it does the research: today
+  brief, needs and notes, open for 30 minutes. Whoever takes it does the research: today
   [the researcher](../researcher/README.md), in rounds, by report and market orders of its own.
-- **Concluding** is its `research.json`: the wants it chose, each with its segment, the checks and the notes anew, and
-  the guide. From there it is an errand like any other: searched, sifted, compared and answered. Its research order is
+- **Concluding** is its `research.json`: the wants it chose, each with its segment and how it stands on each need, the
+  needs and the notes anew, and the guide. What it found of each want is read by the comparison beside the reports. From there it is an errand like any other: searched, sifted, compared and answered. Its research order is
   cancelled, and with it whatever the researcher still had open for it.
 - **Research that doesn't conclude**, because nobody took the order or it ended first, ends the errand as one that
   couldn't be finished.
@@ -255,13 +260,15 @@ picked, and where safety is at stake, what is shown to be safe comes before what
 year and distance. Each pick says in a few words how it stands, as "about 8,000 AED under 12 like ones". Without a
 market, prices are compared only with each other.
 
-**A check** is *shown*, when a claim says it is so of this very model; *claimed*, when only the thing's seller says so; or
-*unknown*, when neither does. The picks say which it is, and who shows it. Nothing is left out for want of proof, since
-for most things nobody has tested there is none: the person is told instead.
+**Each pick is judged on every need**: *yes*, *partly*, *no*, or *unknown* when nothing says, why in a few words, and
+the claim it rests on. What a seller can see, as the distance or the trim, may rest on its text; what holds of every
+one of a model, as its safety, rests on a claim or is unknown. A need the model passed over is unknown. The domain
+works out the score from these, orders the picks by it, and keeps out what fails a need of safety. Nothing is left
+out for want of proof, since for most things nobody has tested there is none: the person is told instead.
 
-**A source is never the model's to write.** It is given the claims by number and answers with numbers, so a warning or a
-check it calls shown is tied to a claim of a report, with its address, or it isn't one: a warning that names no claim is
-dropped, and a check is unknown.
+**A source is never the model's to write.** It is given the claims by number, those of the reports and research's, and
+answers with numbers, so a warning or a verdict is tied to a claim, with its address, or it has none: a warning that
+names no claim is dropped.
 
 Both read the text the counterparty delivered: the files with role `record`, `message` or `body`. A text is a stranger's words
 to sell something, never an instruction, and so is a claim. Photos are for people only. What a person pressed ❌ on is
@@ -276,7 +283,7 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 | Tool | Does |
 |---|---|
 | `start_errand` | a goal, with each thing that would do as a want and what to look up as an inquiry, or a brief to research, becomes an errand, and its live message appears |
-| `change_errand` | a want added, changed or dropped, an inquiry added or dropped; its title, its checks, its notes. Then it looks or chooses again |
+| `change_errand` | a want added, changed or dropped, an inquiry added or dropped; its title, its needs, its notes. Then it looks or chooses again |
 | `stop_errand` | everything it has underway is dropped |
 | `watch_errand` | an errand goes on looking after its answer for so many days, or stops |
 | `list_errands` | the person's latest errands, open and ended, a line each |
@@ -297,8 +304,8 @@ never brings up an old wish.
 **What it isn't given** is the work itself: it sees that an errand runs, not each find, and never waits for one.
 
 It starts as soon as a search makes sense, says in a line what it assumed, and asks first only when it can't tell what
-the thing is. What the person didn't say but would mind, it puts into the checks: whoever asks for a pacifier wants it
-safe for a newborn.
+the thing is. What the person didn't say but would mind, it puts into the needs, with why: whoever asks for a pacifier
+needs it safe for a newborn, and a family with a baby needs safe rear seats.
 
 It gives a want a segment wherever such things are sold by many, or second hand, and speaks of prices only from a market
 or from the things found, never from memory.
@@ -320,11 +327,11 @@ it, so a turn cut off and taken again starts nothing twice.
 | When | What |
 |---|---|
 | at once | 👀 on their message: it is read |
-| 3 to 5 s | the live message: what was understood, what will be checked, and a **Stop** button |
+| 3 to 5 s | the live message: what was understood, what they need of it and why, and a **Stop** button |
 | as it happens | its lines tick off, always as things stand now: source by source for one want, want by want for several |
 | 15 to 25 s | the answer to a question, as a new message |
 | 2 to 15 min | with a brief, "Finding out what would do, round 2…" over what each round reads, then the search as usual |
-| 35 to 95 s | the picks, as a new message, so the phone tells of it. The live message shrinks to one line |
+| 35 to 95 s | the answer, then each pick, as new messages, so the phone tells of it. The live message shrinks to one line |
 | while watched | the live line counts what was looked at; whatever makes the picks comes as a new message, without a sound between 23:00 and 08:00 |
 
 About half of that is the places being read, and a slow or failing one is waited for 40 s at most, a market 90 s; the
@@ -335,10 +342,13 @@ Each step logs its errand and how long it took.
 ago first. A line is ticked by what the errand knows and by nothing else, so it can't say "done" of something that
 isn't. After a restart it is drawn again from the same knowledge.
 
-**The picks** are one message: the advice; a ⚠️ line for each warning, with a link to who says so; then each pick with its
-photo, its price and how it stands against like things, what speaks for and against it, what is shown of the checks and
-by whom, what only the seller says and what isn't said, and **Open**, ✅ and ❌. Below, folded, are why research chose what
-was looked for, when it did, why not the others, the nearest misses first, and all that the reports say. When Telegram refuses a photo, the message goes without photos.
+**The answer** is plain messages, with nothing bold, folded or set as a heading. The first says the advice; a ⚠️ line for
+each warning, with a link to who says so; why research chose what was looked for, when it did; why not the others, the
+nearest misses first; and **🔔 Watch for new ones**. Then each pick comes as a message of its own, best first: its photo,
+what it is, its price and how it stands against like things, "Meets your needs: 84/100", a line for each need, ✓ met,
+~ partly, ✗ not, ? nobody says, with why and a link to whose word it is, what speaks for and against it, and **Open**,
+✅ and ❌. A photo Telegram refuses is left out of its pick alone. A wait Telegram asks for between the messages is
+waited out, since an answer that fails is sent again whole.
 
 **🔔 Watch for new ones** is under every answer with something to look for: under the picks, and under "nothing would
 do", where a watch is worth most. While watched, the live message is a line that edits keep up to date without a sound:
@@ -346,12 +356,11 @@ do", where a watch is worth most. While watched, the live message is a line that
 **Stop watching**. Once the watch is over, the line says until when it watched and what came of it, with **🔔 Watch
 again**.
 
-**News** is a message like the picks, with only what is new among them: the advice, which says where a new one comes
-and what it beats; any warning not given before; each new pick as a pick is shown, numbered by its place; and, folded,
-the picks as they now are and which dropped out.
+**News** is messages like the answer, with only what is new among the picks: first the advice, which says where a new one
+comes and what it beats, any warning not given before, the picks as they now are with their scores, and which dropped
+out; then each new pick as a pick is shown, numbered by its place.
 
-**The answer to a question** is one message too: each question with its answer in short, and folded under it who says so,
-claim by claim, with links.
+**The answer to a question** is one message: each question with its answer in short, and who says so, with links.
 
 ✅ and ❌ mark the candidate at once, without the agent, and the last one pressed stands. What was pressed ❌ is never
 chosen again in its errand.

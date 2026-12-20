@@ -31,8 +31,9 @@ pub struct TakeTurn<'a> {
 }
 
 impl<'a> TakeTurn<'a> {
-    // how many of the newest messages that showed something a turn is given
-    const SHOWN: usize = 3;
+    // how many of the newest messages that showed something a turn is given: a whole answer, which is a message of
+    // its own and one for each of its picks, and a little more
+    const SHOWN: usize = 8;
 
     pub fn new(
         messages: &'a dyn MessageRepository,
@@ -228,8 +229,8 @@ mod tests {
             )
         };
 
-        // five messages with picks, and before them all the live message of the first errand
-        for number in 1..=5_u32 {
+        // ten messages with picks, and before them all the live message of the first errand
+        for number in 1..=10_u32 {
             let errand = errand(100, number, &[&format!("sofa {number}")]);
             let shown = vec![CandidateNumber::new(1)];
             let showing = Showing::new(message(10 + i64::from(number)), errand.id(), shown);
@@ -265,6 +266,11 @@ mod tests {
                 "13 showed 1 of sofa 3",
                 "14 showed 1 of sofa 4",
                 "15 showed 1 of sofa 5",
+                "16 showed 1 of sofa 6",
+                "17 showed 1 of sofa 7",
+                "18 showed 1 of sofa 8",
+                "19 showed 1 of sofa 9",
+                "20 showed 1 of sofa 10",
             ]
         );
     }

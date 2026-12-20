@@ -2,14 +2,13 @@ use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::StoreError;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::goal::{
-    Check, Goal, Inquiry, InquiryNumber, NewInquiry, NewWant, Terms, Want, WantNumber, Weight,
+    Goal, Inquiry, InquiryNumber, NewInquiry, NewWant, Terms, Want, WantNumber,
 };
 use shopper_domain::market::{Segment, SegmentId};
-use shopper_domain::picks::{
-    Checked, Ending, PassedOver, Pick, Picks, Shortlist, Standing, Warning,
-};
+use shopper_domain::needs::{Judged, Meets, Need, Weight};
+use shopper_domain::picks::{Ending, PassedOver, Pick, Picks, Shortlist, Warning};
 use shopper_domain::report::{Answered, Claim, Report};
-use shopper_domain::research::{GuideLine, Research};
+use shopper_domain::research::{Assessment, GuideLine, Research};
 use shopper_domain::search::{
     CounterpartyId, OrderId, Search, SearchState, Sought, Source, SourceState,
 };
@@ -47,7 +46,8 @@ pub struct GoalDocument {
     wants: Vec<WantDocument>,
     #[serde(default)]
     inquiries: Vec<InquiryDocument>,
-    checks: Vec<CheckDocument>,
+    #[serde(default)]
+    needs: Vec<NeedDocument>,
     notes: String,
     revision: u32,
 }
@@ -71,9 +71,10 @@ struct WantDocument {
 }
 
 #[derive(Serialize, Deserialize)]
-struct CheckDocument {
+struct NeedDocument {
     what: String,
     weight: WeightDocument,
+    why: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,6 +83,79 @@ enum WeightDocument {
     Safety,
     Must,
     Nice,
+}
+
+impl From<&Need> for NeedDocument {
+    fn from(need: &Need) -> Self {
+        Self {
+            what: need.what().to_owned(),
+            weight: match need.weight() {
+                Weight::Safety => WeightDocument::Safety,
+                Weight::Must => WeightDocument::Must,
+                Weight::Nice => WeightDocument::Nice,
+            },
+            why: need.why().to_owned(),
+        }
+    }
+}
+
+impl From<NeedDocument> for Need {
+    fn from(document: NeedDocument) -> Self {
+        let weight = match document.weight {
+            WeightDocument::Safety => Weight::Safety,
+            WeightDocument::Must => Weight::Must,
+            WeightDocument::Nice => Weight::Nice,
+        };
+
+        Need::new(&document.what, weight, &document.why)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct JudgedDocument {
+    need: NeedDocument,
+    meets: MeetsDocument,
+    why: String,
+    source: Option<ClaimDocument>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MeetsDocument {
+    Yes,
+    Partly,
+    No,
+    Unknown,
+}
+
+impl From<&Judged> for JudgedDocument {
+    fn from(judged: &Judged) -> Self {
+        Self {
+            need: NeedDocument::from(judged.need()),
+            meets: match judged.meets() {
+                Meets::Yes => MeetsDocument::Yes,
+                Meets::Partly => MeetsDocument::Partly,
+                Meets::No => MeetsDocument::No,
+                Meets::Unknown => MeetsDocument::Unknown,
+            },
+            why: judged.why().to_owned(),
+            source: judged.source().map(ClaimDocument::from),
+        }
+    }
+}
+
+impl From<JudgedDocument> for Judged {
+    fn from(document: JudgedDocument) -> Self {
+        let meets = match document.meets {
+            MeetsDocument::Yes => Meets::Yes,
+            MeetsDocument::Partly => Meets::Partly,
+            MeetsDocument::No => Meets::No,
+            MeetsDocument::Unknown => Meets::Unknown,
+        };
+
+        Judged::new(&Need::from(document.need), meets, &document.why)
+            .with_source(document.source.map(Claim::from))
+    }
 }
 
 impl From<&Goal> for GoalDocument {
@@ -99,21 +173,13 @@ impl From<&Goal> for GoalDocument {
             questions: inquiry.questions().to_vec(),
             revision: inquiry.revision(),
         });
-        let checks = goal.checks().iter().map(|check| CheckDocument {
-            what: check.what().to_owned(),
-            weight: match check.weight() {
-                Weight::Safety => WeightDocument::Safety,
-                Weight::Must => WeightDocument::Must,
-                Weight::Nice => WeightDocument::Nice,
-            },
-        });
 
         Self {
             title: goal.title().to_owned(),
             brief: goal.brief().to_owned(),
             wants: wants.collect(),
             inquiries: inquiries.collect(),
-            checks: checks.collect(),
+            needs: goal.needs().iter().map(NeedDocument::from).collect(),
             notes: goal.notes().to_owned(),
             revision: goal.revision(),
         }
@@ -131,21 +197,12 @@ impl From<GoalDocument> for Goal {
             let asked = NewInquiry::new(&inquiry.about, &inquiry.questions);
             Inquiry::new(InquiryNumber::new(inquiry.number), &asked, inquiry.revision)
         });
-        let checks = document.checks.iter().map(|check| {
-            let weight = match check.weight {
-                WeightDocument::Safety => Weight::Safety,
-                WeightDocument::Must => Weight::Must,
-                WeightDocument::Nice => Weight::Nice,
-            };
-            Check::new(&check.what, weight)
-        });
-
         Goal::restored(
             &document.title,
             &document.brief,
             wants.collect(),
             inquiries.collect(),
-            checks.collect(),
+            document.needs.into_iter().map(Need::from).collect(),
             &document.notes,
             document.revision,
         )
@@ -185,6 +242,14 @@ impl From<ClaimDocument> for Claim {
 #[derive(Serialize, Deserialize)]
 pub struct ResearchDocument {
     guide: Option<Vec<GuideLineDocument>>,
+    #[serde(default)]
+    assessments: Vec<AssessmentDocument>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AssessmentDocument {
+    name: String,
+    judged: Vec<JudgedDocument>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,8 +267,15 @@ impl From<&Research> for ResearchDocument {
             });
             lines.collect()
         });
+        let assessments = research.assessments().iter().map(|assessment| AssessmentDocument {
+            name: assessment.name().to_owned(),
+            judged: assessment.judged().iter().map(JudgedDocument::from).collect(),
+        });
 
-        Self { guide }
+        Self {
+            guide,
+            assessments: assessments.collect(),
+        }
     }
 }
 
@@ -217,7 +289,12 @@ impl From<ResearchDocument> for Research {
             lines.collect()
         });
 
-        Research::restored(guide)
+        let assessments = document.assessments.into_iter().map(|assessment| {
+            let judged = assessment.judged.into_iter().map(Judged::from);
+            Assessment::new(&assessment.name, judged.collect())
+        });
+
+        Research::restored(guide, assessments.collect())
     }
 }
 
@@ -506,21 +583,8 @@ pub struct PickDocument {
     market: Option<String>,
     speaks_for: String,
     speaks_against: Option<String>,
-    checks: Vec<CheckedDocument>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct CheckedDocument {
-    what: String,
-    standing: StandingDocument,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StandingDocument {
-    Shown(ClaimDocument),
-    Claimed,
-    Unknown,
+    #[serde(default)]
+    judged: Vec<JudgedDocument>,
 }
 
 impl From<&Ending> for EndingDocument {
@@ -577,15 +641,6 @@ impl From<EndingDocument> for Ending {
 
 impl From<&Pick> for PickDocument {
     fn from(pick: &Pick) -> Self {
-        let checks = pick.checks().iter().map(|checked| CheckedDocument {
-            what: checked.what().to_owned(),
-            standing: match checked.standing() {
-                Standing::Shown(claim) => StandingDocument::Shown(ClaimDocument::from(claim)),
-                Standing::Claimed => StandingDocument::Claimed,
-                Standing::Unknown => StandingDocument::Unknown,
-            },
-        });
-
         Self {
             candidate: pick.candidate().value(),
             name: pick.name().to_owned(),
@@ -593,22 +648,13 @@ impl From<&Pick> for PickDocument {
             market: pick.market().map(str::to_owned),
             speaks_for: pick.speaks_for().to_owned(),
             speaks_against: pick.speaks_against().map(str::to_owned),
-            checks: checks.collect(),
+            judged: pick.judged().iter().map(JudgedDocument::from).collect(),
         }
     }
 }
 
 impl From<PickDocument> for Pick {
     fn from(document: PickDocument) -> Self {
-        let checks = document.checks.into_iter().map(|checked| {
-            let standing = match checked.standing {
-                StandingDocument::Shown(claim) => Standing::Shown(Claim::from(claim)),
-                StandingDocument::Claimed => Standing::Claimed,
-                StandingDocument::Unknown => Standing::Unknown,
-            };
-            Checked::new(&checked.what, standing)
-        });
-
         Pick::new(
             CandidateNumber::new(document.candidate),
             &document.name,
@@ -617,7 +663,7 @@ impl From<PickDocument> for Pick {
         .with_price(document.price.as_deref())
         .with_market(document.market.as_deref())
         .with_speaks_against(document.speaks_against.as_deref())
-        .with_checks(checks.collect())
+        .with_judged(document.judged.into_iter().map(Judged::from).collect())
     }
 }
 

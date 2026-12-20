@@ -79,10 +79,11 @@ pub enum Fact {
         round: u32,
         picks: Picks,
     },
+    // in messages of its own, each with what it shows
     Answered {
         revision: u32,
         round: u32,
-        showing: Showing,
+        showings: Vec<Showing>,
     },
     Cancelled(OrderId),
     // the market it was to ask for was told lately, so it is read as it is

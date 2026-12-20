@@ -546,21 +546,25 @@ impl Chat for FakeChat {
         errand: &Errand,
         ending: &Ending,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError> {
+    ) -> Result<Vec<Showing>, ChatError> {
         let to = errand.person();
         let title = errand.goal().title();
         let picks = match ending {
             Ending::Picked(picks) => picks.picks(),
             Ending::Told | Ending::NothingFound | Ending::Unresearched | Ending::Failed => {
-                return self.send(to, format!("to {to}: {title} ends in {ending:?}")).await;
+                let message = self.send(to, format!("to {to}: {title} ends in {ending:?}")).await?;
+                return Ok(vec![Showing::new(message, errand.id(), Vec::new())]);
             }
         };
 
         let picked = picks.iter().filter_map(|pick| errand.candidate(pick.candidate()));
-        let picked = picked.map(|candidate| Self::candidate(candidate, photos));
-        let picked = picked.collect::<Vec<_>>().join(", ");
+        let picked = picked.collect::<Vec<_>>();
+        let named = picked.iter().map(|candidate| Self::candidate(candidate, photos));
+        let named = named.collect::<Vec<_>>().join(", ");
+        let message = self.send(to, format!("to {to}: {title} ends in {named}")).await?;
 
-        self.send(to, format!("to {to}: {title} ends in {picked}")).await
+        let shown = picked.iter().map(|candidate| candidate.number()).collect();
+        Ok(vec![Showing::new(message, errand.id(), shown)])
     }
 
     async fn show_news(
@@ -569,15 +573,18 @@ impl Chat for FakeChat {
         round: &Round,
         picks: &Picks,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError> {
+    ) -> Result<Vec<Showing>, ChatError> {
         let to = errand.person();
         let title = errand.goal().title();
         let news = round.newcomers(picks).into_iter();
         let news = news.filter_map(|pick| errand.candidate(pick.candidate()));
-        let news = news.map(|candidate| Self::candidate(candidate, photos));
-        let news = news.collect::<Vec<_>>().join(", ");
+        let news = news.collect::<Vec<_>>();
+        let named = news.iter().map(|candidate| Self::candidate(candidate, photos));
+        let named = named.collect::<Vec<_>>().join(", ");
+        let message = self.send(to, format!("to {to}: {title} has news: {named}")).await?;
 
-        self.send(to, format!("to {to}: {title} has news: {news}")).await
+        let shown = news.iter().map(|candidate| candidate.number()).collect();
+        Ok(vec![Showing::new(message, errand.id(), shown)])
     }
 
     async fn show_candidates(

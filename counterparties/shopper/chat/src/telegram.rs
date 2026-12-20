@@ -9,9 +9,9 @@ use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::Errand;
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
-use shopper_domain::picks::{Ending, Picks};
+use shopper_domain::picks::{Ending, Pick, Picks};
 use shopper_domain::progress::Progress;
-use shopper_domain::showing::LiveMessage;
+use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::watch::Round;
 use telegram_bot::bot::{Bot, BotError};
 use telegram_bot::ids::{ChatId, MessageId as BotMessageId, PressId as BotPressId, UpdateId};
@@ -22,7 +22,7 @@ use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::pages::{
-    LOCAL_TIME, candidates_page, ending_page, news_page, pressed_button, progress_page,
+    LOCAL_TIME, candidates_page, ending_page, news_page, pick_page, pressed_button, progress_page,
 };
 
 // what people write to the shopper's bot, as `Heard`, a batch at a time
@@ -115,6 +115,46 @@ impl TelegramInbox {
     }
 }
 
+// what an errand came to, as it is sent: its header, then each pick with its place among them
+struct Answer<'a> {
+    doing: &'a str,
+    errand: &'a Errand,
+    // what it says of all of them, which shows every pick that follows
+    header: Page,
+    picks: Vec<(usize, &'a Pick)>,
+    photos: &'a HashMap<CandidateNumber, Photo>,
+    is_silent: bool,
+}
+
+// a message of an answer, and the same without its photo, if it has one, for when Telegram won't take it
+struct AnswerPage {
+    sending: Page,
+    without_photo: Option<Page>,
+}
+
+impl Answer<'_> {
+    // each message with the candidates it shows, in the order sent
+    fn messages(&self) -> Vec<(AnswerPage, Vec<CandidateNumber>)> {
+        let shown = self.picks.iter().map(|(_, pick)| pick.candidate()).collect();
+        let header = AnswerPage {
+            sending: self.header.clone(),
+            without_photo: None,
+        };
+
+        let picks = self.picks.iter().map(|&(place, pick)| {
+            let photo = self.photos.get(&pick.candidate());
+            let page = AnswerPage {
+                sending: pick_page(self.errand, place, pick, photo),
+                without_photo: photo.map(|_| pick_page(self.errand, place, pick, None)),
+            };
+
+            (page, vec![pick.candidate()])
+        });
+
+        [(header, shown)].into_iter().chain(picks).collect()
+    }
+}
+
 // what the shopper says and shows through its bot
 pub struct TelegramChat {
     bot: Bot,
@@ -126,6 +166,9 @@ impl TelegramChat {
     // the hours its people are awake, by their time
     const DAYTIME: Range<u8> = 8..23;
 
+    // the longest Telegram may ask to wait between an answer's messages before the answer is given up for now
+    const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
     pub fn new(bot: Bot, account: TelegramId) -> Self {
         Self { bot, account }
     }
@@ -135,6 +178,52 @@ impl TelegramChat {
         let number = sent.map_err(|error| Self::trouble(doing, error))?;
 
         Ok(self.sent_as(to, number))
+    }
+
+    // what an errand came to, a message after another: a wait Telegram asks for between them is waited out here, since
+    // the answer is sent again whole when it fails, and its reader would see again what went before. One that fails
+    // for another reason halfway is sent again whole all the same
+    async fn send_answer(&self, answer: Answer<'_>) -> Result<Vec<Showing>, ChatError> {
+        let errand = answer.errand;
+        let chat = ChatId::new(errand.person().value());
+
+        let mut showings = Vec::new();
+        for (page, candidates) in answer.messages() {
+            let AnswerPage {
+                mut sending,
+                mut without_photo,
+            } = page;
+
+            let number = loop {
+                let sent = match answer.is_silent {
+                    true => self.bot.send_silent_page(chat, &sending).await,
+                    false => self.bot.send_page(chat, &sending).await,
+                };
+
+                match sent {
+                    Ok(number) => break number,
+                    Err(BotError::Flooded { retry_after, .. })
+                        if retry_after <= Self::LONGEST_WAIT =>
+                    {
+                        tokio::time::sleep(retry_after).await;
+                    }
+                    // a photo Telegram won't take would keep the pick back, so it goes without
+                    Err(error @ BotError::Refused { .. }) => {
+                        let Some(without) = without_photo.take() else {
+                            return Err(Self::trouble(answer.doing, error));
+                        };
+                        warn!(errand = %errand.id(), %error, "a pick goes out without its photo");
+                        sending = without;
+                    }
+                    Err(error) => return Err(Self::trouble(answer.doing, error)),
+                }
+            };
+
+            let message = self.sent_as(errand.person(), number);
+            showings.push(Showing::new(message, errand.id(), candidates));
+        }
+
+        Ok(showings)
     }
 
     // what the bot sent, as the shopper knows it
@@ -232,10 +321,19 @@ impl Chat for TelegramChat {
         errand: &Errand,
         ending: &Ending,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError> {
-        let page = ending_page(errand, ending, photos);
+    ) -> Result<Vec<Showing>, ChatError> {
+        let picks = ending.picks().map(Picks::picks).unwrap_or_default();
+        let picks = (1..).zip(picks).collect();
 
-        self.send("show what an errand came to", errand.person(), &page).await
+        self.send_answer(Answer {
+            doing: "show what an errand came to",
+            errand,
+            header: ending_page(errand, ending),
+            picks,
+            photos,
+            is_silent: false,
+        })
+        .await
     }
 
     // news that comes at night can wait for the morning to be heard
@@ -245,18 +343,20 @@ impl Chat for TelegramChat {
         round: &Round,
         picks: &Picks,
         photos: &HashMap<CandidateNumber, Photo>,
-    ) -> Result<MessageId, ChatError> {
-        let chat = ChatId::new(errand.person().value());
-        let page = news_page(errand, round, picks, photos);
-
+    ) -> Result<Vec<Showing>, ChatError> {
+        let news = (1..).zip(picks.picks());
+        let news = news.filter(|(_, pick)| round.news().contains(&pick.candidate())).collect();
         let hour = OffsetDateTime::now_utc().to_offset(LOCAL_TIME).hour();
-        let sent = match Self::DAYTIME.contains(&hour) {
-            true => self.bot.send_page(chat, &page).await,
-            false => self.bot.send_silent_page(chat, &page).await,
-        };
-        let number = sent.map_err(|error| Self::trouble("show what a watch found", error))?;
 
-        Ok(self.sent_as(errand.person(), number))
+        self.send_answer(Answer {
+            doing: "show what a watch found",
+            errand,
+            header: news_page(errand, round, picks),
+            picks: news,
+            photos,
+            is_silent: !Self::DAYTIME.contains(&hour),
+        })
+        .await
     }
 
     async fn show_candidates(

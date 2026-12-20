@@ -6,6 +6,7 @@ pub mod fact;
 pub mod goal;
 pub mod market;
 pub mod message;
+pub mod needs;
 pub mod people;
 pub mod picks;
 pub mod progress;

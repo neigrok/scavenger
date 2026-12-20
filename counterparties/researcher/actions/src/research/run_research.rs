@@ -162,8 +162,8 @@ mod tests {
     use counterparty::placing::port::Connection;
     use counterparty::placing::testing::{FakeBroker as FakePlacing, FakeFinding};
     use counterparty::taking::testing::{FakeBroker, order};
-    use researcher_domain::brief::{Check, Weight};
-    use researcher_domain::conclusion::{Conclusion, GuideLine, Want};
+    use researcher_domain::brief::{Need, Weight};
+    use researcher_domain::conclusion::{Conclusion, GuideLine, Judged, Meets, Want};
     use researcher_domain::dossier::{Answered as ReportAnswered, Claim, MarketText, Report};
     use researcher_domain::lookups::{Inquiry, Lookups, Market};
     use serde_json::{Value, json};
@@ -197,17 +197,25 @@ mod tests {
             None,
             "https://example.com/recalls",
         );
+        let sharp = Need::new("No sharp edges", Weight::Safety, "a toddler at home");
+        let big_sofa = Want::new(
+            "Big sofa",
+            r#"{"want":"big sofa","budget":{"amount":"2000","currency":"AED"}}"#,
+            Some(r#"{"want":"big sofa"}"#),
+        )
+        .with_judged(vec![Judged::new(
+            &sharp,
+            Meets::Yes,
+            "round arms",
+            Some(recall_list.clone()),
+        )]);
         let conclusion = Conclusion::new(
             vec![GuideLine::new(
                 "Nobody recalled it",
                 vec![recall_list.clone()],
             )],
-            vec![Want::new(
-                "Big sofa",
-                r#"{"want":"big sofa","budget":{"amount":"2000","currency":"AED"}}"#,
-                Some(r#"{"want":"big sofa"}"#),
-            )],
-            vec![Check::new("No sharp edges", Weight::Safety)],
+            vec![big_sofa],
+            vec![sharp],
             "They have a big dog",
         );
         let model = FakeResearcher::new(vec![
@@ -334,9 +342,15 @@ mod tests {
                 "wants": [{
                     "name": "Big sofa",
                     "terms": {"want": "big sofa", "budget": {"amount": "2000", "currency": "AED"}},
-                    "segment": {"want": "big sofa"}
+                    "segment": {"want": "big sofa"},
+                    "judged": [{
+                        "need": "No sharp edges",
+                        "meets": "yes",
+                        "why": "round arms",
+                        "claim": {"says": "It was never recalled.", "who": "A recall list", "when": null, "url": "https://example.com/recalls"}
+                    }]
                 }],
-                "checks": [{"what": "No sharp edges", "weight": "safety"}],
+                "needs": [{"what": "No sharp edges", "weight": "safety", "why": "a toddler at home"}],
                 "notes": "They have a big dog"
             })
         );

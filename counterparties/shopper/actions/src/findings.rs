@@ -7,10 +7,11 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use order_content::terms::{ContentError, SegmentIn, TermsIn};
 use serde::Deserialize;
 use shopper_domain::candidate::{Candidate, CandidateNumber, FindingPlace};
-use shopper_domain::goal::{Check, NewWant, Terms, Weight};
+use shopper_domain::goal::{NewWant, Terms};
 use shopper_domain::market::{Market, MarketText, Segment};
+use shopper_domain::needs::{Judged, Meets, Need, Weight};
 use shopper_domain::report::{Answered, Claim, Report};
-use shopper_domain::research::{Conclusion, GuideLine};
+use shopper_domain::research::{Assessment, Conclusion, GuideLine};
 use tracing::warn;
 
 use crate::chat::Photo;
@@ -37,19 +38,19 @@ struct ClaimIn {
     url: String,
 }
 
+impl ClaimIn {
+    // what can't be looked at where it was said is no claim
+    fn claim(&self) -> Option<Claim> {
+        let is_page = self.url.starts_with("https://") || self.url.starts_with("http://");
+
+        is_page.then(|| Claim::new(&self.says, &self.who, self.when.as_deref(), &self.url))
+    }
+}
+
 impl From<ReportIn> for Report {
     fn from(report: ReportIn) -> Self {
         let answers = report.answers.iter().map(|answered| {
-            // what can't be looked at where it was said is no claim
-            let claims = answered
-                .claims
-                .iter()
-                .filter(|claim| {
-                    claim.url.starts_with("https://") || claim.url.starts_with("http://")
-                })
-                .map(|claim| {
-                    Claim::new(&claim.says, &claim.who, claim.when.as_deref(), &claim.url)
-                });
+            let claims = answered.claims.iter().filter_map(ClaimIn::claim);
 
             Answered::new(
                 &answered.question,
@@ -67,7 +68,7 @@ impl From<ReportIn> for Report {
 struct ResearchIn {
     guide: Vec<GuideLineIn>,
     wants: Vec<WantIn>,
-    checks: Vec<CheckIn>,
+    needs: Vec<NeedIn>,
     notes: String,
 }
 
@@ -82,12 +83,16 @@ struct WantIn {
     name: String,
     terms: TermsIn,
     segment: Option<SegmentIn>,
+    #[serde(default)]
+    judged: Vec<JudgedIn>,
 }
 
 #[derive(Deserialize)]
-struct CheckIn {
+struct NeedIn {
     what: String,
     weight: WeightIn,
+    #[serde(default)]
+    why: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -98,16 +103,29 @@ enum WeightIn {
     Nice,
 }
 
+#[derive(Deserialize)]
+struct JudgedIn {
+    // the need's `what`
+    need: String,
+    meets: MeetsIn,
+    why: String,
+    claim: Option<ClaimIn>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MeetsIn {
+    Yes,
+    Partly,
+    No,
+    Unknown,
+}
+
 impl ResearchIn {
     // the terms and segments are written again as the shopper writes them, so the same segment is the same market
     fn conclusion(&self) -> Result<Conclusion, ContentError> {
         let guide = self.guide.iter().map(|line| {
-            let claims = line.claims.iter().filter(|claim| {
-                claim.url.starts_with("https://") || claim.url.starts_with("http://")
-            });
-            let claims = claims.map(|claim| {
-                Claim::new(&claim.says, &claim.who, claim.when.as_deref(), &claim.url)
-            });
+            let claims = line.claims.iter().filter_map(ClaimIn::claim);
 
             GuideLine::new(&line.says, claims.collect())
         });
@@ -118,20 +136,41 @@ impl ResearchIn {
             Ok(NewWant::new(want.name.trim(), terms)
                 .with_segment(segment.as_deref().map(Segment::new)))
         });
-        let checks = self.checks.iter().map(|check| {
-            let weight = match check.weight {
+        let needs = self.needs.iter().map(|need| {
+            let weight = match need.weight {
                 WeightIn::Safety => Weight::Safety,
                 WeightIn::Must => Weight::Must,
                 WeightIn::Nice => Weight::Nice,
             };
 
-            Check::new(check.what.trim(), weight)
+            Need::new(&need.what, weight, &need.why)
         });
+        let needs = needs.collect::<Vec<_>>();
+
+        // a verdict on a need it doesn't name is on nothing
+        let assessments = self.wants.iter().map(|want| {
+            let judged = want.judged.iter().filter_map(|judged| {
+                let need = needs.iter().find(|need| need.what() == judged.need.trim())?;
+                let meets = match judged.meets {
+                    MeetsIn::Yes => Meets::Yes,
+                    MeetsIn::Partly => Meets::Partly,
+                    MeetsIn::No => Meets::No,
+                    MeetsIn::Unknown => Meets::Unknown,
+                };
+                let source = judged.claim.as_ref().and_then(ClaimIn::claim);
+
+                Some(Judged::new(need, meets, &judged.why).with_source(source))
+            });
+
+            Assessment::new(want.name.trim(), judged.collect())
+        });
+        let assessments = assessments.filter(|assessment| !assessment.judged().is_empty());
 
         Ok(Conclusion::new(
             guide.collect(),
             wants.collect::<Result<_, ContentError>>()?,
-            checks.collect(),
+            assessments.collect(),
+            needs,
             self.notes.trim(),
         ))
     }

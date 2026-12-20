@@ -109,11 +109,11 @@ mod tests {
     use counterparty::placing::orders::OrderState;
     use counterparty::placing::port::Connection;
     use counterparty::placing::testing::{FakeBroker, FakeFinding};
-    use shopper_domain::goal::{
-        Check, Goal, GoalChange, NewInquiry, WantChange, WantNumber, Weight,
-    };
+    use shopper_domain::goal::{Goal, GoalChange, NewInquiry, WantChange, WantNumber};
     use shopper_domain::market::Segment;
-    use shopper_domain::research::Research;
+    use shopper_domain::needs::{Judged, Meets, Need, Weight};
+    use shopper_domain::report;
+    use shopper_domain::research::{Assessment, Research};
     use shopper_domain::step::{Lane, StepState};
     use time::macros::datetime;
     use time::{Duration, OffsetDateTime};
@@ -466,7 +466,11 @@ mod tests {
             "A sofa for a family with a big dog",
             &[],
             &[],
-            vec![Check::new("No sharp edges", Weight::Safety)],
+            vec![Need::new(
+                "No sharp edges",
+                Weight::Safety,
+                "a toddler at home",
+            )],
             "",
         )
         .unwrap();
@@ -487,8 +491,11 @@ mod tests {
                         "says": "Grey sofas take claws best",
                         "claims": [{"says": "It lasts ten years.", "who": "A test", "when": null, "url": "https://example.com/tests/1"}]
                     }],
-                    "wants": [{"name": "Grey sofa", "terms": {"want": "Grey sofa"}, "segment": null}],
-                    "checks": [{"what": "No sharp edges", "weight": "safety"}],
+                    "wants": [{"name": "Grey sofa", "terms": {"want": "Grey sofa"}, "segment": null, "judged": [
+                        {"need": "No sharp edges", "meets": "yes", "why": "round arms", "claim": {"says": "Round arms.", "who": "A test", "when": null, "url": "https://example.com/tests/2"}},
+                        {"need": "Cheap", "meets": "no", "why": "dear", "claim": null}
+                    ]}],
+                    "needs": [{"what": "No sharp edges", "weight": "safety", "why": "a toddler at home"}],
                     "notes": "A big dog"
                 }"#,
             );
@@ -514,13 +521,24 @@ mod tests {
         assert_eq!(
             shopper.broker.asked().await,
             [
-                r#"publish {"answer":"research","extra":{"brief":"A sofa for a family with a big dog","checks":[{"weight":"safety","what":"No sharp edges"}],"notes":""},"want":"A sofa that lasts"}"#,
-                r#"cancel {"answer":"research","extra":{"brief":"A sofa for a family with a big dog","checks":[{"weight":"safety","what":"No sharp edges"}],"notes":""},"want":"A sofa that lasts"}"#,
+                r#"publish {"answer":"research","extra":{"brief":"A sofa for a family with a big dog","needs":[{"weight":"safety","what":"No sharp edges","why":"a toddler at home"}],"notes":""},"want":"A sofa that lasts"}"#,
+                r#"cancel {"answer":"research","extra":{"brief":"A sofa for a family with a big dog","needs":[{"weight":"safety","what":"No sharp edges","why":"a toddler at home"}],"notes":""},"want":"A sofa that lasts"}"#,
                 r#"publish {"want":"Grey sofa"}"#,
                 r#"cancel {"want":"Grey sofa"}"#,
             ]
         );
+        let sharp = Need::new("No sharp edges", Weight::Safety, "a toddler at home");
+        let round_arms =
+            report::Claim::new("Round arms.", "A test", None, "https://example.com/tests/2");
+        let grey = Assessment::new(
+            "Grey sofa",
+            vec![Judged::new(&sharp, Meets::Yes, "round arms").with_source(Some(round_arms))],
+        );
         assert_eq!(guide[0].says(), "Grey sofas take claws best");
+        assert_eq!(
+            concluded.research().map(Research::assessments),
+            Some(&[grey][..])
+        );
         assert_eq!(concluded.goal().notes(), "A big dog");
         assert_eq!(
             shopper.models.read().await,

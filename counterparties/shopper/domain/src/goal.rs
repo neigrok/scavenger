@@ -1,4 +1,5 @@
 use crate::market::Segment;
+use crate::needs::Need;
 
 // what counterparties look for, as an order's content in JSON: the agent writes it and counterparties read it, the shopper never
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,47 +162,6 @@ impl Inquiry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weight {
-    Safety,
-    Must,
-    Nice,
-}
-
-impl Weight {
-    pub fn name(self) -> &'static str {
-        match self {
-            Weight::Safety => "safety",
-            Weight::Must => "must",
-            Weight::Nice => "nice",
-        }
-    }
-}
-
-// one thing a careful buyer would verify here, and why
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Check {
-    what: String,
-    weight: Weight,
-}
-
-impl Check {
-    pub fn new(what: &str, weight: Weight) -> Self {
-        Self {
-            what: what.to_owned(),
-            weight,
-        }
-    }
-
-    pub fn what(&self) -> &str {
-        &self.what
-    }
-
-    pub fn weight(&self) -> Weight {
-        self.weight
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GoalError {
     #[error(
@@ -217,8 +177,8 @@ pub enum GoalError {
     UnknownInquiry(InquiryNumber),
 }
 
-// what an errand is after: one want or several, any of which would do, what to find out about such things, what to check
-// of each one found, and the person's taste in plain words. A goal with neither wants nor a brief is a question: all there
+// what an errand is after: one want or several, any of which would do, what to find out about such things, what the person
+// needs of what they buy, by which each thing found is judged, and their taste in plain words. A goal with neither wants nor a brief is a question: all there
 // is to it is to find out
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Goal {
@@ -227,7 +187,7 @@ pub struct Goal {
     brief: String,
     wants: Vec<Want>,
     inquiries: Vec<Inquiry>,
-    checks: Vec<Check>,
+    needs: Vec<Need>,
     notes: String,
     // counts its changes, a want's included
     revision: u32,
@@ -252,7 +212,7 @@ pub struct GoalChange {
     pub dropped: Vec<WantNumber>,
     pub inquiries_added: Vec<NewInquiry>,
     pub inquiries_dropped: Vec<InquiryNumber>,
-    pub checks: Option<Vec<Check>>,
+    pub needs: Option<Vec<Need>>,
     pub notes: Option<String>,
 }
 
@@ -262,7 +222,7 @@ impl Goal {
         brief: &str,
         wants: &[NewWant],
         inquiries: &[NewInquiry],
-        checks: Vec<Check>,
+        needs: Vec<Need>,
         notes: &str,
     ) -> Result<Self, GoalError> {
         if brief.is_empty() && wants.is_empty() && inquiries.is_empty() {
@@ -279,7 +239,7 @@ impl Goal {
             .collect();
 
         Ok(Self::restored(
-            title, brief, wants, inquiries, checks, notes, 1,
+            title, brief, wants, inquiries, needs, notes, 1,
         ))
     }
 
@@ -289,7 +249,7 @@ impl Goal {
         brief: &str,
         wants: Vec<Want>,
         inquiries: Vec<Inquiry>,
-        checks: Vec<Check>,
+        needs: Vec<Need>,
         notes: &str,
         revision: u32,
     ) -> Self {
@@ -298,7 +258,7 @@ impl Goal {
             brief: brief.to_owned(),
             wants,
             inquiries,
-            checks,
+            needs,
             notes: notes.to_owned(),
             revision,
         }
@@ -359,7 +319,7 @@ impl Goal {
             brief,
             wants,
             inquiries,
-            checks: change.checks.clone().unwrap_or_else(|| self.checks.clone()),
+            needs: change.needs.clone().unwrap_or_else(|| self.needs.clone()),
             notes: change.notes.clone().unwrap_or_else(|| self.notes.clone()),
             revision: self.revision,
         };
@@ -423,8 +383,8 @@ impl Goal {
         &self.inquiries
     }
 
-    pub fn checks(&self) -> &[Check] {
-        &self.checks
+    pub fn needs(&self) -> &[Need] {
+        &self.needs
     }
 
     pub fn notes(&self) -> &str {

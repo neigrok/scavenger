@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::errand::{Errand, Stage};
-use crate::goal::Check;
+use crate::needs::Need;
 use crate::picks::Ending;
 use crate::search::{Search, SearchState, Source, SourceState};
 use crate::watch::Round;
@@ -209,7 +209,7 @@ pub struct Progress {
     wants: Vec<WantProgress>,
     inquiries: Vec<InquiryProgress>,
     markets: Vec<MarketProgress>,
-    checks: Vec<Check>,
+    needs: Vec<Need>,
     found: usize,
     phase: Phase,
     watch: Option<WatchProgress>,
@@ -380,7 +380,7 @@ impl Progress {
             wants: wants.collect(),
             inquiries: inquiries.collect(),
             markets: markets.collect(),
-            checks: errand.goal().checks().to_vec(),
+            needs: errand.goal().needs().to_vec(),
             found: errand.choices().len(),
             phase,
             watch,
@@ -407,8 +407,8 @@ impl Progress {
         &self.markets
     }
 
-    pub fn checks(&self) -> &[Check] {
-        &self.checks
+    pub fn needs(&self) -> &[Need] {
+        &self.needs
     }
 
     // the places nothing could be read of, each once

@@ -95,7 +95,7 @@ impl<'a> ShopperTools<'a> {
             Tool::new(
                 "read_errand",
                 "Tells all of one errand: each want with where it was looked for, what was found out on the web and \
-                 from whom, the checks, the advice and the picks, why the others weren't picked, and everything \
+                 from whom, what they need, the advice and the picks with how each meets their needs, why the others weren't picked, and everything \
                  found, by number.",
                 ErrandIn::schema(),
             ),
@@ -274,7 +274,7 @@ impl TurnTools<'_> {
                     start.brief(),
                     &start.wants()?,
                     &start.look_up(),
-                    start.checks(),
+                    start.needs(),
                     start.notes(),
                 )?;
                 let nth = self.started.fetch_add(1, Ordering::Relaxed) + 1;
@@ -548,8 +548,9 @@ mod tests {
     use shopper_domain::candidate::{Find, FindingPlace, ItemId};
     use shopper_domain::fact::Fact;
     use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::needs::{Judged, Meets, Need, Weight};
     use shopper_domain::people::Person;
-    use shopper_domain::picks::{Checked, PassedOver, Pick, Picks, Standing};
+    use shopper_domain::picks::{PassedOver, Pick, Picks};
     use shopper_domain::report::{Answered, Claim, Report};
     use shopper_domain::search::CounterpartyId;
     use shopper_domain::showing::Showing;
@@ -605,12 +606,12 @@ mod tests {
         let sources = outcome(&johns, "list_sources", "{}").await;
         let sofa = r#"{
             "title": "A sofa", "wants": [{"name": "grey sofa", "terms": {"location": "Dubai", "want": "grey sofa"}}],
-            "checks": [{"what": "Fits a wall of 2 m", "weight": "must"}]
+            "needs": [{"what": "Fits a wall of 2 m", "weight": "must", "why": "the wall is 2 m"}]
         }"#;
         let nothing = outcome(
             &johns,
             "start_errand",
-            r#"{"title": "Any", "wants": [], "checks": []}"#,
+            r#"{"title": "Any", "wants": [], "needs": []}"#,
         )
         .await;
         let started = outcome(&johns, "start_errand", sofa).await;
@@ -659,7 +660,7 @@ mod tests {
                  Its wants:\n\
                  1. grey sofa: {{\"want\":\"grey sofa\",\"location\":\"Dubai\"}}\n   about to be asked for\n\
                  2. blue sofa: {{\"want\":\"blue sofa\"}}\n   about to be asked for\n\n\
-                 What is checked:\n- (must) Fits a wall of 2 m\n\n\
+                 What they need of it, and why:\n- (must) Fits a wall of 2 m, as the wall is 2 m\n\n\
                  Notes: No leather"
             )
         );
@@ -697,7 +698,7 @@ mod tests {
         let tools = shopper.for_turn(&turn);
 
         let question = r#"{
-            "title": "Do they last?", "wants": [], "checks": [], "look_up": [
+            "title": "Do they last?", "wants": [], "needs": [], "look_up": [
                 {"about": "Grey sofa", "questions": ["What breaks?", "Is it washable?"]},
                 {"about": "Blue sofa", "questions": ["What breaks?"]}
             ]
@@ -753,7 +754,7 @@ mod tests {
         let tools = shopper.for_turn(&turn);
 
         let sofa = r#"{
-            "title": "A sofa", "checks": [], "wants": [{
+            "title": "A sofa", "needs": [], "wants": [{
                 "name": "grey sofa", "terms": {"want": "grey sofa"}, "segment": {"want": "sofa", "location": "Dubai"}
             }]
         }"#;
@@ -851,7 +852,7 @@ mod tests {
         let john = Person::new("John Doe", TelegramId::new(100));
         let turn = Briefing::new(&john, Vec::new(), first(&john), &[], &[]);
         let tools = shopper.for_turn(&turn);
-        let sofa = r#"{"title": "A sofa", "wants": [{"name": "sofa", "terms": {"want": "sofa"}}], "checks": []}"#;
+        let sofa = r#"{"title": "A sofa", "wants": [{"name": "sofa", "terms": {"want": "sofa"}}], "needs": [{"what": "Washable cover", "weight": "nice", "why": "a dog"}]}"#;
         outcome(&tools, "start_errand", sofa).await;
 
         let errand = ErrandRepository::open(&errands, john.telegram()).await.unwrap().remove(0);
@@ -882,9 +883,10 @@ mod tests {
                 Some(&url),
             )));
         }
+        let washable = Need::new("Washable cover", Weight::Nice, "a dog");
         let pick = Pick::new(number(2), "Grey sofa", "It fits the wall")
             .with_price(Some("900 AED"))
-            .with_checks(vec![Checked::new("Washable cover", Standing::Unknown)]);
+            .with_judged(vec![Judged::new(&washable, Meets::Unknown, "")]);
         facts.extend([
             Fact::SourceDone {
                 order,
@@ -902,11 +904,11 @@ mod tests {
             Fact::Answered {
                 revision: 1,
                 round: 0,
-                showing: Showing::new(
+                showings: vec![Showing::new(
                     MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(501)),
                     id,
                     vec![number(2)],
-                ),
+                )],
             },
         ]);
         for fact in &facts {
@@ -925,9 +927,11 @@ mod tests {
                 "errand {id} \"A sofa\": answered with 1 picks\n\n\
                  Its wants:\n\
                  1. sofa: {{\"want\":\"sofa\"}}\n   Big shop: 2 found\n\n\
+                 What they need of it, and why:\n\
+                 - (nice) Washable cover, as a dog\n\n\
                  The advice they were given: Take it\n\n\
                  The picks they were shown, best first:\n\
-                 - #2 \"Grey sofa\", 900 AED. For: It fits the wall. Washable cover: not said.\n\n\
+                 - #2 \"Grey sofa\", 900 AED. 25/100. For: It fits the wall. Washable cover: unknown.\n\n\
                  Why the others weren't picked:\n\
                  - Too wide: #1\n\n\
                  Everything found:\n\
