@@ -22,8 +22,8 @@ picks.
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `shopper`.
 It places orders and never takes them, so it never registers.
 
-**Not built yet:** a report on the very models a sift leaves, as against the kind of thing the person named. It is
-designed in [DESIGN.md](DESIGN.md).
+**Being rebuilt:** as one loop of agents built like Claude Code, a chat agent and a task for each thing to buy in place
+of errands. It is designed in [DESIGN.md](DESIGN.md).
 
 ---
 
