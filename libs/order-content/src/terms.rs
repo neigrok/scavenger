@@ -1,6 +1,37 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+// what a model wrote that no order can hold
+#[derive(Debug, thiserror::Error)]
+pub enum ContentError {
+    // a field of a few words that runs on, as a model caught in a loop writes it
+    #[error(
+        "its `{field}` runs to {length} characters, where the few words it takes are {} at most",
+        ContentError::FEW_WORDS
+    )]
+    Wordy { field: &'static str, length: usize },
+    #[error("it can't be written: {0}")]
+    Unwritable(#[from] serde_json::Error),
+}
+
+impl ContentError {
+    // the most characters of the fields that say a thing, a kind or a place in a few words
+    const FEW_WORDS: usize = 120;
+
+    fn refuse_wordy(fields: &[(&'static str, Option<&str>)]) -> Result<(), Self> {
+        let wordy = fields.iter().find_map(|&(field, value)| {
+            let length = value?.chars().count();
+
+            (length > Self::FEW_WORDS).then_some(ContentError::Wordy { field, length })
+        });
+
+        match wordy {
+            Some(wordy) => Err(wordy),
+            None => Ok(()),
+        }
+    }
+}
+
 // an order's content as docs/order-content.md has it; written again from here, the same terms are the same text
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -111,8 +142,14 @@ impl TermsIn {
     }
 
     // the terms as the text an order holds: the same terms are always the same text
-    pub fn json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+    pub fn json(&self) -> Result<String, ContentError> {
+        ContentError::refuse_wordy(&[
+            ("want", Some(&self.want)),
+            ("category", self.category.as_deref()),
+            ("location", self.location.as_deref()),
+        ])?;
+
+        Ok(serde_json::to_string(self)?)
     }
 }
 
@@ -153,8 +190,14 @@ impl SegmentIn {
     }
 
     // the segment as the text a market order holds, without its answer: the same segment is always the same text
-    pub fn json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+    pub fn json(&self) -> Result<String, ContentError> {
+        ContentError::refuse_wordy(&[
+            ("want", Some(&self.want)),
+            ("category", self.category.as_deref()),
+            ("location", self.location.as_deref()),
+        ])?;
+
+        Ok(serde_json::to_string(self)?)
     }
 }
 
@@ -197,5 +240,24 @@ mod tests {
         }
 
         assert_eq!(open, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_segment_whose_want_runs_on_in_a_loop_is_no_order() {
+        let looped = "Toyota Corolla — end — ".repeat(40);
+        let segment = json!({ "want": looped, "location": "UAE" });
+        let short = json!({ "want": "Toyota Corolla", "location": "UAE" });
+
+        let looped = serde_json::from_value::<SegmentIn>(segment).unwrap().json();
+        let short = serde_json::from_value::<SegmentIn>(short).unwrap().json();
+
+        assert_eq!(
+            looped.unwrap_err().to_string(),
+            "its `want` runs to 920 characters, where the few words it takes are 120 at most"
+        );
+        assert_eq!(
+            short.unwrap(),
+            r#"{"want":"Toyota Corolla","location":"UAE"}"#
+        );
     }
 }

@@ -44,7 +44,9 @@ machine.
   [its instructions](researcher/src/instructions.md): a recall before many owners, many owners before one.
 - **No claim is an answer too.** The question stands in the report with nothing under it, and no `in_short` either, since
   there is nothing for one to rest on.
-- **Searches that all failed make no report, and neither does an answer that breaks off.** Once in a few dozen times the
+- **Searches that all failed make no report, and neither does an answer with no search behind it, or one that breaks
+  off.** A model held to a schema sometimes fills it at once, without searching, and its empty questions would read as
+  nothing being known. Once in a few dozen times the
   model stops after its first claim: the rest is empty, as if nothing were known. It then hasn't said what the claim
   comes to either, which is how such a one is told. The look is tried again after 5 s, then 15 s, and so on, until the
   order ends.

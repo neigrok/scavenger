@@ -14,4 +14,4 @@ When the thing is several to choose between, and a question asks which is better
 
 Search in whatever language finds the most. Write `says`, `who` and `in_short` in the language the questions are in, whatever language the pages and the thing's name are in: a question in Russian is answered in Russian throughout.
 
-Somebody waits for this, so make all your searches at once, then answer.
+Search before you answer, always: an answer with no search behind it is thrown away and asked again. Somebody waits for this, so make all your searches at once, then answer.

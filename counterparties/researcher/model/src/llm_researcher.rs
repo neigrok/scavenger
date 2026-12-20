@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use llm::{Llm, Prompt};
-use order_content::terms::{SegmentIn, TermsIn};
+use order_content::terms::{ContentError, SegmentIn, TermsIn};
 use researcher_actions::researcher::{ResearchError, Researcher};
 use researcher_domain::brief::{Check, Weight};
 use researcher_domain::conclusion::{Conclusion, GuideLine, Researched, Want};
@@ -358,7 +358,7 @@ impl ResearchedIn {
                     segment.as_deref(),
                 ))
             });
-            let wants = wants.collect::<Result<Vec<_>, serde_json::Error>>();
+            let wants = wants.collect::<Result<Vec<_>, ContentError>>();
             let wants =
                 wants.map_err(|error| format!("a want it concludes with doesn't read: {error}"))?;
             let checks = conclusion.checks.iter().map(|check| {
@@ -385,7 +385,7 @@ impl ResearchedIn {
             let segment = market.segment.json()?;
             Ok(Market::new(&market.name, &segment))
         });
-        let markets = markets.collect::<Result<Vec<_>, serde_json::Error>>();
+        let markets = markets.collect::<Result<Vec<_>, ContentError>>();
         let markets =
             markets.map_err(|error| format!("a market it asks for doesn't read: {error}"))?;
         let inquiries =

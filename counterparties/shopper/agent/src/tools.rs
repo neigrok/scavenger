@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use counterparty::placing::counterparties::CounterpartyState;
 use counterparty::placing::port::{Broker, BrokerError, Window};
 use llm::conversation::{Tool, ToolCall, ToolOutcome, Toolbox};
+use order_content::terms::ContentError;
 use serde_json::json;
 use shopper_actions::agent::Briefing;
 use shopper_actions::chat::Chat;
@@ -163,6 +164,8 @@ enum ToolError {
     Unknown(String),
     #[error("the call can't be read: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("what to look for can't be an order: {0}")]
+    Content(#[from] ContentError),
     #[error("this person has no errand {0}")]
     UnknownErrand(ErrandId),
     #[error("the errand has no thing #{}, only #1 to #{found}", .number.value())]
@@ -219,6 +222,7 @@ impl ToolError {
             ) => true,
             ToolError::Unknown(_)
             | ToolError::Json(_)
+            | ToolError::Content(_)
             | ToolError::UnknownErrand(_)
             | ToolError::UnknownCandidate { .. }
             | ToolError::Count(_)

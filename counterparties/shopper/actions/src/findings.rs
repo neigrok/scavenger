@@ -4,7 +4,7 @@ use counterparty::placing::findings::Finding;
 use counterparty::placing::ids::OrderId;
 use counterparty::placing::port::{Broker, BrokerError};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use order_content::terms::{SegmentIn, TermsIn};
+use order_content::terms::{ContentError, SegmentIn, TermsIn};
 use serde::Deserialize;
 use shopper_domain::candidate::{Candidate, CandidateNumber, FindingPlace};
 use shopper_domain::goal::{Check, NewWant, Terms, Weight};
@@ -100,7 +100,7 @@ enum WeightIn {
 
 impl ResearchIn {
     // the terms and segments are written again as the shopper writes them, so the same segment is the same market
-    fn conclusion(&self) -> Result<Conclusion, serde_json::Error> {
+    fn conclusion(&self) -> Result<Conclusion, ContentError> {
         let guide = self.guide.iter().map(|line| {
             let claims = line.claims.iter().filter(|claim| {
                 claim.url.starts_with("https://") || claim.url.starts_with("http://")
@@ -130,7 +130,7 @@ impl ResearchIn {
 
         Ok(Conclusion::new(
             guide.collect(),
-            wants.collect::<Result<_, serde_json::Error>>()?,
+            wants.collect::<Result<_, ContentError>>()?,
             checks.collect(),
             self.notes.trim(),
         ))
@@ -268,21 +268,31 @@ impl<'a> Findings<'a> {
 
         let counterparty = finding.holder().as_str();
         let order = finding.order_id().uuid();
-        let research = serde_json::from_slice::<ResearchIn>(&bytes);
-        let conclusion = research.and_then(|research| research.conclusion());
-        match conclusion {
-            Ok(conclusion) if !conclusion.wants().is_empty() => Ok(Some(conclusion)),
-            Ok(_) => {
-                warn!(%order, counterparty, "research concluded with nothing to look for");
-
-                Ok(None)
-            }
+        let research = match serde_json::from_slice::<ResearchIn>(&bytes) {
+            Ok(research) => research,
             Err(error) => {
                 warn!(%order, counterparty, %error, "research doesn't read");
 
-                Ok(None)
+                return Ok(None);
             }
+        };
+
+        let conclusion = match research.conclusion() {
+            Ok(conclusion) => conclusion,
+            Err(error) => {
+                warn!(%order, counterparty, %error, "research concluded with a want no order can hold");
+
+                return Ok(None);
+            }
+        };
+
+        if conclusion.wants().is_empty() {
+            warn!(%order, counterparty, "research concluded with nothing to look for");
+
+            return Ok(None);
         }
+
+        Ok(Some(conclusion))
     }
 
     // each candidate's text as its counterparty delivered it, without its links, which say nothing to a reader; empty for

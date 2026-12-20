@@ -8,9 +8,9 @@ what is wanted. A counterparty that can't make sense of an order answers no, wit
 
 | Field | Type | Notes |
 |---|---|---|
-| `category` | string | free form: `"cars"`, `"furniture/sofa"`, `"baby stroller"` |
-| `want` | string | what is wanted, in a few words, as a seller would list it; the place, the money and the rest go in the fields below |
-| `location` | string | where, in plain words |
+| `category` | string | free form: `"cars"`, `"furniture/sofa"`, `"baby stroller"`; 120 characters at most |
+| `want` | string | what is wanted, in a few words, as a seller would list it; the place, the money and the rest go in the fields below; 120 characters at most |
+| `location` | string | where, in plain words; 120 characters at most |
 | `budget` | object | the most the owner would pay for the item: `amount` (a decimal as a string, e.g. `"55000.00"`) and `currency` (ISO 4217, e.g. `"AED"`) |
 | `constraints` | list of constraint | |
 | `answer` | string | what to answer with: `"items"`, a finding for each thing that fits; `"market"`, what such things are offered for ([market-orders.md](market-orders.md)); `"report"`, what is known of them ([report-orders.md](report-orders.md)); or `"research"`, which things would do for what matters to someone ([research-orders.md](research-orders.md)). Without it, items. A counterparty answers no to a kind it doesn't bring, one it has never heard of included |

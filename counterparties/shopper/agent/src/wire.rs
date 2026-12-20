@@ -1,4 +1,4 @@
-use order_content::terms::{SegmentIn, TermsIn};
+use order_content::terms::{ContentError, SegmentIn, TermsIn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use shopper_domain::candidate::CandidateNumber;
@@ -53,7 +53,7 @@ impl StartErrandIn {
         self.brief.trim()
     }
 
-    pub fn wants(&self) -> Result<Vec<NewWant>, serde_json::Error> {
+    pub fn wants(&self) -> Result<Vec<NewWant>, ContentError> {
         self.wants.iter().map(WantIn::want).collect()
     }
 
@@ -160,7 +160,7 @@ impl ChangeErrandIn {
         ErrandId::new(self.errand)
     }
 
-    pub fn goal_change(&self) -> Result<GoalChange, serde_json::Error> {
+    pub fn goal_change(&self) -> Result<GoalChange, ContentError> {
         let added = self.add.iter().map(WantIn::want).collect::<Result<Vec<_>, _>>()?;
         let changed = self
             .change
@@ -176,7 +176,7 @@ impl ChangeErrandIn {
                     segment: segment.as_deref().map(Segment::new),
                 })
             })
-            .collect::<Result<Vec<_>, serde_json::Error>>()?;
+            .collect::<Result<Vec<_>, ContentError>>()?;
         let checks = self.checks.as_ref().map(|checks| checks.iter().map(CheckIn::check));
 
         Ok(GoalChange {
@@ -224,7 +224,7 @@ impl WantIn {
         })
     }
 
-    pub fn want(&self) -> Result<NewWant, serde_json::Error> {
+    pub fn want(&self) -> Result<NewWant, ContentError> {
         let terms = Terms::new(&self.terms.json()?);
         let segment = self.segment.as_ref().map(SegmentIn::json).transpose()?;
 

@@ -233,8 +233,8 @@ pub fn read_answer(reply: &Reply) -> Result<String, LlmError> {
     Ok(text)
 }
 
-// the pages a reply's searches brought. When every search failed there is nothing to answer from, which isn't the same as
-// having found nothing
+// the pages a reply's searches brought. An answer with no search behind it, or with none that worked, has nothing to
+// answer from, which isn't the same as having found nothing
 pub fn read_pages(reply: &Reply) -> Result<BTreeSet<String>, LlmError> {
     let mut pages = BTreeSet::new();
     let mut brought = false;
@@ -259,11 +259,17 @@ pub fn read_pages(reply: &Reply) -> Result<BTreeSet<String>, LlmError> {
         }
     }
 
+    if brought {
+        return Ok(pages);
+    }
+
     match failure {
-        Some(failure) if !brought => Err(LlmError::Unavailable {
+        Some(failure) => Err(LlmError::Unavailable {
             reason: format!("no web search worked: {failure}"),
         }),
-        Some(_) | None => Ok(pages),
+        None => Err(LlmError::Unusable {
+            reason: "it answered without searching the web".to_owned(),
+        }),
     }
 }
 
@@ -894,7 +900,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_of_every_search_that_worked_are_told_and_none_working_is_no_answer() {
+    fn the_pages_of_every_search_that_worked_are_told_and_none_working_or_made_is_no_answer() {
         let searched = |content: Value| json!({ "type": "web_search_tool_result", "tool_use_id": "s1", "content": content });
         let page = |url: &str| json!({ "type": "web_search_result", "url": url, "title": "A page", "encrypted_content": "x" });
         let failed =
@@ -908,6 +914,7 @@ mod tests {
             ],
             vec![searched(json!([]))],
             vec![searched(failed)],
+            Vec::new(),
         ]
         .map(|mut content| {
             content.push(json!({ "type": "text", "text": "{}" }));
@@ -926,6 +933,7 @@ mod tests {
                 "https://a.test/1 https://b.test/2",
                 "",
                 "the model could not be reached: no web search worked: too_many_requests",
+                "the model's answer is unusable: it answered without searching the web",
             ]
         );
     }
