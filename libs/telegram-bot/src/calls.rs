@@ -107,16 +107,6 @@ impl Call {
         Self::new("sendRichMessage", parameters).with_page(page)
     }
 
-    // words as a model writes them, in the Markdown of GitHub
-    pub fn send_markdown(chat: ChatId, markdown: &str) -> Self {
-        let parameters = json!({
-            "chat_id": chat.value(),
-            "rich_message": {"markdown": markdown},
-        });
-
-        Self::new("sendRichMessage", parameters)
-    }
-
     pub fn edit_message_text(chat: ChatId, message: MessageId, page: &Page) -> Self {
         let parameters = json!({"chat_id": chat.value(), "message_id": message.value()});
 
@@ -364,7 +354,6 @@ mod tests {
             ),
             Call::send_message(chat, &Text::new("qr or phone?").forcing_reply()),
             Call::send_message(chat, &Text::new("The counterparty started.")),
-            Call::send_markdown(chat, "The **grey** one"),
         ];
 
         let written = calls.iter().map(whole).collect::<Vec<_>>();
@@ -404,11 +393,6 @@ mod tests {
                         "text": "The counterparty started.",
                         "link_preview_options": no_preview,
                     }),
-                    vec![]
-                ),
-                (
-                    "sendRichMessage",
-                    json!({"chat_id": 100, "rich_message": {"markdown": "The **grey** one"}}),
                     vec![]
                 ),
             ]

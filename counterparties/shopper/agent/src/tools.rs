@@ -17,17 +17,19 @@ use shopper_actions::findings::Findings;
 use shopper_actions::repositories::{
     Batches, ErrandRepository, MarketRepository, ShowingRepository, StoreError,
 };
+use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::{Errand, ErrandId, TurnId};
 use shopper_domain::goal::{Goal, GoalError};
 use shopper_domain::people::TelegramId;
 use time::OffsetDateTime;
+use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::errand_text::ErrandText;
 use crate::wire::{
-    CandidatesIn, ChangeErrandIn, ErrandIn, ListingIn, MarketIn, StartErrandIn, WatchDaysError,
-    WatchErrandIn,
+    CandidatesIn, ChangeErrandIn, ErrandIn, ListingIn, MarketIn, ReactIn, ReactionError,
+    StartErrandIn, WatchDaysError, WatchErrandIn,
 };
 
 // how many of a person's newest errands are listed
@@ -125,6 +127,14 @@ impl<'a> ShopperTools<'a> {
                 "Lists the places that can be searched, with what each of them has.",
                 json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             ),
+            Tool::new(
+                "react",
+                "Shows a reaction on their newest message, as a person answers in a chat: 👍 agreed, 👌 done, ❤ \
+                 glad, 🙏 thanks, 🤝 deal, 🔥 great, 😁 funny, 🤔 pondering, ✍ noted. It goes out with your answer, \
+                 and when it says all there is to say, it is the answer, with no words after it. Called again, the \
+                 last one stands.",
+                ReactIn::schema(),
+            ),
         ];
 
         Self {
@@ -145,6 +155,7 @@ impl<'a> ShopperTools<'a> {
             person,
             turn: TurnId::new(briefing.first()),
             started: AtomicU32::new(0),
+            reaction: Mutex::new(None),
             shopper: self,
         }
     }
@@ -155,6 +166,8 @@ pub struct TurnTools<'a> {
     person: TelegramId,
     turn: TurnId,
     started: AtomicU32,
+    // what the turn reacts to their newest message with, if anything
+    reaction: Mutex<Option<Reaction>>,
     shopper: &'a ShopperTools<'a>,
 }
 
@@ -195,6 +208,8 @@ enum ToolError {
     #[error(transparent)]
     WatchDays(#[from] WatchDaysError),
     #[error(transparent)]
+    Reaction(#[from] ReactionError),
+    #[error(transparent)]
     Watch(#[from] WatchErrandError),
     #[error(transparent)]
     Show(#[from] ShowCandidatesError),
@@ -231,6 +246,7 @@ impl ToolError {
             | ToolError::UnknownListing { .. }
             | ToolError::Goal(_)
             | ToolError::WatchDays(_)
+            | ToolError::Reaction(_)
             | ToolError::Start(StartErrandError::TooMany { .. })
             | ToolError::Change(ChangeErrandError::Unknown(_) | ChangeErrandError::Change(_))
             | ToolError::Stop(StopErrandError::Unknown(_))
@@ -298,6 +314,16 @@ impl TurnTools<'_> {
                     .await?;
 
                 Ok(format!("Now {}", ErrandText::new(&watched).line()))
+            }
+            "react" => {
+                let react = serde_json::from_str::<ReactIn>(input)?;
+                let reaction = react.reaction()?;
+                *self.reaction.lock().await = Some(reaction);
+
+                Ok(format!(
+                    "They will see {} on their message.",
+                    reaction.emoji()
+                ))
             }
             "list_errands" => {
                 let errands = shopper.errands.recent(self.person, LISTED).await?;
@@ -470,6 +496,10 @@ impl TurnTools<'_> {
             }
             unknown => Err(ToolError::Unknown(unknown.to_owned())),
         }
+    }
+
+    pub async fn reaction(&self) -> Option<Reaction> {
+        *self.reaction.lock().await
     }
 
     async fn find(&self, id: ErrandId) -> Result<Errand, ToolError> {

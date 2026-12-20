@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId};
+use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::Errand;
 use shopper_domain::message::{MessageId, MessageNumber};
@@ -122,8 +123,6 @@ pub struct TelegramChat {
 }
 
 impl TelegramChat {
-    // Telegram lets a bot react with these and few others
-    const READ: &str = "👀";
     // the hours its people are awake, by their time
     const DAYTIME: Range<u8> = 8..23;
 
@@ -187,24 +186,23 @@ impl Chat for TelegramChat {
         self.account
     }
 
+    // as a person writes in a chat: plain words, with nothing in them read as markup
     async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError> {
         let chat = ChatId::new(to.value());
 
-        // what Telegram can't read as Markdown is said as it is written
-        let sent = match self.bot.send_markdown(chat, text).await {
-            Err(BotError::Refused { .. }) => self.bot.send_text(chat, &Text::new(text)).await,
-            sent => sent,
-        };
+        let sent = self.bot.send_text(chat, &Text::new(text)).await;
         let number = sent.map_err(|error| Self::trouble("say a line", error))?;
 
         Ok(self.sent_as(to, number))
     }
 
-    async fn notice(&self, message: MessageId) -> Result<(), ChatError> {
-        let doing = "show that a message is read";
+    async fn react(&self, message: MessageId, reaction: Reaction) -> Result<(), ChatError> {
+        let doing = "react to a message";
         let (chat, message) = self.found(doing, message)?;
 
-        self.bot.react(chat, message, Self::READ).await.map_err(|error| Self::trouble(doing, error))
+        let reacted = self.bot.react(chat, message, reaction.emoji()).await;
+
+        reacted.map_err(|error| Self::trouble(doing, error))
     }
 
     async fn show_progress(

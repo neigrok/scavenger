@@ -81,7 +81,7 @@ impl<'a> Answering<'a> {
 #[cfg(test)]
 mod tests {
     use operator::testing::FakeOperator;
-    use shopper_actions::agent::AgentError;
+    use shopper_actions::agent::{AgentError, Said};
     use shopper_actions::repositories::MessageRepository;
     use shopper_actions::testing::{FakeAgent, FakeAnswers, FakeChat, FakeErrands, FakeMessages};
     use shopper_domain::message::{Message, MessageId, MessageNumber};
@@ -102,7 +102,7 @@ mod tests {
         let agent = FakeAgent::new(vec![
             Err(lost()),
             Err(lost()),
-            Ok("Which colour?".to_owned()),
+            Ok(Said::new("Which colour?")),
             Err(lost()),
         ]);
         let operator = FakeOperator::default();

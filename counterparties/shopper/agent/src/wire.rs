@@ -1,6 +1,7 @@
 use order_content::terms::{ContentError, SegmentIn, TermsIn};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::ErrandId;
 use shopper_domain::goal::{
@@ -340,6 +341,38 @@ impl ErrandIn {
 
     pub fn id(&self) -> ErrandId {
         ErrandId::new(self.errand)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0} is no reaction of yours: react with one of {emoji}", emoji = ReactIn::emoji().join(" "))]
+pub struct ReactionError(String);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReactIn {
+    emoji: String,
+}
+
+impl ReactIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": { "emoji": { "type": "string", "enum": Self::emoji() } },
+            "required": ["emoji"],
+            "additionalProperties": false
+        })
+    }
+
+    fn emoji() -> [&'static str; 9] {
+        Reaction::answering().map(Reaction::emoji)
+    }
+
+    pub fn reaction(&self) -> Result<Reaction, ReactionError> {
+        let reaction =
+            Reaction::answering().into_iter().find(|reaction| reaction.emoji() == self.emoji);
+
+        reaction.ok_or_else(|| ReactionError(self.emoji.clone()))
     }
 }
 

@@ -286,6 +286,7 @@ it can split it. So what keeps topics apart is not a rule but the agent having e
 | `read_market` | a want's market from each counterparty that told it: its header, and its lines within a range of prices, fifty at a time; when each was told, and whether it is being read now |
 | `read_listing` | one listing of a market by its number there: its price, its link and the whole of its text |
 | `list_sources` | who can be asked, and what they cover |
+| `react` | a reaction on the person's newest message, sent with the answer or as the whole of it |
 
 **What it is given unasked** is what a person would have in mind: the chat's last 40 messages, each that replies to
 something naming it; the errands open now and those watched, a line each; and the last three things shown, with what was
@@ -355,8 +356,9 @@ claim by claim, with links.
 ✅ and ❌ mark the candidate at once, without the agent, and the last one pressed stands. What was pressed ❌ is never
 chosen again in its errand.
 
-The agent writes in the person's language, with bold and short lists in Markdown. What Telegram can't read as Markdown
-is sent as it is written.
+The agent writes in the person's language, as a person writes in a messenger: plain words, no Markdown. Where a person
+would answer with a reaction, as to thanks or to a change its message shows anyway, it reacts to their message in place
+of the 👀, and says nothing more when the reaction says it all.
 
 ## 7. Keeps
 
@@ -423,7 +425,7 @@ It shares, with the other bots:
 - `libs/operator`: maintenance, which keeps the owner's chat with the maintenance bot: troubles told, and the
   question whether to let someone in put by a key of its own, whose answer comes back as said;
 - `libs/telegram-bot`: the Bot API: updates, read and confirmed by their id;
-  texts, Markdown, photos and albums; pages of headings, checklists, photos, buttons and folds, sent, with a sound or
+  texts, photos and albums; pages of headings, checklists, photos, buttons and folds, sent, with a sound or
   without, and edited;
   reactions, answered presses, and leaving a chat.
 

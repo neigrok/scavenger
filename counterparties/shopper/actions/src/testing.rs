@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 
 use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
-use shopper_domain::answer::{Answer, Delivery};
+use shopper_domain::answer::{Answer, Delivery, Reaction};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::{Errand, ErrandId, TurnId};
@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio::sync::Mutex;
 
-use crate::agent::{Agent, AgentError, Briefing};
+use crate::agent::{Agent, AgentError, Briefing, Said};
 use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
 use crate::models::{Case, Comparer, ModelError, Sifter};
 use crate::owner::{Owner, OwnerError};
@@ -501,10 +501,15 @@ impl Chat for FakeChat {
         self.send(to, format!("to {to}: {text}")).await
     }
 
-    async fn notice(&self, message: MessageId) -> Result<(), ChatError> {
+    async fn react(&self, message: MessageId, reaction: Reaction) -> Result<(), ChatError> {
         let number = message.number().value();
 
-        self.act(format!("read {number} of {}", message.person())).await
+        self.act(format!(
+            "{} on {number} of {}",
+            reaction.emoji(),
+            message.person()
+        ))
+        .await
     }
 
     async fn show_progress(
@@ -598,12 +603,12 @@ impl Chat for FakeChat {
 
 // answers each turn as scripted, keeping what each was given
 pub struct FakeAgent {
-    said: Mutex<VecDeque<Result<String, AgentError>>>,
+    said: Mutex<VecDeque<Result<Said, AgentError>>>,
     given: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeAgent {
-    pub fn new(said: Vec<Result<String, AgentError>>) -> Self {
+    pub fn new(said: Vec<Result<Said, AgentError>>) -> Self {
         Self {
             said: Mutex::new(said.into()),
             given: Mutex::new(Vec::new()),
@@ -617,7 +622,7 @@ impl FakeAgent {
 
 #[async_trait]
 impl Agent for FakeAgent {
-    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<String, AgentError> {
+    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<Said, AgentError> {
         let name = briefing.person().name();
         let since = format!(
             "answering from message {}",

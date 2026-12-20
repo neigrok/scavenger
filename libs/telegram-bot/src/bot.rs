@@ -121,13 +121,6 @@ impl Bot {
         Ok(sent.message_id)
     }
 
-    // refused when Telegram can't read it as Markdown
-    pub async fn send_markdown(&self, chat: ChatId, markdown: &str) -> Result<MessageId, BotError> {
-        let sent: SentIn = self.call(Call::send_markdown(chat, markdown)).await?;
-
-        Ok(sent.message_id)
-    }
-
     pub async fn send_photo(&self, chat: ChatId, photo: &Photo) -> Result<MessageId, BotError> {
         let sent: SentIn = self.call(Call::send_photo(chat, photo)).await?;
 
@@ -488,10 +481,6 @@ mod tests {
         let edited = bot.edit_page(chat, sent, &stopped).await;
         let edited_again = bot.edit_page(chat, sent, &stopped).await;
         bot.delete(chat, sent).await.unwrap();
-
-        let markdown = "A **test** of Markdown:\n\n- one_two\n- 3 * 4 < 13";
-        let markdown = bot.send_markdown(chat, markdown).await.unwrap();
-        bot.delete(chat, markdown).await.unwrap();
 
         assert_eq!([reacted, edited, edited_again], [Ok(()), Ok(()), Ok(())]);
     }

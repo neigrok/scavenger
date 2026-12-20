@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::message::MessageId;
@@ -125,8 +126,8 @@ pub trait Chat: Send + Sync {
 
     async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError>;
 
-    // shows on a person's message that it is read
-    async fn notice(&self, message: MessageId) -> Result<(), ChatError>;
+    // shows a reaction on a person's message, in place of any before it
+    async fn react(&self, message: MessageId, reaction: Reaction) -> Result<(), ChatError>;
 
     async fn show_progress(
         &self,

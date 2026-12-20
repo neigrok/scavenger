@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use shopper_actions::chat::Chat;
 use shopper_actions::errands::press_button::{PressButtonError, Pressed};
-use shopper_actions::messages::hear::{Hear, HearError, Reaction};
+use shopper_actions::messages::hear::{Hear, HearError, Hearing};
 use shopper_chat::telegram::TelegramInbox;
+use shopper_domain::answer::Reaction;
 use tracing::{info, warn};
 
 use crate::error::Error;
@@ -35,51 +36,51 @@ pub async fn listen(
 
         for heard in &heard {
             match hear.run(heard, bell.now()).await {
-                Ok(Reaction::Kept(message)) => {
+                Ok(Hearing::Kept(message)) => {
                     turns.wake(message.person());
 
                     // seen at once, while the turn is only beginning
-                    if let Err(error) = chat.notice(message).await {
+                    if let Err(error) = chat.react(message, Reaction::Seen).await {
                         warn!(%error, "a person's message can't be marked as read");
                     }
                 }
-                Ok(Reaction::AskedForWords) => {
+                Ok(Hearing::AskedForWords) => {
                     info!("a person wrote no words, and was asked for them")
                 }
-                Ok(Reaction::Pressed(Pressed::Stopped(errand))) => {
+                Ok(Hearing::Pressed(Pressed::Stopped(errand))) => {
                     info!(%errand, "a person stopped an errand")
                 }
-                Ok(Reaction::Pressed(Pressed::TooLate(errand))) => {
+                Ok(Hearing::Pressed(Pressed::TooLate(errand))) => {
                     info!(%errand, "a person stopped an errand that had ended")
                 }
-                Ok(Reaction::Pressed(Pressed::Marked(errand, mark))) => {
+                Ok(Hearing::Pressed(Pressed::Marked(errand, mark))) => {
                     info!(%errand, ?mark, "a person marked what an errand found")
                 }
-                Ok(Reaction::Pressed(Pressed::Watched(errand))) => {
+                Ok(Hearing::Pressed(Pressed::Watched(errand))) => {
                     info!(%errand, "a person had an errand watched")
                 }
-                Ok(Reaction::Pressed(Pressed::AlreadyWatched(errand))) => {
+                Ok(Hearing::Pressed(Pressed::AlreadyWatched(errand))) => {
                     info!(%errand, "a person had an errand watched that was watched already")
                 }
-                Ok(Reaction::Pressed(Pressed::Unwatchable(errand))) => {
+                Ok(Hearing::Pressed(Pressed::Unwatchable(errand))) => {
                     info!(%errand, "a person asked to watch an errand that has nothing to watch for")
                 }
-                Ok(Reaction::Pressed(Pressed::Unwatched(errand))) => {
+                Ok(Hearing::Pressed(Pressed::Unwatched(errand))) => {
                     info!(%errand, "a person stopped watching an errand")
                 }
-                Ok(Reaction::Pressed(Pressed::Unknown)) => {
+                Ok(Hearing::Pressed(Pressed::Unknown)) => {
                     warn!("a person pressed a button of a message that isn't kept")
                 }
-                Ok(Reaction::AskedOwner) => {
+                Ok(Hearing::AskedOwner) => {
                     info!("someone off the list wrote, and the owner was asked to let them in")
                 }
-                Ok(Reaction::OwnerUnreachable(error)) => {
+                Ok(Hearing::OwnerUnreachable(error)) => {
                     warn!(%error, "someone off the list wrote, and the owner can't be asked yet")
                 }
-                Ok(Reaction::PassedOver) => {
+                Ok(Hearing::PassedOver) => {
                     info!("someone the owner turned away wrote, and was passed over")
                 }
-                Ok(Reaction::LeftGroup) => info!("the bot left a group it was in"),
+                Ok(Hearing::LeftGroup) => info!("the bot left a group it was in"),
                 Err(HearError::Chat(error) | HearError::Press(PressButtonError::Chat(error))) => {
                     warn!(%error, "the bot couldn't answer what it heard")
                 }

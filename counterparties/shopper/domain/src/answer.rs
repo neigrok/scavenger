@@ -1,20 +1,78 @@
 use crate::message::MessageId;
 
+// what the shopper shows on a person's message in place of words, as a person would in a chat
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reaction {
+    // read, and an answer is coming
+    Seen,
+    Agreed,
+    Done,
+    Glad,
+    Thanks,
+    Deal,
+    Great,
+    Funny,
+    Pondering,
+    Noted,
+}
+
+impl Reaction {
+    // those the agent answers with; seeing a message is the shopper's own
+    pub fn answering() -> [Self; 9] {
+        [
+            Reaction::Agreed,
+            Reaction::Done,
+            Reaction::Glad,
+            Reaction::Thanks,
+            Reaction::Deal,
+            Reaction::Great,
+            Reaction::Funny,
+            Reaction::Pondering,
+            Reaction::Noted,
+        ]
+    }
+
+    // as Telegram shows it, among the few a bot may react with
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Reaction::Seen => "👀",
+            Reaction::Agreed => "👍",
+            Reaction::Done => "👌",
+            Reaction::Glad => "❤",
+            Reaction::Thanks => "🙏",
+            Reaction::Deal => "🤝",
+            Reaction::Great => "🔥",
+            Reaction::Funny => "😁",
+            Reaction::Pondering => "🤔",
+            Reaction::Noted => "✍",
+        }
+    }
+
+    pub fn from_emoji(emoji: &str) -> Option<Self> {
+        let all = [Reaction::Seen].into_iter().chain(Self::answering());
+
+        all.into_iter().find(|reaction| reaction.emoji() == emoji)
+    }
+}
+
 // whether an answer has reached its person: one kept but unsent goes out on the next try
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Unsent,
-    // as this message, for those sent since it is kept; the bot it went through may be another than the one it answers
+    // as this message; none for an answer with no words, or one sent before its message was kept. The bot it went
+    // through may be another than the one it answers
     Sent(Option<MessageId>),
     // the chat won't take it, however often it is tried
     Refused,
 }
 
-// what the shopper answered a person, to everything they wrote up to the message it names
+// what the shopper answered a person, to everything they wrote up to the message it names: words, a reaction on that
+// message, or both
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     answering: MessageId,
     text: String,
+    reaction: Option<Reaction>,
     delivery: Delivery,
 }
 
@@ -23,16 +81,22 @@ impl Answer {
         Self {
             answering,
             text: text.to_owned(),
+            reaction: None,
             delivery: Delivery::Unsent,
         }
+    }
+
+    pub fn with_reaction(self, reaction: Option<Reaction>) -> Self {
+        Self { reaction, ..self }
     }
 
     pub fn with_delivery(self, delivery: Delivery) -> Self {
         Self { delivery, ..self }
     }
 
-    pub fn sent(self, message: MessageId) -> Self {
-        self.with_delivery(Delivery::Sent(Some(message)))
+    // as its words' message, or as a reaction alone
+    pub fn sent(self, message: Option<MessageId>) -> Self {
+        self.with_delivery(Delivery::Sent(message))
     }
 
     pub fn refused(self) -> Self {
@@ -45,6 +109,15 @@ impl Answer {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    // an answer of a reaction alone says nothing in words
+    pub fn has_words(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
+    pub fn reaction(&self) -> Option<Reaction> {
+        self.reaction
     }
 
     pub fn delivery(&self) -> Delivery {

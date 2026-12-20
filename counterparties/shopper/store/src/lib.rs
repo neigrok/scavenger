@@ -164,7 +164,7 @@ mod tests {
         );
         assert_eq!(
             database.answers().recent(john, 40).await.unwrap(),
-            [Answer::new(message(111, 1), "Which colour?").sent(message(111, 2))]
+            [Answer::new(message(111, 1), "Which colour?").sent(Some(message(111, 2)))]
         );
         assert_eq!(waiting, ["Grey", "Or beige"]);
     }

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{AnswerRepository, StoreError};
-use shopper_domain::answer::{Answer, Delivery};
+use shopper_domain::answer::{Answer, Delivery, Reaction};
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use sqlx::SqlitePool;
@@ -21,6 +21,7 @@ struct AnswerRow {
     answering_bot: i64,
     answering: i64,
     text: String,
+    reaction: Option<String>,
     delivery: String,
     sent_by: Option<i64>,
     sent_as: Option<i64>,
@@ -40,6 +41,7 @@ impl From<&Answer> for AnswerRow {
             answering_bot: answering.bot().value(),
             answering: answering.number().value(),
             text: answer.text().to_owned(),
+            reaction: answer.reaction().map(|reaction| reaction.emoji().to_owned()),
             delivery: delivery.to_owned(),
             sent_by: sent.map(|sent| sent.bot().value()),
             sent_as: sent.map(|sent| sent.number().value()),
@@ -72,13 +74,27 @@ impl TryFrom<AnswerRow> for Answer {
             }
         };
 
+        let reaction = match row.reaction.as_deref().map(Reaction::from_emoji) {
+            None => None,
+            Some(Some(reaction)) => Some(reaction),
+            Some(None) => {
+                return Err(StoreError::new(
+                    "read an answer",
+                    &format!(
+                        "the answer to message {} reacts with {:?}, which the shopper doesn't",
+                        row.answering, row.reaction
+                    ),
+                ));
+            }
+        };
+
         let answering = MessageId::new(
             TelegramId::new(row.answering_bot),
             person,
             MessageNumber::new(row.answering),
         );
 
-        Ok(Answer::new(answering, &row.text).with_delivery(delivery))
+        Ok(Answer::new(answering, &row.text).with_reaction(reaction).with_delivery(delivery))
     }
 }
 
@@ -88,12 +104,14 @@ impl AnswerRepository for AnswerStore {
         let row = AnswerRow::from(answer);
 
         sqlx::query(
-            "INSERT INTO answers (person, answering_bot, answering, text, delivery) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO answers (person, answering_bot, answering, text, reaction, delivery) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(row.person)
         .bind(row.answering_bot)
         .bind(row.answering)
         .bind(row.text)
+        .bind(row.reaction)
         .bind(row.delivery)
         .execute(&self.pool)
         .await
@@ -132,16 +150,18 @@ impl AnswerRepository for AnswerStore {
         let row = AnswerRow::from(answer);
 
         sqlx::query(
-            "INSERT INTO answers (person, answering_bot, answering, text, delivery, sent_by, sent_as) \
-             VALUES (?, ?, ?, ?, ?, ?, ?) \
+            "INSERT INTO answers \
+             (person, answering_bot, answering, text, reaction, delivery, sent_by, sent_as) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (answering_bot, person, answering) DO UPDATE SET \
-             text = excluded.text, delivery = excluded.delivery, sent_by = excluded.sent_by, \
-             sent_as = excluded.sent_as",
+             text = excluded.text, reaction = excluded.reaction, delivery = excluded.delivery, \
+             sent_by = excluded.sent_by, sent_as = excluded.sent_as",
         )
         .bind(row.person)
         .bind(row.answering_bot)
         .bind(row.answering)
         .bind(row.text)
+        .bind(row.reaction)
         .bind(row.delivery)
         .bind(row.sent_by)
         .bind(row.sent_as)
@@ -176,10 +196,13 @@ mod tests {
         answers.add(&colour).await.unwrap();
         answers.add(&Answer::new(message(111, john, 4), "Grey it is")).await.unwrap();
         answers.add(&Answer::new(message(111, jane, 1), "Which bike?")).await.unwrap();
+        let thanks = Answer::new(message(111, john, 6), "").with_reaction(Some(Reaction::Glad));
+        answers.add(&thanks).await.unwrap();
+        answers.put(&thanks.sent(None)).await.unwrap();
         let twice = answers.add(&Answer::new(message(111, john, 2), "Again")).await;
 
         // the shopper changed bots before it sent its answer, which goes out through the new one
-        answers.put(&colour.sent(message(222, john, 1))).await.unwrap();
+        answers.put(&colour.sent(Some(message(222, john, 1)))).await.unwrap();
         let blank = Answer::new(message(222, john, 2), " ");
         answers.add(&blank).await.unwrap();
         answers.put(&blank.refused()).await.unwrap();
@@ -189,13 +212,20 @@ mod tests {
         let unsent = unsent.iter().map(Answer::text).collect::<Vec<_>>();
         let recent = recent
             .iter()
-            .map(|answer| match answer.delivery() {
-                Delivery::Sent(Some(sent)) => {
-                    let number = sent.number().value();
-                    format!("{}: sent as {number} of bot {}", answer.text(), sent.bot())
-                }
-                delivery @ (Delivery::Unsent | Delivery::Sent(None) | Delivery::Refused) => {
-                    format!("{}: {delivery:?}", answer.text())
+            .map(|answer| {
+                let said = match answer.reaction() {
+                    Some(reaction) => format!("{}{}", answer.text(), reaction.emoji()),
+                    None => answer.text().to_owned(),
+                };
+
+                match answer.delivery() {
+                    Delivery::Sent(Some(sent)) => {
+                        let number = sent.number().value();
+                        format!("{said}: sent as {number} of bot {}", sent.bot())
+                    }
+                    delivery @ (Delivery::Unsent | Delivery::Sent(None) | Delivery::Refused) => {
+                        format!("{said}: {delivery:?}")
+                    }
                 }
             })
             .collect::<Vec<_>>();
@@ -211,6 +241,7 @@ mod tests {
             [
                 "Which colour?: sent as 1 of bot 222",
                 "Grey it is: Unsent",
+                "❤: Sent(None)",
                 " : Refused"
             ]
         );

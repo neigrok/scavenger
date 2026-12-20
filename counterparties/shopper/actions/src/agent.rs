@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::CandidateNumber;
 use shopper_domain::errand::Errand;
 use shopper_domain::message::MessageId;
@@ -98,8 +99,36 @@ impl<'a> Briefing<'a> {
     }
 }
 
-// the one who talks: given a briefing, the words to answer the person with
+// what the agent answers a person with: words, a reaction on the newest of their messages, or both
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    words: String,
+    reaction: Option<Reaction>,
+}
+
+impl Said {
+    pub fn new(words: &str) -> Self {
+        Self {
+            words: words.to_owned(),
+            reaction: None,
+        }
+    }
+
+    pub fn with_reaction(self, reaction: Option<Reaction>) -> Self {
+        Self { reaction, ..self }
+    }
+
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+
+    pub fn reaction(&self) -> Option<Reaction> {
+        self.reaction
+    }
+}
+
+// the one who talks: given a briefing, what to answer the person with
 #[async_trait]
 pub trait Agent: Send + Sync {
-    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<String, AgentError>;
+    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<Said, AgentError>;
 }

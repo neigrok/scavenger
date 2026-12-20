@@ -68,7 +68,7 @@ impl<'a> TakeTurn<'a> {
 
         match self.agent.take_turn(&briefing).await {
             Ok(said) => {
-                let answer = Answer::new(newest.id(), &said);
+                let answer = Answer::new(newest.id(), said.words()).with_reaction(said.reaction());
                 self.answers.add(&answer).await?;
 
                 Ok(Turn::Answered(answer))
@@ -124,6 +124,7 @@ mod tests {
     use shopper_domain::showing::LiveMessage;
 
     use super::*;
+    use crate::agent::Said;
     use crate::errands::stop_errand::StopErrand;
     use crate::repositories::Batches;
     use crate::testing::{FakeAgent, FakeAnswers, FakeErrands, FakeMessages, errand};
@@ -136,7 +137,7 @@ mod tests {
         let answers = FakeAnswers::new();
         let errands = FakeErrands::new();
         let agent = FakeAgent::new(vec![
-            Ok("Which colour?".to_owned()),
+            Ok(Said::new("Which colour?")),
             Err(AgentError::new("the model could not be reached")),
         ]);
         let take_turn = TakeTurn::new(&messages, &answers, &errands, &errands, &errands, &agent);
@@ -217,7 +218,7 @@ mod tests {
         let messages = FakeMessages::new();
         let answers = FakeAnswers::new();
         let errands = FakeErrands::new();
-        let agent = FakeAgent::new(vec![Ok("Noted".to_owned())]);
+        let agent = FakeAgent::new(vec![Ok(Said::new("Noted"))]);
 
         let message = |number| {
             MessageId::new(

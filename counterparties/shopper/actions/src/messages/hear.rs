@@ -20,7 +20,7 @@ pub enum HearError {
 
 // what the shopper did with what the bot heard
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reaction {
+pub enum Hearing {
     // a person's words wait for their answer
     Kept(MessageId),
     AskedForWords,
@@ -63,7 +63,7 @@ impl<'a> Hear<'a> {
         }
     }
 
-    pub async fn run(&self, heard: &Heard, now: OffsetDateTime) -> Result<Reaction, HearError> {
+    pub async fn run(&self, heard: &Heard, now: OffsetDateTime) -> Result<Hearing, HearError> {
         let (id, name, username, words, replying_to) = match heard {
             Heard::Message {
                 message,
@@ -84,11 +84,11 @@ impl<'a> Hear<'a> {
                 button,
             } => {
                 let pressed = self.press_button.run(id, *message, *button, now).await?;
-                return Ok(Reaction::Pressed(pressed));
+                return Ok(Hearing::Pressed(pressed));
             }
             Heard::Group(group) => {
                 self.chat.leave(*group).await?;
-                return Ok(Reaction::LeftGroup);
+                return Ok(Hearing::LeftGroup);
             }
         };
 
@@ -123,7 +123,7 @@ impl<'a> Hear<'a> {
 
         match person.access() {
             Access::LetIn => {}
-            Access::TurnedAway => return Ok(Reaction::PassedOver),
+            Access::TurnedAway => return Ok(Hearing::PassedOver),
             Access::Asked => {
                 // asked again each time they write, so an owner who couldn't be reached is asked once they can
                 let asked = self.owner.ask_to_let_in(&person).await;
@@ -144,18 +144,18 @@ impl<'a> Hear<'a> {
                 self.chat.say(from, told).await?;
 
                 return match asked {
-                    Ok(()) => Ok(Reaction::AskedOwner),
-                    Err(error) => Ok(Reaction::OwnerUnreachable(error)),
+                    Ok(()) => Ok(Hearing::AskedOwner),
+                    Err(error) => Ok(Hearing::OwnerUnreachable(error)),
                 };
             }
         }
 
         if words.is_none() {
             self.chat.say(from, "I read only words: say it in a message.").await?;
-            return Ok(Reaction::AskedForWords);
+            return Ok(Hearing::AskedForWords);
         }
 
-        Ok(Reaction::Kept(id))
+        Ok(Hearing::Kept(id))
     }
 }
 
@@ -231,12 +231,12 @@ mod tests {
         assert_eq!(
             reactions,
             [
-                Reaction::Kept(message(100, 1)),
-                Reaction::AskedForWords,
-                Reaction::AskedOwner,
-                Reaction::AskedOwner,
-                Reaction::PassedOver,
-                Reaction::LeftGroup
+                Hearing::Kept(message(100, 1)),
+                Hearing::AskedForWords,
+                Hearing::AskedOwner,
+                Hearing::AskedOwner,
+                Hearing::PassedOver,
+                Hearing::LeftGroup
             ]
         );
         assert_eq!(texts(&johns), ["A grey sofa"]);

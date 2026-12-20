@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use llm::conversation::{Block, Conversation, Ending, Message, Reply, Talk};
-use shopper_actions::agent::{Agent, AgentError, Briefing};
+use shopper_actions::agent::{Agent, AgentError, Briefing, Said};
 use shopper_domain::answer::Delivery;
 use shopper_domain::message::MessageId;
 use shopper_domain::transcript::Line;
@@ -61,7 +61,7 @@ impl<'a> LlmAgent<'a> {
 
 #[async_trait]
 impl Agent for LlmAgent<'_> {
-    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<String, AgentError> {
+    async fn take_turn(&self, briefing: &Briefing<'_>) -> Result<Said, AgentError> {
         let person = briefing.person();
 
         // the model speaks after a person, so an answer whose message is past the lines read is left out
@@ -78,8 +78,17 @@ impl Agent for LlmAgent<'_> {
                     )),
                     None => Message::User(message.text().to_owned()),
                 },
+                // a reaction is no words of the model's, so it reads as what happened, not as what was written
                 Line::Answered(answer) => {
-                    Message::Model(Reply::new(vec![Block::Text(answer.text().to_owned())]))
+                    let said = match answer.reaction() {
+                        Some(reaction) if answer.has_words() => {
+                            format!("[reacted {}]\n{}", reaction.emoji(), answer.text())
+                        }
+                        Some(reaction) => format!("[reacted {}]", reaction.emoji()),
+                        None => answer.text().to_owned(),
+                    };
+
+                    Message::Model(Reply::new(vec![Block::Text(said)]))
                 }
             })
             .collect();
@@ -145,13 +154,17 @@ impl Agent for LlmAgent<'_> {
             Ending::Failed(error) => return Err(AgentError::new(&error.to_string())),
         };
 
+        let words = reply.text();
+        let reaction = toolbox.reaction().await;
+
         // Telegram refuses a message of blank space, and would keep refusing it
-        let said = reply.text();
-        if said.trim().is_empty() {
-            return Err(AgentError::new("the model answered with blank space"));
+        if words.trim().is_empty() && reaction.is_none() {
+            return Err(AgentError::new(
+                "the model answered with blank space, and reacted with nothing",
+            ));
         }
 
-        Ok(said)
+        Ok(Said::new(words.trim()).with_reaction(reaction))
     }
 }
 
@@ -168,7 +181,7 @@ mod tests {
     use serde_json::value::RawValue;
     use shopper_actions::agent::Shown;
     use shopper_actions::testing::{FakeChat, FakeErrands, errand};
-    use shopper_domain::answer::Answer;
+    use shopper_domain::answer::{Answer, Reaction};
     use shopper_domain::candidate::{CandidateNumber, Find, FindingPlace, ItemId};
     use shopper_domain::fact::Fact;
     use shopper_domain::message::{Message as Written, MessageNumber};
@@ -219,7 +232,9 @@ mod tests {
         };
         let greeting = Answer::new(message(1), "Hi!");
         let sofa = written(2, "A sofa", None);
-        let colour = Answer::new(message(2), "Which colour?").sent(message(3));
+        let colour = Answer::new(message(2), "Which colour?")
+            .with_reaction(Some(Reaction::Pondering))
+            .sent(Some(message(3)));
         let grey = written(4, "Grey", Some(3));
         let there = written(7, "Is the second one still there?", Some(6));
         let stop = written(8, "And this can stop", Some(5));
@@ -258,9 +273,14 @@ mod tests {
             "list_sources",
             RawValue::from_string("{}".to_owned()).unwrap(),
         );
+        let react_call = ToolCall::new(
+            "call-2",
+            "react",
+            RawValue::from_string(r#"{"emoji": "🙏"}"#.to_owned()).unwrap(),
+        );
         let model = ScriptedModel {
             replies: Mutex::new(VecDeque::from([
-                Reply::new(vec![Block::Call(sources_call)]),
+                Reply::new(vec![Block::Call(sources_call), Block::Call(react_call)]),
                 Reply::new(vec![Block::Text("Nothing just now.".to_owned())]),
             ])),
             seen: Arc::new(Mutex::new(Vec::new())),
@@ -294,7 +314,7 @@ mod tests {
         );
         let first_shown = vec![
             "user: A sofa".to_owned(),
-            "model: Which colour?".to_owned(),
+            "model: [reacted 🤔]\nWhich colour?".to_owned(),
             "user: (replying to your words \"Which colour?\")\nGrey".to_owned(),
             "user: (replying to your message on \"grey sofa\" with #1 \"Sofa 1\"; #2 \"Sofa 2\")\n\
              Is the second one still there?"
@@ -315,7 +335,10 @@ mod tests {
             r#"answers: Done("There is nowhere to search just now.")"#.to_owned(),
         ];
         let seen = seen.lock().unwrap().clone();
-        assert_eq!(said, Ok("Nothing just now.".to_owned()));
+        assert_eq!(
+            said,
+            Ok(Said::new("Nothing just now.").with_reaction(Some(Reaction::Thanks)))
+        );
         assert_eq!(seen, [first_shown.clone(), [first_shown, called].concat()]);
     }
 }
