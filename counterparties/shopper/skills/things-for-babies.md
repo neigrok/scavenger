@@ -1,0 +1,6 @@
+What a buyer needs to know about car seats, strollers and pacifiers.
+- Car seats: check the standard and certification (UN ECE R129 i-Size or R44, and the country's rules), the child's weight and height range, and whether it fits the car with ISOFIX or the seatbelt. Side-impact protection matters. A seat involved in a crash should be replaced; check for an expiry date and recall notices.
+- Strollers: check the weight limit, folded size for the car boot, one-hand fold, wheels for pavements and sand, sun canopy, and whether it fits a newborn bassinet. Read the weight and folded dimensions, not the marketing photo. Second-hand frames should be checked for rust, bent wheels and a missing harness.
+- Pacifiers: check the age size, the shield material and ventilation holes, a one-piece or seamless design, and whether it is dishwasher safe. Soothie and MAM are different shapes; the baby's preference matters. Avoid worn, sticky or torn silicone and replace after illness.
+- Recalls and warnings: check the maker's recall page and the local consumer authority (for example UAE Ministry of Economy recall notices and US CPSC) for the model and year.
+- Standards vary by market: a cheap non-regulated item can lack a harness or have small parts. Prefer a known standard over an unlabelled bargain.
