@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use shopper_actions::buttons::press_button::{PressError, Pressed};
 use shopper_actions::chat::Chat;
-use shopper_actions::errands::press_button::{PressButtonError, Pressed};
 use shopper_actions::messages::hear::{Hear, HearError, Hearing};
 use shopper_chat::telegram::TelegramInbox;
 use shopper_domain::answer::Reaction;
@@ -47,26 +47,11 @@ pub async fn listen(
                 Ok(Hearing::AskedForWords) => {
                     info!("a person wrote no words, and was asked for them")
                 }
-                Ok(Hearing::Pressed(Pressed::Stopped(errand))) => {
-                    info!(%errand, "a person stopped an errand")
+                Ok(Hearing::Pressed(Pressed::Stopped(task))) => {
+                    info!(%task, "a person stopped a task")
                 }
-                Ok(Hearing::Pressed(Pressed::TooLate(errand))) => {
-                    info!(%errand, "a person stopped an errand that had ended")
-                }
-                Ok(Hearing::Pressed(Pressed::Marked(errand, mark))) => {
-                    info!(%errand, ?mark, "a person marked what an errand found")
-                }
-                Ok(Hearing::Pressed(Pressed::Watched(errand))) => {
-                    info!(%errand, "a person had an errand watched")
-                }
-                Ok(Hearing::Pressed(Pressed::AlreadyWatched(errand))) => {
-                    info!(%errand, "a person had an errand watched that was watched already")
-                }
-                Ok(Hearing::Pressed(Pressed::Unwatchable(errand))) => {
-                    info!(%errand, "a person asked to watch an errand that has nothing to watch for")
-                }
-                Ok(Hearing::Pressed(Pressed::Unwatched(errand))) => {
-                    info!(%errand, "a person stopped watching an errand")
+                Ok(Hearing::Pressed(Pressed::AlreadyStopped(task))) => {
+                    info!(%task, "a person stopped a task that was stopped already")
                 }
                 Ok(Hearing::Pressed(Pressed::Unknown)) => {
                     warn!("a person pressed a button of a message that isn't kept")
@@ -81,10 +66,13 @@ pub async fn listen(
                     info!("someone the owner turned away wrote, and was passed over")
                 }
                 Ok(Hearing::LeftGroup) => info!("the bot left a group it was in"),
-                Err(HearError::Chat(error) | HearError::Press(PressButtonError::Chat(error))) => {
+                Err(HearError::Chat(error)) => {
                     warn!(%error, "the bot couldn't answer what it heard")
                 }
-                Err(HearError::Store(error) | HearError::Press(PressButtonError::Store(error))) => {
+                Err(HearError::Press(error @ PressError::Stop(_))) => {
+                    warn!(%error, "a person's press couldn't be done")
+                }
+                Err(HearError::Store(error) | HearError::Press(PressError::Store(error))) => {
                     return Err(error.into());
                 }
             }

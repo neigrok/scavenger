@@ -101,6 +101,16 @@ impl Call {
     }
 
     // it comes without a sound, as nothing that can wait should wake anyone
+    pub fn send_rich_message_reply(chat: ChatId, page: &Page, reply_to: MessageId) -> Self {
+        let call = Self::send_rich_message(chat, page);
+        let mut parameters = call.parameters;
+        parameters.insert(
+            "reply_parameters".to_owned(),
+            json!({"message_id": reply_to.value()}),
+        );
+        Self { parameters, ..call }
+    }
+
     pub fn send_silent_rich_message(chat: ChatId, page: &Page) -> Self {
         let parameters = json!({"chat_id": chat.value(), "disable_notification": true});
 

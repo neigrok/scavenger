@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use shopper_actions::chat::{Button, Photo};
+use shopper_actions::chat::{Button, Photo, TaskLive};
 use shopper_domain::candidate::{Candidate, CandidateNumber, Mark};
 use shopper_domain::errand::Errand;
 use shopper_domain::needs::Meets;
@@ -11,6 +11,9 @@ use shopper_domain::progress::{
 };
 use shopper_domain::report::{Claim, Report};
 use shopper_domain::research::{GuideLine, Research};
+use shopper_domain::search::SourceState;
+use shopper_domain::task::{PlanMark, TaskState};
+use shopper_domain::task_search::{Sought, TaskSearch};
 use shopper_domain::watch::Round;
 use telegram_bot::messages::{Button as BotButton, Upload};
 use telegram_bot::pages::{Block, Page, Span, Task};
@@ -597,6 +600,83 @@ fn candidate_buttons(candidate: &Candidate) -> Block {
     let presses = [press("✅", Mark::Liked), press("❌", Mark::Disliked)];
 
     Block::Buttons(open.into_iter().chain(presses).collect())
+}
+
+// a task's live message: its plan ticking off and each search's sources, with a Stop button while it goes
+pub fn task_page(live: &TaskLive) -> Page {
+    let task = &live.task;
+    match task.state() {
+        TaskState::Stopped => {
+            return Page::new().with_block(Block::plain(&format!("{}: stopped", task.title())));
+        }
+        TaskState::Failed => {
+            return Page::new().with_block(Block::plain(&format!(
+                "{}: I couldn't finish",
+                task.title()
+            )));
+        }
+        TaskState::Reported => {
+            return Page::new().with_block(Block::plain(&format!("{}: reported", task.title())));
+        }
+        TaskState::Working | TaskState::Waiting => {}
+    }
+
+    let mut tasks = task
+        .plan()
+        .steps()
+        .iter()
+        .map(|step| {
+            let done = step.mark() == PlanMark::Done;
+            let text = match step.mark() {
+                PlanMark::Doing => format!("{}…", step.text()),
+                PlanMark::Todo | PlanMark::Done => step.text().to_owned(),
+            };
+            Task::new(&text, done)
+        })
+        .collect::<Vec<_>>();
+    tasks.extend(live.searches.iter().map(|search| search_task(search, live)));
+
+    let stop = BotButton::press("Stop", &button_data(Button::Stop));
+    Page::new()
+        .with_block(Block::Heading(task.title().to_owned()))
+        .with_block(Block::Checklist(tasks))
+        .with_block(Block::Buttons(vec![stop]))
+}
+
+fn search_task(search: &TaskSearch, live: &TaskLive) -> Task {
+    let what = match search.sought() {
+        Sought::Listings { name, .. } => format!("Looking for {name}"),
+        Sought::Market { segment } => format!("Reading the market of {}", segment.json()),
+        Sought::Report { about, .. } => format!("Reading what people say of {about}"),
+    };
+    let sources = search
+        .sources()
+        .iter()
+        .map(|source| {
+            let count = live
+                .counts
+                .iter()
+                .find(|(order, counterparty, _)| {
+                    *order == search.order() && counterparty == source.counterparty()
+                })
+                .map_or(0, |(_, _, count)| *count);
+            let title = source.title();
+            match source.state() {
+                SourceState::Asked => format!("{title}: asked"),
+                SourceState::Looking if count > 0 => format!("{title}: {count} so far…"),
+                SourceState::Looking => format!("{title}: looking…"),
+                SourceState::Done if count > 0 => format!("{title}: {count} found"),
+                SourceState::Done => format!("{title}: nothing"),
+                SourceState::Failing { .. } => format!("{title}: can't be read, trying again…"),
+                SourceState::NotForThis { .. } => format!("{title}: not here"),
+            }
+        })
+        .collect::<Vec<_>>();
+    let text = match sources.as_slice() {
+        [] => format!("{what}…"),
+        sources => format!("{what}: {}", sources.join(", ")),
+    };
+    Task::new(&text, search.is_done())
 }
 
 #[cfg(test)]

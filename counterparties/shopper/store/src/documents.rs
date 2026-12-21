@@ -299,13 +299,13 @@ impl From<ResearchDocument> for Research {
 }
 
 #[derive(Serialize, Deserialize)]
-struct ReportDocument {
+pub struct ReportDocument {
     about: String,
     answers: Vec<AnsweredDocument>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct AnsweredDocument {
+pub struct AnsweredDocument {
     question: String,
     in_short: Option<String>,
     claims: Vec<ClaimDocument>,

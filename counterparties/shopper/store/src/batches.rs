@@ -8,12 +8,16 @@ use crate::candidates::CandidateTable;
 use crate::entries::EntryStore;
 use crate::errands::ErrandStore;
 use crate::facts::FactStore;
+use crate::listings::ListingStore;
 use crate::markets::MarketStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
 use crate::sessions::SessionStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
+use crate::task_reports::TaskReportStore;
+use crate::task_searches::TaskSearchStore;
+use crate::tasks::TaskStore;
 
 // writes a batch to the tables it touches, in one transaction
 pub struct BatchStore {
@@ -69,6 +73,18 @@ impl Batches for BatchStore {
                 }
                 Write::ForgottenFact { person, text } => {
                     FactStore::forget(&mut transaction, *person, text).await?;
+                }
+                Write::NewTask(task) => TaskStore::insert(&mut transaction, task).await?,
+                Write::ChangedTask(task) => TaskStore::replace(&mut transaction, task).await?,
+                Write::NewSearch(search) => {
+                    TaskSearchStore::insert(&mut transaction, search).await?
+                }
+                Write::ChangedSearch(search) => {
+                    TaskSearchStore::replace(&mut transaction, search).await?;
+                }
+                Write::Listing(listing) => ListingStore::insert(&mut transaction, listing).await?,
+                Write::TaskReport(report) => {
+                    TaskReportStore::insert(&mut transaction, report).await?
                 }
             }
         }

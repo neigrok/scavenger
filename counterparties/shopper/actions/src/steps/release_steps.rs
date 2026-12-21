@@ -26,7 +26,12 @@ impl<'a> ReleaseSteps<'a> {
         match self.batches.commit(&batch).await {
             Ok(()) => Ok(batch.writes().len()),
             Err(CommitError::Store(error)) => Err(error),
-            Err(CommitError::OutdatedPerson(_) | CommitError::OutdatedSession(_)) => {
+            Err(
+                CommitError::OutdatedPerson(_)
+                | CommitError::OutdatedSession(_)
+                | CommitError::OutdatedTask(_)
+                | CommitError::OutdatedSearch(_),
+            ) => {
                 unreachable!("a batch of errands and steps holds no person or session")
             }
             Err(error @ (CommitError::OutdatedErrand(_) | CommitError::OutdatedStep(_))) => Err(

@@ -2,6 +2,7 @@ use crate::answer::Answer;
 use crate::candidate::Candidate;
 use crate::entry::Entry;
 use crate::errand::{Errand, ErrandId};
+use crate::listing::Listing;
 use crate::market::Market;
 use crate::memory::Fact;
 use crate::notice::{NewNotice, Notice};
@@ -9,6 +10,9 @@ use crate::people::{Person, TelegramId};
 use crate::session::Session;
 use crate::showing::Showing;
 use crate::step::Step;
+use crate::task::Task;
+use crate::task_report::TaskReport;
+use crate::task_search::TaskSearch;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
@@ -45,6 +49,12 @@ pub enum Write {
         person: TelegramId,
         text: String,
     },
+    NewTask(Task),
+    ChangedTask(Task),
+    NewSearch(TaskSearch),
+    ChangedSearch(TaskSearch),
+    Listing(Listing),
+    TaskReport(TaskReport),
 }
 
 // what is kept together or not at all

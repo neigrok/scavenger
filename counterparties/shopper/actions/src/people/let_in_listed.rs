@@ -35,7 +35,9 @@ impl<'a> LetInListed<'a> {
                     Err(
                         CommitError::OutdatedErrand(_)
                         | CommitError::OutdatedStep(_)
-                        | CommitError::OutdatedSession(_),
+                        | CommitError::OutdatedSession(_)
+                        | CommitError::OutdatedTask(_)
+                        | CommitError::OutdatedSearch(_),
                     ) => {
                         unreachable!("a batch of a person holds no errand, step or session")
                     }

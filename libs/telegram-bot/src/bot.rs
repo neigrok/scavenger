@@ -133,6 +133,17 @@ impl Bot {
         Ok(sent.message_id)
     }
 
+    pub async fn send_page_reply(
+        &self,
+        chat: ChatId,
+        page: &Page,
+        reply_to: MessageId,
+    ) -> Result<MessageId, BotError> {
+        let sent: SentIn = self.call(Call::send_rich_message_reply(chat, page, reply_to)).await?;
+
+        Ok(sent.message_id)
+    }
+
     pub async fn send_silent_page(&self, chat: ChatId, page: &Page) -> Result<MessageId, BotError> {
         let sent: SentIn = self.call(Call::send_silent_rich_message(chat, page)).await?;
 

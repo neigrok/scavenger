@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use llm::conversation::Journal;
 use shopper_domain::entry::Entry;
 use shopper_domain::memory::Fact;
+use shopper_domain::message::MessageId;
 use shopper_domain::people::Person;
 use shopper_domain::session::Session;
 use time::OffsetDateTime;
@@ -21,6 +22,7 @@ pub struct ChatTurn<'a> {
     session: &'a Session,
     entries: &'a [Entry],
     now: OffsetDateTime,
+    asked: MessageId,
 }
 
 impl<'a> ChatTurn<'a> {
@@ -29,12 +31,14 @@ impl<'a> ChatTurn<'a> {
         session: &'a Session,
         entries: &'a [Entry],
         now: OffsetDateTime,
+        asked: MessageId,
     ) -> Self {
         Self {
             person,
             session,
             entries,
             now,
+            asked,
         }
     }
 
@@ -52,6 +56,10 @@ impl<'a> ChatTurn<'a> {
 
     pub fn now(&self) -> OffsetDateTime {
         self.now
+    }
+
+    pub fn asked(&self) -> MessageId {
+        self.asked
     }
 }
 

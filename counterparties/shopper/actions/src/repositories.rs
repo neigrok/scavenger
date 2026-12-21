@@ -4,14 +4,19 @@ use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::errand::{Errand, ErrandId};
+use shopper_domain::listing::{Listing, ListingNumber};
 use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId};
 use shopper_domain::notice::Notice;
 use shopper_domain::people::{Person, TelegramId};
+use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId};
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId};
+use shopper_domain::task::{Task, TaskId, TaskLiveMessage};
+use shopper_domain::task_report::{ReportNumber, TaskReport};
+use shopper_domain::task_search::TaskSearch;
 use time::OffsetDateTime;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -82,6 +87,75 @@ pub trait FactRepository: Send + Sync {
     async fn facts(&self, person: TelegramId) -> Result<Vec<Fact>, StoreError>;
 }
 
+#[async_trait]
+pub trait TaskRepository: Send + Sync {
+    async fn find(&self, id: TaskId) -> Result<Option<Task>, StoreError>;
+
+    async fn open(&self, person: TelegramId) -> Result<Vec<Task>, StoreError>;
+
+    async fn of_person(
+        &self,
+        person: TelegramId,
+        include_ended: bool,
+    ) -> Result<Vec<Task>, StoreError>;
+
+    async fn open_count(&self, person: TelegramId) -> Result<usize, StoreError>;
+
+    async fn working(&self) -> Result<Vec<Task>, StoreError>;
+
+    async fn open_all(&self) -> Result<Vec<Task>, StoreError>;
+}
+
+#[async_trait]
+pub trait TaskSearchRepository: Send + Sync {
+    async fn find(&self, order: OrderId) -> Result<Option<TaskSearch>, StoreError>;
+
+    async fn by_task(&self, task: TaskId) -> Result<Vec<TaskSearch>, StoreError>;
+
+    async fn open(&self) -> Result<Vec<TaskSearch>, StoreError>;
+}
+
+#[async_trait]
+pub trait ListingRepository: Send + Sync {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<Listing>, StoreError>;
+
+    async fn find(
+        &self,
+        task: TaskId,
+        number: ListingNumber,
+    ) -> Result<Option<Listing>, StoreError>;
+
+    async fn next_number(&self, task: TaskId) -> Result<ListingNumber, StoreError>;
+
+    async fn count_by_order(
+        &self,
+        order: OrderId,
+    ) -> Result<Vec<(CounterpartyId, usize)>, StoreError>;
+}
+
+#[async_trait]
+pub trait TaskReportRepository: Send + Sync {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<TaskReport>, StoreError>;
+
+    async fn next_number(&self, task: TaskId) -> Result<ReportNumber, StoreError>;
+}
+
+#[async_trait]
+pub trait TaskLiveMessageRepository: Send + Sync {
+    async fn find_by_message(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<TaskLiveMessage>, StoreError>;
+
+    async fn by_task(&self, task: TaskId) -> Result<Option<TaskLiveMessage>, StoreError>;
+
+    async fn put(&self, live: &TaskLiveMessage) -> Result<(), StoreError>;
+
+    async fn unsettled(&self) -> Result<Vec<TaskLiveMessage>, StoreError>;
+
+    async fn settle(&self, task: TaskId) -> Result<(), StoreError>;
+}
+
 // each errand comes whole, with every candidate it was ever brought
 #[async_trait]
 pub trait ErrandRepository: Send + Sync {
@@ -148,6 +222,10 @@ pub enum CommitError {
     OutdatedPerson(TelegramId),
     #[error("session {0} was changed by someone else since it was read")]
     OutdatedSession(SessionId),
+    #[error("task {0} was changed by someone else since it was read")]
+    OutdatedTask(TaskId),
+    #[error("order {} was changed by someone else since it was read", .0.uuid())]
+    OutdatedSearch(OrderId),
     #[error(transparent)]
     Store(#[from] StoreError),
 }

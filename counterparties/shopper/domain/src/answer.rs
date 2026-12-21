@@ -1,5 +1,18 @@
 use crate::message::MessageId;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnswerId(i64);
+
+impl AnswerId {
+    pub fn new(id: i64) -> Self {
+        Self(id)
+    }
+
+    pub fn value(self) -> i64 {
+        self.0
+    }
+}
+
 // what the shopper shows on a person's message in place of words, as a person would in a chat
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reaction {
@@ -70,6 +83,7 @@ pub enum Delivery {
 // message, or both
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
+    id: Option<AnswerId>,
     answering: MessageId,
     text: String,
     reaction: Option<Reaction>,
@@ -79,11 +93,32 @@ pub struct Answer {
 impl Answer {
     pub fn new(answering: MessageId, text: &str) -> Self {
         Self {
+            id: None,
             answering,
             text: text.to_owned(),
             reaction: None,
             delivery: Delivery::Unsent,
         }
+    }
+
+    pub fn restored(
+        id: AnswerId,
+        answering: MessageId,
+        text: &str,
+        reaction: Option<Reaction>,
+        delivery: Delivery,
+    ) -> Self {
+        Self {
+            id: Some(id),
+            answering,
+            text: text.to_owned(),
+            reaction,
+            delivery,
+        }
+    }
+
+    pub fn id(&self) -> Option<AnswerId> {
+        self.id
     }
 
     pub fn with_reaction(self, reaction: Option<Reaction>) -> Self {

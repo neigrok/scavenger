@@ -1,0 +1,95 @@
+use shopper_domain::listing::Listing;
+use shopper_domain::task::{PlanMark, Task, TaskId};
+
+use crate::repositories::StoreError;
+use crate::tasks::TaskTables;
+use shopper_domain::task_report::TaskReport;
+use shopper_domain::task_search::Sought;
+use shopper_domain::task_search::TaskSearch;
+
+#[derive(Clone, Debug)]
+pub struct TaskReading {
+    pub task: Task,
+    pub searches: Vec<TaskSearch>,
+    pub reports: Vec<TaskReport>,
+    pub listings: Vec<Listing>,
+}
+
+impl TaskReading {
+    pub fn words(&self) -> String {
+        let task = &self.task;
+        let mut out = format!(
+            "Task {} \"{}\" is {}.\nBrief: {}",
+            task.id(),
+            task.title(),
+            task.state().name(),
+            task.brief()
+        );
+        if !task.plan().steps().is_empty() {
+            out.push_str("\nPlan:");
+            for step in task.plan().steps() {
+                let mark = match step.mark() {
+                    PlanMark::Todo => "[ ]",
+                    PlanMark::Doing => "[~]",
+                    PlanMark::Done => "[x]",
+                };
+                out.push_str(&format!("\n{} {}", mark, step.text()));
+            }
+        }
+        out.push_str("\nSearches:");
+        if self.searches.is_empty() {
+            out.push_str("\nnone");
+        }
+        for search in &self.searches {
+            let state = if search.is_open() {
+                if search.is_done() { "over" } else { "open" }
+            } else {
+                "over"
+            };
+            let what = match search.sought() {
+                Sought::Listings { name, .. } => format!("listings for {name}"),
+                Sought::Market { segment } => format!("market of {}", segment.json()),
+                Sought::Report { about, .. } => format!("report on {about}"),
+            };
+            out.push_str(&format!("\n- {}: {state}", what));
+            for source in search.sources() {
+                out.push_str(&format!("; {} {:?}", source.title(), source.state()));
+            }
+        }
+        out.push_str(&format!("\nListings found: {}", self.listings.len()));
+        if !self.reports.is_empty() {
+            out.push_str("\nReports:");
+            for report in &self.reports {
+                if let Some(words) = report.body().words() {
+                    out.push_str(&format!("\n{}", words.trim()));
+                }
+            }
+        }
+        out
+    }
+}
+
+pub struct ReadTask<'a> {
+    tables: TaskTables<'a>,
+}
+
+impl<'a> ReadTask<'a> {
+    pub fn new(tables: TaskTables<'a>) -> Self {
+        Self { tables }
+    }
+
+    pub async fn run(&self, id: TaskId) -> Result<Option<TaskReading>, StoreError> {
+        let Some(task) = self.tables.tasks.find(id).await? else {
+            return Ok(None);
+        };
+        let searches = self.tables.searches.by_task(id).await?;
+        let reports = self.tables.reports.by_task(id).await?;
+        let listings = self.tables.listings.by_task(id).await?;
+        Ok(Some(TaskReading {
+            task,
+            searches,
+            reports,
+            listings,
+        }))
+    }
+}

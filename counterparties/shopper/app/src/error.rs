@@ -19,6 +19,8 @@ pub enum Error {
     BrokerUrl { broker: String, reason: String },
     #[error(transparent)]
     Clients(#[from] ClientsFileError),
+    #[error("the shopper can't make its broker client: {0}")]
+    Broker(reqwest::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("the operator can't be reached: {0}")]

@@ -10,6 +10,8 @@ use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Picks};
 use shopper_domain::progress::Progress;
 use shopper_domain::showing::{LiveMessage, Showing};
+use shopper_domain::task::{Task, TaskLiveMessage};
+use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::Round;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -118,6 +120,18 @@ impl Photo {
     }
 }
 
+// a task's live message as it is drawn: its plan, its searches and how many listings each source has found
+#[derive(Clone, Debug)]
+pub struct TaskLive {
+    pub task: Task,
+    pub searches: Vec<TaskSearch>,
+    pub counts: Vec<(
+        shopper_domain::search::OrderId,
+        shopper_domain::search::CounterpartyId,
+        usize,
+    )>,
+}
+
 // the bot, as the shopper talks through it; what it sends is known by its message after
 #[async_trait]
 pub trait Chat: Send + Sync {
@@ -166,6 +180,19 @@ pub trait Chat: Send + Sync {
         candidates: &[&Candidate],
         photos: &HashMap<CandidateNumber, Photo>,
     ) -> Result<MessageId, ChatError>;
+
+    async fn show_task_live(
+        &self,
+        to: TelegramId,
+        reply_to: MessageId,
+        live: &TaskLive,
+    ) -> Result<MessageId, ChatError>;
+
+    async fn redraw_task_live(
+        &self,
+        message: &TaskLiveMessage,
+        live: &TaskLive,
+    ) -> Result<(), ChatError>;
 
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError>;
 

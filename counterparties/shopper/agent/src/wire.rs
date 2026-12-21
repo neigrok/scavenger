@@ -678,3 +678,320 @@ impl SkillIn {
         self.name.trim()
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchListingsIn {
+    name: String,
+    terms: TermsIn,
+    segment: Option<SegmentIn>,
+}
+
+impl SearchListingsIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "description": "What this search is for, in a few words, as they would say it: \"Toyota Camry 2019-2022\"." },
+                "terms": TermsIn::schema(),
+                "segment": { "anyOf": [SegmentIn::schema(), { "type": "null" }], "description": "The market segment when such things are sold by many or second hand; its market is read beside the search." }
+            },
+            "required": ["name", "terms", "segment"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        self.name.trim()
+    }
+
+    pub fn terms_json(&self) -> Result<String, order_content::terms::ContentError> {
+        self.terms.json()
+    }
+
+    pub fn segment_json(&self) -> Result<Option<String>, order_content::terms::ContentError> {
+        self.segment.as_ref().map(SegmentIn::json).transpose()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskAroundIn {
+    about: String,
+    questions: Vec<String>,
+}
+
+impl AskAroundIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "about": { "type": "string", "description": "The model with its maker, or the kind of thing." },
+                "questions": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What to find out, two to four questions, in the person's language."
+                }
+            },
+            "required": ["about", "questions"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn about(&self) -> &str {
+        self.about.trim()
+    }
+
+    pub fn questions(&self) -> Vec<String> {
+        self.questions.iter().map(|question| question.trim().to_owned()).collect()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadListingsIn {
+    page: Option<usize>,
+}
+
+impl ReadListingsIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "page": { "type": "integer", "description": "The page of listings, from 1, twenty at a time." }
+            },
+            "additionalProperties": false
+        })
+    }
+
+    pub fn page(&self) -> usize {
+        self.page.unwrap_or(1).max(1)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadListingIn {
+    number: u32,
+}
+
+impl ReadListingIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "number": { "type": "integer", "description": "The listing's number in this task." }
+            },
+            "required": ["number"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn number(&self) -> shopper_domain::listing::ListingNumber {
+        shopper_domain::listing::ListingNumber::new(self.number)
+    }
+
+    pub fn raw_number(&self) -> u32 {
+        self.number
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadMarketIn {
+    segment: SegmentIn,
+}
+
+impl ReadMarketIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "segment": SegmentIn::schema()
+            },
+            "required": ["segment"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn segment_json(&self) -> Result<String, order_content::terms::ContentError> {
+        self.segment.json()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanIn {
+    steps: Vec<PlanStepIn>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanStepIn {
+    text: String,
+    mark: String,
+}
+
+impl PlanIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "text": { "type": "string" },
+                            "mark": { "type": "string", "enum": ["todo", "doing", "done"] }
+                        },
+                        "required": ["text", "mark"],
+                        "additionalProperties": false
+                    },
+                    "description": "Your steps, in order, with their marks; replace the whole plan each time."
+                }
+            },
+            "required": ["steps"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn plan(&self) -> Result<shopper_domain::task::Plan, String> {
+        let steps = self
+            .steps
+            .iter()
+            .map(|step| {
+                let mark = shopper_domain::task::PlanMark::parse(&step.mark)
+                    .ok_or_else(|| format!("{:?} is no mark of a plan step", step.mark))?;
+                Ok(shopper_domain::task::PlanStep::new(&step.text, mark))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(shopper_domain::task::Plan::new(steps))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportIn {
+    words: String,
+}
+
+impl ReportIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "words": { "type": "string", "description": "What you found to tell the chat agent: the answer, or what was found and why nothing would do, or a question only the person can answer." }
+            },
+            "required": ["words"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn words(&self) -> &str {
+        self.words.trim()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartTaskIn {
+    title: String,
+    brief: String,
+}
+
+impl StartTaskIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "title": { "type": "string", "description": "What they are after, in two to six words: \"A family car under 80k AED\"." },
+                "brief": { "type": "string", "description": "What is wanted and all that bears on it, nothing else: what they said, who it is for, how it is used, their budget and needs." }
+            },
+            "required": ["title", "brief"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn title(&self) -> &str {
+        self.title.trim()
+    }
+
+    pub fn brief(&self) -> &str {
+        self.brief.trim()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TellTaskIn {
+    task: uuid::Uuid,
+    words: String,
+}
+
+impl TellTaskIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "task": { "type": "string", "description": "The task's id, as it was given to you." },
+                "words": { "type": "string", "description": "What changed, or the question to ask the task." }
+            },
+            "required": ["task", "words"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn task(&self) -> shopper_domain::task::TaskId {
+        shopper_domain::task::TaskId::new(self.task)
+    }
+
+    pub fn words(&self) -> &str {
+        self.words.trim()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskIn {
+    task: uuid::Uuid,
+}
+
+impl TaskIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "task": { "type": "string", "description": "The task's id, as it was given to you." }
+            },
+            "required": ["task"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn task(&self) -> shopper_domain::task::TaskId {
+        shopper_domain::task::TaskId::new(self.task)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListTasksIn {
+    include_ended: Option<bool>,
+}
+
+impl ListTasksIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "include_ended": { "type": "boolean", "description": "Include tasks that ended: reported, stopped or failed." }
+            },
+            "additionalProperties": false
+        })
+    }
+
+    pub fn include_ended(&self) -> bool {
+        self.include_ended.unwrap_or(false)
+    }
+}

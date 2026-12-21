@@ -29,7 +29,6 @@ pub struct Cli {
 struct ConfigFile {
     bot_token: Option<String>,
     database: Option<PathBuf>,
-    #[allow(dead_code)]
     broker: Option<String>,
     maintenance: Option<String>,
     clients: Option<PathBuf>,
@@ -135,7 +134,6 @@ impl Settings {
         from_env.or(self.file.database.clone()).unwrap_or_else(|| PathBuf::from("data/shopper.db"))
     }
 
-    #[allow(dead_code)]
     pub fn broker(&self) -> Result<Url, Error> {
         let from_env = std::env::var("BROKER_URL").ok();
         let broker = from_env
@@ -180,12 +178,10 @@ impl Settings {
         self.file.chat.effort.clone().unwrap_or_else(|| "low".to_owned())
     }
 
-    #[allow(dead_code)]
     pub fn task_model(&self) -> String {
         self.file.task.model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
     }
 
-    #[allow(dead_code)]
     pub fn task_effort(&self) -> String {
         self.file.task.effort.clone().unwrap_or_else(|| "medium".to_owned())
     }

@@ -50,7 +50,12 @@ impl<'a> FinishStep<'a> {
                     return Err(StoreError::new("finish a step", &error.to_string()));
                 }
                 Err(CommitError::Store(error)) => return Err(error),
-                Err(CommitError::OutdatedPerson(_) | CommitError::OutdatedSession(_)) => {
+                Err(
+                    CommitError::OutdatedPerson(_)
+                    | CommitError::OutdatedSession(_)
+                    | CommitError::OutdatedTask(_)
+                    | CommitError::OutdatedSearch(_),
+                ) => {
                     unreachable!("a batch of errands and steps holds no person or session")
                 }
             }

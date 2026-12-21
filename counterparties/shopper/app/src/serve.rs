@@ -1,20 +1,29 @@
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
+use counterparty::placing::http_broker::{HttpBroker, Token};
+use counterparty::placing::ids::ClientId;
+use counterparty::placing::port::Connection;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all};
 use llm::claude::{Claude, Config};
 use llm::conversation::Talk;
 use operator::maintenance::MaintenanceOperator;
 use shopper_actions::answers::send_answers::SendAnswers;
-use shopper_actions::errands::press_button::PressButton;
+use shopper_actions::buttons::press_button::PressButton;
 use shopper_actions::messages::hear::Hear;
 use shopper_actions::people::judge_access::JudgeAccess;
 use shopper_actions::people::let_in_listed::LetInListed;
 use shopper_actions::sessions::SessionTables;
 use shopper_actions::sessions::chat_agent::ChatAgent;
 use shopper_actions::sessions::take_turn::TakeTurn;
+use shopper_actions::tasks::TaskTables;
+use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_agent::chat_agent::LlmChat;
+use shopper_agent::chat_tools::ChatBackend;
 use shopper_agent::skills::Skills;
+use shopper_agent::task_agent::LlmTask;
+use shopper_agent::task_tools::{TaskBackend, TaskTools};
 use shopper_chat::telegram::{TelegramChat, TelegramInbox};
 use shopper_store::Database;
 use telegram_bot::bot::Bot;
@@ -29,38 +38,45 @@ use crate::error::Error;
 use crate::listen::listen;
 use crate::owner::OperatorOwner;
 use crate::people::{Turns, judge, serve_people};
+use crate::tasks::TaskScheduler;
 use crate::timing::{Bell, RingingBatches, SystemClock};
 
-// the chat agent's fallback when its model declines
 const FALLBACK: &str = "claude-sonnet-5-5";
-// past its most tool calls in a turn, the model answers with what it has
 const MOST_CALLS: usize = 20;
+const TASK_MOST_CALLS: usize = 60;
+const TASK_WORKERS: usize = 4;
 
-// hears the shopper's chats and answers each person in turns of their own, until stopped
 pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<(), Error> {
-    // every setting is read before the bot listens, so a missing one fails before anyone is answered
     let listed = settings.people()?;
     let token = settings.bot_token()?;
     let account = settings.bot_account()?;
     let llm_key = settings.llm_key()?;
     let chat_model = settings.chat_model();
     let chat_effort = settings.chat_effort();
-    let skills =
-        Skills::load(&settings.skills()).map_err(|error| Error::Skills(error.to_string()))?;
+    let task_model = settings.task_model();
+    let task_effort = settings.task_effort();
+    let skills = Arc::new(
+        Skills::load(&settings.skills()).map_err(|error| Error::Skills(error.to_string()))?,
+    );
+    let connection = Connection::new(settings.broker()?, ClientId::new(settings.client()));
+    let broker_token = Token::new(settings.broker_token()?);
 
     let database = Database::open(&settings.database()).await?;
     let people = database.people();
     let messages = database.messages();
     let answers = database.answers();
-    let errands = database.errands();
-    let showings = database.showings();
-    let live_messages = database.live_messages();
     let sessions = database.sessions();
     let entries = database.entries();
     let notices = database.notices();
     let facts = database.facts();
+    let tasks = database.tasks();
+    let searches = database.task_searches();
+    let listings = database.listings();
+    let task_reports = database.task_reports();
+    let task_live_messages = database.task_live_messages();
+    let markets = database.markets();
+    let cursor = database.cursor();
 
-    // a stop is taken between steps and between turns, never in the middle of one
     let stopping = CancellationToken::new();
     let mut interrupt = signal(SignalKind::interrupt()).map_err(Error::Signals)?;
     let mut terminate = signal(SignalKind::terminate()).map_err(Error::Signals)?;
@@ -76,32 +92,58 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let bell = Bell::new(&SystemClock, &stopping);
     let kept_batches = database.batches();
     let batches = RingingBatches::new(&kept_batches, &bell);
+    let broker = HttpBroker::new(connection, broker_token).map_err(Error::Broker)?;
 
     let inbox = TelegramInbox::new(Bot::new(&token), account);
     let chat = TelegramChat::new(Bot::new(&token), account);
-    let talker = Claude::new(Config::new(
-        &llm_key,
-        &chat_model,
-        FALLBACK,
-        &chat_effort,
-        8000,
-    ));
-    let chat_agent = LlmChat::new(
-        Talk::new(Box::new(talker), MOST_CALLS),
-        &batches,
-        Arc::new(skills),
-        &chat_model,
-        &chat_effort,
+
+    let tables = TaskTables::new(&tasks, &searches, &listings, &task_reports);
+    let task_talk = Talk::new(
+        Box::new(Claude::new(Config::new(
+            &llm_key,
+            &task_model,
+            FALLBACK,
+            &task_effort,
+            8000,
+        ))),
+        TASK_MOST_CALLS,
     );
+    let task_tools = TaskTools::new(TaskBackend {
+        tables,
+        batches: &batches,
+        markets: &markets,
+        broker: &broker,
+        skills: Arc::clone(&skills),
+    });
+    let task_agent = LlmTask::new(task_talk, task_tools, &task_model, &task_effort);
+    let task_edition = task_agent.edition().to_owned();
+
+    let chat_talk = Talk::new(
+        Box::new(Claude::new(Config::new(
+            &llm_key,
+            &chat_model,
+            FALLBACK,
+            &chat_effort,
+            8000,
+        ))),
+        MOST_CALLS,
+    );
+    let chat_backend = ChatBackend {
+        batches: &batches,
+        sessions: &sessions,
+        tasks: tables,
+        skills: Arc::clone(&skills),
+        task_edition,
+    };
+    let chat_agent = LlmChat::new(chat_talk, chat_backend, &chat_model, &chat_effort);
     let edition = chat_agent.edition().to_owned();
 
     let let_in = LetInListed::new(&people, &batches).run(&listed).await?;
     info!(people = let_in.len(), "the shopper listens");
 
-    // someone off the list asks the owner, whose answers maintenance brings
     let owner = OperatorOwner::new(operator);
     let turns = Turns::new();
-    let press_button = PressButton::new(&live_messages, &showings, &errands, &batches, &chat);
+    let press_button = PressButton::new(&tasks, &sessions, &task_live_messages, &batches, &chat);
     let hear = Hear::new(
         &people,
         &messages,
@@ -114,28 +156,56 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let judge_access = JudgeAccess::new(&people, &batches, &chat);
     let (said_by_operator, said) = mpsc::channel(16);
     let (admitted, admissions) = mpsc::channel(16);
-    let tables = SessionTables::new(&sessions, &entries, &notices, &facts);
-    let take_turn = TakeTurn::new(tables, &messages, &answers, &batches, &chat_agent);
+    let session_tables = SessionTables::new(&sessions, &entries, &notices, &facts);
+    let take_turn = TakeTurn::new(
+        session_tables,
+        tables,
+        &messages,
+        &answers,
+        &batches,
+        &chat_agent,
+    );
     let send_answers = SendAnswers::new(&answers, &chat);
     let answering = Answering::new(take_turn, send_answers, &bell, operator);
+
+    let scheduler = TaskScheduler {
+        broker: &broker,
+        cursor: &cursor,
+        tables,
+        sessions: &sessions,
+        entries: &entries,
+        notices: &notices,
+        facts: &facts,
+        people: &people,
+        live_messages: &task_live_messages,
+        batches: &batches,
+        chat: &chat,
+        agent: &task_agent,
+    };
+    let running = Arc::new(Mutex::new(HashSet::new()));
 
     let hear_operator = async {
         tokio::select! {
             () = operator.listen(said_by_operator) => {}
             () = bell.stopped() => {}
         }
-
         Ok(())
     };
 
-    let loops: Vec<BoxFuture<'_, Result<(), Error>>> = vec![
+    let mut loops: Vec<BoxFuture<'_, Result<(), Error>>> = vec![
         listen(inbox, &hear, &chat, &turns, &bell).boxed(),
         serve_people(let_in, admissions, &answering, &bell, &turns).boxed(),
         hear_operator.boxed(),
         judge(said, &judge_access, &admitted, &bell).boxed(),
+        scheduler.follow(&bell).boxed(),
+        scheduler.close(&bell).boxed(),
+        scheduler.cancel(&bell).boxed(),
+        scheduler.paint(&bell).boxed(),
     ];
+    for _ in 0..TASK_WORKERS {
+        loops.push(scheduler.work(&bell, Arc::clone(&running)).boxed());
+    }
 
-    // a loop ends at a stop, or when it can't go on, and then the others stop too
     let ended = join_all(loops.into_iter().map(|running| async {
         let ended = running.await;
         stopping.cancel();

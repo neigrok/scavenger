@@ -8,6 +8,7 @@ use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::errand::{Errand, ErrandId, TurnId};
 use shopper_domain::goal::{Goal, NewWant, Terms};
+use shopper_domain::listing::{Listing, ListingNumber};
 use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId, MessageNumber};
@@ -15,9 +16,13 @@ use shopper_domain::notice::{Notice, NoticeId};
 use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::picks::{Ending, Fit, Glance, Pick, Picks};
 use shopper_domain::progress::Progress;
+use shopper_domain::search::OrderId;
 use shopper_domain::session::{Session, SessionId};
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId, StepState};
+use shopper_domain::task::{Task, TaskId, TaskLiveMessage};
+use shopper_domain::task_report::{ReportNumber, TaskReport};
+use shopper_domain::task_search::TaskSearch;
 use shopper_domain::transcript::Line;
 use shopper_domain::watch::Round;
 use time::OffsetDateTime;
@@ -25,13 +30,15 @@ use time::macros::datetime;
 use tokio::sync::Mutex;
 
 use crate::agent::{Agent, AgentError, Briefing, Said};
-use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
+use crate::chat::{Chat, ChatError, GroupId, Photo, PressId, TaskLive};
 use crate::models::{Case, Comparer, ModelError, Sifter};
 use crate::owner::{Owner, OwnerError};
 use crate::repositories::{
     AnswerRepository, Batches, CommitError, CursorRepository, EntryRepository, ErrandRepository,
-    FactRepository, LiveMessageRepository, MarketRepository, MessageRepository, NoticeRepository,
-    PersonRepository, SessionRepository, ShowingRepository, StepRepository, StoreError,
+    FactRepository, ListingRepository, LiveMessageRepository, MarketRepository, MessageRepository,
+    NoticeRepository, PersonRepository, SessionRepository, ShowingRepository, StepRepository,
+    StoreError, TaskLiveMessageRepository, TaskReportRepository, TaskRepository,
+    TaskSearchRepository,
 };
 
 // a person's n-th errand, named by what it looks for, with a want for each of these
@@ -158,6 +165,11 @@ struct Kept {
     notices: Vec<Notice>,
     answers: Vec<Answer>,
     facts: Vec<Fact>,
+    tasks: Vec<Task>,
+    searches: Vec<TaskSearch>,
+    listings: Vec<Listing>,
+    reports: Vec<TaskReport>,
+    task_live_messages: Vec<TaskLiveMessage>,
     // what someone else commits just before the next commit
     ahead: Option<Batch>,
 }
@@ -200,6 +212,26 @@ impl FakeErrands {
 
     pub async fn answers(&self) -> Vec<Answer> {
         self.kept.lock().await.answers.clone()
+    }
+
+    pub async fn tasks(&self) -> Vec<Task> {
+        self.kept.lock().await.tasks.clone()
+    }
+
+    pub async fn searches(&self) -> Vec<TaskSearch> {
+        self.kept.lock().await.searches.clone()
+    }
+
+    pub async fn listings(&self) -> Vec<Listing> {
+        self.kept.lock().await.listings.clone()
+    }
+
+    pub async fn reports(&self) -> Vec<TaskReport> {
+        self.kept.lock().await.reports.clone()
+    }
+
+    pub async fn task_live_messages(&self) -> Vec<TaskLiveMessage> {
+        self.kept.lock().await.task_live_messages.clone()
     }
 }
 
@@ -353,15 +385,239 @@ impl PersonRepository for FakeErrands {
 }
 
 #[async_trait]
+impl TaskRepository for FakeErrands {
+    async fn find(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
+        Ok(self.kept.lock().await.tasks.iter().find(|task| task.id() == id).cloned())
+    }
+
+    async fn open(&self, person: TelegramId) -> Result<Vec<Task>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.person() == person
+                    && matches!(
+                        task.state(),
+                        shopper_domain::task::TaskState::Working
+                            | shopper_domain::task::TaskState::Waiting
+                    )
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn of_person(
+        &self,
+        person: TelegramId,
+        include_ended: bool,
+    ) -> Result<Vec<Task>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept
+            .tasks
+            .iter()
+            .filter(|task| task.person() == person && (include_ended || !task.state().is_ended()))
+            .cloned()
+            .collect())
+    }
+
+    async fn open_count(&self, person: TelegramId) -> Result<usize, StoreError> {
+        Ok(<Self as TaskRepository>::open(self, person).await?.len())
+    }
+
+    async fn open_all(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .tasks
+            .iter()
+            .filter(|task| {
+                matches!(
+                    task.state(),
+                    shopper_domain::task::TaskState::Working
+                        | shopper_domain::task::TaskState::Waiting
+                )
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn working(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .tasks
+            .iter()
+            .filter(|task| task.state() == shopper_domain::task::TaskState::Working)
+            .cloned()
+            .collect())
+    }
+}
+
+#[async_trait]
+impl TaskSearchRepository for FakeErrands {
+    async fn find(&self, order: OrderId) -> Result<Option<TaskSearch>, StoreError> {
+        Ok(self.kept.lock().await.searches.iter().find(|search| search.order() == order).cloned())
+    }
+
+    async fn by_task(&self, task: TaskId) -> Result<Vec<TaskSearch>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .searches
+            .iter()
+            .filter(|search| search.task() == task)
+            .cloned()
+            .collect())
+    }
+
+    async fn open(&self) -> Result<Vec<TaskSearch>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .searches
+            .iter()
+            .filter(|search| search.is_open())
+            .cloned()
+            .collect())
+    }
+}
+
+#[async_trait]
+impl ListingRepository for FakeErrands {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<Listing>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .listings
+            .iter()
+            .filter(|listing| listing.task() == task)
+            .cloned()
+            .collect())
+    }
+
+    async fn find(
+        &self,
+        task: TaskId,
+        number: ListingNumber,
+    ) -> Result<Option<Listing>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .listings
+            .iter()
+            .find(|listing| listing.task() == task && listing.number() == number)
+            .cloned())
+    }
+
+    async fn next_number(&self, task: TaskId) -> Result<ListingNumber, StoreError> {
+        let kept = self.kept.lock().await;
+        let last = kept
+            .listings
+            .iter()
+            .filter(|listing| listing.task() == task)
+            .map(|listing| listing.number().value())
+            .max()
+            .unwrap_or(0);
+        Ok(ListingNumber::new(last + 1))
+    }
+
+    async fn count_by_order(
+        &self,
+        order: OrderId,
+    ) -> Result<Vec<(shopper_domain::search::CounterpartyId, usize)>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mut counts: std::collections::BTreeMap<_, usize> = std::collections::BTreeMap::new();
+        for listing in kept.listings.iter().filter(|listing| listing.place().order() == order) {
+            *counts.entry(listing.counterparty().clone()).or_default() += 1;
+        }
+        Ok(counts.into_iter().collect())
+    }
+}
+
+#[async_trait]
+impl TaskReportRepository for FakeErrands {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<TaskReport>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .reports
+            .iter()
+            .filter(|report| report.task() == task)
+            .cloned()
+            .collect())
+    }
+
+    async fn next_number(&self, task: TaskId) -> Result<ReportNumber, StoreError> {
+        let kept = self.kept.lock().await;
+        let last = kept
+            .reports
+            .iter()
+            .filter(|report| report.task() == task)
+            .map(|report| report.number().value())
+            .max()
+            .unwrap_or(0);
+        Ok(ReportNumber::new(last + 1))
+    }
+}
+
+#[async_trait]
+impl TaskLiveMessageRepository for FakeErrands {
+    async fn find_by_message(
+        &self,
+        message: MessageId,
+    ) -> Result<Option<TaskLiveMessage>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .task_live_messages
+            .iter()
+            .find(|live| live.message() == message)
+            .copied())
+    }
+
+    async fn by_task(&self, task: TaskId) -> Result<Option<TaskLiveMessage>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .await
+            .task_live_messages
+            .iter()
+            .find(|live| live.task() == task)
+            .copied())
+    }
+
+    async fn put(&self, live: &TaskLiveMessage) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        match kept.task_live_messages.iter().position(|other| other.task() == live.task()) {
+            Some(at) => kept.task_live_messages[at] = *live,
+            None => kept.task_live_messages.push(*live),
+        }
+        Ok(())
+    }
+
+    async fn unsettled(&self) -> Result<Vec<TaskLiveMessage>, StoreError> {
+        Ok(self.kept.lock().await.task_live_messages.clone())
+    }
+
+    async fn settle(&self, task: TaskId) -> Result<(), StoreError> {
+        self.kept.lock().await.task_live_messages.retain(|live| live.task() != task);
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl AnswerRepository for FakeErrands {
     async fn add(&self, answer: &Answer) -> Result<(), StoreError> {
-        let mut kept = self.kept.lock().await;
-        if kept.answers.iter().any(|other| other.answering() == answer.answering()) {
-            let number = answer.answering().number().value();
-            let reason = format!("message {number} is answered already");
-            return Err(StoreError::new("keep an answer", &reason));
-        }
-        kept.answers.push(answer.clone());
+        self.kept.lock().await.answers.push(answer.clone());
         Ok(())
     }
 
@@ -507,6 +763,22 @@ impl Kept {
                         return Err(CommitError::OutdatedSession(session.id()));
                     }
                 }
+                Write::NewTask(_)
+                | Write::NewSearch(_)
+                | Write::Listing(_)
+                | Write::TaskReport(_) => {}
+                Write::ChangedTask(task) => {
+                    let kept = self.tasks.iter().find(|kept| kept.id() == task.id());
+                    if kept.is_none_or(|kept| kept.version() + 1 != task.version()) {
+                        return Err(CommitError::OutdatedTask(task.id()));
+                    }
+                }
+                Write::ChangedSearch(search) => {
+                    let kept = self.searches.iter().find(|kept| kept.order() == search.order());
+                    if kept.is_none_or(|kept| kept.version() + 1 != search.version()) {
+                        return Err(CommitError::OutdatedSearch(search.order()));
+                    }
+                }
                 Write::Candidate { .. }
                 | Write::NeededStep(_)
                 | Write::Showing(_)
@@ -590,6 +862,8 @@ impl Kept {
                         id,
                         notice.session(),
                         notice.text(),
+                        notice.kind(),
+                        notice.task(),
                         notice.wakes(),
                         None,
                         notice.kept_at(),
@@ -609,6 +883,42 @@ impl Kept {
                 }
                 Write::ForgottenFact { person, text } => {
                     self.facts.retain(|kept| !(kept.person() == *person && kept.text() == text));
+                }
+                Write::NewTask(task) => {
+                    if self.tasks.iter().all(|kept| kept.id() != task.id()) {
+                        self.tasks.push(task.clone());
+                    }
+                }
+                Write::ChangedTask(task) => {
+                    self.tasks
+                        .iter_mut()
+                        .filter(|kept| kept.id() == task.id())
+                        .for_each(|kept| *kept = task.clone());
+                }
+                Write::NewSearch(search) => {
+                    if self.searches.iter().all(|kept| kept.order() != search.order()) {
+                        self.searches.push(search.clone());
+                    }
+                }
+                Write::ChangedSearch(search) => {
+                    self.searches
+                        .iter_mut()
+                        .filter(|kept| kept.order() == search.order())
+                        .for_each(|kept| *kept = search.clone());
+                }
+                Write::Listing(listing) => {
+                    if self.listings.iter().all(|kept| {
+                        !(kept.task() == listing.task() && kept.item() == listing.item())
+                    }) {
+                        self.listings.push(listing.clone());
+                    }
+                }
+                Write::TaskReport(report) => {
+                    if self.reports.iter().all(|kept| {
+                        !(kept.task() == report.task() && kept.number() == report.number())
+                    }) {
+                        self.reports.push(report.clone());
+                    }
                 }
             }
         }
@@ -775,6 +1085,40 @@ impl Chat for FakeChat {
         let shown = shown.collect::<Vec<_>>().join(", ");
 
         self.send(to, format!("to {to}: here is {shown}")).await
+    }
+
+    async fn show_task_live(
+        &self,
+        to: TelegramId,
+        reply_to: MessageId,
+        live: &TaskLive,
+    ) -> Result<MessageId, ChatError> {
+        self.send(
+            to,
+            format!(
+                "to {to} (reply to {}): task \"{}\", {:?}, {} searches",
+                reply_to.number().value(),
+                live.task.title(),
+                live.task.state(),
+                live.searches.len()
+            ),
+        )
+        .await
+    }
+
+    async fn redraw_task_live(
+        &self,
+        message: &shopper_domain::task::TaskLiveMessage,
+        live: &TaskLive,
+    ) -> Result<(), ChatError> {
+        self.act(format!(
+            "{} now: task \"{}\", {:?}, {} searches",
+            message.message().number().value(),
+            live.task.title(),
+            live.task.state(),
+            live.searches.len()
+        ))
+        .await
     }
 
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {

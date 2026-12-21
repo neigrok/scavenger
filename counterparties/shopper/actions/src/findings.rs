@@ -193,6 +193,7 @@ struct AmountIn {
 }
 
 // what findings hold, read from the broker when it is needed: it keeps their files, and the shopper never does
+#[derive(Clone, Copy)]
 pub struct Findings<'a> {
     broker: &'a dyn Broker,
 }
@@ -373,7 +374,7 @@ impl<'a> Findings<'a> {
         Ok(photos.into_iter().flatten().collect())
     }
 
-    async fn text(&self, place: FindingPlace) -> Result<String, BrokerError> {
+    pub async fn text(&self, place: FindingPlace) -> Result<String, BrokerError> {
         let Some(finding) = self.finding(place).await? else {
             return Ok(String::new());
         };

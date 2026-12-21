@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -6,15 +5,13 @@ use llm::conversation::{Conversation, Ending, Journal, Message, Talk, ToolAnswer
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use shopper_actions::agent::{AgentError, Said};
-use shopper_actions::repositories::Batches;
 use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn, TurnFailure};
 use shopper_domain::entry::Entry;
 use shopper_domain::memory::Fact;
 use shopper_domain::people::Person;
 
-use crate::chat_tools::ChatTools;
+use crate::chat_tools::{ChatBackend, ChatTools};
 use crate::recap;
-use crate::skills::Skills;
 use crate::stop_checks;
 use crate::text;
 
@@ -31,18 +28,12 @@ pub struct LlmChat<'a> {
 }
 
 impl<'a> LlmChat<'a> {
-    pub fn new(
-        talk: Talk,
-        batches: &'a dyn Batches,
-        skills: Arc<Skills>,
-        model: &str,
-        effort: &str,
-    ) -> Self {
+    pub fn new(talk: Talk, backend: ChatBackend<'a>, model: &str, effort: &str) -> Self {
+        let tools = ChatTools::new(backend);
         let reference = format!(
             "What a buyer needs to know of a field, read by name with read_skill when the work calls for it:\n{}",
-            skills.index()
+            tools.skill_index()
         );
-        let tools = ChatTools::new(batches, skills);
         let edition = digest(
             model,
             effort,
@@ -125,7 +116,8 @@ impl LlmChat<'_> {
         turn: &ChatTurn<'_>,
         journal: &dyn Journal,
     ) -> Result<Said, TurnFailure> {
-        let toolbox = self.tools.for_turn(turn.person(), turn.now());
+        let toolbox =
+            self.tools.for_turn(turn.person(), turn.session().id(), turn.asked(), turn.now());
         let mut messages = text::messages(turn.entries())
             .map_err(|error| TurnFailure::Model(AgentError::new(&error.to_string())))?;
 
@@ -205,7 +197,7 @@ impl LlmChat<'_> {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use llm::LlmError;
@@ -215,9 +207,11 @@ mod tests {
     use serde_json::json;
     use serde_json::value::RawValue;
     use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
+    use shopper_actions::tasks::TaskTables;
     use shopper_actions::testing::FakeErrands;
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
     use shopper_domain::memory::Fact;
+    use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::{Person, TelegramId};
     use shopper_domain::session::{Session, SessionId};
     use time::macros::datetime;
@@ -280,6 +274,10 @@ mod tests {
         }
     }
 
+    fn asked(person: &Person) -> MessageId {
+        MessageId::new(TelegramId::new(1), person.telegram(), MessageNumber::new(1))
+    }
+
     fn raw(json: &str) -> Box<RawValue> {
         RawValue::from_string(json.to_owned()).unwrap()
     }
@@ -315,7 +313,14 @@ mod tests {
         });
         let skills = Arc::new(Skills::load(folder).unwrap());
         let talk = Talk::new(Box::new(ScriptedTalker(Arc::clone(&scripted))), 20);
-        let agent = LlmChat::new(talk, store, skills, "claude-opus-5-5", "low");
+        let backend = ChatBackend {
+            batches: store,
+            sessions: store,
+            tasks: TaskTables::new(store, store, store, store),
+            skills,
+            task_edition: "task-edition".to_owned(),
+        };
+        let agent = LlmChat::new(talk, backend, "claude-opus-5-5", "low");
         (agent, scripted)
     }
 
@@ -349,7 +354,13 @@ mod tests {
             folder.path(),
         );
         let journal = RecordingJournal(Mutex::new(Vec::new()));
-        let turn = ChatTurn::new(&john, &session, &entries, datetime!(2026-12-22 10:00 UTC));
+        let turn = ChatTurn::new(
+            &john,
+            &session,
+            &entries,
+            datetime!(2026-12-22 10:00 UTC),
+            asked(&john),
+        );
 
         let said = agent.answer(&turn, &journal).await.unwrap();
 
@@ -396,7 +407,13 @@ mod tests {
         let first = Ok(Reply::new(calls.iter().cloned().map(Block::Call).collect()));
         let (agent, _) = chat_agent(vec![first, reply_text("Noted.")], &store, folder.path());
         let journal = RecordingJournal(Mutex::new(Vec::new()));
-        let turn = ChatTurn::new(&john, &session, &entries, datetime!(2026-12-22 10:00 UTC));
+        let turn = ChatTurn::new(
+            &john,
+            &session,
+            &entries,
+            datetime!(2026-12-22 10:00 UTC),
+            asked(&john),
+        );
 
         let said = agent.answer(&turn, &journal).await.unwrap();
 
@@ -430,7 +447,13 @@ mod tests {
             folder.path(),
         );
         let journal = RecordingJournal(Mutex::new(Vec::new()));
-        let turn = ChatTurn::new(&john, &session, &entries, datetime!(2026-12-22 10:00 UTC));
+        let turn = ChatTurn::new(
+            &john,
+            &session,
+            &entries,
+            datetime!(2026-12-22 10:00 UTC),
+            asked(&john),
+        );
 
         let said = agent.answer(&turn, &journal).await.unwrap();
 
@@ -461,6 +484,7 @@ mod tests {
             &session,
             &final_entries,
             datetime!(2026-12-22 10:00 UTC),
+            asked(&john),
         );
 
         let said = agent.answer(&turn, &journal).await.unwrap();
@@ -489,7 +513,13 @@ mod tests {
         ];
         let (agent, scripted) = chat_agent(vec![reply_text("Noted.")], &store, folder.path());
         let journal = RecordingJournal(Mutex::new(Vec::new()));
-        let turn = ChatTurn::new(&john, &session, &entries, datetime!(2026-12-22 10:00 UTC));
+        let turn = ChatTurn::new(
+            &john,
+            &session,
+            &entries,
+            datetime!(2026-12-22 10:00 UTC),
+            asked(&john),
+        );
 
         let said = agent.answer(&turn, &journal).await.unwrap();
 
@@ -506,6 +536,13 @@ mod tests {
         let folder = skill_folder();
         let (agent, _) = chat_agent(vec![], &store, folder.path());
         let skills = Arc::new(Skills::load(folder.path()).unwrap());
+        let backend = ChatBackend {
+            batches: &store,
+            sessions: &store,
+            tasks: TaskTables::new(&store, &store, &store, &store),
+            skills,
+            task_edition: "task-edition".to_owned(),
+        };
         let other = LlmChat::new(
             Talk::new(
                 Box::new(Scripted {
@@ -514,8 +551,7 @@ mod tests {
                 }),
                 20,
             ),
-            &store,
-            skills,
+            backend,
             "claude-sonnet-5-5",
             "low",
         );

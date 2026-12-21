@@ -5,8 +5,8 @@ use shopper_domain::people::{Access, Person};
 use shopper_domain::session::{Session, SessionId};
 use time::OffsetDateTime;
 
+use crate::buttons::press_button::{PressButton, PressError, Pressed};
 use crate::chat::{Chat, ChatError, Heard};
-use crate::errands::press_button::{PressButton, PressButtonError, Pressed};
 use crate::owner::{Owner, OwnerError};
 use crate::repositories::{Batches, CommitError, MessageRepository, PersonRepository, StoreError};
 
@@ -17,7 +17,7 @@ pub enum HearError {
     #[error(transparent)]
     Chat(#[from] ChatError),
     #[error(transparent)]
-    Press(#[from] PressButtonError),
+    Press(#[from] PressError),
 }
 
 // what the shopper did with what the bot heard
@@ -88,7 +88,7 @@ impl<'a> Hear<'a> {
                 message,
                 button,
             } => {
-                let pressed = self.press_button.run(id, *message, *button, now).await?;
+                let pressed = self.press_button.run(id, *message, *button).await?;
                 return Ok(Hearing::Pressed(pressed));
             }
             Heard::Group(group) => {
@@ -111,7 +111,9 @@ impl<'a> Hear<'a> {
                         CommitError::OutdatedPerson(_)
                         | CommitError::OutdatedErrand(_)
                         | CommitError::OutdatedStep(_)
-                        | CommitError::OutdatedSession(_),
+                        | CommitError::OutdatedSession(_)
+                        | CommitError::OutdatedTask(_)
+                        | CommitError::OutdatedSearch(_),
                     ) => {
                         unreachable!("someone new is kept, or left as they were")
                     }
@@ -186,7 +188,11 @@ impl<'a> Hear<'a> {
             ) => {
                 unreachable!("a batch of a new notice touches no person, errand or step")
             }
-            Err(CommitError::OutdatedSession(_)) => {
+            Err(
+                CommitError::OutdatedSession(_)
+                | CommitError::OutdatedTask(_)
+                | CommitError::OutdatedSearch(_),
+            ) => {
                 unreachable!("a new session is kept, or left as it was")
             }
         }

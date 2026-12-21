@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId};
+use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId, TaskLive};
 use shopper_domain::answer::Reaction;
 use shopper_domain::candidate::{Candidate, CandidateNumber};
 use shopper_domain::errand::Errand;
@@ -12,6 +12,7 @@ use shopper_domain::people::TelegramId;
 use shopper_domain::picks::{Ending, Pick, Picks};
 use shopper_domain::progress::Progress;
 use shopper_domain::showing::{LiveMessage, Showing};
+use shopper_domain::task::TaskLiveMessage;
 use shopper_domain::watch::Round;
 use telegram_bot::bot::{Bot, BotError};
 use telegram_bot::ids::{ChatId, MessageId as BotMessageId, PressId as BotPressId, UpdateId};
@@ -23,6 +24,7 @@ use tracing::warn;
 
 use crate::pages::{
     LOCAL_TIME, candidates_page, ending_page, news_page, pick_page, pressed_button, progress_page,
+    task_page,
 };
 
 // what people write to the shopper's bot, as `Heard`, a batch at a time
@@ -371,6 +373,36 @@ impl Chat for TelegramChat {
             &candidates_page(candidates, photos),
         )
         .await
+    }
+
+    async fn show_task_live(
+        &self,
+        to: TelegramId,
+        reply_to: MessageId,
+        live: &TaskLive,
+    ) -> Result<MessageId, ChatError> {
+        let chat = ChatId::new(to.value());
+        let reply = BotMessageId::new(reply_to.number().value());
+        let sent = self
+            .bot
+            .send_page_reply(chat, &task_page(live), reply)
+            .await
+            .map_err(|error| Self::trouble("show how a task goes", error))?;
+
+        Ok(self.sent_as(to, sent))
+    }
+
+    async fn redraw_task_live(
+        &self,
+        live: &TaskLiveMessage,
+        view: &TaskLive,
+    ) -> Result<(), ChatError> {
+        let doing = "redraw how a task goes";
+        let (chat, message) = self.found(doing, live.message())?;
+        self.bot
+            .edit_page(chat, message, &task_page(view))
+            .await
+            .map_err(|error| Self::trouble(doing, error))
     }
 
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {

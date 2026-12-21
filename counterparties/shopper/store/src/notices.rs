@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{CommitError, NoticeRepository, StoreError};
-use shopper_domain::notice::{NewNotice, Notice, NoticeId};
+use shopper_domain::notice::{NewNotice, Notice, NoticeId, NoticeKind};
 use shopper_domain::session::{SessionId, TurnId};
+use shopper_domain::task::TaskId;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -21,10 +22,13 @@ impl NoticeStore {
         notice: &NewNotice,
     ) -> Result<(), CommitError> {
         sqlx::query(
-            "INSERT INTO notices (session, text, wakes, turn, kept_at) VALUES (?, ?, ?, NULL, ?)",
+            "INSERT INTO notices (session, text, kind, task, wakes, turn, kept_at) \
+             VALUES (?, ?, ?, ?, ?, NULL, ?)",
         )
         .bind(notice.session().to_string())
         .bind(notice.text())
+        .bind(notice.kind().as_str())
+        .bind(notice.task().map(|task| task.to_string()))
         .bind(if notice.wakes() { 1_i64 } else { 0_i64 })
         .bind(milliseconds(notice.kept_at()))
         .execute(connection)
@@ -54,6 +58,8 @@ struct NoticeRow {
     id: i64,
     session: String,
     text: String,
+    kind: String,
+    task: Option<String>,
     wakes: i64,
     turn: Option<String>,
     kept_at: i64,
@@ -74,10 +80,24 @@ impl NoticeRow {
             })
             .transpose()?;
 
+        let kind = NoticeKind::parse(&self.kind)
+            .ok_or_else(|| unreadable(format!("its kind {:?} is none known", self.kind)))?;
+        let task = self
+            .task
+            .as_deref()
+            .map(|task| {
+                Uuid::parse_str(task)
+                    .map(TaskId::new)
+                    .map_err(|error| unreadable(format!("its task doesn't read: {error}")))
+            })
+            .transpose()?;
+
         Ok(Notice::restored(
             NoticeId::new(self.id),
             session,
             &self.text,
+            kind,
+            task,
             self.wakes != 0,
             turn,
             time(self.kept_at)?,
@@ -89,7 +109,7 @@ impl NoticeRow {
 impl NoticeRepository for NoticeStore {
     async fn untaken(&self, session: SessionId) -> Result<Vec<Notice>, StoreError> {
         let rows = sqlx::query_as::<_, NoticeRow>(
-            "SELECT id, session, text, wakes, turn, kept_at FROM notices \
+            "SELECT id, session, text, kind, task, wakes, turn, kept_at FROM notices \
              WHERE session = ? AND turn IS NULL ORDER BY kept_at, id",
         )
         .bind(session.to_string())

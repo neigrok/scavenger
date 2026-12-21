@@ -1,19 +1,22 @@
+use llm::conversation::{Message, ToolOutcome};
 use shopper_domain::answer::Answer;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::entry::{ClearAt, Entry, EntryNumber, EntryRole};
-use shopper_domain::notice::Notice;
+use shopper_domain::notice::{Notice, NoticeKind};
 use shopper_domain::people::Person;
 use shopper_domain::session::{Session, SessionId, SessionState, TurnId};
 use shopper_domain::transcript::Transcript;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
+use crate::tasks::TaskTables;
+
 use crate::agent::AgentError;
 use crate::repositories::{AnswerRepository, Batches, CommitError, MessageRepository, StoreError};
 
 use super::SessionTables;
 use super::chat_agent::{ChatAgent, ChatTurn, TurnFailure};
-use super::journal::SessionWriter;
+use super::journal::{SessionWriter, recorded};
 use super::release_sessions::ReleaseSessions;
 
 // a chapter opens anew once its transcript is past this many tokens, counted at four characters each
@@ -33,11 +36,13 @@ pub struct TakeTurn<'a> {
     answers: &'a dyn AnswerRepository,
     batches: &'a dyn Batches,
     agent: &'a dyn ChatAgent,
+    tasks: TaskTables<'a>,
 }
 
 impl<'a> TakeTurn<'a> {
     pub fn new(
         tables: SessionTables<'a>,
+        tasks: TaskTables<'a>,
         messages: &'a dyn MessageRepository,
         answers: &'a dyn AnswerRepository,
         batches: &'a dyn Batches,
@@ -45,6 +50,7 @@ impl<'a> TakeTurn<'a> {
     ) -> Self {
         Self {
             tables,
+            tasks,
             messages,
             answers,
             batches,
@@ -77,7 +83,7 @@ impl<'a> TakeTurn<'a> {
         };
 
         let writer = SessionWriter::new(self.batches, session.clone(), next_number);
-        let turn = ChatTurn::new(person, &session, &current, now);
+        let turn = ChatTurn::new(person, &session, &current, now, answering);
         let said = self.agent.answer(&turn, &writer).await;
         let session = writer.session().await;
         let release = ReleaseSessions::new(self.batches);
@@ -153,7 +159,21 @@ impl<'a> TakeTurn<'a> {
             .claim(turn)
             .map_err(|error| StoreError::new("claim a session", &error.to_string()))?;
 
-        let said = notices.iter().map(Notice::text).collect::<Vec<_>>().join("\n\n");
+        let words = notices
+            .iter()
+            .filter(|notice| notice.kind() == NoticeKind::Words)
+            .map(Notice::text)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let reports = notices
+            .iter()
+            .filter(|notice| notice.kind() == NoticeKind::TaskReport)
+            .collect::<Vec<_>>();
+        let said = if words.is_empty() && !reports.is_empty() {
+            format!("(Not from {}: a task reported.)", person.name())
+        } else {
+            words
+        };
         pending_entries.push(Entry::new(
             id,
             chapter,
@@ -163,7 +183,32 @@ impl<'a> TakeTurn<'a> {
         ));
         number = number.next();
 
-        let standing = standing_text(now);
+        for notice in &reports {
+            let Some(task) = notice.task() else {
+                continue;
+            };
+            let input = serde_json::value::RawValue::from_string(
+                serde_json::json!({ "task": task.to_string() }).to_string(),
+            )
+            .map_err(|error| StoreError::new("write a read_task call", &error.to_string()))?;
+            let call_id = format!("report-{}", notice.id().value());
+            let (calling, answer) = Message::written_call(
+                &call_id,
+                "read_task",
+                input,
+                ToolOutcome::Done(notice.text().to_owned()),
+            );
+            for message in [&calling, &answer] {
+                let (role, clear_at, blocks) = recorded(message)
+                    .map_err(|error| StoreError::new("record a report", &error.to_string()))?;
+                pending_entries
+                    .push(Entry::new(id, chapter, number, role, &blocks).with_clear_at(clear_at));
+                number = number.next();
+            }
+        }
+
+        let open = self.tasks.tasks.open(person.telegram()).await?;
+        let standing = standing_text(now, &open);
         pending_entries.push(
             Entry::new(
                 id,
@@ -208,10 +253,11 @@ impl<'a> TakeTurn<'a> {
         person: &Person,
     ) -> Result<Option<shopper_domain::message::MessageId>, StoreError> {
         let messages = self.messages.recent(person.telegram(), Transcript::SHOWN).await?;
+        let latest = messages.last().map(|message| message.id());
         let answers = self.answers.recent(person.telegram(), Transcript::SHOWN).await?;
         let transcript = Transcript::new(messages, answers);
 
-        Ok(transcript.waiting().last().map(|message| message.id()))
+        Ok(transcript.waiting().last().map(|message| message.id()).or(latest))
     }
 }
 
@@ -219,7 +265,7 @@ fn text_blocks(text: &str) -> String {
     serde_json::json!([{ "type": "text", "text": text }]).to_string()
 }
 
-fn standing_text(now: OffsetDateTime) -> String {
+fn standing_text(now: OffsetDateTime, open: &[shopper_domain::task::Task]) -> String {
     let offset = UtcOffset::from_hms(4, 0, 0).unwrap_or(UtcOffset::UTC);
     let dubai = now.to_offset(offset);
     let date = format!(
@@ -230,8 +276,24 @@ fn standing_text(now: OffsetDateTime) -> String {
         dubai.hour(),
         dubai.minute()
     );
+    let tasks = match open {
+        [] => "No tasks are open for them.".to_owned(),
+        tasks => format!(
+            "Their open tasks:\n{}",
+            tasks
+                .iter()
+                .map(|task| format!(
+                    "- {} \"{}\": {}",
+                    task.id(),
+                    task.title(),
+                    task.state().name()
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+    };
 
-    format!("It is {date} in Dubai (UTC+4). No tasks are open for them.")
+    format!("It is {date} in Dubai (UTC+4).\n{tasks}")
 }
 
 #[cfg(test)]
@@ -247,6 +309,7 @@ mod tests {
     use shopper_domain::notice::NewNotice;
     use shopper_domain::people::TelegramId;
     use shopper_domain::session::{Session, SessionId, SessionState, TurnId};
+    use shopper_domain::task::TaskId;
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -339,8 +402,11 @@ mod tests {
         let now = datetime!(2026-12-22 10:00 UTC);
 
         let tables = SessionTables::new(&store, &store, &store, &store);
-        let turn =
-            TakeTurn::new(tables, &messages, &store, &store, &agent).run(&john, now).await.unwrap();
+        let task_tables = crate::tasks::TaskTables::new(&store, &store, &store, &store);
+        let turn = TakeTurn::new(tables, task_tables, &messages, &store, &store, &agent)
+            .run(&john, now)
+            .await
+            .unwrap();
 
         let entries = store.entries().await;
         let roles =
@@ -416,7 +482,8 @@ mod tests {
         };
 
         let tables = SessionTables::new(&store, &store, &store, &store);
-        let turn = TakeTurn::new(tables, &messages, &store, &store, &agent)
+        let tasks = TaskTables::new(&store, &store, &store, &store);
+        let turn = TakeTurn::new(tables, tasks, &messages, &store, &store, &agent)
             .run(&john, datetime!(2026-12-22 10:00 UTC))
             .await
             .unwrap();
@@ -463,8 +530,10 @@ mod tests {
             seen: Mutex::new(Vec::new()),
         };
 
+        let tasks = crate::tasks::TaskTables::new(&store, &store, &store, &store);
         let turn = TakeTurn::new(
             SessionTables::new(&store, &store, &store, &store),
+            tasks,
             &messages,
             &store,
             &store,
@@ -483,5 +552,56 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(kept.state(), SessionState::Idle);
         assert_eq!(agent.seen.lock().unwrap()[0].0.len(), 1);
+    }
+    #[tokio::test]
+    async fn a_task_report_wakes_the_chat_agent_as_a_written_read_task_call_and_its_answer() {
+        let store = store();
+        let messages = FakeMessages::new();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let session = Session::new_chat(john.telegram(), "edition-1");
+        let task = TaskId::new(Uuid::from_u128(42));
+        let mut batch = Batch::new();
+        batch.write(Write::NewSession(session.clone()));
+        batch.write(Write::Notice(NewNotice::task_report(
+            session.id(),
+            task,
+            "Task 42 \"A car\" is reported.\nReport: a Camry for 60k.",
+            datetime!(2026-12-22 10:00 UTC),
+        )));
+        store.commit(&batch).await.unwrap();
+        messages.add(&message(john.telegram(), 1, "Find me a car")).await.unwrap();
+        let agent = ScriptedChat {
+            edition: "edition-1".to_owned(),
+            said: Said::new("The car task found a Camry for 60k."),
+            keep: None,
+            seen: Mutex::new(Vec::new()),
+        };
+        let tables = SessionTables::new(&store, &store, &store, &store);
+        let tasks = TaskTables::new(&store, &store, &store, &store);
+        let turn = TakeTurn::new(tables, tasks, &messages, &store, &store, &agent)
+            .run(&john, datetime!(2026-12-22 10:00 UTC))
+            .await
+            .unwrap();
+
+        assert!(matches!(turn, Turn::Answered(_)));
+        let seen = agent.seen.lock().unwrap();
+        let entries = &seen[0].0;
+        assert_eq!(
+            entries.iter().map(|entry| entry.role()).collect::<Vec<_>>(),
+            [
+                EntryRole::User,
+                EntryRole::Model,
+                EntryRole::User,
+                EntryRole::System
+            ]
+        );
+        let blocks: serde_json::Value = serde_json::from_str(entries[0].blocks()).unwrap();
+        assert_eq!(blocks[0]["text"], "(Not from John Doe: a task reported.)");
+        let call: serde_json::Value = serde_json::from_str(entries[1].blocks()).unwrap();
+        assert_eq!(call[0]["name"], "read_task");
+        assert_eq!(call[0]["input"]["task"], task.to_string());
+        let answer: serde_json::Value = serde_json::from_str(entries[2].blocks()).unwrap();
+        assert!(answer[0]["content"].as_str().unwrap().contains("a Camry for 60k"));
+        assert!(!answer[0]["is_error"].as_bool().unwrap());
     }
 }

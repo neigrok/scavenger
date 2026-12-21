@@ -1,0 +1,164 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use counterparty::placing::port::Broker;
+use shopper_actions::log::follow_tasks::{FollowTasks, FollowTasksError};
+use shopper_actions::repositories::{
+    Batches, CursorRepository, PersonRepository, SessionRepository, TaskLiveMessageRepository,
+};
+use shopper_actions::searches::cancel_orders::CancelOrders;
+use shopper_actions::searches::close_searches::CloseSearches;
+use shopper_actions::tasks::TaskTables;
+use shopper_actions::tasks::due::DueTasks;
+use shopper_actions::tasks::take_turn::TakeTaskTurn;
+use shopper_actions::tasks::task_agent::TaskAgent;
+use shopper_domain::task::TaskId;
+use tracing::{info, warn};
+
+use crate::error::Error;
+use crate::timing::Bell;
+use shopper_actions::chat::Chat;
+
+pub struct TaskScheduler<'a> {
+    pub broker: &'a dyn Broker,
+    pub cursor: &'a dyn CursorRepository,
+    pub tables: TaskTables<'a>,
+    pub sessions: &'a dyn SessionRepository,
+    pub entries: &'a dyn shopper_actions::repositories::EntryRepository,
+    pub notices: &'a dyn shopper_actions::repositories::NoticeRepository,
+    pub facts: &'a dyn shopper_actions::repositories::FactRepository,
+    pub people: &'a dyn PersonRepository,
+    pub live_messages: &'a dyn TaskLiveMessageRepository,
+    pub batches: &'a dyn Batches,
+    pub chat: &'a dyn Chat,
+    pub agent: &'a dyn TaskAgent,
+}
+
+impl<'a> TaskScheduler<'a> {
+    pub async fn follow(&self, bell: &Bell<'_>) -> Result<(), Error> {
+        let follow = FollowTasks::new(
+            self.broker,
+            self.cursor,
+            self.tables.searches,
+            self.tables.listings,
+            self.batches,
+        );
+        while !bell.is_stopping() {
+            match follow.run(bell.now()).await {
+                Ok(_) => {}
+                Err(FollowTasksError::Broker(error)) => {
+                    warn!(%error, "the broker's log can't be read yet");
+                    bell.pause(Duration::from_secs(5)).await;
+                }
+                Err(FollowTasksError::Store(error)) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn close(&self, bell: &Bell<'_>) -> Result<(), Error> {
+        let close = CloseSearches::new(
+            self.tables.searches,
+            self.tables.tasks,
+            self.tables.listings,
+            self.people,
+            self.batches,
+        );
+        while !bell.is_stopping() {
+            if let Err(error) = close.run(bell.now()).await {
+                warn!(%error, "the searches can't be closed yet");
+            }
+            pause(bell, Duration::from_secs(1)).await;
+        }
+        Ok(())
+    }
+
+    pub async fn cancel(&self, bell: &Bell<'_>) -> Result<(), Error> {
+        let cancel = CancelOrders::new(
+            self.tables.searches,
+            self.tables.tasks,
+            self.batches,
+            self.broker,
+        );
+        while !bell.is_stopping() {
+            if let Err(error) = cancel.run(bell.now()).await {
+                warn!(%error, "a stopped task's orders can't be canceled yet");
+            }
+            pause(bell, Duration::from_secs(3)).await;
+        }
+        Ok(())
+    }
+
+    pub async fn work(
+        &self,
+        bell: &Bell<'_>,
+        running: Arc<Mutex<HashSet<TaskId>>>,
+    ) -> Result<(), Error> {
+        let due = DueTasks::new(self.tables.tasks);
+        let take = TakeTaskTurn::new(
+            shopper_actions::sessions::SessionTables::new(
+                self.sessions,
+                self.entries,
+                self.notices,
+                self.facts,
+            ),
+            self.tables,
+            self.people,
+            self.batches,
+            self.agent,
+        );
+        while !bell.is_stopping() {
+            let candidates = due.run().await?;
+            let picked = {
+                let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
+                candidates.into_iter().find(|id| running.insert(*id))
+            };
+            let Some(id) = picked else {
+                pause(bell, Duration::from_millis(250)).await;
+                continue;
+            };
+
+            let outcome = take.run(id, bell.now()).await;
+            running.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+            match outcome {
+                Ok(outcome) => info!(task = %id, ?outcome, "a task took its turn"),
+                Err(error) => {
+                    warn!(task = %id, %error, "a task's turn couldn't be kept");
+                    pause(bell, Duration::from_secs(1)).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn paint(&self, bell: &Bell<'_>) -> Result<(), Error> {
+        let paint = shopper_actions::live::paint_tasks::PaintTasks::new(
+            self.tables.tasks,
+            self.tables.searches,
+            self.tables.listings,
+            self.live_messages,
+            self.chat,
+        );
+        while !bell.is_stopping() {
+            match paint.run().await {
+                Ok(_) => {}
+                Err(shopper_actions::live::paint_tasks::PaintError::Store(error)) => {
+                    warn!(%error, "the tasks' live messages can't be read yet");
+                }
+                Err(shopper_actions::live::paint_tasks::PaintError::Chat(error)) => {
+                    warn!(%error, "a task's live message can't be drawn yet");
+                }
+            }
+            pause(bell, Duration::from_secs(1)).await;
+        }
+        Ok(())
+    }
+}
+
+async fn pause(bell: &Bell<'_>, time: Duration) {
+    tokio::select! {
+        _ = tokio::time::sleep(time) => {}
+        _ = bell.stopped() => {}
+    }
+}

@@ -10,6 +10,7 @@ mod owner;
 mod paint;
 mod people;
 mod serve;
+mod tasks;
 mod timing;
 #[allow(dead_code)]
 mod wake;

@@ -97,6 +97,17 @@ impl Session {
         }
     }
 
+    pub fn new_task(id: SessionId, person: TelegramId, edition: &str) -> Self {
+        Self {
+            id,
+            person,
+            chapter: 1,
+            edition: edition.to_owned(),
+            state: SessionState::Idle,
+            version: 1,
+        }
+    }
+
     pub fn restored(
         id: SessionId,
         person: TelegramId,

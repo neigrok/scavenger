@@ -6,6 +6,7 @@ pub mod documents;
 pub mod entries;
 pub mod errands;
 pub mod facts;
+pub mod listings;
 pub mod live_messages;
 pub mod markets;
 pub mod messages;
@@ -14,6 +15,10 @@ pub mod people;
 pub mod sessions;
 pub mod showings;
 pub mod steps;
+pub mod task_live_messages;
+pub mod task_reports;
+pub mod task_searches;
+pub mod tasks;
 
 use std::path::Path;
 
@@ -30,6 +35,7 @@ use crate::cursor::CursorStore;
 use crate::entries::EntryStore;
 use crate::errands::ErrandStore;
 use crate::facts::FactStore;
+use crate::listings::ListingStore;
 use crate::live_messages::LiveMessageStore;
 use crate::markets::MarketStore;
 use crate::messages::MessageStore;
@@ -38,6 +44,10 @@ use crate::people::PersonStore;
 use crate::sessions::SessionStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
+use crate::task_live_messages::TaskLiveMessageStore;
+use crate::task_reports::TaskReportStore;
+use crate::task_searches::TaskSearchStore;
+use crate::tasks::TaskStore;
 
 // the shopper's own SQLite file, with the chats of every bot it talked through
 pub struct Database {
@@ -128,6 +138,26 @@ impl Database {
     pub fn facts(&self) -> FactStore {
         FactStore::new(self.pool.clone())
     }
+
+    pub fn tasks(&self) -> TaskStore {
+        TaskStore::new(self.pool.clone())
+    }
+
+    pub fn task_searches(&self) -> TaskSearchStore {
+        TaskSearchStore::new(self.pool.clone())
+    }
+
+    pub fn listings(&self) -> ListingStore {
+        ListingStore::new(self.pool.clone())
+    }
+
+    pub fn task_reports(&self) -> TaskReportStore {
+        TaskReportStore::new(self.pool.clone())
+    }
+
+    pub fn task_live_messages(&self) -> TaskLiveMessageStore {
+        TaskLiveMessageStore::new(self.pool.clone())
+    }
 }
 
 #[cfg(test)]
@@ -135,7 +165,7 @@ mod tests {
     use shopper_actions::repositories::{
         AnswerRepository, ErrandRepository, MessageRepository, StepRepository,
     };
-    use shopper_domain::answer::{Answer, Delivery};
+    use shopper_domain::answer::{Answer, AnswerId, Delivery};
     use shopper_domain::errand::ErrandId;
     use shopper_domain::message::{Message, MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
@@ -188,7 +218,13 @@ mod tests {
         );
         assert_eq!(
             database.answers().recent(john, 40).await.unwrap(),
-            [Answer::new(message(111, 1), "Which colour?").sent(Some(message(111, 2)))]
+            [Answer::restored(
+                AnswerId::new(1),
+                message(111, 1),
+                "Which colour?",
+                None,
+                Delivery::Sent(Some(message(111, 2))),
+            )]
         );
         assert_eq!(waiting, ["Grey", "Or beige"]);
     }
@@ -229,12 +265,14 @@ mod tests {
         let jane_waits = janes.waiting().iter().map(|message| message.text()).collect::<Vec<_>>();
         assert_eq!(
             johns_answers,
-            [Answer::new(
+            [Answer::restored(
+                AnswerId::new(1),
                 MessageId::new(TelegramId::new(111), john, MessageNumber::new(2)),
                 "Hi! I'm the shopper, and I'm only starting: soon you'll tell me what you want, and I'll \
-                 look for it."
-            )
-            .with_delivery(Delivery::Sent(None))]
+                 look for it.",
+                None,
+                Delivery::Sent(None),
+            )]
         );
         assert_eq!(john_waits, ["Under 500 AED"]);
         assert_eq!(jane_waits, ["A bike"]);

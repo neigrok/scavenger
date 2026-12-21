@@ -4,27 +4,54 @@ use async_trait::async_trait;
 use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
 use shopper_actions::memory::forget::Forget;
 use shopper_actions::memory::remember::Remember;
+use shopper_actions::repositories::{Batches, SessionRepository};
+use shopper_actions::tasks::TaskTables;
+use shopper_actions::tasks::list_tasks::ListTasks;
+use shopper_actions::tasks::read_task::ReadTask;
+use shopper_actions::tasks::start_task::{StartTask, Started};
+use shopper_actions::tasks::stop_task::StopTask;
+use shopper_actions::tasks::tell_task::TellTask;
 use shopper_domain::answer::Reaction;
+use shopper_domain::message::MessageId;
 use shopper_domain::people::Person;
+use shopper_domain::session::SessionId;
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tracing::warn;
 
 use crate::skills::Skills;
-use crate::wire::{ForgetIn, ReactIn, RememberIn, SkillIn};
+use crate::wire::{
+    ForgetIn, ListTasksIn, ReactIn, RememberIn, SkillIn, StartTaskIn, TaskIn, TellTaskIn,
+};
+
+#[derive(Clone)]
+pub struct ChatBackend<'a> {
+    pub batches: &'a dyn Batches,
+    pub sessions: &'a dyn SessionRepository,
+    pub tasks: TaskTables<'a>,
+    pub skills: Arc<Skills>,
+    pub task_edition: String,
+}
 
 pub struct ChatTools<'a> {
-    batches: &'a dyn shopper_actions::repositories::Batches,
+    batches: &'a dyn Batches,
+    sessions: &'a dyn SessionRepository,
+    tasks: TaskTables<'a>,
+    task_edition: String,
     skills: Arc<Skills>,
     tools: Vec<Tool>,
     server_tools: Vec<ServerTool>,
 }
 
 impl<'a> ChatTools<'a> {
-    pub fn new(
-        batches: &'a dyn shopper_actions::repositories::Batches,
-        skills: Arc<Skills>,
-    ) -> Self {
+    pub fn new(backend: ChatBackend<'a>) -> Self {
+        let ChatBackend {
+            batches,
+            sessions,
+            tasks,
+            skills,
+            task_edition,
+        } = backend;
         let tools = vec![
             Tool::new(
                 "react",
@@ -49,11 +76,39 @@ impl<'a> ChatTools<'a> {
                 "Reads a skill's page, by the name it was listed under, when the work calls for it.",
                 SkillIn::schema(),
             ),
+            Tool::new(
+                "start_task",
+                "Starts a task for one thing to buy or find out: a title and a brief. It gives a live message as a reply to their message, works in the background, and reports to you when done.",
+                StartTaskIn::schema(),
+            ),
+            Tool::new(
+                "tell_task",
+                "Tells a task words: a change to what it looks for, or a question about what it read. Its answer comes back as a report.",
+                TellTaskIn::schema(),
+            ),
+            Tool::new(
+                "stop_task",
+                "Stops a task for good, dropping what it has open.",
+                TaskIn::schema(),
+            ),
+            Tool::new(
+                "list_tasks",
+                "Lists the person's tasks, ended ones too when asked, a line each.",
+                ListTasksIn::schema(),
+            ),
+            Tool::new(
+                "read_task",
+                "Reads one task: what it reported, its plan, its searches and how many listings it found.",
+                TaskIn::schema(),
+            ),
         ];
         let server_tools = vec![ServerTool::web_search(8), ServerTool::web_fetch(5)];
 
         Self {
             batches,
+            sessions,
+            tasks,
+            task_edition,
             skills,
             tools,
             server_tools,
@@ -68,9 +123,21 @@ impl<'a> ChatTools<'a> {
         &self.server_tools
     }
 
-    pub fn for_turn<'b>(&'b self, person: &'b Person, now: OffsetDateTime) -> ChatTurnTools<'b> {
+    pub fn skill_index(&self) -> String {
+        self.skills.index()
+    }
+
+    pub fn for_turn<'b>(
+        &'b self,
+        person: &'b Person,
+        session: SessionId,
+        asked: MessageId,
+        now: OffsetDateTime,
+    ) -> ChatTurnTools<'b> {
         ChatTurnTools {
             person,
+            session,
+            asked,
             now,
             reaction: Mutex::new(None),
             chat: self,
@@ -80,6 +147,8 @@ impl<'a> ChatTools<'a> {
 
 pub struct ChatTurnTools<'a> {
     person: &'a Person,
+    session: SessionId,
+    asked: MessageId,
     now: OffsetDateTime,
     reaction: Mutex<Option<Reaction>>,
     chat: &'a ChatTools<'a>,
@@ -102,11 +171,18 @@ enum ToolError {
         names => names.join(", "),
     })]
     UnknownSkill { name: String, names: Vec<String> },
+    #[error("this person has no task {0}")]
+    UnknownTask(shopper_domain::task::TaskId),
+    #[error("{0}")]
+    Task(String),
 }
 
 impl ToolError {
     fn is_failure(&self) -> bool {
-        matches!(self, ToolError::Remember(_) | ToolError::Store(_))
+        matches!(
+            self,
+            ToolError::Remember(_) | ToolError::Store(_) | ToolError::Task(_)
+        )
     }
 }
 
@@ -148,6 +224,85 @@ impl ChatTurnTools<'_> {
                         names: self.chat.skills.names(),
                     }),
                 }
+            }
+            "start_task" => {
+                let start = serde_json::from_str::<StartTaskIn>(input)?;
+                let started = StartTask::new(
+                    self.chat.tasks.tasks,
+                    self.chat.batches,
+                    &self.chat.task_edition,
+                )
+                .run(
+                    self.session,
+                    call.id(),
+                    self.person,
+                    self.asked,
+                    start.title(),
+                    start.brief(),
+                    self.now,
+                )
+                .await
+                .map_err(|error| ToolError::Task(error.to_string()))?;
+                match started {
+                    Started::New(task) => Ok(format!(
+                        "Started task {} \"{}\". Its live message appears under their message.",
+                        task.id(),
+                        task.title()
+                    )),
+                    Started::Before(task) => Ok(format!(
+                        "Nothing new was started: this turn was cut off and is taken again, and it had started task {} \"{}\" already. If you meant another, call start_task again.",
+                        task.id(),
+                        task.title()
+                    )),
+                }
+            }
+            "tell_task" => {
+                let tell = serde_json::from_str::<TellTaskIn>(input)?;
+                let task =
+                    TellTask::new(self.chat.tasks.tasks, self.chat.sessions, self.chat.batches)
+                        .run(self.person.telegram(), tell.task(), tell.words(), self.now)
+                        .await
+                        .map_err(|error| ToolError::Task(error.to_string()))?;
+                Ok(format!("Told task {} \"{}\".", task.id(), task.title()))
+            }
+            "stop_task" => {
+                let stop = serde_json::from_str::<TaskIn>(input)?;
+                let task =
+                    StopTask::new(self.chat.tasks.tasks, self.chat.sessions, self.chat.batches)
+                        .run(self.person.telegram(), stop.task())
+                        .await
+                        .map_err(|error| ToolError::Task(error.to_string()))?;
+                Ok(format!("Stopped task {} \"{}\".", task.id(), task.title()))
+            }
+            "list_tasks" => {
+                let list = serde_json::from_str::<ListTasksIn>(input)?;
+                let tasks = ListTasks::new(self.chat.tasks.tasks)
+                    .run(self.person.telegram(), list.include_ended())
+                    .await?;
+                match tasks.as_slice() {
+                    [] => Ok("They have no tasks yet.".to_owned()),
+                    tasks => Ok(tasks
+                        .iter()
+                        .map(|task| {
+                            format!(
+                                "- {} \"{}\": {}",
+                                task.id(),
+                                task.title(),
+                                task.state().name()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")),
+                }
+            }
+            "read_task" => {
+                let read = serde_json::from_str::<TaskIn>(input)?;
+                let reading = ReadTask::new(self.chat.tasks)
+                    .run(read.task())
+                    .await?
+                    .filter(|reading| reading.task.person() == self.person.telegram())
+                    .ok_or(ToolError::UnknownTask(read.task()))?;
+                Ok(reading.words())
             }
             unknown => Err(ToolError::Unknown(unknown.to_owned())),
         }

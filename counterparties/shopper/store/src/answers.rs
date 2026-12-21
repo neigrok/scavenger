@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{AnswerRepository, StoreError};
-use shopper_domain::answer::{Answer, Delivery, Reaction};
+use shopper_domain::answer::{Answer, AnswerId, Delivery, Reaction};
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -40,6 +40,7 @@ impl AnswerStore {
 
 #[derive(sqlx::FromRow)]
 struct AnswerRow {
+    kept: i64,
     person: i64,
     answering_bot: i64,
     answering: i64,
@@ -60,6 +61,7 @@ impl From<&Answer> for AnswerRow {
         };
 
         Self {
+            kept: answer.id().map(AnswerId::value).unwrap_or(0),
             person: answering.person().value(),
             answering_bot: answering.bot().value(),
             answering: answering.number().value(),
@@ -117,7 +119,13 @@ impl TryFrom<AnswerRow> for Answer {
             MessageNumber::new(row.answering),
         );
 
-        Ok(Answer::new(answering, &row.text).with_reaction(reaction).with_delivery(delivery))
+        Ok(Answer::restored(
+            AnswerId::new(row.kept),
+            answering,
+            &row.text,
+            reaction,
+            delivery,
+        ))
     }
 }
 
@@ -172,25 +180,40 @@ impl AnswerRepository for AnswerStore {
     async fn put(&self, answer: &Answer) -> Result<(), StoreError> {
         let row = AnswerRow::from(answer);
 
-        sqlx::query(
-            "INSERT INTO answers \
-             (person, answering_bot, answering, text, reaction, delivery, sent_by, sent_as) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
-             ON CONFLICT (answering_bot, person, answering) DO UPDATE SET \
-             text = excluded.text, reaction = excluded.reaction, delivery = excluded.delivery, \
-             sent_by = excluded.sent_by, sent_as = excluded.sent_as",
-        )
-        .bind(row.person)
-        .bind(row.answering_bot)
-        .bind(row.answering)
-        .bind(row.text)
-        .bind(row.reaction)
-        .bind(row.delivery)
-        .bind(row.sent_by)
-        .bind(row.sent_as)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
+        match answer.id() {
+            Some(id) => {
+                sqlx::query(
+                    "UPDATE answers SET text = ?, reaction = ?, delivery = ?, sent_by = ?, sent_as = ? \
+                     WHERE kept = ?",
+                )
+                .bind(row.text)
+                .bind(row.reaction)
+                .bind(row.delivery)
+                .bind(row.sent_by)
+                .bind(row.sent_as)
+                .bind(id.value())
+                .execute(&self.pool)
+                .await
+                .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
+            }
+            None => {
+                sqlx::query(
+                    "UPDATE answers SET text = ?, reaction = ?, delivery = ?, sent_by = ?, sent_as = ? \
+                     WHERE answering_bot = ? AND person = ? AND answering = ?",
+                )
+                .bind(row.text)
+                .bind(row.reaction)
+                .bind(row.delivery)
+                .bind(row.sent_by)
+                .bind(row.sent_as)
+                .bind(row.answering_bot)
+                .bind(row.person)
+                .bind(row.answering)
+                .execute(&self.pool)
+                .await
+                .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
+            }
+        }
 
         Ok(())
     }
@@ -202,8 +225,7 @@ mod tests {
     use crate::Database;
 
     #[tokio::test]
-    async fn an_answer_is_kept_once_per_message_it_read_and_waits_unsent_until_it_is_put_sent_by_any_bot()
-     {
+    async fn answers_are_kept_by_their_own_id_one_after_another_and_waits_unsent_until_put_sent() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("shopper.db");
         let john = TelegramId::new(100);
@@ -221,13 +243,29 @@ mod tests {
         answers.add(&Answer::new(message(111, jane, 1), "Which bike?")).await.unwrap();
         let thanks = Answer::new(message(111, john, 6), "").with_reaction(Some(Reaction::Glad));
         answers.add(&thanks).await.unwrap();
+        let thanks = answers
+            .unsent(john)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.answering() == message(111, john, 6))
+            .unwrap();
         answers.put(&thanks.sent(None)).await.unwrap();
-        let twice = answers.add(&Answer::new(message(111, john, 2), "Again")).await;
+        // an answer comes to a task's report too, with the same newest message it last read
+        answers.add(&Answer::new(message(111, john, 2), "Again")).await.unwrap();
 
-        // the shopper changed bots before it sent its answer, which goes out through the new one
+        let colour = answers
+            .recent(john, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.text() == "Which colour?")
+            .unwrap();
         answers.put(&colour.sent(Some(message(222, john, 1)))).await.unwrap();
         let blank = Answer::new(message(222, john, 2), " ");
         answers.add(&blank).await.unwrap();
+        let blank =
+            answers.unsent(john).await.unwrap().into_iter().find(|a| a.text() == " ").unwrap();
         answers.put(&blank.refused()).await.unwrap();
         let unsent = answers.unsent(john).await.unwrap();
         let recent = answers.recent(john, 10).await.unwrap();
@@ -252,19 +290,14 @@ mod tests {
                 }
             })
             .collect::<Vec<_>>();
-        assert_eq!(
-            twice.map_err(|error| error.to_string()),
-            Err("the store can't keep an answer: error returned from database: (code: 2067) UNIQUE \
-                 constraint failed: answers.answering_bot, answers.person, answers.answering"
-                .to_owned())
-        );
-        assert_eq!(unsent, ["Grey it is"]);
+        assert_eq!(unsent, ["Grey it is", "Again"]);
         assert_eq!(
             recent,
             [
                 "Which colour?: sent as 1 of bot 222",
                 "Grey it is: Unsent",
                 "❤: Sent(None)",
+                "Again: Unsent",
                 " : Refused"
             ]
         );
