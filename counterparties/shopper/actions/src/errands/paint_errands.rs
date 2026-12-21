@@ -256,8 +256,18 @@ mod tests {
         }
 
         let old_bot = |number| MessageId::new(TelegramId::new(2), john, MessageNumber::new(number));
-        errands.put(&LiveMessage::new(sofa.id(), old_bot(40))).await.unwrap();
-        errands.put(&LiveMessage::new(bike.id(), old_bot(41))).await.unwrap();
+        crate::repositories::LiveMessageRepository::put(
+            &errands,
+            &LiveMessage::new(sofa.id(), old_bot(40)),
+        )
+        .await
+        .unwrap();
+        crate::repositories::LiveMessageRepository::put(
+            &errands,
+            &LiveMessage::new(bike.id(), old_bot(41)),
+        )
+        .await
+        .unwrap();
         let take_fact = TakeFact::new(&errands, &errands);
         take_fact.run(bike.id(), &Fact::Stopped, bike.started_at()).await.unwrap();
 

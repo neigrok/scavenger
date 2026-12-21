@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use async_trait::async_trait;
 use counterparty::placing::counterparties::CounterpartyState;
 use counterparty::placing::port::{Broker, BrokerError, Window};
-use llm::conversation::{Tool, ToolCall, ToolOutcome, Toolbox};
+use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
 use order_content::terms::ContentError;
 use serde_json::json;
 use shopper_actions::agent::Briefing;
@@ -513,6 +513,10 @@ impl TurnTools<'_> {
 impl Toolbox for TurnTools<'_> {
     fn tools(&self) -> &[Tool] {
         &self.shopper.tools
+    }
+
+    fn server_tools(&self) -> &[ServerTool] {
+        &[]
     }
 
     async fn answer(&self, call: &ToolCall) -> ToolOutcome {

@@ -242,7 +242,7 @@ mod tests {
 
             if number == 1 {
                 let live = LiveMessage::new(errand.id(), message(9));
-                errands.put(&live).await.unwrap();
+                crate::repositories::LiveMessageRepository::put(&errands, &live).await.unwrap();
             }
         }
         for (number, replying_to) in [(30, 9), (31, 12), (32, 14)] {

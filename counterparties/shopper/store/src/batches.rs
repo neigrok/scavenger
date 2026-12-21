@@ -3,10 +3,15 @@ use shopper_actions::repositories::{Batches, CommitError, StoreError};
 use shopper_domain::batch::{Batch, Write};
 use sqlx::SqlitePool;
 
+use crate::answers::AnswerStore;
 use crate::candidates::CandidateTable;
+use crate::entries::EntryStore;
 use crate::errands::ErrandStore;
+use crate::facts::FactStore;
 use crate::markets::MarketStore;
+use crate::notices::NoticeStore;
 use crate::people::PersonStore;
+use crate::sessions::SessionStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
 
@@ -48,6 +53,22 @@ impl Batches for BatchStore {
                 Write::NewPerson(person) => PersonStore::insert(&mut transaction, person).await?,
                 Write::ChangedPerson(person) => {
                     PersonStore::replace(&mut transaction, person).await?
+                }
+                Write::NewSession(session) => {
+                    SessionStore::insert(&mut transaction, session).await?
+                }
+                Write::ChangedSession(session) => {
+                    SessionStore::replace(&mut transaction, session).await?;
+                }
+                Write::Entry(entry) => EntryStore::insert(&mut transaction, entry).await?,
+                Write::Answer(answer) => AnswerStore::insert(&mut transaction, answer).await?,
+                Write::Notice(notice) => NoticeStore::insert(&mut transaction, notice).await?,
+                Write::TakenNotice(notice) => NoticeStore::take(&mut transaction, notice).await?,
+                Write::RememberedFact(fact) => {
+                    FactStore::remember(&mut transaction, fact).await?;
+                }
+                Write::ForgottenFact { person, text } => {
+                    FactStore::forget(&mut transaction, *person, text).await?;
                 }
             }
         }

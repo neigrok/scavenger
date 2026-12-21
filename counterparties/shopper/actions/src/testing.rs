@@ -5,13 +5,17 @@ use counterparty::placing::log::Cursor;
 use shopper_domain::answer::{Answer, Delivery, Reaction};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::candidate::{Candidate, CandidateNumber};
+use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::errand::{Errand, ErrandId, TurnId};
 use shopper_domain::goal::{Goal, NewWant, Terms};
 use shopper_domain::market::{Market, SegmentId};
+use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId, MessageNumber};
+use shopper_domain::notice::{Notice, NoticeId};
 use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::picks::{Ending, Fit, Glance, Pick, Picks};
 use shopper_domain::progress::Progress;
+use shopper_domain::session::{Session, SessionId};
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId, StepState};
 use shopper_domain::transcript::Line;
@@ -25,9 +29,9 @@ use crate::chat::{Chat, ChatError, GroupId, Photo, PressId};
 use crate::models::{Case, Comparer, ModelError, Sifter};
 use crate::owner::{Owner, OwnerError};
 use crate::repositories::{
-    AnswerRepository, Batches, CommitError, CursorRepository, ErrandRepository,
-    LiveMessageRepository, MarketRepository, MessageRepository, PersonRepository,
-    ShowingRepository, StepRepository, StoreError,
+    AnswerRepository, Batches, CommitError, CursorRepository, EntryRepository, ErrandRepository,
+    FactRepository, LiveMessageRepository, MarketRepository, MessageRepository, NoticeRepository,
+    PersonRepository, SessionRepository, ShowingRepository, StepRepository, StoreError,
 };
 
 // a person's n-th errand, named by what it looks for, with a want for each of these
@@ -149,6 +153,11 @@ struct Kept {
     live_messages: Vec<LiveMessage>,
     markets: Vec<Market>,
     people: Vec<Person>,
+    sessions: Vec<Session>,
+    entries: Vec<Entry>,
+    notices: Vec<Notice>,
+    answers: Vec<Answer>,
+    facts: Vec<Fact>,
     // what someone else commits just before the next commit
     ahead: Option<Batch>,
 }
@@ -175,6 +184,22 @@ impl FakeErrands {
 
     pub async fn live_messages(&self) -> Vec<LiveMessage> {
         self.kept.lock().await.live_messages.clone()
+    }
+
+    pub async fn entries(&self) -> Vec<Entry> {
+        self.kept.lock().await.entries.clone()
+    }
+
+    pub async fn notices(&self) -> Vec<Notice> {
+        self.kept.lock().await.notices.clone()
+    }
+
+    pub async fn facts(&self) -> Vec<Fact> {
+        self.kept.lock().await.facts.clone()
+    }
+
+    pub async fn answers(&self) -> Vec<Answer> {
+        self.kept.lock().await.answers.clone()
     }
 }
 
@@ -328,6 +353,107 @@ impl PersonRepository for FakeErrands {
 }
 
 #[async_trait]
+impl AnswerRepository for FakeErrands {
+    async fn add(&self, answer: &Answer) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        if kept.answers.iter().any(|other| other.answering() == answer.answering()) {
+            let number = answer.answering().number().value();
+            let reason = format!("message {number} is answered already");
+            return Err(StoreError::new("keep an answer", &reason));
+        }
+        kept.answers.push(answer.clone());
+        Ok(())
+    }
+
+    async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Answer>, StoreError> {
+        let kept = self.kept.lock().await;
+        let mine = kept
+            .answers
+            .iter()
+            .filter(|answer| answer.answering().person() == person)
+            .collect::<Vec<_>>();
+        let skipped = mine.len().saturating_sub(most);
+        Ok(mine.into_iter().skip(skipped).cloned().collect())
+    }
+
+    async fn unsent(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept
+            .answers
+            .iter()
+            .filter(|answer| {
+                answer.answering().person() == person && answer.delivery() == Delivery::Unsent
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn put(&self, answer: &Answer) -> Result<(), StoreError> {
+        let mut kept = self.kept.lock().await;
+        match kept.answers.iter().position(|other| other.answering() == answer.answering()) {
+            Some(at) => kept.answers[at] = answer.clone(),
+            None => kept.answers.push(answer.clone()),
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl SessionRepository for FakeErrands {
+    async fn find(&self, id: SessionId) -> Result<Option<Session>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept.sessions.iter().find(|session| session.id() == id).cloned())
+    }
+}
+
+#[async_trait]
+impl EntryRepository for FakeErrands {
+    async fn chapter(&self, session: SessionId, chapter: u32) -> Result<Vec<Entry>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept
+            .entries
+            .iter()
+            .filter(|entry| entry.session() == session && entry.chapter() == chapter)
+            .cloned()
+            .collect())
+    }
+
+    async fn next_number(&self, session: SessionId) -> Result<EntryNumber, StoreError> {
+        let kept = self.kept.lock().await;
+        let last = kept
+            .entries
+            .iter()
+            .filter(|entry| entry.session() == session)
+            .map(|entry| entry.number().value())
+            .max()
+            .unwrap_or(0);
+
+        Ok(EntryNumber::new(last + 1))
+    }
+}
+
+#[async_trait]
+impl NoticeRepository for FakeErrands {
+    async fn untaken(&self, session: SessionId) -> Result<Vec<Notice>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept
+            .notices
+            .iter()
+            .filter(|notice| notice.session() == session && notice.turn().is_none())
+            .cloned()
+            .collect())
+    }
+}
+
+#[async_trait]
+impl FactRepository for FakeErrands {
+    async fn facts(&self, person: TelegramId) -> Result<Vec<Fact>, StoreError> {
+        let kept = self.kept.lock().await;
+        Ok(kept.facts.iter().filter(|fact| fact.person() == person).cloned().collect())
+    }
+}
+
+#[async_trait]
 impl Batches for FakeErrands {
     async fn commit(&self, batch: &Batch) -> Result<(), CommitError> {
         let mut kept = self.kept.lock().await;
@@ -374,11 +500,24 @@ impl Kept {
                         return Err(CommitError::OutdatedPerson(person.telegram()));
                     }
                 }
+                Write::NewSession(_) => {}
+                Write::ChangedSession(session) => {
+                    let kept = self.sessions.iter().find(|kept| kept.id() == session.id());
+                    if kept.is_none_or(|kept| kept.version() + 1 != session.version()) {
+                        return Err(CommitError::OutdatedSession(session.id()));
+                    }
+                }
                 Write::Candidate { .. }
                 | Write::NeededStep(_)
                 | Write::Showing(_)
                 | Write::Market(_)
-                | Write::NewPerson(_) => {}
+                | Write::NewPerson(_)
+                | Write::Entry(_)
+                | Write::Answer(_)
+                | Write::Notice(_)
+                | Write::TakenNotice(_)
+                | Write::RememberedFact(_)
+                | Write::ForgottenFact { .. } => {}
             }
         }
 
@@ -431,6 +570,45 @@ impl Kept {
                         .iter_mut()
                         .filter(|kept| kept.telegram() == person.telegram())
                         .for_each(|kept| *kept = person.clone());
+                }
+                Write::NewSession(session) => {
+                    if self.sessions.iter().all(|kept| kept.id() != session.id()) {
+                        self.sessions.push(session.clone());
+                    }
+                }
+                Write::ChangedSession(session) => {
+                    self.sessions
+                        .iter_mut()
+                        .filter(|kept| kept.id() == session.id())
+                        .for_each(|kept| *kept = session.clone());
+                }
+                Write::Entry(entry) => self.entries.push(entry.clone()),
+                Write::Answer(answer) => self.answers.push(answer.clone()),
+                Write::Notice(notice) => {
+                    let id = NoticeId::new(self.notices.len() as i64 + 1);
+                    self.notices.push(Notice::restored(
+                        id,
+                        notice.session(),
+                        notice.text(),
+                        notice.wakes(),
+                        None,
+                        notice.kept_at(),
+                    ));
+                }
+                Write::TakenNotice(taken) => {
+                    self.notices
+                        .iter_mut()
+                        .filter(|notice| notice.id() == taken.id())
+                        .for_each(|notice| *notice = taken.clone());
+                }
+                Write::RememberedFact(fact) => {
+                    self.facts.retain(|kept| {
+                        !(kept.person() == fact.person() && kept.text() == fact.text())
+                    });
+                    self.facts.push(fact.clone());
+                }
+                Write::ForgottenFact { person, text } => {
+                    self.facts.retain(|kept| !(kept.person() == *person && kept.text() == text));
                 }
             }
         }

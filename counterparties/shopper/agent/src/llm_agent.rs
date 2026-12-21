@@ -129,7 +129,7 @@ impl Agent for LlmAgent<'_> {
         };
         let conversation = conversation.with_message(Message::System(standing));
         let toolbox = self.tools.for_turn(briefing);
-        let turn = self.talk.turn(conversation, &toolbox);
+        let turn = self.talk.turn(conversation, &toolbox, &llm::conversation::NoJournal);
         let Ok(turn) = tokio::time::timeout(self.most_time, turn).await else {
             return Err(AgentError::new(&format!(
                 "the turn ran past its {} s",
@@ -144,7 +144,10 @@ impl Agent for LlmAgent<'_> {
                 Message::Model(reply) => {
                     reply.calls().iter().map(|call| call.name().to_owned()).collect()
                 }
-                Message::User(_) | Message::System(_) | Message::Answers(_) => Vec::new(),
+                Message::User(_)
+                | Message::System(_)
+                | Message::TurnSystem(_)
+                | Message::Answers(_) => Vec::new(),
             })
             .collect::<Vec<_>>();
         info!(person = person.name(), tools = ?called, "the agent took its turn");
@@ -152,6 +155,7 @@ impl Agent for LlmAgent<'_> {
         let reply = match turn.ending() {
             Ending::Replied(reply) => reply,
             Ending::Failed(error) => return Err(AgentError::new(&error.to_string())),
+            Ending::Unkept(error) => return Err(AgentError::new(&error.to_string())),
         };
 
         let words = reply.text();
@@ -177,7 +181,7 @@ mod tests {
     use counterparty::placing::port::Connection;
     use counterparty::placing::testing::FakeBroker;
     use llm::LlmError;
-    use llm::conversation::{Calls, Talker, Tool, ToolCall};
+    use llm::conversation::{Calls, ServerTool, Talker, Tool, ToolCall};
     use serde_json::value::RawValue;
     use shopper_actions::agent::Shown;
     use shopper_actions::testing::{FakeChat, FakeErrands, errand};
@@ -202,11 +206,13 @@ mod tests {
             &self,
             conversation: &Conversation,
             _: &[Tool],
+            _: &[ServerTool],
             _: Calls,
         ) -> Result<Reply, LlmError> {
             let messages = conversation.messages().iter().map(|message| match message {
                 Message::User(text) => format!("user: {text}"),
                 Message::System(text) => format!("system: {text}"),
+                Message::TurnSystem(text) => format!("turn system: {text}"),
                 Message::Model(reply) => format!("model: {}", reply.text()),
                 Message::Answers(answers) => format!("answers: {:?}", answers[0].outcome()),
             });

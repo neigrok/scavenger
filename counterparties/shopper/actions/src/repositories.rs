@@ -2,10 +2,14 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
+use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::errand::{Errand, ErrandId};
 use shopper_domain::market::{Market, SegmentId};
+use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId};
+use shopper_domain::notice::Notice;
 use shopper_domain::people::{Person, TelegramId};
+use shopper_domain::session::{Session, SessionId};
 use shopper_domain::showing::{LiveMessage, Showing};
 use shopper_domain::step::{Step, StepId};
 use time::OffsetDateTime;
@@ -54,6 +58,28 @@ pub trait AnswerRepository: Send + Sync {
     async fn unsent(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError>;
 
     async fn put(&self, answer: &Answer) -> Result<(), StoreError>;
+}
+
+#[async_trait]
+pub trait SessionRepository: Send + Sync {
+    async fn find(&self, id: SessionId) -> Result<Option<Session>, StoreError>;
+}
+
+#[async_trait]
+pub trait EntryRepository: Send + Sync {
+    async fn chapter(&self, session: SessionId, chapter: u32) -> Result<Vec<Entry>, StoreError>;
+
+    async fn next_number(&self, session: SessionId) -> Result<EntryNumber, StoreError>;
+}
+
+#[async_trait]
+pub trait NoticeRepository: Send + Sync {
+    async fn untaken(&self, session: SessionId) -> Result<Vec<Notice>, StoreError>;
+}
+
+#[async_trait]
+pub trait FactRepository: Send + Sync {
+    async fn facts(&self, person: TelegramId) -> Result<Vec<Fact>, StoreError>;
 }
 
 // each errand comes whole, with every candidate it was ever brought
@@ -120,6 +146,8 @@ pub enum CommitError {
     // told without their Telegram id, which stays out of the logs
     #[error("a person was changed by someone else since they were read")]
     OutdatedPerson(TelegramId),
+    #[error("session {0} was changed by someone else since it was read")]
+    OutdatedSession(SessionId),
     #[error(transparent)]
     Store(#[from] StoreError),
 }

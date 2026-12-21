@@ -1,6 +1,8 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::message::{Message, MessageId};
+use shopper_domain::notice::NewNotice;
 use shopper_domain::people::{Access, Person};
+use shopper_domain::session::{Session, SessionId};
 use time::OffsetDateTime;
 
 use crate::chat::{Chat, ChatError, Heard};
@@ -42,6 +44,7 @@ pub struct Hear<'a> {
     owner: &'a dyn Owner,
     press_button: PressButton<'a>,
     chat: &'a dyn Chat,
+    edition: String,
 }
 
 impl<'a> Hear<'a> {
@@ -52,6 +55,7 @@ impl<'a> Hear<'a> {
         owner: &'a dyn Owner,
         press_button: PressButton<'a>,
         chat: &'a dyn Chat,
+        edition: &str,
     ) -> Self {
         Self {
             people,
@@ -60,6 +64,7 @@ impl<'a> Hear<'a> {
             owner,
             press_button,
             chat,
+            edition: edition.to_owned(),
         }
     }
 
@@ -105,7 +110,8 @@ impl<'a> Hear<'a> {
                     Err(
                         CommitError::OutdatedPerson(_)
                         | CommitError::OutdatedErrand(_)
-                        | CommitError::OutdatedStep(_),
+                        | CommitError::OutdatedStep(_)
+                        | CommitError::OutdatedSession(_),
                     ) => {
                         unreachable!("someone new is kept, or left as they were")
                     }
@@ -119,6 +125,7 @@ impl<'a> Hear<'a> {
         if let (Access::LetIn | Access::Asked, Some(words)) = (person.access(), words) {
             let message = Message::new(id, words).with_replying_to(replying_to);
             self.messages.add(&message).await?;
+            self.notice(from, words, now).await?;
         }
 
         match person.access() {
@@ -157,6 +164,33 @@ impl<'a> Hear<'a> {
 
         Ok(Hearing::Kept(id))
     }
+
+    async fn notice(
+        &self,
+        person: shopper_domain::people::TelegramId,
+        words: &str,
+        now: OffsetDateTime,
+    ) -> Result<(), HearError> {
+        let session = SessionId::chat(person);
+        let mut batch = Batch::new();
+        batch.write(Write::NewSession(Session::new_chat(person, &self.edition)));
+        batch.write(Write::Notice(NewNotice::new(session, words, true, now)));
+
+        match self.batches.commit(&batch).await {
+            Ok(()) => Ok(()),
+            Err(CommitError::Store(error)) => Err(error.into()),
+            Err(
+                CommitError::OutdatedPerson(_)
+                | CommitError::OutdatedErrand(_)
+                | CommitError::OutdatedStep(_),
+            ) => {
+                unreachable!("a batch of a new notice touches no person, errand or step")
+            }
+            Err(CommitError::OutdatedSession(_)) => {
+                unreachable!("a new session is kept, or left as it was")
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -188,7 +222,15 @@ mod tests {
         store.commit(&kept).await.unwrap();
 
         let press_button = PressButton::new(&store, &store, &store, &store, &chat);
-        let hear = Hear::new(&store, &messages, &store, &owner, press_button, &chat);
+        let hear = Hear::new(
+            &store,
+            &messages,
+            &store,
+            &owner,
+            press_button,
+            &chat,
+            "edition",
+        );
 
         let message = |person, number| {
             MessageId::new(

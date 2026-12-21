@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tracing::{info, warn};
 
 use crate::conversation::{
-    Block, Calls, Conversation, Message, Reply, Talker, Tool, ToolAnswer, ToolCall, ToolOutcome,
+    Block, Calls, Conversation, Message, Reply, ServerTool, Talker, Tool, ToolAnswer, ToolOutcome,
 };
 use crate::streamed_reply::{StreamError, StreamedReply};
 use crate::web::{WebAnswer, WebLlm};
@@ -18,6 +18,7 @@ use crate::{Llm, LlmError, Prompt};
 const MESSAGES: &str = "https://api.anthropic.com/v1/messages";
 const VERSION: &str = "2023-06-01";
 const FALLBACKS: &str = "server-side-fallback-2026-07-01";
+const CLEAR_AT: &str = "mid-conversation-system-clear-at-2026-08-21";
 const TRIES: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,17 +194,33 @@ impl Talker for Claude {
         &self,
         conversation: &Conversation,
         tools: &[Tool],
+        server_tools: &[ServerTool],
         calls: Calls,
     ) -> Result<Reply, LlmError> {
         let config = self.config.clone();
         let conversation = conversation.clone();
         let tools = tools.to_vec();
+        let server_tools = server_tools.to_vec();
 
         tokio::task::spawn_blocking(move || {
             let claude = Claude::new(config);
             let model = &claude.config.model;
-            let body = ConversationOut::new(&conversation, &tools, calls, &claude.config, model);
-            let answered = claude.post(model, &[FALLBACKS], &body)?;
+            let body = ConversationOut::new(
+                &conversation,
+                &tools,
+                &server_tools,
+                calls,
+                &claude.config,
+                model,
+            );
+            let clear_at = conversation
+                .messages()
+                .iter()
+                .any(|message| matches!(message, Message::TurnSystem(_)));
+            let answered = match clear_at {
+                true => claude.post(model, &[FALLBACKS, CLEAR_AT], &body)?,
+                false => claude.post(model, &[FALLBACKS], &body)?,
+            };
 
             read_reply(&answered)
         })
@@ -273,6 +290,61 @@ pub fn read_pages(reply: &Reply) -> Result<BTreeSet<String>, LlmError> {
     }
 }
 
+// the addresses a reply's server tools brought: search results and fetched pages, as well as cited sources
+pub fn read_addresses(reply: &Reply) -> BTreeSet<String> {
+    let mut addresses = BTreeSet::new();
+
+    if let Some(raw_blocks) = reply.raw_blocks() {
+        for raw in raw_blocks {
+            let Ok(block) = serde_json::from_str::<Value>(raw.get()) else {
+                continue;
+            };
+
+            collect_addresses(&block, &mut addresses);
+        }
+    } else {
+        for block in reply.blocks() {
+            if let Block::Opaque(raw) = block
+                && let Ok(block) = serde_json::from_str::<Value>(raw.get())
+            {
+                collect_addresses(&block, &mut addresses);
+            }
+        }
+    }
+
+    addresses
+}
+
+fn collect_addresses(block: &Value, addresses: &mut BTreeSet<String>) {
+    match block.get("type").and_then(Value::as_str) {
+        Some("web_search_tool_result") => {
+            if let Some(results) = block.get("content").and_then(Value::as_array) {
+                for result in results {
+                    if let Some(url) = result.get("url").and_then(Value::as_str) {
+                        addresses.insert(url.to_owned());
+                    }
+                }
+            }
+        }
+        Some("web_fetch_tool_result") => {
+            if let Some(url) =
+                block.get("content").and_then(|content| content.get("url")).and_then(Value::as_str)
+            {
+                addresses.insert(url.to_owned());
+            }
+        }
+        _ => {}
+    }
+
+    if let Some(citations) = block.get("citations").and_then(Value::as_array) {
+        for citation in citations {
+            if let Some(url) = citation.get("url").and_then(Value::as_str) {
+                addresses.insert(url.to_owned());
+            }
+        }
+    }
+}
+
 // a refused or cut reply runs none of its calls: a call cut short may be missing the end of its input
 pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
     let replied: ReplyIn = serde_json::from_str(answered).map_err(|error| LlmError::Unusable {
@@ -331,11 +403,7 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
                 ),
             });
         }
-        Some("pause_turn") => {
-            return Err(LlmError::Unusable {
-                reason: "the reply paused before it was done".to_owned(),
-            });
-        }
+        Some("pause_turn") => {}
         Some(other) => {
             return Err(LlmError::Unusable {
                 reason: format!("the reply stopped at {other}, which is not read here"),
@@ -348,30 +416,9 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
         }
     }
 
-    let blocks = replied
-        .content
-        .into_iter()
-        .map(|block| {
-            let kind: KindIn = serde_json::from_str(block.get())?;
+    let paused = replied.stop_reason.as_deref() == Some("pause_turn");
 
-            match kind.kind.as_str() {
-                "text" => {
-                    let text: TextIn = serde_json::from_str(block.get())?;
-                    Ok(Block::Text(text.text))
-                }
-                "tool_use" => {
-                    let call: ToolUseIn = serde_json::from_str(block.get())?;
-                    Ok(Block::Call(ToolCall::new(&call.id, &call.name, call.input)))
-                }
-                _ => Ok(Block::Opaque(block)),
-            }
-        })
-        .collect::<Result<Vec<_>, serde_json::Error>>()
-        .map_err(|error| LlmError::Unusable {
-            reason: format!("a block of the reply does not read: {error}"),
-        })?;
-
-    Ok(Reply::new(blocks))
+    Reply::read_content(replied.content, paused)
 }
 
 #[derive(Deserialize)]
@@ -400,13 +447,6 @@ struct KindIn {
 #[derive(Deserialize)]
 struct TextIn {
     text: String,
-}
-
-#[derive(Deserialize)]
-struct ToolUseIn {
-    id: String,
-    name: String,
-    input: Box<RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -471,6 +511,7 @@ impl<'a> PromptOut<'a> {
             system,
             messages: vec![MessageOut {
                 role: "user",
+                clear_at: None,
                 content: vec![BlockOut::Text {
                     text: prompt.input(),
                 }],
@@ -500,6 +541,7 @@ impl<'a> ConversationOut<'a> {
     fn new(
         conversation: &'a Conversation,
         tools: &[Tool],
+        server_tools: &[ServerTool],
         calls: Calls,
         config: &Config,
         model: &'a str,
@@ -544,6 +586,7 @@ impl<'a> ConversationOut<'a> {
                         "input_schema": tool.input_schema(),
                     })
                 })
+                .chain(server_tools.iter().map(ServerTool::spec))
                 .collect(),
             tool_choice,
             system,
@@ -556,6 +599,8 @@ impl<'a> ConversationOut<'a> {
 #[derive(Serialize)]
 struct MessageOut<'a> {
     role: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clear_at: Option<&'static str>,
     content: Vec<BlockOut<'a>>,
 }
 
@@ -564,18 +609,30 @@ impl<'a> From<&'a Message> for MessageOut<'a> {
         match message {
             Message::User(text) => Self {
                 role: "user",
+                clear_at: None,
                 content: vec![BlockOut::Text { text }],
             },
             Message::System(text) => Self {
                 role: "system",
+                clear_at: None,
+                content: vec![BlockOut::Text { text }],
+            },
+            Message::TurnSystem(text) => Self {
+                role: "system",
+                clear_at: Some("next_user_message"),
                 content: vec![BlockOut::Text { text }],
             },
             Message::Model(reply) => Self {
                 role: "assistant",
-                content: reply.blocks().iter().map(BlockOut::from).collect(),
+                clear_at: None,
+                content: match reply.raw_blocks() {
+                    Some(blocks) => blocks.iter().map(|block| BlockOut::Opaque(block)).collect(),
+                    None => reply.blocks().iter().map(BlockOut::from).collect(),
+                },
             },
             Message::Answers(answers) => Self {
                 role: "user",
+                clear_at: None,
                 content: answers.iter().map(BlockOut::from).collect(),
             },
         }
@@ -640,7 +697,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::conversation::{Ending, Talk, Toolbox};
+    use crate::conversation::{Ending, Talk, ToolCall, Toolbox};
 
     fn config() -> Config {
         Config::new("key", "claude-opus-5-5", "claude-sonnet-5-5", "high", 8000)
@@ -738,6 +795,7 @@ mod tests {
         let left = ConversationOut::new(
             &conversation,
             &tools,
+            &[],
             Calls::Left,
             &config,
             "claude-sonnet-5-5",
@@ -745,12 +803,14 @@ mod tests {
         let spent = ConversationOut::new(
             &conversation,
             &tools,
+            &[],
             Calls::Spent,
             &config,
             "claude-sonnet-5-5",
         );
         let toolless = ConversationOut::new(
             &conversation,
+            &[],
             &[],
             Calls::Left,
             &config,
@@ -870,10 +930,10 @@ mod tests {
             r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"}]}"#,
             r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"{\"notes\": \"Big   \n\n"}]}"#,
             r#"{"stop_reason":"model_context_window_exceeded","content":[]}"#,
-            r#"{"stop_reason":"pause_turn","content":[]}"#,
         ];
 
         let errors = answered.map(|answered| read_reply(answered).unwrap_err().to_string());
+        let paused = read_reply(r#"{"stop_reason":"pause_turn","content":[]}"#).unwrap();
 
         assert_eq!(
             errors,
@@ -882,9 +942,10 @@ mod tests {
                 "the model's answer is unusable: the reply was cut short at max_tokens while thinking, before its answer began",
                 "the model's answer is unusable: the reply was cut short at max_tokens with 19 characters of its answer written, 6 of them blank",
                 "the model's answer is unusable: the reply was cut short at model_context_window_exceeded while thinking, before its answer began",
-                "the model's answer is unusable: the reply paused before it was done",
             ]
         );
+        assert!(paused.is_paused());
+        assert!(paused.blocks().is_empty());
     }
 
     #[test]
@@ -949,6 +1010,10 @@ mod tests {
             &self.tools
         }
 
+        fn server_tools(&self) -> &[ServerTool] {
+            &[]
+        }
+
         async fn answer(&self, call: &ToolCall) -> ToolOutcome {
             self.asked.lock().unwrap().push(call.name().to_owned());
 
@@ -1009,12 +1074,85 @@ mod tests {
             asked: Mutex::new(Vec::new()),
         };
 
-        let turn = Talk::new(Box::new(claude), 5).turn(conversation, &shop).await;
+        let turn = Talk::new(Box::new(claude), 5)
+            .turn(conversation, &shop, &crate::conversation::NoJournal)
+            .await;
 
         let Ending::Replied(reply) = turn.ending() else {
             panic!("{:?}", turn.ending());
         };
         assert_eq!(*shop.asked.lock().unwrap(), ["find_item", "price"]);
         assert!(reply.text().contains("1,234"), "{}", reply.text());
+    }
+
+    #[test]
+    fn server_tools_and_a_turn_scoped_system_message_go_beside_the_other_tools_and_messages() {
+        let conversation = Conversation::new(
+            "You answer.".to_owned(),
+            String::new(),
+            vec![
+                Message::User("How much is a BYD Han?".to_owned()),
+                Message::TurnSystem("It is 14:05 in Dubai.".to_owned()),
+            ],
+        );
+        let server_tools = [ServerTool::web_search(8), ServerTool::web_fetch(5)];
+
+        let body = ConversationOut::new(
+            &conversation,
+            &[],
+            &server_tools,
+            Calls::Left,
+            &config(),
+            "claude-opus-5-5",
+        );
+        let body = serde_json::to_value(&body).unwrap();
+
+        assert_eq!(
+            body["tools"],
+            json!([
+                {
+                    "type": "web_search_20260318",
+                    "name": "web_search",
+                    "max_uses": 8,
+                },
+                {
+                    "type": "web_fetch_20260318",
+                    "name": "web_fetch",
+                    "max_uses": 5,
+                    "citations": { "enabled": true },
+                },
+            ])
+        );
+        assert_eq!(
+            body["messages"][1],
+            json!({
+                "role": "system",
+                "clear_at": "next_user_message",
+                "content": [{ "type": "text", "text": "It is 14:05 in Dubai." }],
+            })
+        );
+    }
+
+    #[test]
+    fn the_addresses_of_search_results_fetched_pages_and_citations_are_read_out() {
+        let content = vec![
+            raw(
+                r#"{"type":"web_search_tool_result","tool_use_id":"s1","content":[{"type":"web_search_result","url":"https://a.test/1","title":"A","encrypted_content":"x"}]}"#,
+            ),
+            raw(
+                r#"{"type":"web_fetch_tool_result","tool_use_id":"s2","content":{"type":"web_fetch_result","url":"https://b.test/2","content":{"type":"document","source":{"type":"text","media_type":"text/plain","data":"hi"}},"retrieved_at":null}}"#,
+            ),
+            raw(
+                r#"{"type":"text","text":"Says so.","citations":[{"type":"web_search_result_location","url":"https://c.test/3","title":"C","encrypted_index":"y","cited_text":"so"}]}"#,
+            ),
+        ];
+        let reply = Reply::read_content(content, false).unwrap();
+
+        let addresses = read_addresses(&reply);
+
+        assert_eq!(
+            addresses.into_iter().collect::<Vec<_>>(),
+            ["https://a.test/1", "https://b.test/2", "https://c.test/3"]
+        );
     }
 }

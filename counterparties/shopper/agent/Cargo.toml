@@ -12,6 +12,7 @@ counterparty.workspace = true
 order-content.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 shopper-actions.workspace = true
 shopper-domain.workspace = true
 thiserror.workspace = true
@@ -23,6 +24,7 @@ uuid = { workspace = true, features = ["serde"] }
 [dev-dependencies]
 counterparty = { workspace = true, features = ["testing"] }
 shopper-actions = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

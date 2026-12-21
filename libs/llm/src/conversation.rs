@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use tracing::warn;
@@ -44,24 +45,87 @@ impl Conversation {
 #[derive(Clone, Debug)]
 pub enum Message {
     User(String),
-    // what the app tells the model mid-conversation, past what is cached: how things stand this turn
+    // what the app tells the model mid-conversation, past what is cached
     System(String),
+    // a system message that renders for this turn only, until the next user message
+    TurnSystem(String),
     Model(Reply),
     Answers(Vec<ToolAnswer>),
+}
+
+impl Message {
+    // a call the harness wrote itself, with its answer, appended so the text reads as something read
+    pub fn written_call(
+        id: &str,
+        name: &str,
+        input: Box<RawValue>,
+        outcome: ToolOutcome,
+    ) -> (Message, Message) {
+        let call = ToolCall::new(id, name, input);
+        let reply = Reply::new(vec![Block::Call(call.clone())]);
+        let answers = vec![ToolAnswer::new(&call, outcome)];
+
+        (Message::Model(reply), Message::Answers(answers))
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Reply {
     blocks: Vec<Block>,
+    // the reply's content blocks as the API returned them, so they go back byte for byte
+    raw: Option<Vec<Box<RawValue>>>,
+    paused: bool,
 }
 
 impl Reply {
     pub fn new(blocks: Vec<Block>) -> Self {
-        Self { blocks }
+        Self {
+            blocks,
+            raw: None,
+            paused: false,
+        }
+    }
+
+    pub fn read_content(content: Vec<Box<RawValue>>, paused: bool) -> Result<Self, LlmError> {
+        let blocks = content
+            .iter()
+            .map(|block| {
+                let kind: BlockKind = serde_json::from_str(block.get())?;
+
+                match kind.kind.as_str() {
+                    "text" => {
+                        let text: TextBlock = serde_json::from_str(block.get())?;
+                        Ok(Block::Text(text.text))
+                    }
+                    "tool_use" => {
+                        let call: ToolUseBlock = serde_json::from_str(block.get())?;
+                        Ok(Block::Call(ToolCall::new(&call.id, &call.name, call.input)))
+                    }
+                    _ => Ok(Block::Opaque(block.clone())),
+                }
+            })
+            .collect::<Result<Vec<_>, serde_json::Error>>()
+            .map_err(|error| LlmError::Unusable {
+                reason: format!("a block of the reply does not read: {error}"),
+            })?;
+
+        Ok(Self {
+            blocks,
+            raw: Some(content),
+            paused,
+        })
     }
 
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    pub fn raw_blocks(&self) -> Option<&[Box<RawValue>]> {
+        self.raw.as_deref()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
     }
 
     pub fn text(&self) -> String {
@@ -124,6 +188,24 @@ impl ToolCall {
     }
 }
 
+#[derive(Deserialize)]
+struct BlockKind {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct TextBlock {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ToolUseBlock {
+    id: String,
+    name: String,
+    input: Box<RawValue>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolOutcome {
     Done(String),
@@ -182,6 +264,45 @@ impl Tool {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerTool {
+    WebSearch { max_uses: u32 },
+    WebFetch { max_uses: u32 },
+}
+
+impl ServerTool {
+    pub fn web_search(max_uses: u32) -> Self {
+        Self::WebSearch { max_uses }
+    }
+
+    pub fn web_fetch(max_uses: u32) -> Self {
+        Self::WebFetch { max_uses }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            ServerTool::WebSearch { .. } => "web_search",
+            ServerTool::WebFetch { .. } => "web_fetch",
+        }
+    }
+
+    pub fn spec(&self) -> Value {
+        match self {
+            ServerTool::WebSearch { max_uses } => serde_json::json!({
+                "type": "web_search_20260318",
+                "name": "web_search",
+                "max_uses": max_uses,
+            }),
+            ServerTool::WebFetch { max_uses } => serde_json::json!({
+                "type": "web_fetch_20260318",
+                "name": "web_fetch",
+                "max_uses": max_uses,
+                "citations": { "enabled": true },
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Calls {
     Left,
@@ -194,6 +315,7 @@ pub trait Talker: Send + Sync {
         &self,
         conversation: &Conversation,
         tools: &[Tool],
+        server_tools: &[ServerTool],
         calls: Calls,
     ) -> Result<Reply, LlmError>;
 }
@@ -203,7 +325,38 @@ pub trait Talker: Send + Sync {
 pub trait Toolbox: Send + Sync {
     fn tools(&self) -> &[Tool];
 
+    fn server_tools(&self) -> &[ServerTool];
+
     async fn answer(&self, call: &ToolCall) -> ToolOutcome;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a step of the turn can't be kept: {reason}")]
+pub struct JournalError {
+    reason: String,
+}
+
+impl JournalError {
+    pub fn new(reason: &str) -> Self {
+        Self {
+            reason: reason.to_owned(),
+        }
+    }
+}
+
+// each reply and each set of answers is kept as it is made
+#[async_trait]
+pub trait Journal: Send + Sync {
+    async fn keep(&self, message: &Message) -> Result<(), JournalError>;
+}
+
+pub struct NoJournal;
+
+#[async_trait]
+impl Journal for NoJournal {
+    async fn keep(&self, _message: &Message) -> Result<(), JournalError> {
+        Ok(())
+    }
 }
 
 // once a turn has made its most calls, the model is asked to reply without tools: a turn ends in words
@@ -217,9 +370,15 @@ impl Talk {
         Self { talker, most_calls }
     }
 
-    pub async fn turn(&self, mut conversation: Conversation, toolbox: &dyn Toolbox) -> Turn {
+    pub async fn turn(
+        &self,
+        mut conversation: Conversation,
+        toolbox: &dyn Toolbox,
+        journal: &dyn Journal,
+    ) -> Turn {
         let start = conversation.messages().len();
         let mut calls_made = 0;
+        let mut pauses = 0;
 
         let ending = loop {
             let calls = if calls_made < self.most_calls {
@@ -227,10 +386,35 @@ impl Talk {
             } else {
                 Calls::Spent
             };
-            let reply = match self.talker.reply(&conversation, toolbox.tools(), calls).await {
+            let reply = match self
+                .talker
+                .reply(
+                    &conversation,
+                    toolbox.tools(),
+                    toolbox.server_tools(),
+                    calls,
+                )
+                .await
+            {
                 Ok(reply) => reply,
                 Err(error) => break Ending::Failed(error),
             };
+
+            if let Err(error) = journal.keep(&Message::Model(reply.clone())).await {
+                break Ending::Unkept(error);
+            }
+
+            if reply.is_paused() {
+                pauses += 1;
+                if pauses > 16 {
+                    break Ending::Failed(LlmError::Unusable {
+                        reason: "the reply paused more than 16 times without ending".to_owned(),
+                    });
+                }
+
+                conversation = conversation.with_message(Message::Model(reply));
+                continue;
+            }
 
             if reply.calls().is_empty() && reply.text().is_empty() {
                 break Ending::Failed(LlmError::Unusable {
@@ -274,9 +458,12 @@ impl Talk {
                 );
             }
 
-            conversation = conversation
-                .with_message(Message::Model(reply))
-                .with_message(Message::Answers(answers));
+            let answered = Message::Answers(answers);
+            if let Err(error) = journal.keep(&answered).await {
+                break Ending::Unkept(error);
+            }
+
+            conversation = conversation.with_message(Message::Model(reply)).with_message(answered);
         };
 
         Turn::new(conversation.messages()[start..].to_vec(), ending)
@@ -287,6 +474,7 @@ impl Talk {
 pub enum Ending {
     Replied(Reply),
     Failed(LlmError),
+    Unkept(JournalError),
 }
 
 // the model's replies that called tools and their answers, in order, kept however the turn ended
@@ -336,6 +524,7 @@ mod tests {
             &self,
             conversation: &Conversation,
             tools: &[Tool],
+            _: &[ServerTool],
             calls: Calls,
         ) -> Result<Reply, LlmError> {
             self.asked.lock().unwrap().push(Asked {
@@ -357,6 +546,10 @@ mod tests {
     impl Toolbox for Prices {
         fn tools(&self) -> &[Tool] {
             &self.tools
+        }
+
+        fn server_tools(&self) -> &[ServerTool] {
+            &[]
         }
 
         async fn answer(&self, call: &ToolCall) -> ToolOutcome {
@@ -417,6 +610,7 @@ mod tests {
         match message {
             Message::User(text) => format!("user: {text}"),
             Message::System(text) => format!("system: {text}"),
+            Message::TurnSystem(text) => format!("turn system: {text}"),
             Message::Model(reply) => {
                 let blocks = reply
                     .blocks()
@@ -452,6 +646,7 @@ mod tests {
         match turn.ending() {
             Ending::Replied(reply) => format!("replied: {}", reply.text()),
             Ending::Failed(error) => format!("failed: {error}"),
+            Ending::Unkept(error) => format!("unkept: {error}"),
         }
     }
 
@@ -472,7 +667,7 @@ mod tests {
         let (talk, asked) = talk(replies, 5);
         let prices = prices();
 
-        let turn = talk.turn(conversation(), &prices).await;
+        let turn = talk.turn(conversation(), &prices, &NoJournal).await;
 
         assert_eq!(
             *prices.asked.lock().unwrap(),
@@ -513,7 +708,7 @@ mod tests {
         let (talk, asked) = talk(replies, 1);
         let prices = prices();
 
-        let turn = talk.turn(conversation(), &prices).await;
+        let turn = talk.turn(conversation(), &prices, &NoJournal).await;
 
         assert_eq!(*prices.asked.lock().unwrap(), [r#"{"item":"Blue sofa"}"#]);
 
@@ -543,7 +738,7 @@ mod tests {
         let (talk, _) = talk(replies, 5);
         let prices = prices();
 
-        let turn = talk.turn(conversation(), &prices).await;
+        let turn = talk.turn(conversation(), &prices, &NoJournal).await;
 
         assert_eq!(
             turn.steps().iter().map(line).collect::<Vec<_>>(),
@@ -566,11 +761,70 @@ mod tests {
             5,
         );
 
-        let turn = talk.turn(conversation(), &prices()).await;
+        let turn = talk.turn(conversation(), &prices(), &NoJournal).await;
 
         assert_eq!(
             ending(&turn),
             "failed: the model's answer is unusable: the model ended its turn without a word"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_paused_reply_goes_back_and_every_reply_and_answer_is_journaled_as_it_is_made() {
+        struct RecordingJournal(Mutex<Vec<String>>);
+
+        #[async_trait]
+        impl Journal for RecordingJournal {
+            async fn keep(&self, message: &Message) -> Result<(), JournalError> {
+                self.0.lock().unwrap().push(line(message));
+                Ok(())
+            }
+        }
+
+        let paused_block =
+            RawValue::from_string(r#"{"type":"web_search_tool_result","content":[]}"#.to_owned())
+                .unwrap();
+        let paused = Reply::read_content(vec![paused_block], true).unwrap();
+        let replies = vec![
+            Ok(paused),
+            Ok(Reply::new(vec![price_call("c1", "Blue sofa")])),
+            said("The blue sofa is 1,000 AED."),
+        ];
+        let (talk, _) = talk(replies, 5);
+        let journal = RecordingJournal(Mutex::new(Vec::new()));
+
+        let turn = talk.turn(conversation(), &prices(), &journal).await;
+
+        assert_eq!(ending(&turn), "replied: The blue sofa is 1,000 AED.");
+        assert_eq!(
+            *journal.0.lock().unwrap(),
+            [
+                r#"model: {"type":"web_search_tool_result","content":[]}"#.to_owned(),
+                r#"model: c1 price {"item":"Blue sofa"}"#.to_owned(),
+                "answers: c1 1,000 AED".to_owned(),
+                "model: The blue sofa is 1,000 AED.".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_journal_that_cannot_keep_a_step_stops_the_turn_with_unkept() {
+        struct BrokenJournal;
+
+        #[async_trait]
+        impl Journal for BrokenJournal {
+            async fn keep(&self, _: &Message) -> Result<(), JournalError> {
+                Err(JournalError::new("the disk is gone"))
+            }
+        }
+
+        let (talk, _) = talk(vec![said("Hello.")], 5);
+
+        let turn = talk.turn(conversation(), &prices(), &BrokenJournal).await;
+
+        assert_eq!(
+            ending(&turn),
+            "unkept: a step of the turn can't be kept: the disk is gone"
         );
     }
 }

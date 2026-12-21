@@ -329,7 +329,8 @@ Knowledge of a field lives on its page, not in the instructions. A new field is 
 | `facts` | each person's |
 | kept as they are | `people`, `messages`, `answers`, `live_messages`, `showings`, `markets`, `cursor` |
 
-One migration makes these and drops the errands' tables.
+One migration makes these. The new shopper starts on an empty database: no old errands, candidates or
+watches are carried over. The errands' tables stay until the cleanup, beside the new ones.
 
 ## 12. Layout
 
@@ -384,26 +385,25 @@ counterparties/shopper/
 
 ## 15. Building it
 
-In place on main. The running shopper stays on the image it has. The new one runs beside it as `shopper-next`, on a
-second bot with a database of its own, until the owner prefers it. Then it takes @scavenger_ai's token, and the errand
-code is deleted. Each phase is of use by itself: tested, clippy-clean, committed, and deployed on the second bot.
+In place on main. The running shopper stays on the image it has, on its old database, until phase 5 is done. Then
+@scavenger_ai takes the new build on an empty database: no old errands, candidates or watches survive the swap. Each
+phase is tested, clippy-clean and committed.
 
 1. **One loop.** `libs/llm` (§13); sessions, entries, notices and chapters; the chat agent with web search and fetch,
    reactions, memory and skills. Questions are answered, with sources.
 2. **Tasks.** Start, tell, stop, list and read; the plan and the live message; searches for listings, markets and
    reports, and the notices that wake; reports in words.
 3. **Picks.** `report_picks` and its rules; `show_picks` and `show_listings`; ✅ and ❌; answers as replies to what asked.
-   Cost and speed are measured here, before the cutover: a question should take 10 to 25 s, and a car 3 to 8 minutes.
+   Cost and speed are measured here, before the swap: a question should take 10 to 25 s, and a car 3 to 8 minutes.
 4. **Skills.** The pages of §9.
 5. **Watching.**
-6. **The cutover.** The token moves and the migration runs; the errands, steps, models, research and its counterparty
-   are deleted; the README is rewritten from this, and this page is emptied.
+6. **The cleanup.** The bot is updated in place after phase 5; the errands, steps, models, research and its
+   counterparty are deleted; the README is rewritten from this, and this page is emptied.
 
-## 16. For the owner to decide
+## 16. Decided
 
-1. **Models.** The agent has run on Sonnet 5.5, as agreed before. Opus 5.5 for both agents is proposed now: the
-   judgement that failed on 20 Dec was the agent's, and a task judges for minutes on end. Sonnet 5.5 costs half.
-2. **The second bot.** Proposed. It needs a token from @BotFather in `shopper-next.toml`. Without it, the new shopper
-   goes straight onto @scavenger_ai after phase 3.
-3. **The researcher counterparty.** Retiring it is proposed: a task researches with `choosing-what-to-buy`. It could
-   instead stay, as a tool of tasks.
+1. **Models.** Opus 5.5 for both agents, as the default in `shopper.toml`; each agent's model and effort are set
+   there, and the phase 3 measurements may lower the chat agent's to Sonnet 5.5.
+2. **The bot.** No second bot: @scavenger_ai takes the new build in place after phase 5, on an empty database. The
+   migration carries nothing over.
+3. **The researcher counterparty.** Retired in the cleanup, once a task researches with `choosing-what-to-buy`.

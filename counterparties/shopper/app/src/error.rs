@@ -19,12 +19,12 @@ pub enum Error {
     BrokerUrl { broker: String, reason: String },
     #[error(transparent)]
     Clients(#[from] ClientsFileError),
-    #[error("the shopper can't make its broker client: {0}")]
-    Broker(reqwest::Error),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("the operator can't be reached: {0}")]
     Operator(#[from] OperatorError),
     #[error("the shopper can't listen for the signals that stop it: {0}")]
     Signals(std::io::Error),
+    #[error("the shopper's skills can't be read: {0}")]
+    Skills(String),
 }

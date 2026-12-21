@@ -1,7 +1,12 @@
+use crate::answer::Answer;
 use crate::candidate::Candidate;
+use crate::entry::Entry;
 use crate::errand::{Errand, ErrandId};
 use crate::market::Market;
-use crate::people::Person;
+use crate::memory::Fact;
+use crate::notice::{NewNotice, Notice};
+use crate::people::{Person, TelegramId};
+use crate::session::Session;
 use crate::showing::Showing;
 use crate::step::Step;
 
@@ -27,6 +32,19 @@ pub enum Write {
     NewPerson(Person),
     // kept only over the version before it
     ChangedPerson(Person),
+    // a chat or a task's session, kept only over the version before it
+    NewSession(Session),
+    ChangedSession(Session),
+    // a step of a turn, appended once by its number
+    Entry(Entry),
+    Answer(Answer),
+    Notice(NewNotice),
+    TakenNotice(Notice),
+    RememberedFact(Fact),
+    ForgottenFact {
+        person: TelegramId,
+        text: String,
+    },
 }
 
 // what is kept together or not at all

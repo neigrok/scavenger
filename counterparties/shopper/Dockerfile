@@ -19,6 +19,7 @@ RUN apt-get update \
     && mkdir /data \
     && chown shopper /data
 COPY --from=build /usr/local/bin/shopper /usr/local/bin/shopper
+COPY --from=build /src/counterparties/shopper/skills /etc/shopper/skills
 USER shopper
 ENV SHOPPER_CONFIG=/etc/shopper/shopper.toml \
     SHOPPER_DATABASE=/data/shopper.db

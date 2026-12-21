@@ -32,8 +32,8 @@ impl<'a> TakeFact<'a> {
                 Ok(()) => return Ok(Some(errand)),
                 Err(CommitError::OutdatedErrand(_) | CommitError::OutdatedStep(_)) => continue,
                 Err(CommitError::Store(error)) => return Err(error),
-                Err(CommitError::OutdatedPerson(_)) => {
-                    unreachable!("a batch of errands and steps holds no person")
+                Err(CommitError::OutdatedPerson(_) | CommitError::OutdatedSession(_)) => {
+                    unreachable!("a batch of errands and steps holds no person or session")
                 }
             }
         }

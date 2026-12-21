@@ -185,7 +185,9 @@ mod tests {
         let id = sofa.id();
         let (sofa, batch) = sofa.started().into_parts();
         errands.commit(&batch).await.unwrap();
-        errands.put(&LiveMessage::new(id, live)).await.unwrap();
+        crate::repositories::LiveMessageRepository::put(&errands, &LiveMessage::new(id, live))
+            .await
+            .unwrap();
         let shop = CounterpartyId::new("big-shop");
         let place = FindingPlace::new(sofa.searches()[0].order(), 1);
         let item = ItemId::found(&shop, None, place);

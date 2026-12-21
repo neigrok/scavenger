@@ -60,6 +60,7 @@ impl<'a> Bell<'a> {
         }
     }
 
+    #[allow(dead_code)]
     pub fn listener(&self) -> Listener<'_> {
         Listener {
             bell: self,
@@ -69,6 +70,7 @@ impl<'a> Bell<'a> {
 }
 
 // one loop's ear: what changes while the loop looks rings once it is done looking
+#[allow(dead_code)]
 pub struct Listener<'a> {
     bell: &'a Bell<'a>,
     rung: watch::Receiver<()>,
@@ -76,10 +78,12 @@ pub struct Listener<'a> {
 
 impl Listener<'_> {
     // called before a look: what rang until now will be seen by it
+    #[allow(dead_code)]
     pub fn listen_anew(&mut self) {
         self.rung.mark_unchanged();
     }
 
+    #[allow(dead_code)]
     pub async fn ring_or(&mut self, at: Option<OffsetDateTime>) {
         let time = async {
             match at {

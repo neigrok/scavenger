@@ -3,11 +3,15 @@ pub mod batches;
 pub mod candidates;
 pub mod cursor;
 pub mod documents;
+pub mod entries;
 pub mod errands;
+pub mod facts;
 pub mod live_messages;
 pub mod markets;
 pub mod messages;
+pub mod notices;
 pub mod people;
+pub mod sessions;
 pub mod showings;
 pub mod steps;
 
@@ -23,11 +27,15 @@ use std::time::Duration;
 use crate::answers::AnswerStore;
 use crate::batches::BatchStore;
 use crate::cursor::CursorStore;
+use crate::entries::EntryStore;
 use crate::errands::ErrandStore;
+use crate::facts::FactStore;
 use crate::live_messages::LiveMessageStore;
 use crate::markets::MarketStore;
 use crate::messages::MessageStore;
+use crate::notices::NoticeStore;
 use crate::people::PersonStore;
+use crate::sessions::SessionStore;
 use crate::showings::ShowingStore;
 use crate::steps::StepStore;
 
@@ -103,6 +111,22 @@ impl Database {
 
     pub fn cursor(&self) -> CursorStore {
         CursorStore::new(self.pool.clone())
+    }
+
+    pub fn sessions(&self) -> SessionStore {
+        SessionStore::new(self.pool.clone())
+    }
+
+    pub fn entries(&self) -> EntryStore {
+        EntryStore::new(self.pool.clone())
+    }
+
+    pub fn notices(&self) -> NoticeStore {
+        NoticeStore::new(self.pool.clone())
+    }
+
+    pub fn facts(&self) -> FactStore {
+        FactStore::new(self.pool.clone())
     }
 }
 

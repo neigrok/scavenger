@@ -29,13 +29,25 @@ pub struct Cli {
 struct ConfigFile {
     bot_token: Option<String>,
     database: Option<PathBuf>,
+    #[allow(dead_code)]
     broker: Option<String>,
     maintenance: Option<String>,
     clients: Option<PathBuf>,
     client: Option<String>,
     llm_key: Option<String>,
     #[serde(default)]
+    chat: AgentIn,
+    #[serde(default)]
+    task: AgentIn,
+    #[serde(default)]
     person: Vec<PersonIn>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct AgentIn {
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +135,7 @@ impl Settings {
         from_env.or(self.file.database.clone()).unwrap_or_else(|| PathBuf::from("data/shopper.db"))
     }
 
+    #[allow(dead_code)]
     pub fn broker(&self) -> Result<Url, Error> {
         let from_env = std::env::var("BROKER_URL").ok();
         let broker = from_env
@@ -157,5 +170,28 @@ impl Settings {
             key: "llm_key",
             path: self.path.clone(),
         })
+    }
+
+    pub fn chat_model(&self) -> String {
+        self.file.chat.model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
+    }
+
+    pub fn chat_effort(&self) -> String {
+        self.file.chat.effort.clone().unwrap_or_else(|| "low".to_owned())
+    }
+
+    #[allow(dead_code)]
+    pub fn task_model(&self) -> String {
+        self.file.task.model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
+    }
+
+    #[allow(dead_code)]
+    pub fn task_effort(&self) -> String {
+        self.file.task.effort.clone().unwrap_or_else(|| "medium".to_owned())
+    }
+
+    // the skills live beside the config: a page each, its first line a description
+    pub fn skills(&self) -> PathBuf {
+        Path::new(&self.path).parent().unwrap_or_else(|| Path::new("")).join("skills")
     }
 }

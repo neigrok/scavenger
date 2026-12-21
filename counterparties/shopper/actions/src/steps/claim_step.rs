@@ -60,8 +60,8 @@ impl<'a> ClaimStep<'a> {
                 // another worker claimed it first
                 (Err(CommitError::OutdatedStep(_) | CommitError::OutdatedErrand(_)), _) => {}
                 (Err(CommitError::Store(error)), _) => return Err(error),
-                (Err(CommitError::OutdatedPerson(_)), _) => {
-                    unreachable!("a batch of errands and steps holds no person")
+                (Err(CommitError::OutdatedPerson(_) | CommitError::OutdatedSession(_)), _) => {
+                    unreachable!("a batch of errands and steps holds no person or session")
                 }
             }
         }

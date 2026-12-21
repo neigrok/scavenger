@@ -32,8 +32,12 @@ impl<'a> LetInListed<'a> {
                 match self.batches.commit(&batch).await {
                     Ok(()) => break,
                     Err(CommitError::OutdatedPerson(_)) => continue,
-                    Err(CommitError::OutdatedErrand(_) | CommitError::OutdatedStep(_)) => {
-                        unreachable!("a batch of a person holds no errand or step")
+                    Err(
+                        CommitError::OutdatedErrand(_)
+                        | CommitError::OutdatedStep(_)
+                        | CommitError::OutdatedSession(_),
+                    ) => {
+                        unreachable!("a batch of a person holds no errand, step or session")
                     }
                     Err(CommitError::Store(error)) => return Err(error),
                 }

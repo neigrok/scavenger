@@ -3,7 +3,7 @@ use shopper_actions::repositories::{AnswerRepository, StoreError};
 use shopper_domain::answer::{Answer, Delivery, Reaction};
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 pub struct AnswerStore {
     pool: SqlitePool,
@@ -12,6 +12,29 @@ pub struct AnswerStore {
 impl AnswerStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    pub async fn insert(
+        connection: &mut SqliteConnection,
+        answer: &Answer,
+    ) -> Result<(), shopper_actions::repositories::CommitError> {
+        let row = AnswerRow::from(answer);
+
+        sqlx::query(
+            "INSERT INTO answers (person, answering_bot, answering, text, reaction, delivery) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(row.person)
+        .bind(row.answering_bot)
+        .bind(row.answering)
+        .bind(row.text)
+        .bind(row.reaction)
+        .bind(row.delivery)
+        .execute(connection)
+        .await
+        .map_err(|error| StoreError::new("keep an answer", &error.to_string()))?;
+
+        Ok(())
     }
 }
 

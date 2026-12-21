@@ -598,3 +598,83 @@ pub fn notes_schema() -> Value {
                         terms or the needs in it. Given anew, it replaces the whole of it."
     })
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RememberIn {
+    fact: String,
+}
+
+impl RememberIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "fact": {
+                    "type": "string",
+                    "description": "One thing about the person that will matter again, a line in their language: \
+                                    \"a family with a small child\", \"lives in Dubai\". What they said, or what \
+                                    follows from it, never a guess."
+                }
+            },
+            "required": ["fact"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn fact(&self) -> &str {
+        self.fact.trim()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetIn {
+    fact: String,
+}
+
+impl ForgetIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "fact": {
+                    "type": "string",
+                    "description": "The fact to forget, as it was noted."
+                }
+            },
+            "required": ["fact"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn fact(&self) -> &str {
+        self.fact.trim()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillIn {
+    name: String,
+}
+
+impl SkillIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The skill's name, as it was listed."
+                }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        self.name.trim()
+    }
+}

@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use operator::Said;
-use shopper_actions::errands::paint_errands::PaintErrands;
 use shopper_actions::people::judge_access::{JudgeAccess, Judged};
 use shopper_domain::people::{Access, Person, TelegramId, Verdict};
 use tokio::sync::{Notify, mpsc};
@@ -13,7 +12,6 @@ use tracing::{info, warn};
 use crate::answer::Answering;
 use crate::error::Error;
 use crate::owner::AccessKey;
-use crate::paint::paint;
 use crate::timing::Bell;
 
 // each person's turns wait to be woken by their words, so one person's turn never holds up another's
@@ -43,26 +41,18 @@ impl Turns {
     }
 }
 
-// serves everyone let in, from the start and as the owner lets them in: their turns, and their live messages
+// serves everyone let in, from the start and as the owner lets them in: their answers
 pub async fn serve_people(
     let_in: Vec<Person>,
     mut admitted: mpsc::Receiver<Person>,
     answering: &Answering<'_>,
-    paint_errands: &PaintErrands<'_>,
     bell: &Bell<'_>,
     turns: &Turns,
 ) -> Result<(), Error> {
     let serve = |person: Person| {
         let wake = turns.open(person.telegram());
 
-        async move {
-            tokio::try_join!(
-                answering.run(&person, &wake),
-                paint(&person, paint_errands, bell)
-            )?;
-
-            Ok::<(), Error>(())
-        }
+        async move { answering.run(&person, &wake).await }
     };
 
     let mut serving = let_in.into_iter().map(serve).collect::<FuturesUnordered<_>>();

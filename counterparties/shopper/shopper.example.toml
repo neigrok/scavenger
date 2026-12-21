@@ -10,8 +10,18 @@ bot_token = "<bot id>:<35 characters>"
 # Its SQLite file. SHOPPER_DATABASE stands over it in a container.
 # database = "data/shopper.db"
 
-# The key of the models that talk, sift and compare.
+# The key of the models the agents talk with.
 llm_key = "sk-ant-..."
+
+# Each agent's model and effort. Left out, the chat agent starts on Opus 5.5 at low effort and a task on
+# Opus 5.5 at medium effort.
+# [chat]
+# model = "claude-opus-5-5"
+# effort = "low"
+#
+# [task]
+# model = "claude-opus-5-5"
+# effort = "medium"
 
 # The broker, and the clients file whose `shopper` owner the shopper is. BROKER_URL and BROKER_CLIENTS stand
 # over them in a container.
