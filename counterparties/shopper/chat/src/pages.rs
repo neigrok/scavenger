@@ -126,13 +126,19 @@ pub fn task_page(live: &TaskLive) -> Page {
 
 fn search_task(search: &TaskSearch, live: &TaskLive) -> Task {
     let what = match search.sought() {
-        Sought::Listings { name, .. } => format!("Looking for {name}"),
-        Sought::Market { segment } => format!("Reading the market of {}", segment.json()),
-        Sought::Report { about, .. } => format!("Reading what people say of {about}"),
+        Sought::Listings { name, .. } => name.to_owned(),
+        Sought::Market { segment } => format!("Market of {}", segment_words(segment.json())),
+        Sought::Report { about, .. } => format!("What people say of {about}"),
     };
     let sources = search
         .sources()
         .iter()
+        .filter(|source| {
+            !matches!(
+                source.state(),
+                SourceState::NotForThis { .. } | SourceState::Asked
+            )
+        })
         .map(|source| {
             let count = live
                 .counts
@@ -140,22 +146,65 @@ fn search_task(search: &TaskSearch, live: &TaskLive) -> Task {
                 .find(|(order, cp, _)| *order == search.order() && cp == source.counterparty())
                 .map_or(0, |(_, _, c)| *c);
             let title = source.title();
-            match source.state() {
-                SourceState::Asked => format!("{title}: asked"),
-                SourceState::Looking if count > 0 => format!("{title}: {count} so far…"),
-                SourceState::Looking => format!("{title}: looking…"),
-                SourceState::Done if count > 0 => format!("{title}: {count} found"),
-                SourceState::Done => format!("{title}: nothing"),
-                SourceState::Failing { .. } => format!("{title}: can't be read, trying again…"),
-                SourceState::NotForThis { .. } => format!("{title}: not here"),
-            }
+            let state = match (search.sought(), source.state()) {
+                (_, SourceState::Looking) if count > 0 => format!("{count} so far…"),
+                (_, SourceState::Looking) => "looking…".to_owned(),
+                (Sought::Listings { .. }, SourceState::Done) if count > 0 => {
+                    format!("{count} found")
+                }
+                (Sought::Listings { .. }, SourceState::Done) => "nothing".to_owned(),
+                (Sought::Market { .. }, SourceState::Done) => "told".to_owned(),
+                (Sought::Report { .. }, SourceState::Done) => "read".to_owned(),
+                (_, SourceState::Failing { .. }) => "trying again…".to_owned(),
+                (_, SourceState::Asked | SourceState::NotForThis { .. }) => String::new(),
+            };
+            format!("{title}: {state}")
         })
         .collect::<Vec<_>>();
-    let text = match sources.as_slice() {
-        [] => format!("{what}…"),
-        s => format!("{what}: {}", s.join(", ")),
+    let summary = match sources.as_slice() {
+        [] => "asking…".to_owned(),
+        sources => sources.join(", "),
     };
-    Task::new(&text, search.is_done())
+    Task::new(&format!("{what}: {summary}"), search.is_done())
+}
+
+fn segment_words(json: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return json.to_owned();
+    };
+    let Some(want) = value.get("want").and_then(serde_json::Value::as_str) else {
+        return json.to_owned();
+    };
+    let mut details = Vec::new();
+    if let Some(constraints) = value.get("constraints").and_then(serde_json::Value::as_array) {
+        for constraint in constraints {
+            let key = constraint.get("key").and_then(serde_json::Value::as_str).unwrap_or("");
+            let op = constraint.get("op").and_then(serde_json::Value::as_str).unwrap_or("");
+            let value = constraint.get("value");
+            let written = match (key, op, value) {
+                ("year", "between", Some(serde_json::Value::Array(range))) if range.len() == 2 => {
+                    format!("{}–{}", range[0], range[1])
+                }
+                ("year", "gte", Some(v)) => format!("from {v}"),
+                ("year", "lte", Some(v)) => format!("up to {v}"),
+                (_, "eq", Some(v)) => format!("{key}: {v}"),
+                _ => String::new(),
+            };
+            if !written.is_empty() && !details.contains(&written) {
+                details.push(written);
+            }
+        }
+    }
+    let mut words = want.to_owned();
+    if !details.is_empty() {
+        words.push_str(&format!(" ({})", details.join(", ")));
+    }
+    if let Some(location) = value.get("location").and_then(serde_json::Value::as_str)
+        && !words.contains(location)
+    {
+        words.push_str(&format!(", {location}"));
+    }
+    words
 }
 
 pub fn task_pick_page(

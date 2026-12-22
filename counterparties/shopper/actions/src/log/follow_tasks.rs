@@ -255,8 +255,32 @@ impl<'a> FollowTasks<'a> {
                 }
                 Ok(true)
             }
+            EventKind::CounterpartyUnregistered(counterparty) => {
+                let id = CounterpartyId::new(counterparty.id().as_str());
+                let open = self.searches.open().await?;
+                for search in open {
+                    let has = search.sources().iter().any(|s| {
+                        s.counterparty() == &id
+                            && !matches!(
+                                s.state(),
+                                SourceState::Done | SourceState::NotForThis { .. }
+                            )
+                    });
+                    if has {
+                        self.update_search(search, |search| {
+                            search.heard_from(
+                                &id,
+                                SourceState::NotForThis {
+                                    reason: "no longer registered".to_owned(),
+                                },
+                            )
+                        })
+                        .await?;
+                    }
+                }
+                Ok(false)
+            }
             EventKind::CounterpartyRegistered(_)
-            | EventKind::CounterpartyUnregistered(_)
             | EventKind::OrderPublished { .. }
             | EventKind::SlotsReserved { .. }
             | EventKind::SlotReleased { .. }

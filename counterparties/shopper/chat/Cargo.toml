@@ -9,6 +9,7 @@ publish.workspace = true
 async-trait.workspace = true
 shopper-actions.workspace = true
 shopper-domain.workspace = true
+serde_json.workspace = true
 telegram-bot.workspace = true
 time.workspace = true
 tokio.workspace = true
