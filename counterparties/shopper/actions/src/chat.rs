@@ -94,7 +94,7 @@ impl Photo {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskLive {
     pub task: Task,
     pub searches: Vec<TaskSearch>,

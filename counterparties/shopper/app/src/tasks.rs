@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use counterparty::placing::port::Broker;
+use shopper_actions::chat::{Chat, ChatError};
+use shopper_actions::live::paint_tasks::{PaintError, PaintTasks};
 use shopper_actions::log::follow_tasks::{FollowTasks, FollowTasksError};
 use shopper_actions::repositories::{
     Batches, CursorRepository, PersonRepository, SessionRepository, TaskLiveMessageRepository,
@@ -21,7 +23,6 @@ use tracing::{info, warn};
 
 use crate::error::Error;
 use crate::timing::Bell;
-use shopper_actions::chat::Chat;
 
 pub struct TaskScheduler<'a> {
     pub broker: &'a dyn Broker,
@@ -40,6 +41,8 @@ pub struct TaskScheduler<'a> {
 
 impl<'a> TaskScheduler<'a> {
     const RETRYING: Duration = Duration::from_secs(30);
+    // as often as a chat takes changes to its messages without shutting the bot out
+    const PAINTING: Duration = Duration::from_secs(3);
 
     pub async fn follow(&self, bell: &Bell<'_>) -> Result<(), Error> {
         let follow = FollowTasks::new(
@@ -198,7 +201,7 @@ impl<'a> TaskScheduler<'a> {
     }
 
     pub async fn paint(&self, bell: &Bell<'_>) -> Result<(), Error> {
-        let paint = shopper_actions::live::paint_tasks::PaintTasks::new(
+        let paint = PaintTasks::new(
             self.tables.tasks,
             self.tables.searches,
             self.tables.listings,
@@ -208,14 +211,21 @@ impl<'a> TaskScheduler<'a> {
         while !bell.is_stopping() {
             match paint.run().await {
                 Ok(_) => {}
-                Err(shopper_actions::live::paint_tasks::PaintError::Store(error)) => {
+                Err(PaintError::Store(error)) => {
                     warn!(%error, "the tasks' live messages can't be read yet");
                 }
-                Err(shopper_actions::live::paint_tasks::PaintError::Chat(error)) => {
+                Err(PaintError::Chat(ChatError::Flooded { wait, .. })) => {
+                    warn!(
+                        seconds = wait.as_secs(),
+                        "Telegram has the live messages wait"
+                    );
+                    bell.pause(wait).await;
+                }
+                Err(PaintError::Chat(error)) => {
                     warn!(%error, "a task's live message can't be drawn yet");
                 }
             }
-            bell.pause(Duration::from_secs(1)).await;
+            bell.pause(Self::PAINTING).await;
         }
         Ok(())
     }

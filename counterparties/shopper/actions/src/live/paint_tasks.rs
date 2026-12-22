@@ -1,4 +1,7 @@
-use shopper_domain::task::{Task, TaskLiveMessage};
+use std::collections::HashMap;
+
+use shopper_domain::task::{Task, TaskId, TaskLiveMessage};
+use tokio::sync::Mutex;
 use tracing::warn;
 
 use crate::chat::{Chat, ChatError, TaskLive};
@@ -20,6 +23,8 @@ pub struct PaintTasks<'a> {
     listings: &'a dyn ListingRepository,
     live_messages: &'a dyn TaskLiveMessageRepository,
     chat: &'a dyn Chat,
+    // what each open task's message shows by now
+    drawn: Mutex<HashMap<TaskId, TaskLive>>,
 }
 
 impl<'a> PaintTasks<'a> {
@@ -36,6 +41,7 @@ impl<'a> PaintTasks<'a> {
             listings,
             live_messages,
             chat,
+            drawn: Mutex::new(HashMap::new()),
         }
     }
 
@@ -45,7 +51,8 @@ impl<'a> PaintTasks<'a> {
 
         for task in self.tasks.open_all().await? {
             match self.paint(&task).await {
-                Ok(()) => painted += 1,
+                Ok(true) => painted += 1,
+                Ok(false) => {}
                 Err(PaintError::Chat(error @ ChatError::Flooded { .. })) => {
                     return Err(error.into());
                 }
@@ -77,18 +84,31 @@ impl<'a> PaintTasks<'a> {
                 }
             }
             self.live_messages.settle(message.task()).await?;
+            self.drawn.lock().await.remove(&message.task());
         }
 
         Ok(painted)
     }
 
-    // kept anew each time, so a message settled at a report is drawn on once its task goes on
-    async fn paint(&self, task: &Task) -> Result<(), PaintError> {
+    // drawn only when there is something else to show: Telegram shuts out a bot that redraws all the time, and its people's
+    // answers with it. Kept anew each time, so a message settled at a report is drawn on once its task goes on
+    async fn paint(&self, task: &Task) -> Result<bool, PaintError> {
         let live = self.view(task.clone()).await?;
+        if self.drawn.lock().await.get(&task.id()) == Some(&live) {
+            return Ok(false);
+        }
 
         let message = match self.live_messages.by_task(task.id()).await? {
             Some(message) => {
-                self.chat.redraw_task_live(&message, &live).await?;
+                match self.chat.redraw_task_live(&message, &live).await {
+                    Ok(()) => {}
+                    Err(error @ ChatError::Refused { .. }) => {
+                        warn!(task = %task.id(), %error, "a task's live message stays as it was");
+                    }
+                    Err(error @ (ChatError::Unavailable { .. } | ChatError::Flooded { .. })) => {
+                        return Err(error.into());
+                    }
+                }
                 message
             }
             None => {
@@ -97,7 +117,10 @@ impl<'a> PaintTasks<'a> {
             }
         };
 
-        Ok(self.live_messages.put(&message).await?)
+        self.live_messages.put(&message).await?;
+        self.drawn.lock().await.insert(task.id(), live);
+
+        Ok(true)
     }
 
     async fn view(&self, task: Task) -> Result<TaskLive, StoreError> {
@@ -113,5 +136,49 @@ impl<'a> PaintTasks<'a> {
             searches,
             counts,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shopper_domain::batch::{Batch, Write};
+    use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::people::TelegramId;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::repositories::Batches;
+    use crate::testing::{FakeChat, FakeErrands};
+
+    #[tokio::test]
+    async fn a_live_message_is_drawn_again_only_once_there_is_something_else_to_show() {
+        let store = FakeErrands::new();
+        let chat = FakeChat::new();
+        let john = TelegramId::new(100);
+        let asked = MessageId::new(TelegramId::new(1), john, MessageNumber::new(4));
+        let id = TaskId::new(Uuid::from_u128(1));
+        let task = Task::new(id, john, "A sofa", "Grey", asked);
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(task.clone()));
+        store.commit(&batch).await.unwrap();
+
+        let paint = PaintTasks::new(&store, &store, &store, &store, &chat);
+        let shown = [paint.run().await.unwrap(), paint.run().await.unwrap()];
+        assert_eq!(shown, [1, 0]);
+
+        let mut batch = Batch::new();
+        batch.write(Write::ChangedTask(task.waiting()));
+        store.commit(&batch).await.unwrap();
+        let flooded = ChatError::Flooded {
+            doing: "redraw how a task goes".to_owned(),
+            wait: std::time::Duration::from_secs(5),
+        };
+        chat.fail_next(flooded).await;
+        let blocked = paint.run().await.is_err();
+        let redrawn = [paint.run().await.unwrap(), paint.run().await.unwrap()];
+
+        assert!(blocked);
+        assert_eq!(redrawn, [1, 0]);
+        assert_eq!(chat.done().await.len(), 2);
     }
 }
