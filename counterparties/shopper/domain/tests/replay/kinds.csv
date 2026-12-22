@@ -1,0 +1,37 @@
+kind,from_year,to_year,fuel,trim,reliability,crash_stars,boot_l,horsepower,fuel_a_year,upkeep_a_year,highway,space,curtain_airbags
+Toyota Camry,2018,2024,petrol,,9,5,524,203,3393,2600,100,90,
+Toyota Corolla,2020,2026,petrol,,9,5,470,121,2958,2200,70,75,
+Honda Accord,2018,2022,petrol,,7,5,473,192,3262,3200,100,85,
+Honda Civic,2016,2021,petrol,,7,5,519,123,3045,2700,70,80,
+Honda Civic,2022,2026,petrol,,8,5,419,180,3045,2900,,,
+Mazda 6,2013,2023,petrol,,8,5,474,188,3610,2900,100,86,
+Mazda 3,2019,2026,petrol,,8,5,444,155,3045,2600,70,73,
+Hyundai Sonata,2020,2026,petrol,,6,5,462,191,3480,2900,100,84,
+Hyundai Elantra,2021,2026,petrol,,7,3,474,157,2958,2500,70,76,
+Kia K5,2021,2026,petrol,,6,5,510,191,3480,2900,100,89,
+Kia Cerato,2019,2024,petrol,,8,4,502,128,3175,2300,70,78,
+Nissan Altima,2019,2026,petrol,,5,5,436,188,3393,2800,100,82,
+Toyota RAV4,2019,2026,petrol,,8,5,580,203,3697,2800,,,
+Toyota Corolla Cross,2021,2026,petrol,,8,5,440,122,2262,2300,60,75,
+Honda CR V,2017,2022,petrol,,8,5,561,184,3828,3000,85,95,
+Mazda CX 5,2017,2026,petrol,,8,5,506,188,3915,3000,85,94,
+Mazda CX 30,2020,2026,petrol,,8,5,430,155,3219,2700,60,74,
+Hyundai Tucson,2022,2026,petrol,,7,5,620,156,3915,3000,85,95,
+Hyundai Tucson,2016,2021,petrol,,6,5,513,155,4132,3000,85,94,
+Kia Sportage,2022,2026,petrol,,7,5,591,156,3915,3000,85,95,
+Kia Sportage,2016,2021,petrol,,6,5,491,155,4132,3000,85,92,
+Nissan X Trail,2014,2022,petrol,,5,4,550,169,3915,3000,85,95,
+Mitsubishi Outlander,2013,2021,petrol,,6,4,477,167,4132,2700,95,96,
+Nissan Kicks,2017,2025,petrol,,6,4,432,118,2958,2200,60,74,
+Kia Seltos,2020,2026,petrol,,7,3,433,123,3262,2400,60,74,
+Hyundai Creta,2021,2026,petrol,,6,3,433,115,2958,2200,60,74,
+Toyota Camry,2018,2024,hybrid,,9,5,524,215,2175,2500,100,90,
+Toyota RAV4,2019,2026,hybrid,,8,5,580,219,2610,2700,,,
+Toyota Yaris,,,,,,,,,,,,,no
+Toyota Corolla Cross,,,,XL,,,,,,,,,no
+Toyota Corolla,,,,XLI,,,,,,,,,no
+Toyota Corolla Cross,,,,GLI,,,,,,,,,yes
+Mazda 3,,,,,,,,,,,,,yes
+Mazda CX 30,,,,,,,,,,,,,yes
+Nissan Kicks,,,,,,,,,,,,,yes
+Mitsubishi Outlander,,,,,,,,,,,,,yes

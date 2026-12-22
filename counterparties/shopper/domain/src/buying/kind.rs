@@ -1,0 +1,150 @@
+use std::collections::BTreeMap;
+
+use crate::buying::condition::Condition;
+use crate::buying::value::{Value, Variable};
+
+// what a page says of a kind, and where
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    says: String,
+    url: String,
+}
+
+impl Source {
+    pub fn new(says: &str, url: &str) -> Self {
+        Self {
+            says: says.trim().to_owned(),
+            url: url.trim().to_owned(),
+        }
+    }
+
+    pub fn says(&self) -> &str {
+        &self.says
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindFact {
+    variable: Variable,
+    value: Value,
+    source: Source,
+}
+
+impl KindFact {
+    pub fn new(variable: Variable, value: Value, source: Source) -> Self {
+        Self {
+            variable,
+            value,
+            source,
+        }
+    }
+
+    pub fn variable(&self) -> &Variable {
+        &self.variable
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+}
+
+// what a kind is called, the same however it is spelt
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KindName(String);
+
+impl KindName {
+    pub fn new(name: &str) -> Self {
+        Self(name.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn key(&self) -> String {
+        Variable::new(&self.0).as_str().to_owned()
+    }
+}
+
+// a model, a trim or a generation: which offers it covers, and what is true of every one of them, each fact with who says
+// so. It is looked up once and kept from one purchase to the next
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kind {
+    name: KindName,
+    covers: Vec<Condition>,
+    facts: Vec<KindFact>,
+    version: u32,
+}
+
+impl Kind {
+    pub fn new(name: KindName, covers: Vec<Condition>, facts: Vec<KindFact>) -> Self {
+        Self {
+            name,
+            covers,
+            facts,
+            version: 1,
+        }
+    }
+
+    pub fn restored(
+        name: KindName,
+        covers: Vec<Condition>,
+        facts: Vec<KindFact>,
+        version: u32,
+    ) -> Self {
+        Self {
+            name,
+            covers,
+            facts,
+            version,
+        }
+    }
+
+    // a variable learnt again is told as it was learnt last
+    pub fn learned(self, covers: Vec<Condition>, facts: Vec<KindFact>) -> Self {
+        let kept = self
+            .facts
+            .into_iter()
+            .filter(|kept| facts.iter().all(|fact| fact.variable() != kept.variable()));
+        let facts = kept.chain(facts.iter().cloned()).collect();
+
+        Self {
+            covers,
+            facts,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    // an offer that doesn't say what a condition asks isn't covered: a trim's facts aren't told of an unnamed trim
+    pub fn covers_offer(&self, attributes: &BTreeMap<Variable, Value>) -> bool {
+        self.covers.iter().all(|condition| {
+            attributes.get(condition.variable()).and_then(|value| condition.holds(value))
+                == Some(true)
+        })
+    }
+
+    pub fn name(&self) -> &KindName {
+        &self.name
+    }
+
+    pub fn covers(&self) -> &[Condition] {
+        &self.covers
+    }
+
+    pub fn facts(&self) -> &[KindFact] {
+        &self.facts
+    }
+
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+}

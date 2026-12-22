@@ -1,0 +1,218 @@
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use crate::buying::check::Check;
+use crate::buying::criteria::Criteria;
+use crate::buying::fair_price::FairPrice;
+use crate::buying::kind::{Kind, KindName, Source};
+use crate::buying::offer::{Currency, Money};
+use crate::buying::value::{Number, Value, Variable};
+use crate::listing::{Listing, ListingNumber, Mark};
+
+// whose word a value is
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    // the counterparty's own typed values
+    Offer,
+    // what is true of every offer of its kind
+    Kind { name: KindName, source: Source },
+    // the offer's own words, read whole
+    Check { says: String },
+    WorkedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    value: Value,
+    origin: Origin,
+}
+
+impl Known {
+    pub fn new(value: Value, origin: Origin) -> Self {
+        Self { value, origin }
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+
+    pub fn origin(&self) -> &Origin {
+        &self.origin
+    }
+}
+
+// all that is known of one offer, whoever says it: what is found out of its kind stands over what its seller ticked, and
+// what its own words say, read whole, over both
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dossier {
+    listing: ListingNumber,
+    mark: Option<Mark>,
+    known: BTreeMap<Variable, Known>,
+    doubts: Vec<String>,
+    is_checked: bool,
+}
+
+impl Dossier {
+    // an offer that asks this far below what such offers ask is more likely not what it seems than a bargain: how far
+    // isn't told of it, and why is to be found out
+    const TOO_GOOD: f64 = 25.0;
+
+    pub fn new(
+        listing: &Listing,
+        kinds: &[Kind],
+        check: Option<&Check>,
+        currency: &Currency,
+    ) -> Self {
+        let offer = listing.offer();
+        let mut doubts = Vec::new();
+
+        let mut known = offer
+            .attributes()
+            .iter()
+            .filter(|(variable, _)| !variable.is_worked_out())
+            .map(|(variable, value)| (variable.clone(), Known::new(value.clone(), Origin::Offer)))
+            .collect::<BTreeMap<_, _>>();
+
+        match offer.price() {
+            Some(price) if price.currency() == currency => {
+                let price = Known::new(Value::Number(price.amount()), Origin::Offer);
+                known.insert(Variable::new(Variable::PRICE), price);
+            }
+            Some(price) => {
+                doubts.push(format!(
+                    "it asks {price}, not a price in {}",
+                    currency.as_str()
+                ));
+            }
+            None => {}
+        }
+
+        let mut covering =
+            kinds.iter().filter(|kind| kind.covers_offer(offer.attributes())).collect::<Vec<_>>();
+        covering.sort_by_key(|kind| (Reverse(kind.covers().len()), kind.name()));
+
+        let mut told = BTreeMap::new();
+        for (kind, fact) in
+            covering.iter().flat_map(|kind| kind.facts().iter().map(move |fact| (*kind, fact)))
+        {
+            told.entry(fact.variable().clone()).or_insert((kind, fact));
+        }
+
+        for (variable, (kind, fact)) in told {
+            if let Some(Known { value: said, .. }) = known.get(&variable)
+                && matches!(said, Value::Flag(_) | Value::Text(_))
+                && !said.is_same(fact.value())
+            {
+                doubts.push(format!(
+                    "its seller says {variable} {said}, while of a {} it is said to be {}",
+                    kind.name().as_str(),
+                    fact.value()
+                ));
+            }
+
+            let origin = Origin::Kind {
+                name: kind.name().clone(),
+                source: fact.source().clone(),
+            };
+            known.insert(variable, Known::new(fact.value().clone(), origin));
+        }
+
+        if let Some(check) = check {
+            for correction in check.checked().corrections() {
+                let origin = Origin::Check {
+                    says: correction.says().to_owned(),
+                };
+                let corrected = Known::new(correction.value().clone(), origin);
+                known.insert(correction.variable().clone(), corrected);
+            }
+            doubts.clear();
+            doubts.extend(check.checked().doubts().iter().cloned());
+        }
+
+        Self {
+            listing: listing.number(),
+            mark: listing.mark(),
+            known,
+            doubts,
+            is_checked: check.is_some(),
+        }
+    }
+
+    // with what follows from its fair price: how far below it the offer asks, what it loses in a year at the price it
+    // asks, and what a year with it costs in all
+    pub fn priced(self, fair: Option<&FairPrice>, criteria: &Criteria) -> Self {
+        let mut priced = self;
+        let price = priced.number(Variable::PRICE);
+
+        if let (Some(price), Some(fair)) = (price, fair) {
+            let below = (1.0 - price / fair.amount().value()) * 100.0;
+            priced.work_out(Variable::FAIR_PRICE, fair.amount().value());
+
+            if below < Self::TOO_GOOD {
+                priced.work_out(Variable::BELOW_FAIR, below);
+            } else {
+                priced.doubts.push(format!(
+                    "it asks {below:.0}% less than such offers do, which has a reason somewhere"
+                ));
+            }
+
+            if let Some(loses) = fair.loses_percent() {
+                let years = criteria.held_years().value();
+                let loss = price * loses.value() / 100.0 / years;
+                priced.work_out(Variable::LOSS_A_YEAR, loss);
+
+                let costs = criteria.yearly_costs().iter();
+                let costs =
+                    costs.map(|cost| priced.number(cost.as_str())).collect::<Option<Vec<_>>>();
+                if let Some(costs) = costs {
+                    priced.work_out(Variable::COST_A_YEAR, loss + costs.iter().sum::<f64>());
+                }
+            }
+        }
+
+        priced
+    }
+
+    fn work_out(&mut self, variable: &str, value: f64) {
+        let value = Value::Number(Number::new(value.round()));
+
+        self.known.insert(
+            Variable::new(variable),
+            Known::new(value, Origin::WorkedOut),
+        );
+    }
+
+    fn number(&self, variable: &str) -> Option<f64> {
+        Some(self.value(&Variable::new(variable))?.as_number()?.value())
+    }
+
+    pub fn price(&self, currency: &Currency) -> Option<Money> {
+        let amount = self.value(&Variable::new(Variable::PRICE))?.as_number()?;
+
+        Some(Money::new(amount, currency.clone()))
+    }
+
+    pub fn value(&self, variable: &Variable) -> Option<&Value> {
+        self.known.get(variable).map(Known::value)
+    }
+
+    pub fn known(&self) -> &BTreeMap<Variable, Known> {
+        &self.known
+    }
+
+    pub fn listing(&self) -> ListingNumber {
+        self.listing
+    }
+
+    pub fn mark(&self) -> Option<Mark> {
+        self.mark
+    }
+
+    pub fn doubts(&self) -> &[String] {
+        &self.doubts
+    }
+
+    pub fn is_checked(&self) -> bool {
+        self.is_checked
+    }
+}

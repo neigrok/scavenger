@@ -1,5 +1,6 @@
 use uuid::{Uuid, uuid};
 
+use crate::buying::offer::Offer;
 use crate::search::{CounterpartyId, OrderId};
 use crate::task::TaskId;
 
@@ -107,6 +108,7 @@ pub struct Listing {
     place: FindingPlace,
     title: String,
     url: Option<String>,
+    offer: Offer,
     mark: Option<Mark>,
 }
 
@@ -128,6 +130,7 @@ impl Listing {
             place,
             title: title.to_owned(),
             url: url.map(str::to_owned),
+            offer: Offer::default(),
             mark: None,
         }
     }
@@ -151,6 +154,7 @@ impl Listing {
             place,
             title: title.to_owned(),
             url: url.map(str::to_owned),
+            offer: Offer::default(),
             mark,
         }
     }
@@ -183,8 +187,17 @@ impl Listing {
         self.url.as_deref()
     }
 
+    // what it is in typed values; empty when its counterparty tells none
+    pub fn offer(&self) -> &Offer {
+        &self.offer
+    }
+
     pub fn mark(&self) -> Option<Mark> {
         self.mark
+    }
+
+    pub fn with_offer(self, offer: Offer) -> Self {
+        Self { offer, ..self }
     }
 
     pub fn with_mark(self, mark: Option<Mark>) -> Self {

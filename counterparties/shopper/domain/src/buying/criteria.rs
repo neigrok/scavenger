@@ -1,0 +1,354 @@
+use crate::buying::condition::Condition;
+use crate::buying::offer::Currency;
+use crate::buying::value::{Number, Value, Variable};
+
+// from 0 to 100
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Score(u32);
+
+impl Score {
+    pub const FULL: Score = Score(100);
+
+    pub fn new(value: u32) -> Self {
+        Self(value.min(Self::FULL.0))
+    }
+
+    pub fn value(self) -> u32 {
+        self.0
+    }
+
+    pub fn share(self) -> f64 {
+        f64::from(self.0) / f64::from(Self::FULL.0)
+    }
+}
+
+// what an offer must be: one that isn't is out, however good the rest of it
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limit {
+    condition: Condition,
+    why: String,
+}
+
+impl Limit {
+    pub fn new(condition: Condition, why: &str) -> Self {
+        Self {
+            condition,
+            why: why.trim().to_owned(),
+        }
+    }
+
+    pub fn condition(&self) -> &Condition {
+        &self.condition
+    }
+
+    pub fn why(&self) -> &str {
+        &self.why
+    }
+}
+
+// how good a value is
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scale {
+    // worth nothing at one figure and all at another, evenly in between: which of them is larger says which way is better
+    Even { nothing: Number, full: Number },
+    // each value named is worth its own; any other is worth nothing
+    Graded(Vec<(Value, Score)>),
+}
+
+impl Scale {
+    // none when the value is of a sort the scale can't measure
+    pub fn worth(&self, value: &Value) -> Option<Score> {
+        match (self, value) {
+            (Scale::Even { nothing, full }, Value::Number(number)) => {
+                let span = full.value() - nothing.value();
+                let share = (number.value() - nothing.value()) / span;
+
+                Some(Score::new((share.clamp(0.0, 1.0) * 100.0).round() as u32))
+            }
+            (Scale::Even { .. }, Value::Text(_) | Value::Flag(_)) => None,
+            (Scale::Graded(grades), value) => {
+                let grade = grades.iter().find(|(graded, _)| graded.is_same(value));
+
+                Some(grade.map_or(Score::default(), |(_, score)| *score))
+            }
+        }
+    }
+}
+
+// what makes one offer better than another, and how much it matters beside the rest
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wish {
+    variable: Variable,
+    weight: u32,
+    scale: Scale,
+    why: String,
+}
+
+impl Wish {
+    pub fn new(variable: Variable, weight: u32, scale: Scale, why: &str) -> Self {
+        Self {
+            variable,
+            weight,
+            scale,
+            why: why.trim().to_owned(),
+        }
+    }
+
+    pub fn variable(&self) -> &Variable {
+        &self.variable
+    }
+
+    pub fn weight(&self) -> u32 {
+        self.weight
+    }
+
+    pub fn scale(&self) -> &Scale {
+        &self.scale
+    }
+
+    pub fn why(&self) -> &str {
+        &self.why
+    }
+}
+
+// something that moves the price among offers of a kind, and how much of it a year of use adds: a model year is a year
+// further behind, -1, and the kilometres are those driven
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PriceDriver {
+    variable: Variable,
+    in_a_year: Number,
+}
+
+impl PriceDriver {
+    pub fn new(variable: Variable, in_a_year: Number) -> Self {
+        Self {
+            variable,
+            in_a_year,
+        }
+    }
+
+    pub fn variable(&self) -> &Variable {
+        &self.variable
+    }
+
+    pub fn in_a_year(&self) -> Number {
+        self.in_a_year
+    }
+}
+
+// which offers' prices are read against each other: those alike in these variables, by what moves the price among them
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Comparison {
+    alike: Vec<Variable>,
+    drivers: Vec<PriceDriver>,
+}
+
+impl Comparison {
+    pub fn new(alike: Vec<Variable>, drivers: Vec<PriceDriver>) -> Self {
+        Self { alike, drivers }
+    }
+
+    pub fn alike(&self) -> &[Variable] {
+        &self.alike
+    }
+
+    pub fn drivers(&self) -> &[PriceDriver] {
+        &self.drivers
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CriteriaError {
+    #[error("nothing is wished for: without a wish no offer is better than another")]
+    NoWishes,
+    #[error("\"{0}\" is wished for twice: say it once, with its whole weight")]
+    WishedTwice(Variable),
+    #[error("\"{variable}\" weighs {weight}: a weight is 1 to {most}", most = Criteria::MOST_WEIGHT)]
+    Weight { variable: Variable, weight: u32 },
+    #[error("\"{variable}\" is worth nothing and all at the same figure, {figure}")]
+    FlatScale { variable: Variable, figure: Number },
+    #[error("\"{0}\" is graded with no values")]
+    NoGrades(Variable),
+    #[error(
+        "the offers are held for {0} years: say how long they are kept before they are sold on, more than none"
+    )]
+    Held(Number),
+}
+
+// what decides a purchase, as its person's situation has it: the limits an offer has to be within, what makes one within
+// them better than another, how prices are read, and how good is good enough
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Criteria {
+    currency: Currency,
+    limits: Vec<Limit>,
+    wishes: Vec<Wish>,
+    comparison: Comparison,
+    // what it costs to have one for a year, beside what it loses: variables in the purchase's currency
+    yearly_costs: Vec<Variable>,
+    held_years: Number,
+    bar: Score,
+}
+
+impl Criteria {
+    pub const MOST_WEIGHT: u32 = 100;
+
+    pub fn new(
+        currency: Currency,
+        limits: Vec<Limit>,
+        wishes: Vec<Wish>,
+        comparison: Comparison,
+        yearly_costs: Vec<Variable>,
+        held_years: Number,
+        bar: Score,
+    ) -> Result<Self, CriteriaError> {
+        if wishes.is_empty() {
+            return Err(CriteriaError::NoWishes);
+        }
+
+        for (index, wish) in wishes.iter().enumerate() {
+            let variable = wish.variable();
+
+            if wishes.iter().take(index).any(|before| before.variable() == variable) {
+                return Err(CriteriaError::WishedTwice(variable.clone()));
+            }
+
+            if wish.weight() == 0 || wish.weight() > Self::MOST_WEIGHT {
+                return Err(CriteriaError::Weight {
+                    variable: variable.clone(),
+                    weight: wish.weight(),
+                });
+            }
+
+            match wish.scale() {
+                Scale::Even { nothing, full } if nothing == full => {
+                    return Err(CriteriaError::FlatScale {
+                        variable: variable.clone(),
+                        figure: *full,
+                    });
+                }
+                Scale::Graded(grades) if grades.is_empty() => {
+                    return Err(CriteriaError::NoGrades(variable.clone()));
+                }
+                Scale::Even { .. } | Scale::Graded(_) => {}
+            }
+        }
+
+        if held_years <= Number::default() {
+            return Err(CriteriaError::Held(held_years));
+        }
+
+        Ok(Self {
+            currency,
+            limits,
+            wishes,
+            comparison,
+            yearly_costs,
+            held_years,
+            bar,
+        })
+    }
+
+    pub fn currency(&self) -> &Currency {
+        &self.currency
+    }
+
+    pub fn limits(&self) -> &[Limit] {
+        &self.limits
+    }
+
+    pub fn wishes(&self) -> &[Wish] {
+        &self.wishes
+    }
+
+    pub fn comparison(&self) -> &Comparison {
+        &self.comparison
+    }
+
+    pub fn yearly_costs(&self) -> &[Variable] {
+        &self.yearly_costs
+    }
+
+    pub fn held_years(&self) -> Number {
+        self.held_years
+    }
+
+    pub fn bar(&self) -> Score {
+        self.bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scale_measures_a_value_between_its_ends_or_by_its_grades() {
+        let cheap = Scale::Even {
+            nothing: Number::new(100.0),
+            full: Number::new(50.0),
+        };
+        let seller = Scale::Graded(vec![
+            (Value::text("owner"), Score::new(100)),
+            (Value::text("dealer"), Score::new(40)),
+        ]);
+
+        let prices =
+            [120.0, 100.0, 60.0, 50.0, 10.0].map(|price| cheap.worth(&Value::number(price)));
+        let sellers = ["Owner", "dealer", "robot"].map(|name| seller.worth(&Value::text(name)));
+
+        assert_eq!(
+            prices.map(|worth| worth.map(Score::value)),
+            [0, 0, 80, 100, 100].map(Some)
+        );
+        assert_eq!(
+            sellers.map(|worth| worth.map(Score::value)),
+            [100, 40, 0].map(Some)
+        );
+        assert_eq!(cheap.worth(&Value::text("cheap")), None);
+    }
+
+    #[test]
+    fn criteria_that_cannot_tell_offers_apart_are_refused_with_what_is_wrong() {
+        let even = |nothing: f64, full: f64| Scale::Even {
+            nothing: Number::new(nothing),
+            full: Number::new(full),
+        };
+        let wish = |name: &str, weight: u32, scale: Scale| {
+            Wish::new(Variable::new(name), weight, scale, "")
+        };
+        let criteria = |wishes: Vec<Wish>| {
+            Criteria::new(
+                Currency::new("AED"),
+                Vec::new(),
+                wishes,
+                Comparison::default(),
+                Vec::new(),
+                Number::new(1.0),
+                Score::new(70),
+            )
+        };
+
+        let refused = [
+            criteria(Vec::new()),
+            criteria(vec![
+                wish("km", 1, even(9.0, 1.0)),
+                wish("KM", 2, even(9.0, 1.0)),
+            ]),
+            criteria(vec![wish("km", 0, even(9.0, 1.0))]),
+            criteria(vec![wish("km", 1, even(9.0, 9.0))]),
+            criteria(vec![wish("colour", 1, Scale::Graded(Vec::new()))]),
+        ]
+        .map(|criteria| criteria.unwrap_err().to_string());
+
+        assert_eq!(
+            refused,
+            [
+                "nothing is wished for: without a wish no offer is better than another",
+                "\"km\" is wished for twice: say it once, with its whole weight",
+                "\"km\" weighs 0: a weight is 1 to 100",
+                "\"km\" is worth nothing and all at the same figure, 9",
+                "\"colour\" is graded with no values",
+            ]
+        );
+    }
+}
