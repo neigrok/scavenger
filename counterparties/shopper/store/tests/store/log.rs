@@ -7,8 +7,8 @@ use shopper_actions::repositories::{
     Batches, CommitError, CursorRepository, ListingRepository, TaskRepository, TaskSearchRepository,
 };
 use shopper_actions::searches::close_searches::CloseSearches;
-use shopper_actions::tasks::TaskTables;
 use shopper_domain::batch::{Batch, Write};
+use shopper_domain::listing::Listing;
 use shopper_domain::search::{CounterpartyId, OrderId, SearchState, SourceState};
 use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
@@ -16,7 +16,7 @@ use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::seeded::Seeded;
+use crate::seeded::{Seeded, TaskStores};
 
 fn camry_search(seeded: &Seeded, now: OffsetDateTime) -> TaskSearch {
     let sought = Sought::Listings {
@@ -37,15 +37,10 @@ async fn a_search_that_was_never_asked_is_over_in_time_and_lets_its_task_go_on()
     let seeded = Seeded::new(Seeded::task().waiting()).await;
     let now = datetime!(2026-01-01 10:00 UTC);
     seeded.write(Write::NewSearch(camry_search(&seeded, now))).await;
-    let tasks = seeded.database.tasks();
-    let searches = seeded.database.task_searches();
-    let listings = seeded.database.listings();
-    let reports = seeded.database.task_reports();
-    let schedules = seeded.database.watch_schedules();
-    let tables = TaskTables::new(&tasks, &searches, &listings, &reports, &schedules);
+    let stores = TaskStores::new(&seeded.database);
 
     let closed = CloseSearches::new(
-        tables,
+        stores.tables(),
         &seeded.database.people(),
         &seeded.database.batches(),
     )
@@ -53,7 +48,7 @@ async fn a_search_that_was_never_asked_is_over_in_time_and_lets_its_task_go_on()
     .await
     .unwrap();
 
-    let task = tasks.find(seeded.task.id()).await.unwrap().unwrap();
+    let task = stores.tasks.find(seeded.task.id()).await.unwrap().unwrap();
     assert_eq!(closed, 1);
     assert_eq!(task.state(), TaskState::Working);
     assert_eq!(seeded.due().await, [task.id()]);
@@ -82,7 +77,7 @@ impl Batches for ClosingFirst<'_> {
 }
 
 #[tokio::test]
-async fn a_listing_that_comes_as_its_search_closes_is_passed_over_and_the_log_is_followed_on() {
+async fn a_listing_that_comes_as_its_search_closes_is_kept_and_the_log_is_followed_on() {
     let seeded = Seeded::new(Seeded::task().waiting()).await;
     let now = datetime!(2026-01-01 10:00 UTC);
     let dubizzle = CounterpartyId::new("dubizzle");
@@ -104,26 +99,25 @@ async fn a_listing_that_comes_as_its_search_closes_is_passed_over_and_the_log_is
     let order = BrokerOrder::new(search.order().uuid());
     broker.post(&FakeFinding::new("dubizzle", order, 1, "Camry 2019").with_reference("r1")).await;
 
-    let tasks = seeded.database.tasks();
-    let searches = seeded.database.task_searches();
-    let listings = seeded.database.listings();
-    let reports = seeded.database.task_reports();
-    let schedules = seeded.database.watch_schedules();
-    let tables = TaskTables::new(&tasks, &searches, &listings, &reports, &schedules);
+    let stores = TaskStores::new(&seeded.database);
     let batches = seeded.database.batches();
     let people = seeded.database.people();
     let closing_first = ClosingFirst {
         batches: &batches,
-        searches: &searches,
+        searches: &stores.searches,
         now,
     };
 
-    FollowTasks::new(&broker, &cursor, tables, &people, &closing_first).run(now).await.unwrap();
+    FollowTasks::new(&broker, &cursor, stores.tables(), &people, &closing_first)
+        .run(now)
+        .await
+        .unwrap();
 
     let read = cursor.find().await.unwrap();
-    let kept = listings.by_task(seeded.task.id()).await.unwrap();
-    let search = searches.find(search.order()).await.unwrap().unwrap();
+    let kept = stores.listings.by_task(seeded.task.id()).await.unwrap();
+    let search = stores.searches.find(search.order()).await.unwrap().unwrap();
     assert_eq!(read, Some(broker.log_end().await.unwrap()));
-    assert_eq!(kept, []);
+    let kept = kept.iter().map(Listing::title).collect::<Vec<_>>();
+    assert_eq!(kept, ["Camry 2019"]);
     assert_eq!(search.state(), SearchState::Closed);
 }

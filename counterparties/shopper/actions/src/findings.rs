@@ -1,9 +1,11 @@
 use counterparty::placing::findings::Finding;
 use counterparty::placing::ids::OrderId;
 use counterparty::placing::port::{Broker, BrokerError};
+use order_content::offer::{OfferSheet, OfferValue};
 use serde::Deserialize;
+use shopper_domain::buying::offer::{Currency, Money, Offer};
+use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::FindingPlace;
-use shopper_domain::market::{Market, MarketText};
 use shopper_domain::report::{Answered, Claim, Report};
 use tracing::warn;
 
@@ -61,7 +63,6 @@ impl<'a> Findings<'a> {
     const LARGEST_TEXT: u64 = 1_000_000;
     const LARGEST_PHOTO: u64 = 10_000_000;
     const REPORT: &str = "report";
-    const MARKET: &str = "market";
 
     pub fn new(broker: &'a dyn Broker) -> Self {
         Self { broker }
@@ -69,15 +70,45 @@ impl<'a> Findings<'a> {
     pub fn is_report(finding: &Finding) -> bool {
         finding.files().iter().any(|f| f.role() == Some(Self::REPORT))
     }
-    pub fn is_market(finding: &Finding) -> bool {
-        finding.files().iter().any(|f| f.role() == Some(Self::MARKET))
-    }
-
-    pub async fn market(&self, market: &Market) -> Result<Option<MarketText>, BrokerError> {
-        let Some(bytes) = self.file(market.place(), Self::MARKET).await? else {
-            return Ok(None);
+    // what the finding's counterparty tells of it in typed values (docs/offers.md); nothing when it tells none
+    pub async fn offer(&self, finding: &Finding) -> Result<Offer, BrokerError> {
+        let sheet = finding
+            .files()
+            .iter()
+            .find(|f| f.role() == Some(OfferSheet::ROLE) && f.size() <= Self::LARGEST_TEXT);
+        let Some(sheet) = sheet else {
+            return Ok(Offer::default());
         };
-        Ok(Some(MarketText::new(&String::from_utf8_lossy(&bytes))))
+
+        let download = self.broker.file(finding.order_id(), finding.n(), sheet.name()).await?;
+        let bytes = download.read_whole().await?;
+        let sheet = match serde_json::from_slice::<OfferSheet>(&bytes) {
+            Ok(sheet) => sheet,
+            Err(error) => {
+                warn!(order = %finding.order_id().uuid(), %error, "an offer doesn't read");
+                return Ok(Offer::default());
+            }
+        };
+
+        let price = sheet.price().and_then(|price| {
+            let amount = price.amount().parse::<f64>().ok().filter(|amount| *amount > 0.0)?;
+
+            Some(Money::new(
+                Number::new(amount),
+                Currency::new(price.currency()),
+            ))
+        });
+        let attributes = sheet.attributes().iter().filter_map(|(name, value)| {
+            let value = match value {
+                OfferValue::Flag(flag) => Value::Flag(*flag),
+                OfferValue::Number(number) => Value::number(number.as_f64()?),
+                OfferValue::Text(text) => Value::text(text),
+            };
+
+            Some((Variable::new(name), value))
+        });
+
+        Ok(Offer::new(price, attributes.collect()))
     }
 
     pub async fn report(&self, finding: &Finding) -> Result<Option<Report>, BrokerError> {
@@ -140,21 +171,6 @@ impl<'a> Findings<'a> {
             photo.media_type(),
             bytes,
         )))
-    }
-
-    async fn file(&self, place: FindingPlace, role: &str) -> Result<Option<Vec<u8>>, BrokerError> {
-        let Some(finding) = self.finding(place).await? else {
-            return Ok(None);
-        };
-        let Some(file) = finding
-            .files()
-            .iter()
-            .find(|f| f.role() == Some(role) && f.size() <= Self::LARGEST_TEXT)
-        else {
-            return Ok(None);
-        };
-        let download = self.broker.file(finding.order_id(), finding.n(), file.name()).await?;
-        Ok(Some(download.read_whole().await?))
     }
 
     async fn finding(&self, place: FindingPlace) -> Result<Option<Finding>, BrokerError> {

@@ -44,9 +44,9 @@ fn what_was_said_against_the_shoppers_picks_puts_each_of_them_far_down_or_out() 
     assert_eq!(
         moved,
         [
-            (Some(2), Some(89)),
-            (Some(8), Some(105)),
-            (Some(57), Some(159)),
+            (Some(2), Some(88)),
+            (Some(8), Some(104)),
+            (Some(57), Some(158)),
             (None, None),
         ]
     );

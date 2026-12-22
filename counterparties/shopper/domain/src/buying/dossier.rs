@@ -53,8 +53,8 @@ pub struct Dossier {
 }
 
 impl Dossier {
-    // an offer that asks this far below what such offers ask is more likely not what it seems than a bargain: how far
-    // isn't told of it, and why is to be found out
+    // an offer that asks this far below what such offers ask is more likely not what it seems than a bargain: nothing is
+    // worked out from its price, and why is to be found out
     const TOO_GOOD: f64 = 25.0;
 
     pub fn new(
@@ -148,13 +148,13 @@ impl Dossier {
             let below = (1.0 - price / fair.amount().value()) * 100.0;
             priced.work_out(Variable::FAIR_PRICE, fair.amount().value());
 
-            if below < Self::TOO_GOOD {
-                priced.work_out(Variable::BELOW_FAIR, below);
-            } else {
+            if below >= Self::TOO_GOOD {
                 priced.doubts.push(format!(
                     "it asks {below:.0}% less than such offers do, which has a reason somewhere"
                 ));
+                return priced;
             }
+            priced.work_out(Variable::BELOW_FAIR, below);
 
             if let Some(loses) = fair.loses_percent() {
                 let years = criteria.held_years().value();

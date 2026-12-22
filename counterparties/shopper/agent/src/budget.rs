@@ -58,7 +58,7 @@ impl Budget {
     }
 
     pub fn is_report(tool: &str) -> bool {
-        ["report", "report_picks"].contains(&tool)
+        ["report", "advise"].contains(&tool)
     }
 
     pub fn is_counted(tool: &str) -> bool {
@@ -157,19 +157,19 @@ mod tests {
             task.clone().reported(false, 0).unwrap().watched(WatchCadence::Daily, now, 0).unwrap();
 
         let worked = [
-            made("read_listing", 100, true),
-            made("report", 1, true),
+            made("read_offer", 100, true),
+            made("advise", 1, true),
             made("plan", 5, true),
-            made("read_listing", 30, true),
+            made("read_offer", 30, true),
             made("report", 1, false),
-            made("read_market", 20, true),
+            made("rank_offers", 20, true),
         ]
         .concat();
         let left =
             [&task, &watching].map(|task| Budget::new(task, &worked)).map(|left| left.calls_left);
         assert_eq!(left, [100, 130]);
 
-        let mut nearly_spent = Budget::new(&task, &made("read_listing", 149, true));
+        let mut nearly_spent = Budget::new(&task, &made("read_offer", 149, true));
         let warned = nearly_spent.warning(now);
         let taken = [nearly_spent.spend(now), nearly_spent.spend(now)];
         assert_eq!(

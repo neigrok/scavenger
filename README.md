@@ -26,9 +26,8 @@ counterparties/       one folder per counterparty, named after the source it sea
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
   openweb/              reports from the open web: what owners, tests and authorities say about a thing
   reddit/               reports from Reddit: what owners and others say in threads, each claim at its comment
-  researcher/           finds out what would do for what matters to someone, in rounds, by orders of its own
-  shopper/              a personal shopper over Telegram: places orders for people, and sends back the few things
-                        worth choosing between
+  shopper/              a personal shopper over Telegram: finds what is on offer, ranks all of it by what decides the
+                        purchase, and advises the one to take
   telegram/             flea-market chats on Telegram, mirrored and read
   youtube/              reports from YouTube: what reviewers and owners say in videos, at the moment they say it
 maintenance/          keeps the operator's chat with the maintenance bot, for every service to tell and ask through

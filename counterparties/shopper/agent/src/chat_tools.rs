@@ -11,7 +11,7 @@ use shopper_actions::repositories::{Batches, SessionRepository};
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::list_tasks::ListTasks;
 use shopper_actions::tasks::read_task::ReadTask;
-use shopper_actions::tasks::show_picks::{ShowError, ShowPicks};
+use shopper_actions::tasks::show_offers::{ShowError, ShowOffers};
 use shopper_actions::tasks::start_task::{StartTask, Started};
 use shopper_actions::tasks::stop_task::StopTask;
 use shopper_actions::tasks::tell_task::TellTask;
@@ -92,7 +92,7 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "tell_task",
-                "Tells a task words: a change to what it looks for, or a question about what it read. Its answer comes back as a report.",
+                "Tells a task words: a change to what it looks for, what they have against an offer, or a question about what it read. Its answer comes back as a report.",
                 TellTaskIn::schema(),
             ),
             Tool::new(
@@ -107,17 +107,17 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "read_task",
-                "Reads one task: what it reported, its plan, its searches and how many listings it found.",
+                "Reads one task: what it reported and advised, what decides its purchase, its plan, its searches and how many listings it found.",
                 TaskIn::schema(),
             ),
             Tool::new(
                 "watch_task",
-                "Watches a task on a schedule: its listing searches run now and again at the cadence, and for the days asked, waking it when new listings come. Works on a reported task or one just started; false stops watching it.",
+                "Watches a task on a schedule: its listing searches run now and again at the cadence, and for the days asked, telling of an offer that beats what it advised. Works on a reported task or one just started; false stops watching it.",
                 WatchTaskIn::schema(),
             ),
             Tool::new(
-                "show_picks",
-                "Shows this person a task's picks, each as a message of its own after your words.",
+                "show_advice",
+                "Shows this person the offer a task last advised, and the one beside it if there is one, each as a message of its own after your words.",
                 TaskIn::schema(),
             ),
             Tool::new(
@@ -251,22 +251,20 @@ impl ChatTurnTools<'_> {
             }
             "start_task" => {
                 let start = serde_json::from_str::<StartTaskIn>(input)?;
-                let started = StartTask::new(
-                    self.chat.tasks.tasks,
-                    self.chat.batches,
-                    &self.chat.task_edition,
-                )
-                .run(
-                    self.session,
-                    call.id(),
-                    self.person,
-                    self.asked,
-                    start.title(),
-                    start.brief(),
-                    self.now,
-                )
-                .await
-                .map_err(|error| ToolError::Task(error.to_string()))?;
+                let started =
+                    StartTask::new(self.chat.tasks, self.chat.batches, &self.chat.task_edition)
+                        .run(
+                            self.session,
+                            call.id(),
+                            self.person,
+                            self.asked,
+                            start.title(),
+                            start.brief(),
+                            &start.aim(),
+                            self.now,
+                        )
+                        .await
+                        .map_err(|error| ToolError::Task(error.to_string()))?;
                 match started {
                     Started::New(task) => Ok(format!(
                         "Started task {} \"{}\". Its live message appears under their message.",
@@ -341,11 +339,11 @@ impl ChatTurnTools<'_> {
                     task.state().name()
                 ))
             }
-            "show_picks" => {
-                let picks = self.showings(call).await?.len();
+            "show_advice" => {
+                let offers = self.showings(call).await?.len();
 
                 Ok(format!(
-                    "Its picks, {picks} in all, go out after your words, each a message of its own."
+                    "What it advised, {offers} in all, goes out after your words, each a message of its own."
                 ))
             }
             "show_listings" => {
@@ -360,14 +358,14 @@ impl ChatTurnTools<'_> {
     }
 
     async fn showings(&self, call: &ToolCall) -> Result<Vec<Showing>, ToolError> {
-        let show = ShowPicks::new(self.chat.tasks);
+        let show = ShowOffers::new(self.chat.tasks);
         let person = self.person.telegram();
         let input = call.input().get();
 
         match call.name() {
-            "show_picks" => {
-                let picks = serde_json::from_str::<TaskIn>(input)?;
-                Ok(show.picks(person, picks.task()).await?)
+            "show_advice" => {
+                let advice = serde_json::from_str::<TaskIn>(input)?;
+                Ok(show.advised(person, advice.task()).await?)
             }
             "show_listings" => {
                 let listings = serde_json::from_str::<ShowListingsIn>(input)?;

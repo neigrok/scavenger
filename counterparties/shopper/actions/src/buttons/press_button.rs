@@ -72,7 +72,7 @@ impl<'a> PressButton<'a> {
             Ok(Pressed::Stopped(_)) => "Stopped",
             Ok(Pressed::AlreadyStopped(_)) => "Already stopped",
             Ok(Pressed::Marked(_, _, Mark::Liked)) => "Liked",
-            Ok(Pressed::Marked(_, _, Mark::Disliked)) => "Disliked",
+            Ok(Pressed::Marked(_, _, Mark::Disliked)) => "Noted, it is out",
             Ok(Pressed::Watched(_)) => "Watching for new ones",
             Ok(Pressed::Unwatched(_)) => "Stopped watching",
             Ok(Pressed::Unknown) => "This button does nothing any more",

@@ -66,14 +66,6 @@ impl Source {
             SourceState::Asked | SourceState::Looking | SourceState::Failing { .. } => false,
         }
     }
-    pub fn is_awaited(&self) -> bool {
-        match self.state {
-            SourceState::Asked | SourceState::Looking => true,
-            SourceState::Done | SourceState::Failing { .. } | SourceState::NotForThis { .. } => {
-                false
-            }
-        }
-    }
     pub fn counterparty(&self) -> &CounterpartyId {
         &self.counterparty
     }

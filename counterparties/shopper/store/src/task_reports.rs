@@ -1,14 +1,13 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::{CommitError, StoreError, TaskReportRepository};
-use shopper_domain::listing::ListingNumber;
-use shopper_domain::needs::{Judged, Meets, Need, Weight};
-use shopper_domain::report::Claim;
+use shopper_domain::buying::advice::Advice;
 use shopper_domain::task::TaskId;
-use shopper_domain::task_picks::{ListingPassedOver, ListingPick, ListingPicks, Warning};
 use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
+
+use crate::buying_documents::AdviceDocument;
 
 pub struct TaskReportStore {
     pool: SqlitePool,
@@ -40,230 +39,31 @@ impl TaskReportStore {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 enum ReportBodyDocument {
-    Words {
-        text: String,
-    },
-    Picks {
-        advice: String,
-        needs: Vec<NeedDoc>,
-        warnings: Vec<WarningDoc>,
-        picks: Vec<PickDoc>,
-        passed_over: Vec<PassedOverDoc>,
-    },
-}
-
-#[derive(Serialize, Deserialize)]
-struct NeedDoc {
-    what: String,
-    weight: String,
-    why: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct ClaimDoc {
-    says: String,
-    who: String,
-    when: Option<String>,
-    url: String,
-}
-#[derive(Serialize, Deserialize)]
-struct JudgedDoc {
-    need: String,
-    meets: String,
-    why: String,
-    source: Option<ClaimDoc>,
-}
-#[derive(Serialize, Deserialize)]
-struct PickDoc {
-    listing: u32,
-    name: String,
-    price: Option<String>,
-    market: Option<String>,
-    speaks_for: String,
-    speaks_against: Option<String>,
-    judged: Vec<JudgedDoc>,
-}
-#[derive(Serialize, Deserialize)]
-struct WarningDoc {
-    text: String,
-    source: ClaimDoc,
-}
-#[derive(Serialize, Deserialize)]
-struct PassedOverDoc {
-    why: String,
-    listings: Vec<u32>,
-}
-
-impl From<&Claim> for ClaimDoc {
-    fn from(c: &Claim) -> Self {
-        Self {
-            says: c.says().to_owned(),
-            who: c.who().to_owned(),
-            when: c.when().map(str::to_owned),
-            url: c.url().to_owned(),
-        }
-    }
-}
-impl From<ClaimDoc> for Claim {
-    fn from(c: ClaimDoc) -> Self {
-        Claim::new(&c.says, &c.who, c.when.as_deref(), &c.url)
-    }
-}
-impl From<&Need> for NeedDoc {
-    fn from(n: &Need) -> Self {
-        Self {
-            what: n.what().to_owned(),
-            weight: n.weight().name().to_owned(),
-            why: n.why().to_owned(),
-        }
-    }
-}
-impl NeedDoc {
-    fn need(&self) -> Result<Need, StoreError> {
-        let weight = match self.weight.as_str() {
-            "safety" => Weight::Safety,
-            "must" => Weight::Must,
-            "nice" => Weight::Nice,
-            other => {
-                return Err(StoreError::new(
-                    "read a pick",
-                    &format!("weight {other} unknown"),
-                ));
-            }
-        };
-        Ok(Need::new(&self.what, weight, &self.why))
-    }
-}
-impl From<&Judged> for JudgedDoc {
-    fn from(j: &Judged) -> Self {
-        Self {
-            need: j.need().what().to_owned(),
-            meets: j.meets().name().to_owned(),
-            why: j.why().to_owned(),
-            source: j.source().map(ClaimDoc::from),
-        }
-    }
-}
-impl JudgedDoc {
-    fn judged(&self, needs: &[Need]) -> Result<Judged, StoreError> {
-        let need = needs
-            .iter()
-            .find(|n| n.what() == self.need)
-            .cloned()
-            .ok_or_else(|| StoreError::new("read a pick", "need unknown"))?;
-        let meets = match self.meets.as_str() {
-            "yes" => Meets::Yes,
-            "partly" => Meets::Partly,
-            "no" => Meets::No,
-            "unknown" => Meets::Unknown,
-            other => {
-                return Err(StoreError::new(
-                    "read a pick",
-                    &format!("meets {other} unknown"),
-                ));
-            }
-        };
-        let source = self.source.clone().map(Claim::from);
-        Ok(Judged::new(&need, meets, &self.why).with_source(source))
-    }
+    Words(String),
+    Advice(Box<AdviceDocument>),
 }
 
 impl From<&ReportBody> for ReportBodyDocument {
     fn from(body: &ReportBody) -> Self {
         match body {
-            ReportBody::Words(text) => Self::Words { text: text.clone() },
-            ReportBody::Picks(p) => Self::Picks {
-                advice: p.advice().to_owned(),
-                needs: p
-                    .picks()
-                    .iter()
-                    .flat_map(|pick| pick.judged())
-                    .map(|j| NeedDoc::from(j.need()))
-                    .collect::<Vec<_>>(),
-                warnings: p
-                    .warnings()
-                    .iter()
-                    .map(|w| WarningDoc {
-                        text: w.text().to_owned(),
-                        source: ClaimDoc::from(w.source()),
-                    })
-                    .collect(),
-                picks: p
-                    .picks()
-                    .iter()
-                    .map(|pick| PickDoc {
-                        listing: pick.listing().value(),
-                        name: pick.name().to_owned(),
-                        price: pick.price().map(str::to_owned),
-                        market: pick.market().map(str::to_owned),
-                        speaks_for: pick.speaks_for().to_owned(),
-                        speaks_against: pick.speaks_against().map(str::to_owned),
-                        judged: pick.judged().iter().map(JudgedDoc::from).collect(),
-                    })
-                    .collect(),
-                passed_over: p
-                    .passed_over()
-                    .iter()
-                    .map(|p| PassedOverDoc {
-                        why: p.why().to_owned(),
-                        listings: p.listings().iter().map(|l| l.value()).collect(),
-                    })
-                    .collect(),
-            },
+            ReportBody::Words(text) => Self::Words(text.clone()),
+            ReportBody::Advice(advice) => {
+                Self::Advice(Box::new(AdviceDocument::from(advice.as_ref())))
+            }
         }
     }
 }
 
-impl TryFrom<ReportBodyDocument> for ReportBody {
-    type Error = StoreError;
-
-    fn try_from(document: ReportBodyDocument) -> Result<Self, Self::Error> {
-        Ok(match document {
-            ReportBodyDocument::Words { text } => ReportBody::Words(text),
-            ReportBodyDocument::Picks {
-                advice,
-                needs,
-                warnings,
-                picks,
-                passed_over,
-            } => {
-                let needs = needs.iter().map(NeedDoc::need).collect::<Result<Vec<_>, _>>()?;
-                let picks = picks
-                    .into_iter()
-                    .map(|p| {
-                        let judged = p
-                            .judged
-                            .iter()
-                            .map(|j| j.judged(&needs))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        Ok(ListingPick::new(
-                            ListingNumber::new(p.listing),
-                            &p.name,
-                            p.price.as_deref(),
-                            p.market.as_deref(),
-                            &p.speaks_for,
-                            p.speaks_against.as_deref(),
-                            judged,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, StoreError>>()?;
-                let warnings = warnings
-                    .into_iter()
-                    .map(|w| Warning::new(&w.text, Claim::from(w.source)))
-                    .collect();
-                let passed_over = passed_over
-                    .into_iter()
-                    .map(|p| {
-                        ListingPassedOver::new(
-                            &p.why,
-                            p.listings.into_iter().map(ListingNumber::new).collect(),
-                        )
-                    })
-                    .collect();
-                ReportBody::Picks(ListingPicks::new(&advice, warnings, picks, passed_over))
+impl From<ReportBodyDocument> for ReportBody {
+    fn from(document: ReportBodyDocument) -> Self {
+        match document {
+            ReportBodyDocument::Words(text) => ReportBody::Words(text),
+            ReportBodyDocument::Advice(advice) => {
+                ReportBody::Advice(Box::new(Advice::from(*advice)))
             }
-        })
+        }
     }
 }
 
@@ -285,7 +85,7 @@ fn report(row: ReportRow) -> Result<TaskReport, StoreError> {
     Ok(TaskReport::new(
         task,
         ReportNumber::new(number),
-        ReportBody::try_from(body)?,
+        ReportBody::from(body),
     ))
 }
 

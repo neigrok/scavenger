@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
+use shopper_domain::buying::check::Check;
+use shopper_domain::buying::kind::{Kind, KindName};
+use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::entry::{Entry, EntryNumber};
-use shopper_domain::listing::Mark;
-use shopper_domain::listing::{Listing, ListingNumber};
-use shopper_domain::market::{Market, SegmentId};
+use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId};
 use shopper_domain::notice::Notice;
@@ -77,11 +78,6 @@ pub trait FactRepository: Send + Sync {
 }
 
 #[async_trait]
-pub trait MarketRepository: Send + Sync {
-    async fn by_segments(&self, segments: &[SegmentId]) -> Result<Vec<Market>, StoreError>;
-}
-
-#[async_trait]
 pub trait CursorRepository: Send + Sync {
     async fn find(&self) -> Result<Option<Cursor>, StoreError>;
     async fn put(&self, cursor: &Cursor) -> Result<(), StoreError>;
@@ -127,6 +123,7 @@ pub trait ListingRepository: Send + Sync {
         task: TaskId,
         number: ListingNumber,
     ) -> Result<Option<Listing>, StoreError>;
+    async fn find_item(&self, task: TaskId, item: ItemId) -> Result<Option<Listing>, StoreError>;
     async fn next_number(&self, task: TaskId) -> Result<ListingNumber, StoreError>;
     async fn count_by_order(
         &self,
@@ -138,6 +135,23 @@ pub trait ListingRepository: Send + Sync {
         number: ListingNumber,
         mark: Option<Mark>,
     ) -> Result<(), StoreError>;
+}
+
+#[async_trait]
+pub trait PurchaseRepository: Send + Sync {
+    async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError>;
+}
+
+// kinds are looked up once for everybody: they belong to no task
+#[async_trait]
+pub trait KindRepository: Send + Sync {
+    async fn find(&self, name: &KindName) -> Result<Option<Kind>, StoreError>;
+    async fn all(&self) -> Result<Vec<Kind>, StoreError>;
+}
+
+#[async_trait]
+pub trait CheckRepository: Send + Sync {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<Check>, StoreError>;
 }
 
 #[async_trait]
@@ -176,6 +190,10 @@ pub enum CommitError {
     OutdatedSearch(OrderId),
     #[error("watch {0} was changed by someone else since it was read")]
     OutdatedWatch(WatchId),
+    #[error("the purchase of task {0} was changed by someone else since it was read")]
+    OutdatedPurchase(TaskId),
+    #[error("what is known of a {} was changed by someone else since it was read", .0.as_str())]
+    OutdatedKind(KindName),
     #[error("message {} is kept already", .0.number().value())]
     KeptMessage(MessageId),
     #[error(transparent)]
@@ -190,7 +208,9 @@ impl CommitError {
             | CommitError::OutdatedSession(_)
             | CommitError::OutdatedTask(_)
             | CommitError::OutdatedSearch(_)
-            | CommitError::OutdatedWatch(_) => true,
+            | CommitError::OutdatedWatch(_)
+            | CommitError::OutdatedPurchase(_)
+            | CommitError::OutdatedKind(_) => true,
             CommitError::KeptMessage(_) | CommitError::Store(_) => false,
         }
     }

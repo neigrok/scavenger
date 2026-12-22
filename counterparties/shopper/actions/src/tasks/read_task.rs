@@ -1,3 +1,6 @@
+use shopper_domain::buying::advice::{Advised, Verdict};
+use shopper_domain::buying::purchase::Purchase;
+use shopper_domain::buying::value::Value;
 use shopper_domain::listing::Listing;
 use shopper_domain::task::{PlanMark, Task, TaskId};
 use shopper_domain::task_report::TaskReport;
@@ -14,6 +17,8 @@ pub struct TaskReading {
     pub reports: Vec<TaskReport>,
     pub listings: Vec<Listing>,
     pub watches: Vec<WatchSchedule>,
+    // none for a task that only finds something out
+    pub purchase: Option<Purchase>,
 }
 
 impl TaskReading {
@@ -37,6 +42,9 @@ impl TaskReading {
                 out.push_str(&format!("\n{} {}", mark, step.text()));
             }
         }
+        if let Some(criteria) = self.purchase.as_ref().and_then(Purchase::criteria) {
+            out.push_str(&format!("\nWhat decides it:\n{}", criteria.words()));
+        }
         out.push_str("\nSearches:");
         if self.searches.is_empty() {
             out.push_str("\nnone");
@@ -45,7 +53,6 @@ impl TaskReading {
             let state = if search.is_done() { "over" } else { "open" };
             let what = match search.sought() {
                 Sought::Listings { name, .. } => format!("listings for {name}"),
-                Sought::Market { segment } => format!("market of {}", segment.json()),
                 Sought::Report { about, .. } => format!("report on {about}"),
             };
             out.push_str(&format!("\n- {}: {state}", what));
@@ -73,49 +80,91 @@ impl TaskReading {
                 if let Some(words) = report.body().words() {
                     out.push_str(&format!("\n{}", words.trim()));
                 }
-                if let Some(picks) = report.body().picks() {
-                    out.push_str(&format!("\nAdvice: {}", picks.advice()));
-                    for pick in picks.picks() {
-                        let score = pick
-                            .score()
-                            .map_or("no score".to_owned(), |s| format!("{}/100", s.value()));
-                        let price = pick.price().unwrap_or("price not said");
-                        out.push_str(&format!(
-                            "\n- #{} \"{}\", {price}, Meets your needs: {score}. {}",
-                            pick.listing().value(),
-                            pick.name(),
-                            pick.speaks_for()
-                        ));
-                        for judged in pick.judged() {
-                            out.push_str(&format!(
-                                "; {}: {} {}",
-                                judged.need().what(),
-                                judged.meets().name(),
-                                judged.why()
-                            ));
+                let Some(advice) = report.body().advice() else {
+                    continue;
+                };
+                out.push_str(&format!("\nAdvice: {}", advice.words()));
+                match advice.verdict() {
+                    Verdict::Take { lead, runner_up } => {
+                        out.push_str(&format!("\nTake {}", advised_words(lead)));
+                        if let Some(runner_up) = runner_up {
+                            out.push_str(&format!("\nNext to it {}", advised_words(runner_up)));
                         }
                     }
-                    for warning in picks.warnings() {
-                        out.push_str(&format!(
-                            "\nWarning: {} ({})",
-                            warning.text(),
-                            warning.source().url()
-                        ));
+                    Verdict::NothingYet { nearest } => {
+                        out.push_str("\nNothing is good enough yet");
+                        if let Some(nearest) = nearest {
+                            out.push_str(&format!("; the nearest is {}", advised_words(nearest)));
+                        }
                     }
-                    for passed in picks.passed_over() {
-                        let numbers = passed
-                            .listings()
-                            .iter()
-                            .map(|n| format!("#{}", n.value()))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        out.push_str(&format!("\nNot picked: {}: {numbers}", passed.why()));
+                }
+
+                let kept_out = advice.kept_out().iter();
+                let kept_out = kept_out.map(|(reason, count)| format!("{reason} ({count})"));
+                out.push_str(&format!(
+                    "\nChosen from {} offers; good enough is {} of 100. Kept out by: {}.",
+                    advice.seen(),
+                    advice.bar().value(),
+                    match kept_out.collect::<Vec<_>>().join("; ") {
+                        none if none.is_empty() => "nothing".to_owned(),
+                        reasons => reasons,
                     }
+                ));
+                if !advice.unfinished().is_empty() {
+                    let unfinished = advice.unfinished().join(", ");
+                    out.push_str(&format!(
+                        "\nThese hadn't finished looking then: {unfinished}."
+                    ));
                 }
             }
         }
         out
     }
+}
+
+fn advised_words(offer: &Advised) -> String {
+    let said = |name: &str, money: Option<String>| money.map(|money| format!("{name} {money}"));
+    let figures = [
+        said("asks", offer.price().map(ToString::to_string)),
+        said(
+            "such offers ask",
+            offer.fair_price().map(ToString::to_string),
+        ),
+        said(
+            "loses in a year",
+            offer.loss_a_year().map(ToString::to_string),
+        ),
+        said(
+            "costs in a year",
+            offer.cost_a_year().map(ToString::to_string),
+        ),
+    ];
+    let figures = figures.into_iter().flatten().collect::<Vec<_>>().join(", ");
+
+    let place = offer.place();
+    let parts = place.parts().iter().map(|part| {
+        let value = part.known().map(|known| known.value());
+        let value = value.map_or("nobody says".to_owned(), Value::to_string);
+
+        format!("{} {value}", part.variable())
+    });
+    let unsaid = place.unsaid().iter().map(ToString::to_string);
+    let to_find_out = unsaid.chain(place.doubts().iter().cloned()).collect::<Vec<_>>();
+    let to_find_out = match to_find_out.as_slice() {
+        [] => String::new(),
+        open => format!(" Still to find out: {}.", open.join("; ")),
+    };
+    let against = offer.speaks_against().map(|against| format!(" Against it: {against}."));
+
+    format!(
+        "#{} \"{}\", {}/100: {figures}. For it: {}.{} It has: {}.{to_find_out}",
+        offer.listing().value(),
+        offer.name(),
+        offer.score().value(),
+        offer.speaks_for(),
+        against.unwrap_or_default(),
+        parts.collect::<Vec<_>>().join(", ")
+    )
 }
 
 pub struct ReadTask<'a> {
@@ -135,12 +184,14 @@ impl<'a> ReadTask<'a> {
         let reports = self.tables.reports.by_task(id).await?;
         let listings = self.tables.listings.by_task(id).await?;
         let watches = self.tables.schedules.by_task(id).await?;
+        let purchase = self.tables.bought.purchases.find(id).await?;
         Ok(Some(TaskReading {
             task,
             searches,
             reports,
             listings,
             watches,
+            purchase,
         }))
     }
 }

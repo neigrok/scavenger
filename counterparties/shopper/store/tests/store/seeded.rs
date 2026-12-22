@@ -1,4 +1,6 @@
+use shopper_actions::purchases::PurchaseTables;
 use shopper_actions::repositories::Batches;
+use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::due::DueTasks;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::message::{MessageId, MessageNumber};
@@ -7,9 +9,55 @@ use shopper_domain::people::{Person, TelegramId};
 use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId};
 use shopper_store::Database;
+use shopper_store::checks::CheckStore;
+use shopper_store::kinds::KindStore;
+use shopper_store::listings::ListingStore;
+use shopper_store::purchases::PurchaseStore;
+use shopper_store::task_reports::TaskReportStore;
+use shopper_store::task_searches::TaskSearchStore;
+use shopper_store::tasks::TaskStore;
+use shopper_store::watch_schedules::WatchScheduleStore;
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use uuid::Uuid;
+
+// what a task is worked with, for its tables to borrow
+pub struct TaskStores {
+    pub tasks: TaskStore,
+    pub searches: TaskSearchStore,
+    pub listings: ListingStore,
+    pub reports: TaskReportStore,
+    pub schedules: WatchScheduleStore,
+    pub purchases: PurchaseStore,
+    pub kinds: KindStore,
+    pub checks: CheckStore,
+}
+
+impl TaskStores {
+    pub fn new(database: &Database) -> Self {
+        Self {
+            tasks: database.tasks(),
+            searches: database.task_searches(),
+            listings: database.listings(),
+            reports: database.task_reports(),
+            schedules: database.watch_schedules(),
+            purchases: database.purchases(),
+            kinds: database.kinds(),
+            checks: database.checks(),
+        }
+    }
+
+    pub fn tables(&self) -> TaskTables<'_> {
+        TaskTables::new(
+            &self.tasks,
+            &self.searches,
+            &self.listings,
+            &self.reports,
+            &self.schedules,
+            PurchaseTables::new(&self.purchases, &self.kinds, &self.checks),
+        )
+    }
+}
 
 // a database in a folder of its own, with John Doe, their chat and one task told its brief
 pub struct Seeded {

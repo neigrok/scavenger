@@ -67,32 +67,37 @@ impl TaskAgent for LlmTask<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
+    use std::collections::{BTreeMap, VecDeque};
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use counterparty::placing::ids::ClientId;
     use counterparty::placing::port::Connection;
     use counterparty::placing::testing::FakeBroker;
-    use llm::LlmError;
     use llm::conversation::{
         Block, Calls, Conversation, JournalError, Message, Reply, ServerTool, Talker, Tool,
         ToolCall,
     };
+    use llm::{Llm, LlmError, Prompt};
     use serde_json::json;
     use serde_json::value::RawValue;
     use shopper_actions::repositories::{Batches, TaskRepository};
-    use shopper_actions::tasks::TaskTables;
     use shopper_actions::tasks::task_agent::TaskAgent;
     use shopper_actions::testing::FakeErrands;
+    use shopper_domain::batch::{Batch, Write};
+    use shopper_domain::buying::offer::{Currency, Money, Offer};
+    use shopper_domain::buying::value::Number;
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
+    use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::{Person, TelegramId};
+    use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::session::{Session, SessionId};
     use shopper_domain::task::{PlanMark, Task, TaskId, TaskState};
     use time::macros::datetime;
 
     use super::*;
+    use crate::llm_checker::LlmChecker;
     use crate::skills::Skills;
     use crate::task_tools::{TaskBackend, TaskTools};
 
@@ -122,12 +127,21 @@ mod tests {
         }
     }
 
+    struct FindsNothing;
+
+    #[async_trait]
+    impl Llm for FindsNothing {
+        async fn answer(&self, _: &Prompt) -> Result<String, LlmError> {
+            Ok(r#"{"corrections":[],"doubts":["Only one photo"]}"#.to_owned())
+        }
+    }
+
     fn raw(json: &str) -> Box<RawValue> {
         RawValue::from_string(json.to_owned()).unwrap()
     }
 
     #[tokio::test]
-    async fn a_task_keeps_its_plan_and_reports_and_then_ends_its_turn_with_a_note() {
+    async fn a_task_that_buys_plans_sets_criteria_has_the_lead_read_whole_and_advises_it() {
         let store = FakeErrands::new();
         let folder = tempfile::tempdir().unwrap();
         let skills = Arc::new(Skills::load(folder.path()).unwrap());
@@ -150,9 +164,25 @@ mod tests {
             john.telegram(),
             "edition",
         );
-        let mut batch = shopper_domain::batch::Batch::new();
-        batch.write(shopper_domain::batch::Write::NewTask(task.clone()));
+
+        let shop = CounterpartyId::new("big-shop");
+        let place = FindingPlace::new(OrderId::new(uuid::Uuid::from_u128(2)), 1);
+        let price = Money::new(Number::new(60000.0), Currency::new("AED"));
+        let camry = Listing::new(
+            task.id(),
+            ListingNumber::new(1),
+            ItemId::found(&shop, None, place),
+            shop,
+            place,
+            "Camry 2019",
+            None,
+        )
+        .with_offer(Offer::new(Some(price), BTreeMap::new()));
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(task.clone()));
+        batch.write(Write::Listing(camry));
         store.commit(&batch).await.unwrap();
+
         let blocks = json!([{ "type": "text", "text": "Under 80k" }]).to_string();
         let entries = vec![Entry::new(
             session.id(),
@@ -167,7 +197,21 @@ mod tests {
                 "plan",
                 raw(r#"{"steps":[{"text":"Look for Camrys","mark":"done"}]}"#),
             ),
-            ToolCall::new("c2", "report", raw(r#"{"words":"A 2019 Camry for 60k."}"#)),
+            ToolCall::new(
+                "c2",
+                "set_criteria",
+                raw(
+                    r#"{"currency":"AED","limits":[],"wishes":[{"variable":"price","weight":10,"nothing":80000,"full":40000,"why":"to spend less"}],"alike":["kind"],"price_drivers":[],"yearly_costs":[],"held_years":1,"bar":50}"#,
+                ),
+            ),
+            ToolCall::new("c3", "check_finalists", raw("{}")),
+            ToolCall::new(
+                "c4",
+                "advise",
+                raw(
+                    r#"{"words":"Take the Camry.","lead":{"listing":1,"name":"Camry 2019","speaks_for":"It is cheap."}}"#,
+                ),
+            ),
         ];
         let reply = Ok(Reply::new(calls.iter().cloned().map(Block::Call).collect()));
         let talk = Talk::new(
@@ -179,12 +223,12 @@ mod tests {
             }),
             20,
         );
-        let tables = TaskTables::new(&store, &store, &store, &store, &store);
+        let checker = LlmChecker::new(&FindsNothing);
         let tools = TaskTools::new(TaskBackend {
-            tables,
+            tables: store.tables(),
             batches: &store,
-            markets: &store,
             broker: &broker,
+            checker: &checker,
             skills,
             sessions: shopper_actions::sessions::SessionTables::new(&store, &store, &store, &store),
         });
@@ -199,7 +243,12 @@ mod tests {
         assert_eq!(kept.plan().steps()[0].mark(), PlanMark::Done);
         let reports = store.reports().await;
         assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].body().words(), Some("A 2019 Camry for 60k."));
+        let advice = reports[0].body().advice().unwrap();
+        let lead = advice.offers()[0];
+        assert_eq!(advice.words(), "Take the Camry.");
+        assert_eq!((lead.name(), lead.score().value()), ("Camry 2019", 50));
+        assert_eq!(lead.place().doubts(), ["Only one photo"]);
+
         let notices = store.notices().await;
         assert_eq!(notices.len(), 1);
         assert_eq!(

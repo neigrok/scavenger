@@ -1,12 +1,14 @@
 use shopper_domain::batch::{Batch, Write};
+use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::message::MessageId;
 use shopper_domain::notice::NewNotice;
 use shopper_domain::people::Person;
 use shopper_domain::session::{Session, SessionId};
-use shopper_domain::task::Task;
+use shopper_domain::task::{Task, TaskId};
 use time::OffsetDateTime;
 
-use crate::repositories::{Batches, StoreError, TaskRepository};
+use crate::repositories::{Batches, StoreError};
+use crate::tasks::TaskTables;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartTaskError {
@@ -14,8 +16,22 @@ pub enum StartTaskError {
     BlankTitle,
     #[error("a task needs a brief")]
     BlankBrief,
+    #[error(
+        "they are buying these already:\n{}\nIf it is one of them, tell that task with tell_task: it keeps all it found and \
+         learnt. If it is another thing, start it with the ids of all of these in apart_from",
+        .0.iter().map(Task::line).collect::<Vec<_>>().join("\n")
+    )]
+    BuyingAlready(Vec<Task>),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+// what a task is started for
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Aim {
+    FindOut,
+    // a thing to buy, other than those these tasks buy
+    Buy { apart_from: Vec<TaskId> },
 }
 
 #[derive(Debug)]
@@ -25,15 +41,15 @@ pub enum Started {
 }
 
 pub struct StartTask<'a> {
-    tasks: &'a dyn TaskRepository,
+    tables: TaskTables<'a>,
     batches: &'a dyn Batches,
     edition: String,
 }
 
 impl<'a> StartTask<'a> {
-    pub fn new(tasks: &'a dyn TaskRepository, batches: &'a dyn Batches, edition: &str) -> Self {
+    pub fn new(tables: TaskTables<'a>, batches: &'a dyn Batches, edition: &str) -> Self {
         Self {
-            tasks,
+            tables,
             batches,
             edition: edition.to_owned(),
         }
@@ -48,6 +64,7 @@ impl<'a> StartTask<'a> {
         asked: MessageId,
         title: &str,
         brief: &str,
+        aim: &Aim,
         now: OffsetDateTime,
     ) -> Result<Started, StartTaskError> {
         let title = title.trim();
@@ -60,9 +77,22 @@ impl<'a> StartTask<'a> {
         }
 
         let id = super::task_id(chat, call_id);
-        if let Some(before) = self.tasks.find(id).await? {
+        if let Some(before) = self.tables.tasks.find(id).await? {
             return Ok(Started::Before(before));
         }
+
+        let is_bought = match aim {
+            Aim::FindOut => false,
+            Aim::Buy { apart_from } => {
+                let mut buying = self.buying(person).await?;
+                if !buying.iter().all(|task| apart_from.contains(&task.id())) {
+                    buying.retain(|task| !apart_from.contains(&task.id()));
+                    return Err(StartTaskError::BuyingAlready(buying));
+                }
+
+                true
+            }
+        };
 
         let task = Task::new(id, person.telegram(), title, brief, asked).asked_at(now);
         let session =
@@ -72,11 +102,28 @@ impl<'a> StartTask<'a> {
         batch.write(Write::NewTask(task.clone()));
         batch.write(Write::NewSession(session));
         batch.write(Write::Notice(notice));
+        if is_bought {
+            batch.write(Write::NewPurchase(Purchase::new(id)));
+        }
         self.batches
             .commit(&batch)
             .await
             .map_err(|error| StoreError::new("start a task", &error.to_string()))?;
         Ok(Started::New(task))
+    }
+
+    // what they are still after: a task that advised once is told what was wrong with it, and advises anew
+    async fn buying(&self, person: &Person) -> Result<Vec<Task>, StoreError> {
+        let mut buying = Vec::new();
+
+        for task in self.tables.tasks.of_person(person.telegram(), true).await? {
+            let is_bought = self.tables.bought.purchases.find(task.id()).await?.is_some();
+            if is_bought && !task.state().is_over() {
+                buying.push(task);
+            }
+        }
+
+        Ok(buying)
     }
 }
 
@@ -90,6 +137,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::repositories::SessionRepository;
     use crate::testing::FakeErrands;
 
     #[tokio::test]
@@ -98,9 +146,12 @@ mod tests {
         let john = Person::new("John Doe", TelegramId::new(100));
         let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
         let now = datetime!(2026-12-22 10:00 UTC);
-        let start = StartTask::new(&store, &store, "edition");
+        let start = StartTask::new(store.tables(), &store, "edition");
         let chat = SessionId::chat(john.telegram());
 
+        let aim = Aim::Buy {
+            apart_from: Vec::new(),
+        };
         let first = start
             .run(
                 chat,
@@ -109,6 +160,7 @@ mod tests {
                 asked,
                 " A family car ",
                 " Under 80k ",
+                &aim,
                 now,
             )
             .await
@@ -121,6 +173,7 @@ mod tests {
                 asked,
                 "A family car",
                 "Under 80k",
+                &aim,
                 now,
             )
             .await
@@ -142,14 +195,88 @@ mod tests {
         assert_eq!(notices[0].kind(), NoticeKind::Words);
         assert_eq!(notices[0].text(), "Under 80k");
         assert_eq!(notices[0].session(), SessionId::task(task.id().uuid()));
-        assert_eq!(
-            crate::repositories::SessionRepository::find(&store, SessionId::task(task.id().uuid()))
-                .await
-                .unwrap()
-                .unwrap()
-                .edition(),
-            "edition"
-        );
+        let session = SessionRepository::find(&store, SessionId::task(task.id().uuid())).await;
+        assert_eq!(session.unwrap().unwrap().edition(), "edition");
         assert_eq!(store.tasks().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_thing_being_bought_is_told_to_its_task_unless_the_new_one_is_said_to_be_another() {
+        let store = FakeErrands::new();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
+        let now = datetime!(2026-12-22 10:00 UTC);
+        let start = StartTask::new(store.tables(), &store, "edition");
+        let chat = SessionId::chat(john.telegram());
+        let buying = |apart_from: Vec<TaskId>| Aim::Buy { apart_from };
+
+        let car = start
+            .run(
+                chat,
+                "call-1",
+                &john,
+                asked,
+                "A car",
+                "Small",
+                &buying(Vec::new()),
+                now,
+            )
+            .await
+            .unwrap();
+        let Started::New(car) = car else {
+            panic!("the car's task was started before");
+        };
+        let refused = start
+            .run(
+                chat,
+                "call-2",
+                &john,
+                asked,
+                "Another car",
+                "Safe",
+                &buying(Vec::new()),
+                now,
+            )
+            .await
+            .map_err(|error| error.to_string());
+        start
+            .run(
+                chat,
+                "call-3",
+                &john,
+                asked,
+                "How safe is it",
+                "Look",
+                &Aim::FindOut,
+                now,
+            )
+            .await
+            .unwrap();
+        start
+            .run(
+                chat,
+                "call-4",
+                &john,
+                asked,
+                "A sofa",
+                "Grey",
+                &buying(vec![car.id()]),
+                now,
+            )
+            .await
+            .unwrap();
+
+        let tasks = store.tasks().await;
+        let titles = tasks.iter().map(Task::title).collect::<Vec<_>>();
+        assert_eq!(titles, ["A car", "How safe is it", "A sofa"]);
+        assert_eq!(
+            refused.err(),
+            Some(format!(
+                "they are buying these already:\n- {} \"A car\": working\nIf it is one of them, tell that task with \
+                 tell_task: it keeps all it found and learnt. If it is another thing, start it with the ids of all of \
+                 these in apart_from",
+                car.id()
+            ))
+        );
     }
 }

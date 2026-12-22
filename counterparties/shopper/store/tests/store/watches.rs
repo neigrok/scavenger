@@ -1,4 +1,3 @@
-use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::tell_task::TellTask;
 use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_domain::batch::Write;
@@ -9,7 +8,7 @@ use time::Duration;
 use time::macros::datetime;
 use uuid::Uuid;
 
-use crate::seeded::Seeded;
+use crate::seeded::{Seeded, TaskStores};
 
 #[tokio::test]
 async fn a_watching_task_is_due_once_new_listings_wake_it_or_its_person_tells_it_something() {
@@ -38,16 +37,15 @@ async fn a_watching_task_is_due_once_new_listings_wake_it_or_its_person_tells_it
     );
     woken.write(Write::Listing(camry)).await;
 
-    let tasks = woken.database.tasks();
-    let searches = woken.database.task_searches();
-    let listings = woken.database.listings();
-    let reports = woken.database.task_reports();
-    let schedules = woken.database.watch_schedules();
-    let tables = TaskTables::new(&tasks, &searches, &listings, &reports, &schedules);
-    WakeWatches::new(tables, &woken.database.people(), &woken.database.batches())
-        .run(now)
-        .await
-        .unwrap();
+    let stores = TaskStores::new(&woken.database);
+    WakeWatches::new(
+        stores.tables(),
+        &woken.database.people(),
+        &woken.database.batches(),
+    )
+    .run(now)
+    .await
+    .unwrap();
     assert_eq!(woken.due().await, [woken.task.id()]);
 
     TellTask::new(&told.database.tasks(), &told.database.batches())

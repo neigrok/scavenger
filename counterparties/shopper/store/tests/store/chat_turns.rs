@@ -6,7 +6,6 @@ use shopper_actions::sessions::SessionTables;
 use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
 use shopper_actions::sessions::journal::restored;
 use shopper_actions::sessions::take_turn::TakeTurn;
-use shopper_actions::tasks::TaskTables;
 use shopper_domain::batch::Write;
 use shopper_domain::entry::Entry;
 use shopper_domain::memory::Fact;
@@ -17,7 +16,7 @@ use shopper_domain::task::Task;
 use time::macros::datetime;
 use tokio::sync::Mutex;
 
-use crate::seeded::Seeded;
+use crate::seeded::{Seeded, TaskStores};
 
 struct CutOffInATool {
     transcripts: Mutex<Vec<Vec<&'static str>>>,
@@ -51,7 +50,7 @@ impl ChatAgent for CutOffInATool {
         self.transcripts.lock().await.push(transcript);
 
         let input = RawValue::from_string("{}".to_owned()).unwrap();
-        let call = Block::Call(ToolCall::new("c1", "show_picks", input));
+        let call = Block::Call(ToolCall::new("c1", "show_advice", input));
         journal.keep(&Message::Model(Reply::new(vec![call]))).await.unwrap();
 
         Err(AgentError::new("the turn ran past its 120 s").into())
@@ -67,11 +66,7 @@ async fn a_chapter_left_with_a_call_nobody_answered_is_followed_by_a_new_one_fro
     let entries = database.entries();
     let notices = database.notices();
     let facts = database.facts();
-    let tasks = database.tasks();
-    let searches = database.task_searches();
-    let listings = database.listings();
-    let reports = database.task_reports();
-    let schedules = database.watch_schedules();
+    let stores = TaskStores::new(database);
     let messages = database.messages();
     let answers = database.answers();
     let batches = database.batches();
@@ -80,7 +75,7 @@ async fn a_chapter_left_with_a_call_nobody_answered_is_followed_by_a_new_one_fro
     };
     let take_turn = TakeTurn::new(
         SessionTables::new(&sessions, &entries, &notices, &facts),
-        TaskTables::new(&tasks, &searches, &listings, &reports, &schedules),
+        stores.tables(),
         &messages,
         &answers,
         &batches,

@@ -1,10 +1,14 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{CommitError, ListingRepository, StoreError};
+use shopper_domain::buying::offer::Offer;
 use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::task::TaskId;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
+
+use crate::buying_documents::OfferDocument;
+use crate::documents::{read, written};
 
 pub struct ListingStore {
     pool: SqlitePool,
@@ -15,13 +19,16 @@ impl ListingStore {
         Self { pool }
     }
 
-    pub async fn insert(
+    // a thing found again is kept as it is now, under its number and with its person's mark
+    pub async fn put(
         connection: &mut SqliteConnection,
         listing: &Listing,
     ) -> Result<(), CommitError> {
         sqlx::query(
-            "INSERT INTO listings (task, number, item_key, counterparty, order_id, slot, title, url, mark) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, item_key) DO NOTHING",
+            "INSERT INTO listings (task, number, item_key, counterparty, order_id, slot, title, url, offer, mark) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, item_key) DO UPDATE SET \
+             order_id = excluded.order_id, slot = excluded.slot, title = excluded.title, url = excluded.url, \
+             offer = excluded.offer",
         )
         .bind(listing.task().to_string())
         .bind(i64::from(listing.number().value()))
@@ -31,6 +38,7 @@ impl ListingStore {
         .bind(listing.place().slot() as i64)
         .bind(listing.title())
         .bind(listing.url())
+        .bind(written(&OfferDocument::from(listing.offer()))?)
         .bind(listing.mark().map(|mark| match mark {
             Mark::Liked => "liked",
             Mark::Disliked => "disliked",
@@ -52,6 +60,7 @@ struct ListingRow {
     slot: i64,
     title: String,
     url: Option<String>,
+    offer: String,
     mark: Option<String>,
 }
 
@@ -83,7 +92,8 @@ impl ListingRow {
             &self.title,
             self.url.as_deref(),
             mark,
-        ))
+        )
+        .with_offer(Offer::from(read::<OfferDocument>(&self.offer)?)))
     }
 }
 
@@ -112,6 +122,18 @@ impl ListingRepository for ListingStore {
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|error| StoreError::new("find a listing", &error.to_string()))?;
+        row.map(ListingRow::listing).transpose()
+    }
+
+    async fn find_item(&self, task: TaskId, item: ItemId) -> Result<Option<Listing>, StoreError> {
+        let row = sqlx::query_as::<_, ListingRow>(
+            "SELECT * FROM listings WHERE task = ? AND item_key = ?",
+        )
+        .bind(task.to_string())
+        .bind(item.uuid().to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("find a listing", &error.to_string()))?;
         row.map(ListingRow::listing).transpose()
     }
 

@@ -201,7 +201,7 @@ mod tests {
         );
         let broker = counterparty::placing::testing::FakeBroker::new(connection, Vec::new());
         let press_button = PressButton::new(
-            crate::tasks::TaskTables::new(&store, &store, &store, &store, &store),
+            store.tables(),
             &store,
             &store,
             &store,

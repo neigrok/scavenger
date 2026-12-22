@@ -81,11 +81,11 @@ pub enum Delivery {
     Refused,
 }
 
-// one listing of a task shown as a message of its own, after an answer's words: as a pick with how it was judged, or as
-// it was found
+// one listing of a task shown as a message of its own, after an answer's words: as it was advised, with how it was judged,
+// or as it was found
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Showing {
-    Pick(TaskId, ListingNumber),
+    Advised(TaskId, ListingNumber),
     Listing(TaskId, ListingNumber),
 }
 

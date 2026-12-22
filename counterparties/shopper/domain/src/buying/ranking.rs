@@ -86,6 +86,22 @@ impl Place {
     // say it is
     const HELD_BACK: f64 = 5.0;
 
+    pub fn restored(
+        listing: ListingNumber,
+        parts: Vec<Part>,
+        unsaid: Vec<Condition>,
+        doubts: Vec<String>,
+        is_checked: bool,
+    ) -> Self {
+        Self {
+            listing,
+            parts,
+            unsaid,
+            doubts,
+            is_checked,
+        }
+    }
+
     fn points(&self, without: Option<&Variable>) -> f64 {
         let parts = self.parts.iter().filter(|part| Some(part.variable()) != without);
         let (earned, weight) = parts.fold((0.0, 0.0), |(earned, weight), part| {

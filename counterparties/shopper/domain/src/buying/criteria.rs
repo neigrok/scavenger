@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::buying::condition::Condition;
 use crate::buying::offer::Currency;
 use crate::buying::value::{Number, Value, Variable};
@@ -70,6 +72,20 @@ impl Scale {
                 let grade = grades.iter().find(|(graded, _)| graded.is_same(value));
 
                 Some(grade.map_or(Score::default(), |(_, score)| *score))
+            }
+        }
+    }
+}
+
+impl fmt::Display for Scale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Scale::Even { nothing, full } => write!(f, "nothing at {nothing}, all at {full}"),
+            Scale::Graded(grades) => {
+                let grades =
+                    grades.iter().map(|(value, score)| format!("{value} {}", score.value()));
+
+                write!(f, "{}", grades.collect::<Vec<_>>().join(", "))
             }
         }
     }
@@ -246,6 +262,51 @@ impl Criteria {
             held_years,
             bar,
         })
+    }
+
+    // as they are read back to whoever sets or changes them
+    pub fn words(&self) -> String {
+        let limits = self.limits.iter().map(|limit| format!("{} ({})", limit.condition, limit.why));
+        let wishes = self.wishes.iter().map(|wish| {
+            format!(
+                "{} weighs {}: {} ({})",
+                wish.variable, wish.weight, wish.scale, wish.why
+            )
+        });
+        let listed = |lines: Vec<String>| match lines.as_slice() {
+            [] => "none".to_owned(),
+            lines => lines.join("\n- "),
+        };
+
+        format!(
+            "Limits, in {}:\n- {}\nWishes:\n- {}\nIt is good enough from {} of 100, and is kept for {} years.",
+            self.currency.as_str(),
+            listed(limits.collect()),
+            listed(wishes.collect()),
+            self.bar.value(),
+            self.held_years
+        )
+    }
+
+    // every variable an offer is judged or priced by
+    pub fn variables(&self) -> Vec<&Variable> {
+        let limits = self.limits.iter().map(|limit| limit.condition.variable());
+        let wishes = self.wishes.iter().map(|wish| &wish.variable);
+        let drivers = self.comparison.drivers.iter().map(|driver| &driver.variable);
+        let asked = limits
+            .chain(wishes)
+            .chain(&self.comparison.alike)
+            .chain(drivers)
+            .chain(&self.yearly_costs);
+
+        let mut variables = Vec::new();
+        for variable in asked {
+            if !variables.contains(&variable) {
+                variables.push(variable);
+            }
+        }
+
+        variables
     }
 
     pub fn currency(&self) -> &Currency {

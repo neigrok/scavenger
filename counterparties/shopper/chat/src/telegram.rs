@@ -3,18 +3,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId, TaskLive};
 use shopper_domain::answer::Reaction;
+use shopper_domain::buying::advice::Advice;
 use shopper_domain::listing::Listing;
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
-use shopper_domain::task_picks::ListingPicks;
 use telegram_bot::bot::{Bot, BotError};
 use telegram_bot::ids::{ChatId, MessageId as BotMessageId, PressId as BotPressId, UpdateId};
 use telegram_bot::messages::Text;
 use telegram_bot::updates::{ChatKind, Event};
 use tracing::warn;
 
-use crate::pages::{pressed_button, task_listing_page, task_page, task_pick_page};
+use crate::pages::{advised_page, pressed_button, task_listing_page, task_page};
 
 pub struct TelegramInbox {
     bot: Bot,
@@ -212,24 +212,22 @@ impl Chat for TelegramChat {
             .map_err(|e| Self::trouble(doing, e))
     }
 
-    async fn show_task_pick(
+    async fn show_advised(
         &self,
         task: &Task,
-        picks: &ListingPicks,
+        advice: &Advice,
         listing: &Listing,
         photo: Option<&Photo>,
     ) -> Result<TaskShowing, ChatError> {
-        let doing = "show a pick";
-        let picks = picks.picks();
-        let Some(index) = picks.iter().position(|pick| pick.listing() == listing.number()) else {
+        let doing = "show an advised offer";
+        let Some(offer) = advice.offer(listing.number()) else {
             return Err(ChatError::Refused {
                 doing: doing.to_owned(),
-                reason: format!("listing #{} is none of the picks", listing.number().value()),
+                reason: format!("listing #{} wasn't advised", listing.number().value()),
             });
         };
 
-        let is_last = index + 1 == picks.len();
-        let page = task_pick_page(index + 1, &picks[index], listing, photo, is_last);
+        let page = advised_page(advice, offer, listing, photo);
         let sent = self
             .bot
             .send_page(ChatId::new(task.person().value()), &page)

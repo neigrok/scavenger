@@ -3940,6 +3940,7 @@ dependencies = [
  "counterparty",
  "futures-util",
  "llm",
+ "order-content",
  "serde",
  "serde_json",
  "shopper-domain",

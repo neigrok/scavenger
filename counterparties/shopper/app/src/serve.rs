@@ -15,6 +15,7 @@ use shopper_actions::messages::hear::Hear;
 use shopper_actions::people::ask_about_waiting::AskAboutWaiting;
 use shopper_actions::people::judge_access::JudgeAccess;
 use shopper_actions::people::let_in_listed::LetInListed;
+use shopper_actions::purchases::PurchaseTables;
 use shopper_actions::sessions::SessionTables;
 use shopper_actions::sessions::chat_agent::ChatAgent;
 use shopper_actions::sessions::take_turn::TakeTurn;
@@ -22,6 +23,7 @@ use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_agent::chat_agent::LlmChat;
 use shopper_agent::chat_tools::ChatBackend;
+use shopper_agent::llm_checker::LlmChecker;
 use shopper_agent::skills::Skills;
 use shopper_agent::task_agent::LlmTask;
 use shopper_agent::task_tools::{TaskBackend, TaskTools};
@@ -46,6 +48,8 @@ const FALLBACK: &str = "claude-sonnet-5-5";
 const MOST_CALLS: usize = 20;
 const TASK_MOST_CALLS: usize = 60;
 const TASK_WORKERS: usize = 4;
+// an ad is read against what is known of it: there is little to think over, and ten are read at a time
+const CHECK_EFFORT: &str = "low";
 
 pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<(), Error> {
     let listed = settings.people()?;
@@ -77,7 +81,9 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let task_live_messages = database.task_live_messages();
     let task_showings = database.task_showings();
     let schedules = database.watch_schedules();
-    let markets = database.markets();
+    let purchases = database.purchases();
+    let kinds = database.kinds();
+    let checks = database.checks();
     let cursor = database.cursor();
 
     let stopping = CancellationToken::new();
@@ -99,7 +105,23 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let inbox = TelegramInbox::new(Bot::new(&token), account);
     let chat = TelegramChat::new(Bot::new(&token), account);
 
-    let tables = TaskTables::new(&tasks, &searches, &listings, &task_reports, &schedules);
+    let bought = PurchaseTables::new(&purchases, &kinds, &checks);
+    let tables = TaskTables::new(
+        &tasks,
+        &searches,
+        &listings,
+        &task_reports,
+        &schedules,
+        bought,
+    );
+    let checking_model = Claude::new(Config::new(
+        &llm_key,
+        &task_model,
+        FALLBACK,
+        CHECK_EFFORT,
+        8000,
+    ));
+    let checker = LlmChecker::new(&checking_model);
     let task_talk = Talk::new(
         Box::new(Claude::new(Config::new(
             &llm_key,
@@ -113,8 +135,8 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let task_tools = TaskTools::new(TaskBackend {
         tables,
         batches: &batches,
-        markets: &markets,
         broker: &broker,
+        checker: &checker,
         skills: Arc::clone(&skills),
         sessions: SessionTables::new(&sessions, &entries, &notices, &facts),
     });

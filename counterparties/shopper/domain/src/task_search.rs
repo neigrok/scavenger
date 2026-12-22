@@ -1,6 +1,5 @@
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
-use crate::market::Segment;
 use crate::report::Report;
 use crate::search::{CounterpartyId, OrderId, SearchState, Source, SourceState};
 use crate::task::TaskId;
@@ -11,9 +10,6 @@ pub enum Sought {
     Listings {
         name: String,
         terms: String,
-    },
-    Market {
-        segment: Segment,
     },
     Report {
         about: String,
@@ -26,7 +22,6 @@ impl Sought {
     pub fn name(&self) -> &str {
         match self {
             Sought::Listings { name, .. } => name,
-            Sought::Market { segment } => segment.json(),
             Sought::Report { about, .. } => about,
         }
     }
@@ -34,13 +29,13 @@ impl Sought {
     pub fn is_report(&self) -> bool {
         match self {
             Sought::Report { .. } => true,
-            Sought::Listings { .. } | Sought::Market { .. } => false,
+            Sought::Listings { .. } => false,
         }
     }
 
     pub fn reports(&self) -> &[Report] {
         match self {
-            Sought::Listings { .. } | Sought::Market { .. } => &[],
+            Sought::Listings { .. } => &[],
             Sought::Report { reports, .. } => reports,
         }
     }
@@ -61,6 +56,11 @@ pub struct TaskSearch {
 }
 
 impl TaskSearch {
+    // a source that hasn't said by then whether it looks, or has only failed so far, isn't waited for
+    const ANSWERS_WITHIN: Duration = Duration::minutes(3);
+    // the slowest look at a whole market takes under six minutes
+    const LOOKS_WITHIN: Duration = Duration::minutes(10);
+
     pub fn new(order: OrderId, task: TaskId, sought: Sought, placed_at: OffsetDateTime) -> Self {
         Self {
             order,
@@ -236,9 +236,7 @@ impl TaskSearch {
                     reports,
                 }
             }
-            other @ (Sought::Listings { .. } | Sought::Market { .. } | Sought::Report { .. }) => {
-                other
-            }
+            other @ (Sought::Listings { .. } | Sought::Report { .. }) => other,
         };
 
         Self {
@@ -270,11 +268,74 @@ impl TaskSearch {
         matches!(self.state, SearchState::Due | SearchState::Open)
     }
 
+    // whether each source has looked, or had its time: what was found is all there is, or says who is missing
+    pub fn is_over(&self, now: OffsetDateTime) -> bool {
+        let age = now - self.placed_at;
+        let is_awaited = |source: &Source| match source.state() {
+            SourceState::Looking => age < Self::LOOKS_WITHIN,
+            SourceState::Asked | SourceState::Failing { .. } => age < Self::ANSWERS_WITHIN,
+            SourceState::Done | SourceState::NotForThis { .. } => false,
+        };
+
+        match self.state {
+            SearchState::Due => age >= Self::ANSWERS_WITHIN,
+            SearchState::Open => !self.sources.iter().any(is_awaited),
+            SearchState::Closed | SearchState::Failed => true,
+        }
+    }
+
     pub fn is_done(&self) -> bool {
         match self.state {
             SearchState::Due => false,
             SearchState::Open => self.sources.iter().all(Source::is_done),
             SearchState::Closed | SearchState::Failed => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn a_search_is_over_once_each_source_has_looked_or_had_its_time() {
+        let placed_at = datetime!(2026-01-01 10:00 UTC);
+        let big_shop = CounterpartyId::new("big-shop");
+        let small_shop = CounterpartyId::new("small-shop");
+        let sought = Sought::Listings {
+            name: "Grey sofa".to_owned(),
+            terms: "{}".to_owned(),
+        };
+        let asked = TaskSearch::new(
+            OrderId::new(Uuid::from_u128(1)),
+            TaskId::new(Uuid::from_u128(2)),
+            sought,
+            placed_at,
+        )
+        .asked(&[
+            (big_shop.clone(), "Big shop".to_owned()),
+            (small_shop.clone(), "Small shop".to_owned()),
+        ]);
+
+        let half_done = asked.clone().heard_from(&big_shop, SourceState::Done);
+        let looking = half_done.clone().heard_from(&small_shop, SourceState::Looking);
+        let failing = half_done.clone().heard_from(
+            &small_shop,
+            SourceState::Failing {
+                reason: "it is away".to_owned(),
+            },
+        );
+        let done = half_done.clone().heard_from(&small_shop, SourceState::Done);
+        let over_after = |search: &TaskSearch| {
+            [1, 4, 11].map(|minutes| search.is_over(placed_at + Duration::minutes(minutes)))
+        };
+
+        assert_eq!(over_after(&half_done), [false, true, true]);
+        assert_eq!(over_after(&looking), [false, false, true]);
+        assert_eq!(over_after(&failing), [false, true, true]);
+        assert_eq!(over_after(&done), [true, true, true]);
     }
 }

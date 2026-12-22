@@ -1,10 +1,11 @@
 use shopper_actions::chat::{Button, Photo, TaskLive};
+use shopper_domain::buying::advice::{Advice, Advised, Verdict};
+use shopper_domain::buying::criteria::Score;
+use shopper_domain::buying::dossier::{Known, Origin};
+use shopper_domain::buying::value::Variable;
 use shopper_domain::listing::{Listing, ListingNumber, Mark};
-use shopper_domain::needs::Meets;
-use shopper_domain::report::Claim;
 use shopper_domain::search::SourceState;
 use shopper_domain::task::{PlanMark, TaskState};
-use shopper_domain::task_picks::ListingPick;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use telegram_bot::messages::Button as BotButton;
 use telegram_bot::pages::{Block, Checklist, Page, Span, Task};
@@ -66,13 +67,6 @@ fn photo_block(photo: &Photo) -> Block {
     ))
 }
 
-fn source_link(claim: &Claim) -> Span {
-    Span::Link {
-        text: claim.who().to_owned(),
-        url: claim.url().to_owned(),
-    }
-}
-
 pub fn task_page(live: &TaskLive) -> Page {
     let task = &live.task;
     match task.state() {
@@ -97,7 +91,7 @@ pub fn task_page(live: &TaskLive) -> Page {
             let stop = BotButton::press("Stop watching", &button_data(Button::Unwatch));
             return Page::new()
                 .with_block(Block::plain(&format!(
-                    "{}: 🔔 watching new listings{cadence} · until {until}",
+                    "{}: 🔔 watching for a better one{cadence} · until {until}",
                     task.title()
                 )))
                 .with_block(Block::Buttons(vec![stop]));
@@ -134,7 +128,6 @@ pub fn task_page(live: &TaskLive) -> Page {
 fn search_task(search: &TaskSearch, live: &TaskLive) -> Task {
     let what = match search.sought() {
         Sought::Listings { name, .. } => name.to_owned(),
-        Sought::Market { segment } => format!("Market of {}", segment_words(segment.json())),
         Sought::Report { about, .. } => format!("What people say of {about}"),
     };
     let sources = search
@@ -160,7 +153,6 @@ fn search_task(search: &TaskSearch, live: &TaskLive) -> Task {
                     format!("{count} found")
                 }
                 (Sought::Listings { .. }, SourceState::Done) => "nothing".to_owned(),
-                (Sought::Market { .. }, SourceState::Done) => "told".to_owned(),
                 (Sought::Report { .. }, SourceState::Done) => "read".to_owned(),
                 (_, SourceState::Failing { .. }) => "trying again…".to_owned(),
                 (_, SourceState::Asked | SourceState::NotForThis { .. }) => String::new(),
@@ -175,118 +167,128 @@ fn search_task(search: &TaskSearch, live: &TaskLive) -> Task {
     Task::new(&format!("{what}: {summary}"), search.is_done())
 }
 
-fn segment_words(json: &str) -> String {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return json.to_owned();
-    };
-    let Some(want) = value.get("want").and_then(serde_json::Value::as_str) else {
-        return json.to_owned();
-    };
-    let mut details = Vec::new();
-    if let Some(constraints) = value.get("constraints").and_then(serde_json::Value::as_array) {
-        for constraint in constraints {
-            let key = constraint.get("key").and_then(serde_json::Value::as_str).unwrap_or("");
-            let op = constraint.get("op").and_then(serde_json::Value::as_str).unwrap_or("");
-            let value = constraint.get("value");
-            let written = match (key, op, value) {
-                ("year", "between", Some(serde_json::Value::Array(range))) if range.len() == 2 => {
-                    format!("{}–{}", range[0], range[1])
-                }
-                ("year", "gte", Some(v)) => format!("from {v}"),
-                ("year", "lte", Some(v)) => format!("up to {v}"),
-                (_, "eq", Some(v)) => format!("{key}: {v}"),
-                _ => String::new(),
-            };
-            if !written.is_empty() && !details.contains(&written) {
-                details.push(written);
-            }
-        }
-    }
-    let mut words = want.to_owned();
-    if !details.is_empty() {
-        words.push_str(&format!(" ({})", details.join(", ")));
-    }
-    if let Some(location) = value.get("location").and_then(serde_json::Value::as_str)
-        && !words.contains(location)
-    {
-        words.push_str(&format!(", {location}"));
-    }
-    words
+// a variable as a person reads it: "curtain_airbags" is "curtain airbags"
+fn plain_name(variable: &Variable) -> String {
+    variable.as_str().replace('_', " ")
 }
 
-pub fn task_pick_page(
-    number: usize,
-    pick: &ListingPick,
+// an offer as it was advised: what it asks beside what such offers ask, how it does on each thing the purchase is decided
+// by and whose word that is, and what is still to be found out before paying
+pub fn advised_page(
+    advice: &Advice,
+    offer: &Advised,
     listing: &Listing,
     photo: Option<&Photo>,
-    with_watch: bool,
 ) -> Page {
-    let price = match (pick.price(), pick.market()) {
-        (Some(price), Some(market)) => format!("{price} ({market})"),
-        (Some(price), None) => price.to_owned(),
-        (None, _) => "no price given".to_owned(),
+    const GOOD: u32 = 67;
+    const FAIR: u32 = 34;
+
+    let offers = advice.offers();
+    let is_last = offers.last().is_some_and(|last| last.listing() == offer.listing());
+    let role = match advice.verdict() {
+        Verdict::Take { lead, .. } if lead.listing() == offer.listing() => "Take",
+        Verdict::Take { .. } => "Next best",
+        Verdict::NothingYet { .. } => "Nearest, not good enough yet",
     };
-    let named = Block::plain(&format!("{number}. {} · {price}", pick.name()));
-    let score = pick.score().map(|s| Block::plain(&format!("Meets your needs: {}/100", s.value())));
-    let judged = pick.judged().iter().map(|judged| {
-        let mark = match judged.meets() {
-            Meets::Yes => "✓",
-            Meets::Partly => "~",
-            Meets::No => "✗",
-            Meets::Unknown => "?",
+    let price = offer.price().map_or("no price given".to_owned(), ToString::to_string);
+
+    let figures = [
+        offer.fair_price().map(|fair| format!("such offers ask {fair}")),
+        offer.loss_a_year().map(|loss| format!("loses {loss} in a year")),
+        offer.cost_a_year().map(|cost| format!("costs {cost} a year in all")),
+    ];
+    let figures = figures.into_iter().flatten().collect::<Vec<_>>();
+    let figures = (!figures.is_empty()).then(|| Block::plain(&figures.join(" · ")));
+    let score = format!(
+        "{}/100 for you, where {} is good enough",
+        offer.score().value(),
+        advice.bar().value()
+    );
+
+    let parts = offer.place().parts().iter().map(|part| {
+        let mark = match part.worth().map(Score::value) {
+            Some(GOOD..) => "✓",
+            Some(FAIR..) => "~",
+            Some(_) => "✗",
+            None => "?",
         };
-        let why = match (judged.meets(), judged.why()) {
-            (Meets::Unknown, "") => "nobody says",
-            (_, why) => why,
-        };
-        let line = match why {
-            "" => format!("{mark} {}", judged.need().what()),
-            why => format!("{mark} {}: {why}", judged.need().what()),
-        };
-        match judged.source() {
-            Some(claim) => {
-                Block::Paragraph(vec![Span::Plain(format!("{line} ")), source_link(claim)])
+        let known = part.known();
+        let value = known.map_or("nobody says".to_owned(), |known| known.value().to_string());
+        let line = format!("{mark} {}: {value}", plain_name(part.variable()));
+
+        match known.map(Known::origin) {
+            Some(Origin::Kind { source, .. }) => Block::Paragraph(vec![
+                Span::Plain(format!("{line} ")),
+                Span::Link {
+                    text: "source".to_owned(),
+                    url: source.url().to_owned(),
+                },
+            ]),
+            Some(Origin::Offer | Origin::Check { .. } | Origin::WorkedOut) | None => {
+                Block::plain(&line)
             }
-            None => Block::plain(&line),
         }
     });
-    let speaks_for = Block::plain(&format!("+ {}", pick.speaks_for()));
-    let speaks_against = pick.speaks_against().map(|a| Block::plain(&format!("− {a}")));
-    let mut buttons = Vec::new();
-    if let Some(url) = listing.url() {
-        buttons.push(BotButton::open("Open", url));
+
+    let speaks_for = Block::plain(&format!("+ {}", offer.speaks_for()));
+    let speaks_against =
+        offer.speaks_against().map(|against| Block::plain(&format!("− {against}")));
+    let unsaid = offer.place().unsaid().iter().map(|condition| {
+        let test = condition.to_string().replace('_', " ");
+        format!("the ad doesn't say: {test}")
+    });
+    let to_ask = unsaid.chain(offer.place().doubts().iter().cloned()).collect::<Vec<_>>();
+    let to_ask = (!to_ask.is_empty())
+        .then(|| Block::plain(&format!("Find out before paying: {}", to_ask.join("; "))));
+
+    let kept_out = advice.kept_out().iter().map(|(_, count)| count).sum::<usize>();
+    let mut seen = format!(
+        "Chosen from {} offers, {kept_out} of them ruled out",
+        advice.seen()
+    );
+    if !advice.unfinished().is_empty() {
+        seen.push_str(&format!(
+            ". Still looking then: {}",
+            advice.unfinished().join(", ")
+        ));
     }
-    buttons.push(BotButton::press(
-        "✅",
-        &button_data(Button::Mark {
-            listing: listing.number(),
-            mark: Mark::Liked,
-        }),
-    ));
-    buttons.push(BotButton::press(
-        "❌",
-        &button_data(Button::Mark {
-            listing: listing.number(),
-            mark: Mark::Disliked,
-        }),
-    ));
-    let watch = with_watch.then(|| {
+
+    let buttons = listing_buttons(listing);
+    let watch = is_last.then(|| {
         Block::Buttons(vec![BotButton::press(
-            "🔔 Watch for new ones",
+            "🔔 Watch for a better one",
             &button_data(Button::Watch),
         )])
     });
+
     photo
         .map(photo_block)
         .into_iter()
-        .chain([named])
-        .chain(score)
-        .chain(judged)
+        .chain([Block::plain(&format!("{role}: {} · {price}", offer.name()))])
+        .chain(figures)
+        .chain([Block::plain(&score)])
+        .chain(parts)
         .chain([speaks_for])
         .chain(speaks_against)
+        .chain(to_ask)
+        .chain(is_last.then(|| Block::plain(&seen)))
         .chain([Block::Buttons(buttons)])
         .chain(watch)
         .fold(Page::new(), Page::with_block)
+}
+
+fn listing_buttons(listing: &Listing) -> Vec<BotButton> {
+    let mark = |label: &str, mark: Mark| {
+        let button = Button::Mark {
+            listing: listing.number(),
+            mark,
+        };
+
+        BotButton::press(label, &button_data(button))
+    };
+    let open = listing.url().map(|url| BotButton::open("Open", url));
+
+    open.into_iter().chain([mark("✅", Mark::Liked), mark("❌", Mark::Disliked)]).collect()
 }
 
 pub fn task_listing_page(listing: &Listing, photo: Option<&Photo>) -> Page {
@@ -296,28 +298,13 @@ pub fn task_listing_page(listing: &Listing, photo: Option<&Photo>) -> Page {
         listing.title(),
         listing.counterparty().as_str()
     );
-    let mut buttons = Vec::new();
-    if let Some(url) = listing.url() {
-        buttons.push(BotButton::open("Open", url));
-    }
-    buttons.push(BotButton::press(
-        "✅",
-        &button_data(Button::Mark {
-            listing: listing.number(),
-            mark: Mark::Liked,
-        }),
-    ));
-    buttons.push(BotButton::press(
-        "❌",
-        &button_data(Button::Mark {
-            listing: listing.number(),
-            mark: Mark::Disliked,
-        }),
-    ));
     photo
         .map(photo_block)
         .into_iter()
-        .chain([Block::plain(&title), Block::Buttons(buttons)])
+        .chain([
+            Block::plain(&title),
+            Block::Buttons(listing_buttons(listing)),
+        ])
         .fold(Page::new(), Page::with_block)
 }
 

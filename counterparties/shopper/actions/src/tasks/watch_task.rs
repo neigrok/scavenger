@@ -195,7 +195,7 @@ mod tests {
     }
 
     fn tables<'a>(store: &'a FakeErrands) -> TaskTables<'a> {
-        TaskTables::new(store, store, store, store, store)
+        store.tables()
     }
 
     fn display_search(task: TaskId, order: OrderId, now: OffsetDateTime) -> TaskSearch {

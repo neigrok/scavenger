@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use shopper_domain::answer::Reaction;
+use shopper_domain::buying::advice::Advice;
 use shopper_domain::listing::{Listing, ListingNumber, Mark};
 use shopper_domain::message::MessageId;
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
-use shopper_domain::task_picks::ListingPicks;
 use shopper_domain::task_search::TaskSearch;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -127,10 +127,10 @@ pub trait Chat: Send + Sync {
         message: &TaskLiveMessage,
         live: &TaskLive,
     ) -> Result<(), ChatError>;
-    async fn show_task_pick(
+    async fn show_advised(
         &self,
         task: &Task,
-        picks: &ListingPicks,
+        advice: &Advice,
         listing: &Listing,
         photo: Option<&Photo>,
     ) -> Result<TaskShowing, ChatError>;

@@ -2,8 +2,10 @@ use shopper_domain::batch::{Batch, Write};
 use shopper_domain::notice::NewNotice;
 use shopper_domain::people::Person;
 use shopper_domain::session::SessionId;
+use shopper_domain::task::Task;
 use time::OffsetDateTime;
 
+use crate::purchases::read_purchase::ReadPurchase;
 use crate::repositories::{Batches, CommitError, PersonRepository, StoreError};
 use crate::tasks::TaskTables;
 
@@ -30,6 +32,7 @@ impl<'a> WakeWatches<'a> {
     pub async fn run(&self, now: OffsetDateTime) -> Result<usize, StoreError> {
         let waking = self.tables.tasks.waking_watch(now).await?;
         let mut woken = 0;
+
         for task in waking {
             let listings = self.tables.listings.by_task(task.id()).await?;
             let new = listings
@@ -38,20 +41,13 @@ impl<'a> WakeWatches<'a> {
                 .filter(|number| *number > task.watch_from())
                 .collect::<Vec<_>>();
             let newest = new.iter().copied().max().unwrap_or(task.watch_from());
-            let looked = task.clone().looked(newest);
 
             let mut batch = Batch::new();
-            batch.write(Write::ChangedTask(looked));
-            if !new.is_empty() {
+            batch.write(Write::ChangedTask(task.clone().looked(newest)));
+            if let Some(news) = self.news(&task, &new).await? {
                 let person = self.people.find(task.person()).await?;
                 let owner = person.as_ref().map_or("the shopper", Person::name);
-                let numbers =
-                    new.iter().map(|number| format!("#{number}")).collect::<Vec<_>>().join(", ");
-                let told = format!(
-                    "(Not from {owner}: new while watching: {numbers}. Read them with read_listings beside your \
-                     picks: report picks again only if something beats one of them, or report the new ones that \
-                     would do if you have no picks yet.)"
-                );
+                let told = format!("(Not from {owner}: {news})");
                 let session = SessionId::task(task.id().uuid());
                 batch.write(Write::Notice(NewNotice::progress(session, &told, now)));
             }
@@ -62,6 +58,160 @@ impl<'a> WakeWatches<'a> {
                 Err(e) => return Err(StoreError::new("wake a watch", &e.to_string())),
             }
         }
+
         Ok(woken)
+    }
+
+    // what is worth waking a task for: once it advised an offer, only another that leads past it, whether it is new or
+    // asks less than before. The ranking says so, and no model is asked
+    async fn news(&self, task: &Task, new: &[u32]) -> Result<Option<String>, StoreError> {
+        let reports = self.tables.reports.by_task(task.id()).await?;
+        let advice = reports.iter().rev().find_map(|report| report.body().advice());
+
+        if let Some(advice) = advice {
+            let reading = ReadPurchase::new(self.tables).run(task.id()).await?;
+            let Ok(ranking) = reading.ranking() else {
+                return Ok(None);
+            };
+            let Some(lead) = ranking.places().first().filter(|_| advice.is_beaten(&ranking)) else {
+                return Ok(None);
+            };
+
+            return Ok(Some(format!(
+                "{} leads now with {} of 100, past what you advised. Have the finalists checked, and advise anew if it \
+                 still leads then; if it doesn't, end your turn.",
+                reading.title(lead.listing()),
+                lead.score().value()
+            )));
+        }
+
+        if new.is_empty() {
+            return Ok(None);
+        }
+        let numbers = new.iter().map(|number| format!("#{number}")).collect::<Vec<_>>().join(", ");
+
+        Ok(Some(format!(
+            "new while watching: {numbers}. Report the ones that would do; if none would, end your turn."
+        )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
+    use shopper_domain::buying::check::{Check, Checked};
+    use shopper_domain::buying::criteria::{Comparison, Criteria, Scale, Score, Wish};
+    use shopper_domain::buying::offer::{Currency, Offer};
+    use shopper_domain::buying::purchase::Purchase;
+    use shopper_domain::buying::value::{Number, Value, Variable};
+    use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
+    use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::people::TelegramId;
+    use shopper_domain::search::{CounterpartyId, OrderId};
+    use shopper_domain::task::TaskId;
+    use shopper_domain::watch::WatchCadence;
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::purchases::advise::Advise;
+    use crate::testing::FakeErrands;
+
+    #[tokio::test]
+    async fn a_watching_purchase_is_woken_only_by_an_offer_that_leads_past_the_one_it_advised() {
+        let store = FakeErrands::new();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(1));
+        let now = datetime!(2026-01-01 10:00 UTC);
+        let id = TaskId::new(Uuid::from_u128(1));
+        let sofa = |number: u32, softness: f64| {
+            let shop = CounterpartyId::new("big-shop");
+            let place = FindingPlace::new(OrderId::new(Uuid::from_u128(2)), u64::from(number));
+            let item = ItemId::found(&shop, None, place);
+            let softness = (Variable::new("softness"), Value::number(softness));
+
+            Listing::new(
+                id,
+                ListingNumber::new(number),
+                item,
+                shop,
+                place,
+                "Big sofa",
+                None,
+            )
+            .with_offer(Offer::new(None, BTreeMap::from([softness])))
+        };
+        let scale = Scale::Even {
+            nothing: Number::new(0.0),
+            full: Number::new(100.0),
+        };
+        let criteria = Criteria::new(
+            Currency::new("AED"),
+            Vec::new(),
+            vec![Wish::new(Variable::new("softness"), 10, scale, "to nap on")],
+            Comparison::default(),
+            Vec::new(),
+            Number::new(1.0),
+            Score::new(70),
+        );
+
+        let first = sofa(1, 80.0);
+        let read = Checked::new(Vec::new(), Vec::new());
+        let task = Task::new(id, john.telegram(), "A sofa", "Soft", asked);
+        let purchase = Purchase::new(id).decided_by(criteria.unwrap());
+        let mut batch = Batch::new();
+        batch.write(Write::NewPerson(john));
+        batch.write(Write::NewTask(task));
+        batch.write(Write::NewPurchase(purchase));
+        batch.write(Write::Listing(first.clone()));
+        batch.write(Write::Check(Check::new(
+            id,
+            first.number(),
+            first.place(),
+            read,
+            now,
+        )));
+        store.commit(&batch).await.unwrap();
+
+        let draft = AdviceDraft {
+            words: "Take it".to_owned(),
+            lead: Some(AdvisedDraft {
+                listing: first.number(),
+                name: "Big sofa".to_owned(),
+                speaks_for: "It is soft".to_owned(),
+                speaks_against: None,
+            }),
+            runner_up: None,
+            nearest: None,
+        };
+        Advise::new(store.tables(), &store).run(id, &draft, now).await.unwrap();
+        let told = store.notices().await.len();
+
+        let reported = store.tasks().await.remove(0);
+        let watching = reported.watched(WatchCadence::Daily, now, 1).unwrap();
+        let mut batch = Batch::new();
+        batch.write(Write::ChangedTask(watching));
+        store.commit(&batch).await.unwrap();
+
+        // two looks, the first bringing a harder sofa and the second a softer one
+        let wake = WakeWatches::new(store.tables(), &store, &store);
+        let mut notices = Vec::new();
+        for (number, softness) in [(2, 75.0), (3, 95.0)] {
+            let watching = store.tasks().await.remove(0);
+            let mut batch = Batch::new();
+            batch.write(Write::Listing(sofa(number, softness)));
+            batch.write(Write::ChangedTask(watching.waking_at(now)));
+            store.commit(&batch).await.unwrap();
+
+            wake.run(now).await.unwrap();
+            let words = store.notices().await.into_iter().skip(told);
+            notices.push(words.map(|notice| notice.text().to_owned()).collect::<Vec<_>>());
+        }
+
+        let woken = "(Not from John Doe: #3 \"Big sofa\" leads now with 95 of 100, past what you advised. Have the \
+                     finalists checked, and advise anew if it still leads then; if it doesn't, end your turn.)";
+        assert_eq!(notices, [vec![], vec![woken.to_owned()]]);
     }
 }

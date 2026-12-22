@@ -1,10 +1,10 @@
+use counterparty::placing::findings::Finding;
 use counterparty::placing::ids::Seq;
 use counterparty::placing::log::{Cursor, EventKind};
 use counterparty::placing::orders::Answer;
 use counterparty::placing::port::{Broker, BrokerError};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::listing::{FindingPlace, ItemId, Listing};
-use shopper_domain::market::Market;
 use shopper_domain::search::{CounterpartyId, OrderId, SourceState};
 use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
@@ -171,10 +171,7 @@ impl<'a> FollowTasks<'a> {
                 let Some(search) = self.tables.searches.find(order).await? else {
                     return Ok(false);
                 };
-                if !search.is_open() {
-                    return Ok(true);
-                }
-                let now_from_finding = finding.envelope().observed_at();
+
                 match search.sought() {
                     Sought::Report { .. } => {
                         let report = Findings::new(self.broker).report(&finding).await?;
@@ -182,70 +179,10 @@ impl<'a> FollowTasks<'a> {
                             self.keep(search.reported(&report)).await?;
                         }
                     }
-                    Sought::Market { segment } => {
-                        if Findings::is_market(&finding) {
-                            let counterparty = CounterpartyId::new(finding.holder().as_str());
-                            let place = FindingPlace::new(order, finding.n());
-                            let market = Market::new(
-                                segment.id(),
-                                counterparty.clone(),
-                                finding.envelope().title(),
-                                place,
-                                now_from_finding,
-                            );
-                            let mut batch = Batch::new();
-                            batch.write(Write::Market(market));
-                            if let Some(updated) = self.brought(search.clone(), &counterparty) {
-                                batch.write(Write::ChangedSearch(updated));
-                            }
-                            self.batches.commit(&batch).await?;
-                        }
-                    }
                     Sought::Listings { .. } => {
-                        if Findings::is_market(&finding) || Findings::is_report(&finding) {
-                            return Ok(true);
+                        if !Findings::is_report(&finding) {
+                            self.take_offer(search, &finding, now).await?;
                         }
-                        let counterparty = CounterpartyId::new(finding.holder().as_str());
-                        let place = FindingPlace::new(order, finding.n());
-                        let item = ItemId::recognized(
-                            &counterparty,
-                            finding.envelope().reference(),
-                            finding.envelope().web_url(),
-                            finding.envelope().title(),
-                            place,
-                        );
-                        let number = self.tables.listings.next_number(search.task()).await?;
-                        let listing = Listing::new(
-                            search.task(),
-                            number,
-                            item,
-                            counterparty.clone(),
-                            place,
-                            finding.envelope().title(),
-                            finding.envelope().web_url(),
-                        );
-                        let is_new = self
-                            .tables
-                            .listings
-                            .by_task(search.task())
-                            .await?
-                            .iter()
-                            .all(|kept| kept.item() != item);
-                        let mut batch = Batch::new();
-                        batch.write(Write::Listing(listing));
-                        if let Some(updated) = self.brought(search.clone(), &counterparty) {
-                            batch.write(Write::ChangedSearch(updated));
-                        }
-                        let wakes_at = now + Self::GATHERS;
-                        if is_new
-                            && search.is_scheduled()
-                            && let Some(task) = self.tables.tasks.find(search.task()).await?
-                            && task.state() == TaskState::Watching
-                            && task.watch_wakes_at().is_none_or(|at| at > wakes_at)
-                        {
-                            batch.write(Write::ChangedTask(task.waking_at(wakes_at)));
-                        }
-                        self.batches.commit(&batch).await?;
                     }
                 }
                 Ok(true)
@@ -306,9 +243,62 @@ impl<'a> FollowTasks<'a> {
         }
     }
 
-    fn brought(&self, search: TaskSearch, counterparty: &CounterpartyId) -> Option<TaskSearch> {
-        let next = search.clone().brought_by(counterparty);
-        (next.version() != search.version()).then_some(next)
+    // an offer is kept as it is told now, whether its search is over or not: one found before may have changed its price
+    async fn take_offer(
+        &self,
+        search: TaskSearch,
+        finding: &Finding,
+        now: OffsetDateTime,
+    ) -> Result<(), FollowTasksError> {
+        let envelope = finding.envelope();
+        let counterparty = CounterpartyId::new(finding.holder().as_str());
+        let place = FindingPlace::new(search.order(), finding.n());
+        let item = ItemId::recognized(
+            &counterparty,
+            envelope.reference(),
+            envelope.web_url(),
+            envelope.title(),
+            place,
+        );
+        let offer = Findings::new(self.broker).offer(finding).await?;
+
+        let known = self.tables.listings.find_item(search.task(), item).await?;
+        let listing = match known.clone() {
+            Some(known) => {
+                known.delivered_again(place, envelope.title(), envelope.web_url(), offer)
+            }
+            None => Listing::new(
+                search.task(),
+                self.tables.listings.next_number(search.task()).await?,
+                item,
+                counterparty.clone(),
+                place,
+                envelope.title(),
+                envelope.web_url(),
+            )
+            .with_offer(offer),
+        };
+        let is_news = known.as_ref() != Some(&listing);
+
+        let mut batch = Batch::new();
+        if is_news {
+            batch.write(Write::Listing(listing));
+        }
+        let brought = search.clone().brought_by(&counterparty);
+        if search.is_open() && brought.version() != search.version() {
+            batch.write(Write::ChangedSearch(brought));
+        }
+        let wakes_at = now + Self::GATHERS;
+        if is_news
+            && search.is_scheduled()
+            && let Some(task) = self.tables.tasks.find(search.task()).await?
+            && task.state() == TaskState::Watching
+            && task.watch_wakes_at().is_none_or(|at| at > wakes_at)
+        {
+            batch.write(Write::ChangedTask(task.waking_at(wakes_at)));
+        }
+
+        Ok(self.batches.commit(&batch).await?)
     }
 
     async fn keep(&self, search: TaskSearch) -> Result<(), CommitError> {

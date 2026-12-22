@@ -74,6 +74,18 @@ impl KindName {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum KindError {
+    #[error("a kind needs a name")]
+    Nameless,
+    #[error(
+        "\"{0}\" says of no offer whether it is one: say what its offers have in common, as their kind and years"
+    )]
+    CoversAll(String),
+    #[error("\"{0}\" is an offer's own, or worked out from it: it is no fact of its kind")]
+    NoFact(Variable),
+}
+
 // a model, a trim or a generation: which offers it covers, and what is true of every one of them, each fact with who says
 // so. It is looked up once and kept from one purchase to the next
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,13 +97,31 @@ pub struct Kind {
 }
 
 impl Kind {
-    pub fn new(name: KindName, covers: Vec<Condition>, facts: Vec<KindFact>) -> Self {
-        Self {
+    pub fn new(
+        name: KindName,
+        covers: Vec<Condition>,
+        facts: Vec<KindFact>,
+    ) -> Result<Self, KindError> {
+        if name.key().is_empty() {
+            return Err(KindError::Nameless);
+        }
+        if covers.is_empty() {
+            return Err(KindError::CoversAll(name.0));
+        }
+        let own = facts.iter().map(KindFact::variable).find(|variable| {
+            variable.is_worked_out()
+                || [Variable::PRICE, Variable::KIND].contains(&variable.as_str())
+        });
+        if let Some(variable) = own {
+            return Err(KindError::NoFact(variable.clone()));
+        }
+
+        Ok(Self {
             name,
             covers,
             facts,
             version: 1,
-        }
+        })
     }
 
     pub fn restored(
@@ -108,8 +138,9 @@ impl Kind {
         }
     }
 
-    // a variable learnt again is told as it was learnt last
-    pub fn learned(self, covers: Vec<Condition>, facts: Vec<KindFact>) -> Self {
+    // the same kind looked up again: a variable learnt anew is told as it was learnt last
+    pub fn learned(self, anew: Kind) -> Self {
+        let Kind { covers, facts, .. } = anew;
         let kept = self
             .facts
             .into_iter()

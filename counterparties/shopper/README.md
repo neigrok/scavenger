@@ -1,9 +1,10 @@
 # Shopper
 
 A Telegram bot for a few people: one chat agent answers questions and starts background tasks for things to buy or find
-out. The chat agent talks to the person; each task has its own transcript and brief, searches listings, markets and the
-open web, waits for results, and reports back to the chat agent. Picks are judged on the brief's needs and scored by the
-domain, and a task can be watched for new listings on a schedule.
+out. The chat agent talks to the person; each task has its own transcript and brief, searches listings and the open web,
+waits for results, and reports back to the chat agent. A task that buys finds out what decides the purchase and what is
+true of the offers; the domain ranks every offer by that, and the task advises the one that leads. A task can be watched
+for a better offer on a schedule.
 
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `shopper`.
 It places orders and never takes them, so it never registers.
@@ -11,10 +12,41 @@ It places orders and never takes them, so it never registers.
 ```
  person ◄──► chat agent ── start / tell / stop / read / watch ──► task ──► searches at the broker
                  ▲                                                 │
-                 │◄──────────── report / picks ────────────────────┘
+                 │◄──────────── report / advice ───────────────────┘
                  │
           sessions · chapters · facts · tools
 ```
+
+## How a purchase is decided
+
+The agent never picks an offer. It writes down two things, criteria and facts, and the domain works out the rest, over
+every offer found and again whenever either changes.
+
+```
+ offers, as their counterparties tell them ─┐
+ kinds: facts looked up once, with sources ─┼─► dossiers ─► fair prices ─► ranking ─► advice
+ checks: ads read whole by a sceptic ───────┘                  ▲              ▲
+                                                               └── criteria ──┘
+```
+
+- **Offers** come in typed values ([offers.md](../../docs/offers.md)), whatever the source. One found again is kept as it
+  is told now, under its number.
+- **Criteria** are limits, which rule an offer out, and wishes, each a variable with a weight and a scale. They say as
+  well which offers' prices are read against each other, what moves a price among those, how long the thing is kept, and
+  from what score an offer is good enough: the bar.
+- **Kinds** hold what is true of every offer of a model, trim or generation, each fact with the page that says so, which
+  the task must have read. They belong to nobody's purchase and are used in the next ones.
+- **Fair price** is worked out from the offers of a kind, by what moves the price among them, now and after the time it
+  is kept; or it isn't, when they are too few to tell. What follows from it are `below_fair_percent`, `loss_a_year` and
+  `cost_a_year`. An offer 25% below its fair price is taken for a doubt, not for a bargain.
+- **Ranking** holds every offer: a place with its score by part, or the limit that keeps it out. It names what nobody
+  says of the kinds in front, and which wishes the lead rests on, which is what is worth asking the person.
+- **Checks**: the leading ten are read whole by a model that sees one ad at a time and never the ranking. It corrects
+  facts, each by a quote that must be in the ad, and raises doubts; the ranking follows. The first three must have been
+  read before anything is advised.
+- **Advice** is one offer and at most one beside it, both past the bar, or that nothing is good enough yet with the one
+  that comes nearest. The agent's names for them are held to the ranking, and the figures are the shopper's own.
+- **What they say against an offer** changes the criteria or a fact, and everything is ranked anew.
 
 ## How it works
 
@@ -27,19 +59,21 @@ It places orders and never takes them, so it never registers.
   turn, and the task was not stopped or given up. What comes while a turn runs is read in the next one. Once a task has
   reported, only what it is told wakes it: what its late searches bring does not.
 - **Chat sessions** belong to a person. They answer questions from the web, remember facts about the person, start and
-  manage tasks, react, and show picks or listings. An answer goes out as a reaction, then its words, then each listing it
+  manage tasks, react, and show advice or listings. An answer goes out as a reaction, then its words, then each listing it
   shows, and what went out is kept as it goes. Their instructions stay short and general.
 - **Tasks** are started by the chat agent with a title and brief, and run in a worker pool, the person with the fewest
   open tasks first. Each has a plan shown in a live Telegram message, places searches and waits to be woken. A task
   that reports is done unless told more or watched.
-- **Searches** are listing searches, market orders and report orders. The log listener updates their sources and
-  listings; searches close when every source is done, 40 s after the last order when something was found, 3 min after it
-  when nothing was, or 90 s for a market. Closing a search wakes its task with a notice. A stopped or reported task's
+- **Searches** are listing searches and report orders. The log listener updates their sources and listings; a search
+  closes when every source is done, and otherwise 3 min after the order for a source that never answered or keeps
+  failing, and 10 min for one still looking. Closing a search wakes its task with a notice of what each source brought and
+  which didn't finish. An offer that comes later is kept all the same. A stopped or reported task's
   open orders are canceled, retried until the broker confirms.
 - **Watching** turns each of a task's listing searches into a broker schedule: it looks now and again every cadence
   (hourly, every 6 or 12 hours, or daily) for 30 days by default, 1 to 90 when asked. A watch can be set on a reported
-  task or one just started. New listings from a scheduled run wake the task after five minutes, so one look is read
-  together; it reads them beside its picks and reports again only when something beats one. Stopping, expiring or
+  task or one just started. Five minutes after a scheduled run brings something new or changed, so that one look is
+  read together, the offers are ranked with no model asked. The task is woken only when one past the bar leads over the
+  offer it advised, and it has that one checked before it advises anew. Stopping, expiring or
   failing a task ends its schedules and cancels their open runs.
 - **Chapters** are append-only transcripts. A new chapter starts, with a recap from the store, when the model,
   instructions or tools change, when a chapter passes 100K tokens, or when a chapter was left in a state the API refuses. Turn-scoped system messages use the API's
@@ -47,10 +81,12 @@ It places orders and never takes them, so it never registers.
 
 ## Rules held in code
 
-- **Picks.** `report_picks` accepts at most five listings of the task, each judged on every need the brief names; a need
-  left out is unknown. The domain computes the score and refuses a pick that fails a safety need, making it the nearest
-  miss. A source address must be one the task read: a web search result, a fetched page, a report claim, or a listing.
-  A warning without an address is refused.
+- **Advice.** `advise` takes only the offers the ranking leads with, in its order, once they were read whole; anything
+  else is refused with what the ranking says instead. To change the advice, a criterion or a fact has to change.
+- **Sources.** `note_kind` takes a fact only from an address the task read: a web search result, a fetched page, a report
+  claim, or a listing.
+- **One task for one purchase.** `start_task` for something to buy is refused while the person has another such task,
+  until the chat agent tells that task instead or says it is yet another thing.
 - **Plain words.** Markdown in the chat agent's last words breaks a stop check and it rewrites them once.
 - **Nothing left hanging.** A task that ends a turn with nothing open and nothing reported is sent back once; if it
   fails again, its last words are reported for it.
@@ -67,19 +103,23 @@ It places orders and never takes them, so it never registers.
 - **Chapter**: a part of a transcript sent to the model; recap starts the next chapter.
 - **Task**: one thing to find out or buy, worked by its own agent.
 - **Brief**: what the chat agent tells a task when it starts it: what is wanted and all that bears on it, nothing else.
-- **Search**: one order at the broker: listings, a market, or a report on what owners and testers say.
-- **Listing**: one thing on offer a task found, numbered within the task.
-- **Report**: what a task tells the chat agent: words or picks.
+- **Search**: one order at the broker: listings, or a report on what owners and testers say.
+- **Listing**: one thing on offer a task found, numbered within the task; its **offer** is what it says in typed values.
+- **Purchase**: what a task that buys decides by: its criteria.
+- **Variable**: what is measured or said of an offer, by one name wherever it comes from.
+- **Dossier**: all that is known of one offer, and whose word each thing is.
+- **Report**: what a task tells the chat agent: words or advice.
 - **Fact**: one thing the chat agent noted about its person.
 - **Skill**: a page of buyer's knowledge in `skills/`, read by name with `read_skill`.
 
 ## Tool surface
 
 **Chat agent:** `web_search`, `web_fetch`, `start_task`, `tell_task`, `stop_task`, `watch_task`, `list_tasks`,
-`read_task`, `show_picks`, `show_listings`, `react`, `remember`, `forget`, `read_skill`.
+`read_task`, `show_advice`, `show_listings`, `react`, `remember`, `forget`, `read_skill`.
 
-**Task agent:** `web_search`, `web_fetch`, `search_listings`, `read_listings`, `read_listing`, `read_market`,
-`ask_around`, `read_reports`, `plan`, `report`, `report_picks`, `read_skill`.
+**Task agent:** `web_search`, `web_fetch`, `plan`, `search_listings`, `read_variables`, `read_offers`, `read_offer`,
+`set_criteria`, `note_kind`, `rank_offers`, `check_finalists`, `advise`, `ask_around`, `read_reports`, `report`,
+`read_skill`.
 
 ## Data
 
@@ -93,11 +133,14 @@ Its own SQLite file, `data/shopper.db`:
 | `tasks` | title, brief, state, plan, watch, the message that asked, tries, when its report is due, version |
 | `searches` | a task's orders: what was sought, sources, when placed, when over, the watch it belongs to |
 | `watch_schedules` | a watched listing search: its cadence, broker schedule state and current run |
-| `listings` | a task's things found, numbered within the task, with the person's mark |
-| `reports` | a task's reports, words or picks as JSON |
+| `listings` | a task's things found, numbered within the task, with their offers and the person's mark |
+| `purchases` | what decides a buying task's purchase, version |
+| `kinds` | what was looked up of a model, trim or generation: which offers it covers, facts with sources, version |
+| `checks` | what came of reading a listing whole, as it was delivered then |
+| `reports` | a task's reports, words or advice as JSON |
 | `facts` | each person's noted facts |
 | `answers` | what a person is told: words, a reaction, listings still to show, and whether it went out |
-| `people`, `messages`, `live_messages`, `showings`, `markets`, `cursor` | access and Telegram delivery, live task messages, shown listings, kept markets, broker log position |
+| `people`, `messages`, `live_messages`, `showings`, `cursor` | access and Telegram delivery, live task messages, shown listings, broker log position |
 
 Findings and files are read from the broker, never copied. A fresh database starts with these tables; the errands'
 tables were dropped.
@@ -127,14 +170,18 @@ chat loops, the task worker pool, log follower, search closing, cancellation, wa
 ```
 counterparties/shopper/
   domain/    messages, answers, people; sessions, entries, notices; tasks and plans; searches, sources,
-             listings, markets, reports; needs, picks and score; facts; pure
-  actions/   one file per action: messages/hear; sessions/take_turn, chapter and journal; tasks/*; searches/*; watches/*; memory/*;
+             coverage, listings, reports; facts; pure
+             buying/  offers, kinds, checks and dossiers; criteria, fair prices, ranking, advice
+  domain/tests/replay/  a purchase of a car played over 1,412 real ads, held to what a careful human search chose
+  actions/   one file per action: messages/hear; sessions/take_turn, chapter and journal; tasks/*; searches/*; purchases/*;
+             watches/*; memory/*;
              log/follow_tasks; answers/send_answers; buttons/press_button; live/paint_tasks; people/*
-  agent/     chat.md and task.md; session_talk, chat_agent, task_agent; chat_tools, task_tools, budget; wire; text; recap; stop_checks; skills
+  agent/     chat.md and task.md; session_talk, chat_agent, task_agent; chat_tools, task_tools, budget; wire,
+             purchase_wire; llm_checker and checker.md; text; recap; stop_checks; skills
   skills/    one page per skill  (cars-in-the-uae, choosing-what-to-buy, judging-a-listing,
              things-for-babies, prices)
   store/     SQLite repositories, the batch that commits them together, and migrations
-  chat/      Telegram: inbox, pages, picks and listings messages
+  chat/      Telegram: inbox, pages, advice and listings messages
   app/       config, wiring, and the loops: listen, chat turns, task pool, log follow, close/cancel, paint
 ```
 
@@ -144,5 +191,5 @@ server tools, web search), `libs/operator`, `libs/telegram-bot`.
 ## Left out
 
 - A router or Telegram topics: the chat agent keeps topics apart.
-- Groups, voice, photos to models; a pick is sold or a price changes notice for shops with no price in titles.
+- Groups, voice, photos to models; a notice that the offer advised is sold.
 - Rebuilding old errand data: cutover started on a fresh database.

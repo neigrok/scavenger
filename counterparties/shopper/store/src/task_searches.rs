@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::{CommitError, StoreError, TaskSearchRepository};
-use shopper_domain::market::Segment;
 use shopper_domain::report::Report;
 use shopper_domain::search::{CounterpartyId, OrderId, SearchState, Source, SourceState};
 use shopper_domain::task::TaskId;
@@ -29,9 +28,6 @@ enum SoughtDocument {
         name: String,
         terms: String,
     },
-    Market {
-        segment: String,
-    },
     Report {
         about: String,
         questions: Vec<String>,
@@ -45,9 +41,6 @@ impl From<&Sought> for SoughtDocument {
             Sought::Listings { name, terms } => Self::Listings {
                 name: name.clone(),
                 terms: terms.clone(),
-            },
-            Sought::Market { segment } => Self::Market {
-                segment: segment.json().to_owned(),
             },
             Sought::Report {
                 about,
@@ -66,9 +59,6 @@ impl From<SoughtDocument> for Sought {
     fn from(document: SoughtDocument) -> Self {
         match document {
             SoughtDocument::Listings { name, terms } => Self::Listings { name, terms },
-            SoughtDocument::Market { segment } => Self::Market {
-                segment: Segment::new(&segment),
-            },
             SoughtDocument::Report {
                 about,
                 questions,

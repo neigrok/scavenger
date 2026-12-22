@@ -1,7 +1,9 @@
 use crate::answer::Answer;
+use crate::buying::check::Check;
+use crate::buying::kind::Kind;
+use crate::buying::purchase::Purchase;
 use crate::entry::Entry;
 use crate::listing::Listing;
-use crate::market::Market;
 use crate::memory::Fact;
 use crate::message::Message;
 use crate::notice::{NewNotice, Notice};
@@ -14,7 +16,6 @@ use crate::watch::WatchSchedule;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
-    Market(Market),
     Message(Message),
     NewPerson(Person),
     ChangedPerson(Person),
@@ -32,7 +33,13 @@ pub enum Write {
     ChangedSearch(TaskSearch),
     NewWatch(WatchSchedule),
     ChangedWatch(WatchSchedule),
+    // as it is now, whether it was found before or not
     Listing(Listing),
+    NewPurchase(Purchase),
+    ChangedPurchase(Purchase),
+    NewKind(Kind),
+    ChangedKind(Kind),
+    Check(Check),
     TaskReport(TaskReport),
 }
 

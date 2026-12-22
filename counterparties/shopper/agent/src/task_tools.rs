@@ -2,16 +2,23 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
-use shopper_actions::repositories::{Batches, MarketRepository, StoreError};
+use serde_json::json;
+use shopper_actions::purchases::advise::{Advise, AdviseError};
+use shopper_actions::purchases::check_finalists::{CheckFinalists, CheckFinalistsError};
+use shopper_actions::purchases::checker::Checker;
+use shopper_actions::purchases::note_kind::{NoteKind, NoteKindError};
+use shopper_actions::purchases::rank_offers::{RankOffers, RankOffersError};
+use shopper_actions::purchases::read_offer::{ReadOffer, ReadOfferError};
+use shopper_actions::purchases::read_offers::ReadOffers;
+use shopper_actions::purchases::read_variables::ReadVariables;
+use shopper_actions::purchases::set_criteria::SetCriteria;
+use shopper_actions::repositories::{Batches, StoreError};
 use shopper_actions::searches::place_search::PlaceSearch;
-use shopper_actions::searches::read_listings::ReadListings;
-use shopper_actions::searches::read_market::{MarketRead, ReadMarket};
 use shopper_actions::searches::read_reports::ReadReports;
 use shopper_actions::sessions::SessionTables;
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::plan::PlanTask;
 use shopper_actions::tasks::report::ReportTask;
-use shopper_actions::tasks::report_picks::ReportPicks;
 use shopper_actions::watches::place::PlaceWatch;
 use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
@@ -22,18 +29,20 @@ use tokio::time::Instant;
 use tracing::warn;
 
 use crate::budget::Budget;
+use crate::purchase_wire::{
+    AdviseIn, NoteKindIn, PurchaseInError, RankOffersIn, ReadOffersIn, SetCriteriaIn,
+};
 use crate::skills::Skills;
 use crate::wire::{
-    AskAroundIn, PlanIn, ReadListingIn, ReadListingsIn, ReadMarketIn, ReadReportsIn, ReportIn,
-    SearchListingsIn, SkillIn,
+    AskAroundIn, PlanIn, ReadOfferIn, ReadReportsIn, ReportIn, SearchListingsIn, SkillIn,
 };
 
 #[derive(Clone)]
 pub struct TaskBackend<'a> {
     pub tables: TaskTables<'a>,
     pub batches: &'a dyn Batches,
-    pub markets: &'a dyn MarketRepository,
     pub broker: &'a dyn counterparty::placing::port::Broker,
+    pub checker: &'a dyn Checker,
     pub skills: Arc<Skills>,
     pub sessions: SessionTables<'a>,
 }
@@ -41,8 +50,8 @@ pub struct TaskBackend<'a> {
 pub struct TaskTools<'a> {
     tables: TaskTables<'a>,
     batches: &'a dyn Batches,
-    markets: &'a dyn MarketRepository,
     broker: &'a dyn counterparty::placing::port::Broker,
+    checker: &'a dyn Checker,
     skills: Arc<Skills>,
     sessions: SessionTables<'a>,
     tools: Vec<Tool>,
@@ -54,34 +63,65 @@ impl<'a> TaskTools<'a> {
         let TaskBackend {
             tables,
             batches,
-            markets,
             broker,
+            checker,
             skills,
             sessions,
         } = backend;
         let tools = vec![
             Tool::new(
                 "search_listings",
-                "Places a search for things on offer; you are woken when it is over. Give a name, terms as an \
-                 order's content, and a segment where such things are sold by many, whose market is then read \
-                 beside the search.",
+                "Places a search for things on offer; you are woken when it is over. Give a name, and terms as an \
+                 order's content.",
                 SearchListingsIn::schema(),
             ),
             Tool::new(
-                "read_listings",
-                "Reads the listings found for this task, a page at a time: number, title, price, where, first words.",
-                ReadListingsIn::schema(),
+                "read_variables",
+                "Lists what the offers found say of themselves: each variable, how many say it and what, with how far \
+                 each source has looked. Criteria are written in these names.",
+                json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             ),
             Tool::new(
-                "read_listing",
-                "Reads one listing whole, as its seller wrote it.",
-                ReadListingIn::schema(),
+                "read_offers",
+                "Shows the offers found as a table: those that hold the conditions you give, sorted, with the \
+                 variables you ask for beside each title.",
+                ReadOffersIn::schema(),
             ),
             Tool::new(
-                "read_market",
-                "Reads a segment's market now if a counterparty told it within a week; otherwise asks for it, and \
-                 you are woken when it is told.",
-                ReadMarketIn::schema(),
+                "read_offer",
+                "Reads one offer whole: all that is known of it and whose word each thing is, and its seller's own text.",
+                ReadOfferIn::schema(),
+            ),
+            Tool::new(
+                "set_criteria",
+                "Says what decides the purchase, in place of what did before: the limits, the wishes with their \
+                 weights and scales, how prices are read, and how good is good enough.",
+                SetCriteriaIn::schema(),
+            ),
+            Tool::new(
+                "note_kind",
+                "Keeps what you looked up of a model, a trim or a generation, each fact with the page it is from. It \
+                 is then known of every offer it covers, in this purchase and later ones. A fact noted again replaces \
+                 what was noted before.",
+                NoteKindIn::schema(),
+            ),
+            Tool::new(
+                "rank_offers",
+                "Judges every offer found by the criteria: the leading twelve with what each scores on, what keeps the \
+                 rest out, what nobody says of the kinds in front, and which wishes the lead rests on.",
+                RankOffersIn::schema(),
+            ),
+            Tool::new(
+                "check_finalists",
+                "Has the leading offers read whole by a sceptical reader, who corrects what is believed of them by \
+                 their own words, and ranks them anew. Those read before are not read again.",
+                json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            ),
+            Tool::new(
+                "advise",
+                "Reports what the purchase comes to: the offer the ranking leads with and at most one beside it, or \
+                 that nothing is good enough yet. The figures are filled in for you.",
+                AdviseIn::schema(),
             ),
             Tool::new(
                 "ask_around",
@@ -102,8 +142,8 @@ impl<'a> TaskTools<'a> {
             ),
             Tool::new(
                 "report",
-                "Tells the chat agent what you found: an answer, a question only the person can answer, or what \
-                 was found and why nothing would do.",
+                "Tells the chat agent an answer, or a question only the person can answer. What a purchase comes to is \
+                 told with advise.",
                 ReportIn::schema(),
             ),
             Tool::new(
@@ -111,19 +151,14 @@ impl<'a> TaskTools<'a> {
                 "Reads a skill's page, by the name it was listed under, when the work calls for it.",
                 SkillIn::schema(),
             ),
-            Tool::new(
-                "report_picks",
-                "Reports the few listings worth choosing between, at most five best first, each judged on every need the brief names; the shopper works out the score and refuses a pick that fails a safety need.",
-                crate::wire::ReportPicksIn::schema(),
-            ),
         ];
         let server_tools = vec![ServerTool::web_search(10), ServerTool::web_fetch(6)];
 
         Self {
             tables,
             batches,
-            markets,
             broker,
+            checker,
             skills,
             sessions,
             tools,
@@ -177,17 +212,23 @@ enum ToolError {
     #[error("{0}")]
     Report(#[from] shopper_actions::tasks::report::ReportError),
     #[error("{0}")]
-    ReportPicks(#[from] shopper_actions::tasks::report_picks::ReportPicksError),
-    #[error("{0}")]
     Place(#[from] shopper_actions::searches::place_search::PlaceError),
     #[error("{0}")]
     Watch(String),
     #[error("{0}")]
-    Read(#[from] shopper_actions::searches::read_listings::ReadError),
-    #[error("{0}")]
     Reports(#[from] shopper_actions::searches::read_reports::ReadReportsError),
     #[error("{0}")]
-    Market(#[from] shopper_actions::searches::read_market::ReadMarketError),
+    Purchase(#[from] PurchaseInError),
+    #[error("{0}")]
+    Offer(#[from] ReadOfferError),
+    #[error("{0}")]
+    Kind(#[from] NoteKindError),
+    #[error("{0}")]
+    Rank(#[from] RankOffersError),
+    #[error("{0}")]
+    Check(#[from] CheckFinalistsError),
+    #[error("{0}")]
+    Advise(#[from] AdviseError),
     #[error("there is no skill called {name}; the skills are {names}", names = names.join(", "))]
     UnknownSkill { name: String, names: Vec<String> },
 }
@@ -226,61 +267,53 @@ impl TaskTurnTools<'_> {
                         .listings(self.task, call.id(), ask.name(), &terms, now)
                         .await?;
                 }
-                let mut answer = if watched {
-                    format!(
+
+                if watched {
+                    return Ok(format!(
                         "Started a watched search for \"{}\"; it looks now and again on its schedule, and wakes you with what is new.",
                         ask.name()
-                    )
-                } else {
-                    format!(
-                        "Started a search for \"{}\"; you will be woken when it is over.",
-                        ask.name()
-                    )
-                };
-                if let Some(segment) =
-                    ask.segment_json().map_err(|error| ToolError::Text(error.to_string()))?
-                {
-                    let market =
-                        ReadMarket::new(tables, self.tools.markets, batches, self.tools.broker)
-                            .run(self.task, &format!("{}:market", call.id()), &segment, now)
-                            .await?;
-                    match market {
-                        MarketRead::Told(text) => {
-                            answer.push_str(&format!("\n\nThe market is known:\n{text}"));
-                        }
-                        MarketRead::Asked(_) => {
-                            answer.push_str("\nIts market is being read too; you will be woken when it is told.");
-                        }
-                    }
+                    ));
                 }
-                Ok(answer)
+
+                Ok(format!(
+                    "Started a search for \"{}\"; you will be woken when it is over.",
+                    ask.name()
+                ))
             }
-            "read_listings" => {
-                let read = serde_json::from_str::<ReadListingsIn>(input)?;
-                let page = ReadListings::new(tables, self.tools.broker)
-                    .page(self.task, read.page())
-                    .await?;
-                Ok(page)
+            "read_variables" => Ok(ReadVariables::new(tables).run(self.task).await?),
+            "read_offers" => {
+                let read = serde_json::from_str::<ReadOffersIn>(input)?;
+                Ok(ReadOffers::new(tables).run(self.task, &read.query()?).await?)
             }
-            "read_listing" => {
-                let read = serde_json::from_str::<ReadListingIn>(input)?;
-                Ok(ReadListings::new(tables, self.tools.broker)
-                    .one(self.task, read.number())
+            "read_offer" => {
+                let read = serde_json::from_str::<ReadOfferIn>(input)?;
+                Ok(ReadOffer::new(tables, self.tools.broker).run(self.task, read.number()).await?)
+            }
+            "set_criteria" => {
+                let set = serde_json::from_str::<SetCriteriaIn>(input)?;
+                Ok(SetCriteria::new(tables, batches).run(self.task, set.criteria()?).await?)
+            }
+            "note_kind" => {
+                let note = serde_json::from_str::<NoteKindIn>(input)?;
+                Ok(NoteKind::new(tables, self.tools.sessions, batches)
+                    .run(self.task, note.kind()?)
                     .await?)
             }
-            "read_market" => {
-                let read = serde_json::from_str::<ReadMarketIn>(input)?;
-                let segment =
-                    read.segment_json().map_err(|error| ToolError::Text(error.to_string()))?;
-                match ReadMarket::new(tables, self.tools.markets, batches, self.tools.broker)
-                    .run(self.task, call.id(), &segment, now)
-                    .await?
-                {
-                    MarketRead::Told(text) => Ok(text),
-                    MarketRead::Asked(_) => Ok(format!(
-                        "The market of {segment} is being asked for; you will be woken when it is told."
-                    )),
-                }
+            "rank_offers" => {
+                let rank = serde_json::from_str::<RankOffersIn>(input)?;
+                Ok(RankOffers::new(tables).run(self.task, &rank.explain()).await?)
+            }
+            "check_finalists" => {
+                Ok(
+                    CheckFinalists::new(tables, self.tools.broker, self.tools.checker, batches)
+                        .run(self.task, now)
+                        .await?,
+                )
+            }
+            "advise" => {
+                let advise = serde_json::from_str::<AdviseIn>(input)?;
+                Advise::new(tables, batches).run(self.task, &advise.draft(), now).await?;
+                Ok("Advised: the chat agent is told.".to_owned())
             }
             "ask_around" => {
                 let ask = serde_json::from_str::<AskAroundIn>(input)?;
@@ -308,14 +341,6 @@ impl TaskTurnTools<'_> {
                     .run(self.task, ReportBody::Words(report.words().to_owned()), now)
                     .await?;
                 Ok("Reported to the chat agent.".to_owned())
-            }
-            "report_picks" => {
-                let input = serde_json::from_str::<crate::wire::ReportPicksIn>(input)?;
-                let proposal = input.proposal().map_err(ToolError::Text)?;
-                ReportPicks::new(tables, self.tools.sessions, batches)
-                    .run(self.task, proposal, now)
-                    .await?;
-                Ok("Reported the picks to the chat agent.".to_owned())
             }
             "read_skill" => {
                 let skill = serde_json::from_str::<SkillIn>(input)?;
@@ -363,7 +388,8 @@ impl Toolbox for TaskTurnTools<'_> {
             Err(
                 error @ ToolError::Unknown(_)
                 | error @ ToolError::Json(_)
-                | error @ ToolError::Text(_),
+                | error @ ToolError::Text(_)
+                | error @ ToolError::Purchase(_),
             ) => ToolOutcome::Failed(error.to_string()),
             Err(error) => {
                 warn!(tool = call.name(), %error, "a task's tool call failed");

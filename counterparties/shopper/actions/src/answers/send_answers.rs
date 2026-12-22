@@ -107,7 +107,7 @@ impl<'a> SendAnswers<'a> {
     // a listing that can't be shown any more is passed, and one whose photo can't be had goes without it
     async fn show(&self, person: &Person, showing: Showing) -> Result<(), SendAnswersError> {
         let (id, number) = match showing {
-            Showing::Pick(id, number) | Showing::Listing(id, number) => (id, number),
+            Showing::Advised(id, number) | Showing::Listing(id, number) => (id, number),
         };
         let task = self.tables.tasks.find(id).await?;
         let listing = self.tables.listings.find(id, number).await?;
@@ -125,17 +125,15 @@ impl<'a> SendAnswers<'a> {
         };
 
         let shown = match showing {
-            Showing::Pick(..) => {
+            Showing::Advised(..) => {
                 let reports = self.tables.reports.by_task(id).await?;
-                let picks = reports.iter().rev().filter_map(|report| report.body().picks());
-                let mut picks =
-                    picks.filter(|picks| picks.picks().iter().any(|pick| pick.listing() == number));
-                let Some(picks) = picks.next() else {
-                    warn!(task = %id, listing = number.value(), "a pick to show was never reported");
+                let mut advices = reports.iter().rev().filter_map(|report| report.body().advice());
+                let Some(advice) = advices.find(|advice| advice.offer(number).is_some()) else {
+                    warn!(task = %id, listing = number.value(), "an offer to show was never advised");
                     return Ok(());
                 };
 
-                self.chat.show_task_pick(&task, picks, &listing, photo.as_ref()).await
+                self.chat.show_advised(&task, advice, &listing, photo.as_ref()).await
             }
             Showing::Listing(..) => {
                 self.chat.show_task_listing(&task, &listing, photo.as_ref()).await
@@ -184,7 +182,7 @@ mod tests {
             ClientId::new("shopper".to_owned()),
         );
         let broker = FakeBroker::new(connection, Vec::new());
-        let tables = TaskTables::new(&store, &store, &store, &store, &store);
+        let tables = store.tables();
         let send = SendAnswers::new(&store, tables, &store, &broker, &chat);
         let message = |number| {
             MessageId::new(

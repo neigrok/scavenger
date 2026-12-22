@@ -1,7 +1,9 @@
-use order_content::terms::{SegmentIn, TermsIn};
+use order_content::terms::TermsIn;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use shopper_actions::tasks::start_task::Aim;
 use shopper_domain::answer::Reaction;
+use shopper_domain::task::TaskId;
 use shopper_domain::watch::WatchCadence;
 
 #[derive(Debug, thiserror::Error)]
@@ -121,7 +123,6 @@ impl SkillIn {
 pub struct SearchListingsIn {
     name: String,
     terms: TermsIn,
-    segment: Option<SegmentIn>,
 }
 
 impl SearchListingsIn {
@@ -130,10 +131,9 @@ impl SearchListingsIn {
             "type": "object",
             "properties": {
                 "name": { "type": "string", "description": "What this search is for, in a few words, as they would say it: \"Toyota Camry 2019-2022\"." },
-                "terms": TermsIn::schema(),
-                "segment": { "anyOf": [SegmentIn::schema(), { "type": "null" }], "description": "The market segment when such things are sold by many or second hand; its market is read beside the search." }
+                "terms": TermsIn::schema()
             },
-            "required": ["name", "terms", "segment"],
+            "required": ["name", "terms"],
             "additionalProperties": false
         })
     }
@@ -144,10 +144,6 @@ impl SearchListingsIn {
 
     pub fn terms_json(&self) -> Result<String, order_content::terms::ContentError> {
         self.terms.json()
-    }
-
-    pub fn segment_json(&self) -> Result<Option<String>, order_content::terms::ContentError> {
-        self.segment.as_ref().map(SegmentIn::json).transpose()
     }
 }
 
@@ -209,38 +205,16 @@ impl ReadReportsIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReadListingsIn {
-    page: Option<usize>,
-}
-
-impl ReadListingsIn {
-    pub fn schema() -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "page": { "type": "integer", "description": "The page of listings, from 1, twenty at a time." }
-            },
-            "additionalProperties": false
-        })
-    }
-
-    pub fn page(&self) -> usize {
-        self.page.unwrap_or(1).max(1)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadListingIn {
+pub struct ReadOfferIn {
     number: u32,
 }
 
-impl ReadListingIn {
+impl ReadOfferIn {
     pub fn schema() -> Value {
         json!({
             "type": "object",
             "properties": {
-                "number": { "type": "integer", "description": "The listing's number in this task." }
+                "number": { "type": "integer", "description": "The offer's number in this task." }
             },
             "required": ["number"],
             "additionalProperties": false
@@ -249,33 +223,6 @@ impl ReadListingIn {
 
     pub fn number(&self) -> shopper_domain::listing::ListingNumber {
         shopper_domain::listing::ListingNumber::new(self.number)
-    }
-
-    pub fn raw_number(&self) -> u32 {
-        self.number
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadMarketIn {
-    segment: SegmentIn,
-}
-
-impl ReadMarketIn {
-    pub fn schema() -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "segment": SegmentIn::schema()
-            },
-            "required": ["segment"],
-            "additionalProperties": false
-        })
-    }
-
-    pub fn segment_json(&self) -> Result<String, order_content::terms::ContentError> {
-        self.segment.json()
     }
 }
 
@@ -341,7 +288,7 @@ impl ReportIn {
         json!({
             "type": "object",
             "properties": {
-                "words": { "type": "string", "description": "What you found to tell the chat agent: the answer, or what was found and why nothing would do, or a question only the person can answer." }
+                "words": { "type": "string", "description": "What you found to tell the chat agent: the answer, or a question only the person can answer." }
             },
             "required": ["words"],
             "additionalProperties": false
@@ -358,6 +305,9 @@ impl ReportIn {
 pub struct StartTaskIn {
     title: String,
     brief: String,
+    buys: bool,
+    #[serde(default)]
+    apart_from: Vec<uuid::Uuid>,
 }
 
 impl StartTaskIn {
@@ -366,9 +316,11 @@ impl StartTaskIn {
             "type": "object",
             "properties": {
                 "title": { "type": "string", "description": "What they are after, in two to six words: \"A family car under 80k AED\"." },
-                "brief": { "type": "string", "description": "What is wanted and all that bears on it, nothing else: what they said, who it is for, how it is used, their budget and needs." }
+                "brief": { "type": "string", "description": "What is wanted and all that bears on it, nothing else: what they said, who it is for, how it is used, their budget and needs." },
+                "buys": { "type": "boolean", "description": "True when it is to end in one thing to buy, false when it only finds something out." },
+                "apart_from": { "type": "array", "items": { "type": "string" }, "description": "The ids of the tasks that are buying something for them already, when this is yet another thing." }
             },
-            "required": ["title", "brief"],
+            "required": ["title", "brief", "buys"],
             "additionalProperties": false
         })
     }
@@ -379,6 +331,15 @@ impl StartTaskIn {
 
     pub fn brief(&self) -> &str {
         self.brief.trim()
+    }
+
+    pub fn aim(&self) -> Aim {
+        match self.buys {
+            true => Aim::Buy {
+                apart_from: self.apart_from.iter().map(|id| TaskId::new(*id)).collect(),
+            },
+            false => Aim::FindOut,
+        }
     }
 }
 
@@ -458,168 +419,6 @@ impl ListTasksIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReportPicksIn {
-    needs: Vec<NeedPickIn>,
-    advice: String,
-    picks: Vec<PickIn>,
-    #[serde(default)]
-    warnings: Vec<WarningIn>,
-    #[serde(default)]
-    passed_over: Vec<PassedOverIn>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NeedPickIn {
-    what: String,
-    weight: String,
-    #[serde(default)]
-    why: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PickIn {
-    listing: u32,
-    name: String,
-    price: Option<String>,
-    market: Option<String>,
-    speaks_for: String,
-    speaks_against: Option<String>,
-    #[serde(default)]
-    judged: Vec<JudgedIn>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct JudgedIn {
-    need: String,
-    meets: String,
-    why: String,
-    source_url: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WarningIn {
-    text: String,
-    source_url: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PassedOverIn {
-    why: String,
-    listings: Vec<u32>,
-}
-
-impl ReportPicksIn {
-    pub fn schema() -> Value {
-        let need = json!({"what": {"type": "string"}, "weight": {"type": "string", "enum": ["safety", "must", "nice"]}, "why": {"type": "string"}});
-        let judged = json!({"need": {"type": "string"}, "meets": {"type": "string", "enum": ["yes", "partly", "no", "unknown"]}, "why": {"type": "string"}, "source_url": {"anyOf": [{"type": "string"}, {"type": "null"}]}});
-        json!({
-            "type": "object",
-            "properties": {
-                "needs": {"type": "array", "items": {"type": "object", "properties": need, "required": ["what", "weight", "why"], "additionalProperties": false}, "description": "Every need the brief names, the weightiest first."},
-                "advice": {"type": "string", "description": "A line of advice on choosing among the picks."},
-                "picks": {"type": "array", "items": {"type": "object", "properties": {
-                    "listing": {"type": "integer"},
-                    "name": {"type": "string"},
-                    "price": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                    "market": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                    "speaks_for": {"type": "string"},
-                    "speaks_against": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-                    "judged": {"type": "array", "items": {"type": "object", "properties": judged, "required": ["need", "meets", "why"], "additionalProperties": false}}
-                }, "required": ["listing", "name", "price", "market", "speaks_for", "speaks_against", "judged"], "additionalProperties": false}, "description": "At most five listings, each judged on every need; a need left out is unknown, and the score is worked out by the shopper."},
-                "warnings": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "source_url": {"type": "string"}}, "required": ["text", "source_url"], "additionalProperties": false}, "description": "What a buyer must know before paying, each with an address the task read."},
-                "passed_over": {"type": "array", "items": {"type": "object", "properties": {"why": {"type": "string"}, "listings": {"type": "array", "items": {"type": "integer"}}}, "required": ["why", "listings"], "additionalProperties": false}}
-            },
-            "required": ["needs", "advice", "picks"],
-            "additionalProperties": false
-        })
-    }
-
-    pub fn proposal(&self) -> Result<shopper_domain::task_picks::PicksProposal, String> {
-        let needs = self
-            .needs
-            .iter()
-            .map(|n| {
-                let weight = match n.weight.as_str() {
-                    "safety" => shopper_domain::needs::Weight::Safety,
-                    "must" => shopper_domain::needs::Weight::Must,
-                    "nice" => shopper_domain::needs::Weight::Nice,
-                    other => return Err(format!("{other:?} is no weight of a need")),
-                };
-                Ok(shopper_domain::needs::Need::new(&n.what, weight, &n.why))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let picks = self
-            .picks
-            .iter()
-            .map(|p| {
-                let judged = p
-                    .judged
-                    .iter()
-                    .map(|j| {
-                        let meets = match j.meets.as_str() {
-                            "yes" => shopper_domain::needs::Meets::Yes,
-                            "partly" => shopper_domain::needs::Meets::Partly,
-                            "no" => shopper_domain::needs::Meets::No,
-                            "unknown" => shopper_domain::needs::Meets::Unknown,
-                            other => return Err(format!("{other:?} is no verdict")),
-                        };
-                        Ok(shopper_domain::task_picks::JudgedDraft {
-                            need: j.need.clone(),
-                            meets,
-                            why: j.why.clone(),
-                            source_url: j.source_url.clone(),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                Ok(shopper_domain::task_picks::PickDraft {
-                    listing: shopper_domain::listing::ListingNumber::new(p.listing),
-                    name: p.name.clone(),
-                    price: p.price.clone(),
-                    market: p.market.clone(),
-                    speaks_for: p.speaks_for.clone(),
-                    speaks_against: p.speaks_against.clone(),
-                    judged,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let warnings = self
-            .warnings
-            .iter()
-            .map(|w| shopper_domain::task_picks::WarningDraft {
-                text: w.text.clone(),
-                source_url: w.source_url.clone(),
-            })
-            .collect();
-        let passed_over = self
-            .passed_over
-            .iter()
-            .map(|p| {
-                (
-                    p.why.clone(),
-                    p.listings
-                        .iter()
-                        .map(|n| shopper_domain::listing::ListingNumber::new(*n))
-                        .collect(),
-                )
-            })
-            .collect();
-        Ok(shopper_domain::task_picks::PicksProposal {
-            needs,
-            advice: self.advice.trim().to_owned(),
-            picks,
-            warnings,
-            passed_over,
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ShowListingsIn {
     task: uuid::Uuid,
     numbers: Vec<u32>,
@@ -660,7 +459,7 @@ impl WatchTaskIn {
             "type": "object",
             "properties": {
                 "task": {"type": "string", "description": "The task's id."},
-                "watch": {"type": "boolean", "description": "True to watch it on a schedule and tell them of new ones that beat its picks, false to stop."},
+                "watch": {"type": "boolean", "description": "True to watch it on a schedule and tell them of one that beats what it advised, false to stop."},
                 "days": {"type": "integer", "description": "Days to watch, 30 unless said, 90 at most."},
                 "cadence": {
                     "type": "string",

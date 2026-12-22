@@ -6,7 +6,6 @@ use shopper_actions::agent::{Said, TurnFailure};
 use shopper_actions::repositories::{NoticeRepository, TaskReportRepository};
 use shopper_actions::searches::close_searches::CloseSearches;
 use shopper_actions::sessions::SessionTables;
-use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::read_task::TaskReading;
 use shopper_actions::tasks::report::ReportTask;
 use shopper_actions::tasks::take_turn::{TakeTaskTurn, TaskTurnOutcome};
@@ -24,7 +23,7 @@ use time::Duration;
 use time::macros::datetime;
 use uuid::Uuid;
 
-use crate::seeded::Seeded;
+use crate::seeded::{Seeded, TaskStores};
 
 async fn take_turn(seeded: &Seeded, agent: &dyn TaskAgent) -> TaskTurnOutcome {
     let database = &seeded.database;
@@ -32,15 +31,11 @@ async fn take_turn(seeded: &Seeded, agent: &dyn TaskAgent) -> TaskTurnOutcome {
     let entries = database.entries();
     let notices = database.notices();
     let facts = database.facts();
-    let tasks = database.tasks();
-    let searches = database.task_searches();
-    let listings = database.listings();
-    let reports = database.task_reports();
-    let schedules = database.watch_schedules();
+    let stores = TaskStores::new(database);
 
     TakeTaskTurn::new(
         SessionTables::new(&sessions, &entries, &notices, &facts),
-        TaskTables::new(&tasks, &searches, &listings, &reports, &schedules),
+        stores.tables(),
         &database.people(),
         &database.batches(),
         agent,
@@ -65,22 +60,17 @@ impl TaskAgent for ReportsAsItIsTold<'_> {
     }
 
     async fn answer(&self, turn: &TaskTurn<'_>, _: &dyn Journal) -> Result<Said, TurnFailure> {
-        let tasks = self.database.tasks();
-        let searches = self.database.task_searches();
-        let listings = self.database.listings();
-        let reports = self.database.task_reports();
-        let schedules = self.database.watch_schedules();
+        let stores = TaskStores::new(self.database);
         let batches = self.database.batches();
         let task = turn.task();
 
-        TellTask::new(&tasks, &batches)
+        TellTask::new(&stores.tasks, &batches)
             .run(task.person(), task.id(), "only 2015 and newer", turn.now())
             .await
             .unwrap();
 
-        let tables = TaskTables::new(&tasks, &searches, &listings, &reports, &schedules);
         let camry = ReportBody::Words("A 2009 Camry".to_owned());
-        ReportTask::new(tables, &batches).run(task.id(), camry, turn.now()).await.unwrap();
+        ReportTask::new(stores.tables(), &batches).run(task.id(), camry, turn.now()).await.unwrap();
 
         Ok(Said::new("A note"))
     }
@@ -122,18 +112,16 @@ impl TaskAgent for WaitsAsReportsComeIn<'_> {
 
     async fn answer(&self, turn: &TaskTurn<'_>, _: &dyn Journal) -> Result<Said, TurnFailure> {
         if self.turns.fetch_add(1, Ordering::SeqCst) == 0 {
-            let tasks = self.database.tasks();
-            let searches = self.database.task_searches();
-            let listings = self.database.listings();
-            let reports = self.database.task_reports();
-            let schedules = self.database.watch_schedules();
-            let tables = TaskTables::new(&tasks, &searches, &listings, &reports, &schedules);
-
+            let stores = TaskStores::new(self.database);
             let later = turn.now() + Duration::minutes(4);
-            CloseSearches::new(tables, &self.database.people(), &self.database.batches())
-                .run(later)
-                .await
-                .unwrap();
+            CloseSearches::new(
+                stores.tables(),
+                &self.database.people(),
+                &self.database.batches(),
+            )
+            .run(later)
+            .await
+            .unwrap();
         }
 
         Ok(Said::new("I wait for what owners say."))
@@ -182,7 +170,7 @@ async fn a_reported_task_is_started_again_by_what_it_is_told_and_not_by_what_its
     let seeded = Seeded::new(Seeded::task().reported(false, 0).unwrap()).await;
     let now = datetime!(2026-01-01 10:00 UTC);
 
-    let late = NewNotice::progress(seeded.session(), "The market is told", now);
+    let late = NewNotice::progress(seeded.session(), "The report is in", now);
     seeded.write(Write::Notice(late)).await;
     let after_a_late_search = seeded.due().await;
 

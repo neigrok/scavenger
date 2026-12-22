@@ -11,3 +11,4 @@ pub mod purchase;
 pub mod ranking;
 pub mod ridge;
 pub mod value;
+pub mod vocabulary;

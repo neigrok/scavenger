@@ -48,14 +48,14 @@ impl AnswerStore {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "as", rename_all = "snake_case")]
 enum ShowingDocument {
-    Pick { task: Uuid, listing: u32 },
+    Advised { task: Uuid, listing: u32 },
     Listing { task: Uuid, listing: u32 },
 }
 
 impl From<Showing> for ShowingDocument {
     fn from(showing: Showing) -> Self {
         match showing {
-            Showing::Pick(task, listing) => Self::Pick {
+            Showing::Advised(task, listing) => Self::Advised {
                 task: task.uuid(),
                 listing: listing.value(),
             },
@@ -70,8 +70,8 @@ impl From<Showing> for ShowingDocument {
 impl From<ShowingDocument> for Showing {
     fn from(document: ShowingDocument) -> Self {
         match document {
-            ShowingDocument::Pick { task, listing } => {
-                Showing::Pick(TaskId::new(task), ListingNumber::new(listing))
+            ShowingDocument::Advised { task, listing } => {
+                Showing::Advised(TaskId::new(task), ListingNumber::new(listing))
             }
             ShowingDocument::Listing { task, listing } => {
                 Showing::Listing(TaskId::new(task), ListingNumber::new(listing))
@@ -251,7 +251,7 @@ mod tests {
         };
 
         let task = TaskId::new(Uuid::from_u128(1));
-        let pick = Showing::Pick(task, ListingNumber::new(3));
+        let advised = Showing::Advised(task, ListingNumber::new(3));
         let listing = Showing::Listing(task, ListingNumber::new(4));
         let mut batch = Batch::new();
         for answer in [
@@ -261,7 +261,7 @@ mod tests {
             Answer::new(message(111, john, 6), "").with_reaction(Some(Reaction::Glad)),
             // an answer comes to a task's report too, with the same newest message it last read
             Answer::new(message(111, john, 2), "Two are worth it")
-                .with_showings(vec![pick, listing]),
+                .with_showings(vec![advised, listing]),
             Answer::new(message(222, john, 2), " "),
         ] {
             batch.write(Write::Answer(answer));
@@ -269,12 +269,12 @@ mod tests {
         database.batches().commit(&batch).await.unwrap();
 
         let waiting = answers.undelivered(john).await.unwrap();
-        let [colour, _, thanks, picks, blank] = &waiting[..] else {
+        let [colour, _, thanks, advice, blank] = &waiting[..] else {
             panic!("{waiting:?}");
         };
         answers.put(&colour.clone().sent(Some(message(222, john, 1)))).await.unwrap();
         answers.put(&thanks.clone().sent(None)).await.unwrap();
-        answers.put(&picks.clone().sent(None).shown(pick)).await.unwrap();
+        answers.put(&advice.clone().sent(None).shown(advised)).await.unwrap();
         answers.put(&blank.clone().refused()).await.unwrap();
 
         let undelivered = answers.undelivered(john).await.unwrap();

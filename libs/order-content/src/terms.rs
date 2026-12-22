@@ -153,54 +153,6 @@ impl TermsIn {
     }
 }
 
-// a market order's content without its answer (docs/market-orders.md §1): terms with no budget; written again from
-// here, the same segment is the same text, so its market is asked for once for whoever names it
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SegmentIn {
-    want: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    category: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    location: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    constraints: Vec<ConstraintIn>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    extra: Map<String, Value>,
-}
-
-impl SegmentIn {
-    pub fn schema() -> Value {
-        let mut schema = TermsIn::schema();
-        if let Some(properties) = schema["properties"].as_object_mut() {
-            properties.remove("budget");
-        }
-        schema["description"] = json!(
-            "All the things like this one, whose market its price is read against: the thing in `want`, the place in \
-             `location`, and what moves its price most, as the model or the years, in `constraints`. Wider than the \
-             terms: no budget, no constraint on price, condition or colour, since what is cheap is to be seen beside \
-             the rest. The same for the same kind of thing, as a market is read once for all who name it."
-        );
-
-        schema
-    }
-
-    pub fn want(&self) -> &str {
-        &self.want
-    }
-
-    // the segment as the text a market order holds, without its answer: the same segment is always the same text
-    pub fn json(&self) -> Result<String, ContentError> {
-        ContentError::refuse_wordy(&[
-            ("want", Some(&self.want)),
-            ("category", self.category.as_deref()),
-            ("location", self.location.as_deref()),
-        ])?;
-
-        Ok(serde_json::to_string(self)?)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -208,12 +160,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_terms_and_the_segment_hold_a_model_to_typed_values_and_closed_objects() {
+    fn the_terms_hold_a_model_to_typed_values_and_closed_objects() {
         let mut open = Vec::new();
-        let mut schemas = vec![
-            ("terms".to_owned(), TermsIn::schema()),
-            ("segment".to_owned(), SegmentIn::schema()),
-        ];
+        let mut schemas = vec![("terms".to_owned(), TermsIn::schema())];
 
         while let Some((path, schema)) = schemas.pop() {
             let Value::Object(schema) = schema else {
@@ -243,13 +192,13 @@ mod tests {
     }
 
     #[test]
-    fn a_segment_whose_want_runs_on_in_a_loop_is_no_order() {
+    fn terms_whose_want_runs_on_in_a_loop_are_no_order() {
         let looped = "Toyota Corolla — end — ".repeat(40);
-        let segment = json!({ "want": looped, "location": "UAE" });
+        let looped = json!({ "want": looped, "location": "UAE" });
         let short = json!({ "want": "Toyota Corolla", "location": "UAE" });
 
-        let looped = serde_json::from_value::<SegmentIn>(segment).unwrap().json();
-        let short = serde_json::from_value::<SegmentIn>(short).unwrap().json();
+        let looped = serde_json::from_value::<TermsIn>(looped).unwrap().json();
+        let short = serde_json::from_value::<TermsIn>(short).unwrap().json();
 
         assert_eq!(
             looped.unwrap_err().to_string(),

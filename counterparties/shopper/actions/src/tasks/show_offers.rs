@@ -1,4 +1,5 @@
 use shopper_domain::answer::Showing;
+use shopper_domain::buying::advice::Advice;
 use shopper_domain::listing::ListingNumber;
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::TaskId;
@@ -10,8 +11,8 @@ use crate::tasks::TaskTables;
 pub enum ShowError {
     #[error("this person has no task {0}")]
     Unknown(TaskId),
-    #[error("task {0} has reported no picks")]
-    NoPicks(TaskId),
+    #[error("task {0} has advised no offer")]
+    NoAdvice(TaskId),
     #[error("task {task} has no listing #{number}, it found {found}")]
     UnknownListing {
         task: TaskId,
@@ -24,30 +25,32 @@ pub enum ShowError {
     Store(#[from] StoreError),
 }
 
-// what an answer is to show after its words: the picks a task last reported, or listings it found
-pub struct ShowPicks<'a> {
+// what an answer is to show after its words: the offers a task last advised, or listings it found
+pub struct ShowOffers<'a> {
     tables: TaskTables<'a>,
 }
 
-impl<'a> ShowPicks<'a> {
+impl<'a> ShowOffers<'a> {
     const MOST_LISTINGS: usize = 5;
 
     pub fn new(tables: TaskTables<'a>) -> Self {
         Self { tables }
     }
 
-    pub async fn picks(&self, person: TelegramId, id: TaskId) -> Result<Vec<Showing>, ShowError> {
+    pub async fn advised(&self, person: TelegramId, id: TaskId) -> Result<Vec<Showing>, ShowError> {
         let task = self.tables.tasks.find(id).await?;
         if task.is_none_or(|task| task.person() != person) {
             return Err(ShowError::Unknown(id));
         }
 
         let reports = self.tables.reports.by_task(id).await?;
-        let Some(picks) = reports.iter().rev().find_map(|report| report.body().picks()) else {
-            return Err(ShowError::NoPicks(id));
+        let advice = reports.iter().rev().find_map(|report| report.body().advice());
+        let offers = advice.map(Advice::offers).filter(|offers| !offers.is_empty());
+        let Some(offers) = offers else {
+            return Err(ShowError::NoAdvice(id));
         };
 
-        Ok(picks.picks().iter().map(|pick| Showing::Pick(id, pick.listing())).collect())
+        Ok(offers.iter().map(|offer| Showing::Advised(id, offer.listing())).collect())
     }
 
     pub async fn listings(

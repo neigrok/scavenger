@@ -1,0 +1,304 @@
+use counterparty::placing::port::{Broker, BrokerError};
+use futures_util::{FutureExt, StreamExt, stream};
+use shopper_domain::batch::{Batch, Write};
+use shopper_domain::buying::check::Check;
+use shopper_domain::buying::criteria::Criteria;
+use shopper_domain::buying::purchase::Undecided;
+use shopper_domain::buying::ranking::Place;
+use shopper_domain::listing::{Listing, ListingNumber};
+use shopper_domain::task::TaskId;
+use time::OffsetDateTime;
+use tracing::warn;
+
+use crate::findings::Findings;
+use crate::purchases::checker::{Checker, CheckerError, Finalist};
+use crate::purchases::rank_offers::RankOffers;
+use crate::purchases::read_purchase::{PurchaseReading, ReadPurchase};
+use crate::repositories::{Batches, StoreError};
+use crate::tasks::TaskTables;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CheckFinalistsError {
+    #[error(transparent)]
+    Undecided(#[from] Undecided),
+    #[error("no offer is within the limits, so there is none to read")]
+    NoFinalists,
+    #[error("none of the finalists could be read: {0}")]
+    Unread(#[from] CheckerError),
+    #[error(transparent)]
+    Broker(#[from] BrokerError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+// has the leading offers read whole by someone who doesn't choose between them, and ranks them anew by what comes of it,
+// until the ones that lead have all been read
+pub struct CheckFinalists<'a> {
+    tables: TaskTables<'a>,
+    broker: &'a dyn Broker,
+    checker: &'a dyn Checker,
+    batches: &'a dyn Batches,
+}
+
+impl<'a> CheckFinalists<'a> {
+    // enough that a few of them may fall and one read still leads
+    const FINALISTS: usize = 10;
+    // those that must have been read, as an advice may name them
+    const LEADING: usize = 3;
+    const ROUNDS: usize = 4;
+    const AT_ONCE: usize = 5;
+
+    pub fn new(
+        tables: TaskTables<'a>,
+        broker: &'a dyn Broker,
+        checker: &'a dyn Checker,
+        batches: &'a dyn Batches,
+    ) -> Self {
+        Self {
+            tables,
+            broker,
+            checker,
+            batches,
+        }
+    }
+
+    pub async fn run(
+        &self,
+        task: TaskId,
+        now: OffsetDateTime,
+    ) -> Result<String, CheckFinalistsError> {
+        let mut told = Vec::new();
+
+        for round in 0..Self::ROUNDS {
+            let reading = ReadPurchase::new(self.tables).run(task).await?;
+            let ranking = reading.ranking()?;
+            let Some(criteria) = reading.purchase().criteria() else {
+                return Err(Undecided.into());
+            };
+            if ranking.places().is_empty() {
+                return Err(CheckFinalistsError::NoFinalists);
+            }
+
+            let is_unread = |place: &&Place| !place.is_checked();
+            let is_settled =
+                ranking.places().iter().take(Self::LEADING).filter(is_unread).count() == 0;
+            if round > 0 && is_settled {
+                break;
+            }
+
+            let finalists = ranking.places().iter().take(Self::FINALISTS).filter(is_unread);
+            let finalists = finalists.map(Place::listing).collect::<Vec<_>>();
+            if finalists.is_empty() {
+                break;
+            }
+            let checks = self.read(&reading, criteria, &finalists, now).await?;
+
+            let mut batch = Batch::new();
+            for check in checks {
+                told.push(format!(
+                    "{}: {}",
+                    reading.title(check.listing()),
+                    check.checked().words()
+                ));
+                batch.write(Write::Check(check));
+            }
+            self.batches
+                .commit(&batch)
+                .await
+                .map_err(|error| StoreError::new("keep the checks", &error.to_string()))?;
+        }
+
+        let reading = ReadPurchase::new(self.tables).run(task).await?;
+        let ranking = reading.ranking()?;
+        let told = match told.as_slice() {
+            [] => "The finalists had all been read whole before.".to_owned(),
+            told => format!(
+                "Read whole, beside what was believed of them:\n{}",
+                told.join("\n")
+            ),
+        };
+
+        Ok(format!(
+            "{told}\n\nThe ranking now:\n{}",
+            RankOffers::words(&reading, &ranking, &[])
+        ))
+    }
+
+    // one that can't be read holds up no other; when none can be, that is the answer
+    async fn read(
+        &self,
+        reading: &PurchaseReading,
+        criteria: &Criteria,
+        finalists: &[ListingNumber],
+        now: OffsetDateTime,
+    ) -> Result<Vec<Check>, CheckFinalistsError> {
+        let mut reads = Vec::new();
+        for number in finalists {
+            if let Some(listing) = reading.listing(*number) {
+                reads.push(self.read_whole(reading, criteria, listing, now).boxed());
+            }
+        }
+        let results = stream::iter(reads).buffered(Self::AT_ONCE).collect::<Vec<_>>().await;
+
+        let mut checks = Vec::new();
+        let mut failure = None;
+        for result in results {
+            match result {
+                Ok(check) => checks.push(check),
+                Err(error) => {
+                    warn!(task = %reading.purchase().task(), %error, "a finalist isn't read whole");
+                    failure = Some(error);
+                }
+            }
+        }
+
+        match failure {
+            Some(failure) if checks.is_empty() => Err(failure),
+            Some(_) | None => Ok(checks),
+        }
+    }
+
+    async fn read_whole(
+        &self,
+        reading: &PurchaseReading,
+        criteria: &Criteria,
+        listing: &Listing,
+        now: OffsetDateTime,
+    ) -> Result<Check, CheckFinalistsError> {
+        let number = listing.number();
+        let Some(dossier) = reading.dossier(number) else {
+            return Err(CheckerError::new("nothing is known of it").into());
+        };
+        let text = Findings::new(self.broker).text(listing.place()).await?;
+        let text = format!("{}\n\n{text}", listing.title());
+
+        let finalist = Finalist {
+            title: listing.title(),
+            text: &text,
+            dossier,
+            criteria,
+        };
+        let checked = self.checker.check(&finalist).await?.quoting(&text);
+
+        Ok(Check::new(
+            listing.task(),
+            number,
+            listing.place(),
+            checked,
+            now,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use counterparty::placing::ids::ClientId;
+    use counterparty::placing::port::Connection;
+    use counterparty::placing::testing::FakeBroker;
+    use shopper_domain::buying::check::{Checked, Correction};
+    use shopper_domain::buying::condition::{Condition, Test};
+    use shopper_domain::buying::criteria::{Comparison, Limit, Scale, Score, Wish};
+    use shopper_domain::buying::offer::{Currency, Offer};
+    use shopper_domain::buying::purchase::Purchase;
+    use shopper_domain::buying::value::{Number, Value, Variable};
+    use shopper_domain::listing::{FindingPlace, ItemId};
+    use shopper_domain::search::{CounterpartyId, OrderId};
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::testing::FakeErrands;
+
+    // finds every sofa whose title says so torn
+    struct Sceptic {
+        read: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl Checker for Sceptic {
+        async fn check(&self, finalist: &Finalist<'_>) -> Result<Checked, CheckerError> {
+            self.read.lock().unwrap().push(finalist.title.to_owned());
+            let torn = Correction::new(Variable::new("torn"), Value::Flag(true), "torn");
+
+            Ok(Checked::new(vec![torn], Vec::new()))
+        }
+    }
+
+    #[tokio::test]
+    async fn finalists_are_read_until_those_that_lead_have_been_and_what_is_wrong_puts_them_out() {
+        let store = FakeErrands::new();
+        let task = TaskId::new(Uuid::from_u128(1));
+        let connection = Connection::new(
+            "http://broker.test/".parse().unwrap(),
+            ClientId::new("shopper".to_owned()),
+        );
+        let broker = FakeBroker::new(connection, Vec::new());
+
+        let scale = Scale::Even {
+            nothing: Number::new(0.0),
+            full: Number::new(100.0),
+        };
+        let not_torn = Condition::new(Variable::new("torn"), Test::NoneOf(vec![Value::Flag(true)]));
+        let criteria = Criteria::new(
+            Currency::new("AED"),
+            vec![Limit::new(not_torn, "to be sat on")],
+            vec![Wish::new(Variable::new("softness"), 10, scale, "to nap on")],
+            Comparison::default(),
+            Vec::new(),
+            Number::new(1.0),
+            Score::new(70),
+        );
+        let mut batch = Batch::new();
+        batch.write(Write::NewPurchase(
+            Purchase::new(task).decided_by(criteria.unwrap()),
+        ));
+
+        // the ten softest are torn, and the three after them are not
+        for number in 1..=13_u32 {
+            let shop = CounterpartyId::new("big-shop");
+            let place = FindingPlace::new(OrderId::new(Uuid::from_u128(2)), u64::from(number));
+            let title = match number {
+                1..=10 => format!("Sofa {number}, torn"),
+                _ => format!("Sofa {number}"),
+            };
+            let softness = Value::number(f64::from(100 - number));
+            let attributes = BTreeMap::from([(Variable::new("softness"), softness)]);
+            let listing = Listing::new(
+                task,
+                ListingNumber::new(number),
+                ItemId::found(&shop, None, place),
+                shop,
+                place,
+                &title,
+                None,
+            );
+            batch.write(Write::Listing(
+                listing.with_offer(Offer::new(None, attributes)),
+            ));
+        }
+        store.commit(&batch).await.unwrap();
+
+        let sceptic = Sceptic {
+            read: Mutex::new(Vec::new()),
+        };
+        let check = CheckFinalists::new(store.tables(), &broker, &sceptic, &store);
+        let now = datetime!(2026-01-01 10:00 UTC);
+        check.run(task, now).await.unwrap();
+        check.run(task, now).await.unwrap();
+
+        let reading = ReadPurchase::new(store.tables()).run(task).await.unwrap();
+        let ranking = reading.ranking().unwrap();
+        let places = ranking.places().iter();
+        let places = places.map(|place| (place.listing().value(), place.is_checked()));
+        assert_eq!(sceptic.read.lock().unwrap().len(), 13);
+        assert_eq!(ranking.excluded().len(), 10);
+        assert_eq!(
+            places.collect::<Vec<_>>(),
+            [(11, true), (12, true), (13, true)]
+        );
+    }
+}

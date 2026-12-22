@@ -12,6 +12,7 @@ testing = []
 async-trait.workspace = true
 futures-util.workspace = true
 llm.workspace = true
+order-content.workspace = true
 counterparty.workspace = true
 serde.workspace = true
 serde_json.workspace = true

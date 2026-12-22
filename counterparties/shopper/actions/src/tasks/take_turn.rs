@@ -363,7 +363,6 @@ mod tests {
     use crate::agent::Said;
     use crate::repositories::{Batches, SessionRepository, TaskReportRepository, TaskRepository};
     use crate::sessions::SessionTables;
-    use crate::tasks::TaskTables;
     use crate::tasks::read_task::TaskReading;
     use crate::testing::FakeErrands;
 
@@ -426,7 +425,7 @@ mod tests {
             ]),
             seen: Mutex::new(Vec::new()),
         };
-        let tables = TaskTables::new(&store, &store, &store, &store, &store);
+        let tables = store.tables();
         let sessions = SessionTables::new(&store, &store, &store, &store);
         let outcome = TakeTaskTurn::new(sessions, tables, &store, &store, &agent)
             .run(task.id(), datetime!(2026-12-22 10:00 UTC))

@@ -6,9 +6,12 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::{Answer, AnswerId, Reaction};
 use shopper_domain::batch::{Batch, Write};
+use shopper_domain::buying::advice::Advice;
+use shopper_domain::buying::check::Check;
+use shopper_domain::buying::kind::{Kind, KindName};
+use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::entry::{Entry, EntryNumber};
-use shopper_domain::listing::{Listing, ListingNumber, Mark};
-use shopper_domain::market::{Market, SegmentId};
+use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId, MessageNumber};
 use shopper_domain::notice::{Notice, NoticeId};
@@ -16,7 +19,6 @@ use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId, SessionState};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing, TaskState};
-use shopper_domain::task_picks::ListingPicks;
 use shopper_domain::task_report::{ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::{WatchId, WatchSchedule, WatchState};
@@ -25,11 +27,15 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::chat::{Chat, ChatError, GroupId, Photo, PressId, TaskLive};
 use crate::owner::{Owner, OwnerError};
+use crate::purchases::PurchaseTables;
 use crate::repositories::*;
+use crate::tasks::TaskTables;
 
 #[derive(Default)]
 struct Kept {
-    markets: Vec<Market>,
+    purchases: Vec<Purchase>,
+    kinds: Vec<Kind>,
+    checks: Vec<Check>,
     people: Vec<Person>,
     sessions: Vec<Session>,
     entries: Vec<Entry>,
@@ -57,6 +63,12 @@ pub struct FakeErrands {
 impl FakeErrands {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn tables(&self) -> TaskTables<'_> {
+        let bought = PurchaseTables::new(self, self, self);
+
+        TaskTables::new(self, self, self, self, self, bought)
     }
 
     // another's batch that is kept right before the next one of these
@@ -90,6 +102,14 @@ impl FakeErrands {
 
     pub async fn listings(&self) -> Vec<Listing> {
         self.kept.lock().unwrap().listings.clone()
+    }
+
+    pub async fn kinds(&self) -> Vec<Kind> {
+        self.kept.lock().unwrap().kinds.clone()
+    }
+
+    pub async fn checks(&self) -> Vec<Check> {
+        self.kept.lock().unwrap().checks.clone()
     }
 
     pub async fn reports(&self) -> Vec<TaskReport> {
@@ -150,13 +170,24 @@ impl Kept {
                         return Err(CommitError::OutdatedWatch(watch.id()));
                     }
                 }
+                Write::ChangedPurchase(purchase) => {
+                    let kept = self.purchases.iter().find(|p| p.task() == purchase.task());
+                    if kept.is_none_or(|k| k.version() + 1 != purchase.version()) {
+                        return Err(CommitError::OutdatedPurchase(purchase.task()));
+                    }
+                }
+                Write::ChangedKind(kind) => {
+                    let kept = self.kinds.iter().find(|k| k.name().key() == kind.name().key());
+                    if kept.is_none_or(|k| k.version() + 1 != kind.version()) {
+                        return Err(CommitError::OutdatedKind(kind.name().clone()));
+                    }
+                }
                 Write::Message(message) => {
                     if self.messages.iter().any(|kept| kept.id() == message.id()) {
                         return Err(CommitError::KeptMessage(message.id()));
                     }
                 }
-                Write::Market(_)
-                | Write::NewPerson(_)
+                Write::NewPerson(_)
                 | Write::NewSession(_)
                 | Write::Entry(_)
                 | Write::Answer(_)
@@ -168,17 +199,40 @@ impl Kept {
                 | Write::NewSearch(_)
                 | Write::NewWatch(_)
                 | Write::Listing(_)
+                | Write::NewPurchase(_)
+                | Write::NewKind(_)
+                | Write::Check(_)
                 | Write::TaskReport(_) => {}
             }
         }
         for write in batch.writes() {
             match write {
-                Write::Market(market) => {
-                    self.markets.retain(|k| {
-                        !(k.segment() == market.segment()
-                            && k.counterparty() == market.counterparty())
-                    });
-                    self.markets.push(market.clone());
+                Write::NewPurchase(purchase) => {
+                    if self.purchases.iter().all(|p| p.task() != purchase.task()) {
+                        self.purchases.push(purchase.clone());
+                    }
+                }
+                Write::ChangedPurchase(purchase) => {
+                    self.purchases
+                        .iter_mut()
+                        .filter(|p| p.task() == purchase.task())
+                        .for_each(|p| *p = purchase.clone());
+                }
+                Write::NewKind(kind) => {
+                    if self.kinds.iter().all(|k| k.name().key() != kind.name().key()) {
+                        self.kinds.push(kind.clone());
+                    }
+                }
+                Write::ChangedKind(kind) => {
+                    self.kinds
+                        .iter_mut()
+                        .filter(|k| k.name().key() == kind.name().key())
+                        .for_each(|k| *k = kind.clone());
+                }
+                Write::Check(check) => {
+                    self.checks
+                        .retain(|c| !(c.task() == check.task() && c.listing() == check.listing()));
+                    self.checks.push(check.clone());
                 }
                 Write::NewPerson(person) => {
                     if self.people.iter().all(|p| p.telegram() != person.telegram()) {
@@ -265,12 +319,11 @@ impl Kept {
                         .for_each(|s| *s = search.clone());
                 }
                 Write::Listing(listing) => {
-                    if self
-                        .listings
-                        .iter()
-                        .all(|l| !(l.task() == listing.task() && l.item() == listing.item()))
-                    {
-                        self.listings.push(listing.clone());
+                    let is_same =
+                        |l: &Listing| l.task() == listing.task() && l.item() == listing.item();
+                    match self.listings.iter_mut().find(|l| is_same(l)) {
+                        Some(kept) => *kept = listing.clone().with_mark(kept.mark()),
+                        None => self.listings.push(listing.clone()),
                     }
                 }
                 Write::TaskReport(report) => {
@@ -441,17 +494,28 @@ impl AnswerRepository for FakeErrands {
 }
 
 #[async_trait]
-impl MarketRepository for FakeErrands {
-    async fn by_segments(&self, segments: &[SegmentId]) -> Result<Vec<Market>, StoreError> {
-        Ok(self
-            .kept
-            .lock()
-            .unwrap()
-            .markets
-            .iter()
-            .filter(|m| segments.contains(&m.segment()))
-            .cloned()
-            .collect())
+impl PurchaseRepository for FakeErrands {
+    async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError> {
+        Ok(self.kept.lock().unwrap().purchases.iter().find(|p| p.task() == task).cloned())
+    }
+}
+
+#[async_trait]
+impl KindRepository for FakeErrands {
+    async fn find(&self, name: &KindName) -> Result<Option<Kind>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        Ok(kept.kinds.iter().find(|k| k.name().key() == name.key()).cloned())
+    }
+    async fn all(&self) -> Result<Vec<Kind>, StoreError> {
+        Ok(self.kept.lock().unwrap().kinds.clone())
+    }
+}
+
+#[async_trait]
+impl CheckRepository for FakeErrands {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<Check>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        Ok(kept.checks.iter().filter(|c| c.task() == task).cloned().collect())
     }
 }
 
@@ -632,6 +696,10 @@ impl ListingRepository for FakeErrands {
             .iter()
             .find(|l| l.task() == task && l.number() == number)
             .cloned())
+    }
+    async fn find_item(&self, task: TaskId, item: ItemId) -> Result<Option<Listing>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        Ok(kept.listings.iter().find(|l| l.task() == task && l.item() == item).cloned())
     }
     async fn next_number(&self, task: TaskId) -> Result<ListingNumber, StoreError> {
         let kept = self.kept.lock().unwrap();
@@ -900,21 +968,16 @@ impl Chat for FakeChat {
         ))
         .await
     }
-    async fn show_task_pick(
+    async fn show_advised(
         &self,
         task: &Task,
-        picks: &ListingPicks,
+        advice: &Advice,
         listing: &Listing,
         photo: Option<&Photo>,
     ) -> Result<TaskShowing, ChatError> {
-        let place = picks.picks().iter().position(|pick| pick.listing() == listing.number());
-        let place = place.map_or(0, |place| place + 1);
+        let named = advice.offer(listing.number()).map_or("not advised", |offer| offer.name());
         let photo = photo.map_or("no photo", Photo::name);
-        let said = format!(
-            "to {}: pick {place} {} ({photo})",
-            task.person(),
-            listing.title()
-        );
+        let said = format!("to {}: advised {named} ({photo})", task.person());
         let message = self.send(task.person(), said).await?;
         Ok(TaskShowing::new(task.id(), message, vec![listing.number()]))
     }

@@ -104,7 +104,6 @@ mod tests {
     use shopper_actions::repositories::Batches;
     use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
     use shopper_actions::sessions::journal::recorded;
-    use shopper_actions::tasks::TaskTables;
     use shopper_actions::testing::FakeErrands;
     use shopper_domain::answer::{Reaction, Showing};
     use shopper_domain::batch::{Batch, Write};
@@ -226,7 +225,7 @@ mod tests {
         let backend = ChatBackend {
             batches: store,
             sessions: store,
-            tasks: TaskTables::new(store, store, store, store, store),
+            tasks: store.tables(),
             skills,
             task_edition: "task-edition".to_owned(),
             broker,
@@ -527,7 +526,7 @@ mod tests {
         let backend = ChatBackend {
             batches: &store,
             sessions: &store,
-            tasks: TaskTables::new(&store, &store, &store, &store, &store),
+            tasks: store.tables(),
             skills,
             task_edition: "task-edition".to_owned(),
             broker,

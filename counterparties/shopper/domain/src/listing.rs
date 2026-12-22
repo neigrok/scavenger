@@ -200,6 +200,28 @@ impl Listing {
         Self { offer, ..self }
     }
 
+    // the same thing delivered again, as it is told now: at another price, or in other words. One told as before stays
+    // where it was found first
+    pub fn delivered_again(
+        self,
+        place: FindingPlace,
+        title: &str,
+        url: Option<&str>,
+        offer: Offer,
+    ) -> Self {
+        if self.title == title && self.offer == offer {
+            return self;
+        }
+
+        Self {
+            place,
+            title: title.to_owned(),
+            url: url.map(str::to_owned),
+            offer,
+            ..self
+        }
+    }
+
     pub fn with_mark(self, mark: Option<Mark>) -> Self {
         Self { mark, ..self }
     }

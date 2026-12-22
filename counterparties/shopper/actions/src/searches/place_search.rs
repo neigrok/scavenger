@@ -4,9 +4,8 @@ use counterparty::placing::counterparties::CounterpartyState;
 use counterparty::placing::ids::OrderId as BrokerOrderId;
 use counterparty::placing::orders::{Content, NewOrder};
 use counterparty::placing::port::{Broker, Window};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::market::Segment;
 use shopper_domain::search::{CounterpartyId, SearchState};
 use shopper_domain::task::TaskId;
 use shopper_domain::task_search::{Sought, TaskSearch};
@@ -60,25 +59,6 @@ impl<'a> PlaceSearch<'a> {
         let sought = Sought::Listings {
             name: name.trim().to_owned(),
             terms: terms.to_owned(),
-        };
-
-        self.place(task, call_id, sought, content, now).await
-    }
-
-    pub async fn market(
-        &self,
-        task: TaskId,
-        call_id: &str,
-        segment_json: &str,
-        now: OffsetDateTime,
-    ) -> Result<TaskSearch, PlaceError> {
-        let mut content = serde_json::from_str::<Map<String, Value>>(segment_json)
-            .map_err(|error| PlaceError::Content(error.to_string()))?;
-        content.insert("answer".to_owned(), json!("market"));
-        let content = Content::typed(Value::Object(content).to_string())
-            .map_err(|error| PlaceError::Content(error.to_string()))?;
-        let sought = Sought::Market {
-            segment: Segment::new(segment_json),
         };
 
         self.place(task, call_id, sought, content, now).await

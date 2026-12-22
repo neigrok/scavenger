@@ -3,6 +3,7 @@ use crate::buying::dossier::Dossier;
 use crate::buying::offer::Money;
 use crate::buying::ranking::{Place, Ranking};
 use crate::buying::value::{Value, Variable};
+use crate::coverage::Coverage;
 use crate::listing::ListingNumber;
 
 // what the agent says of an offer it advises, and which one it takes it to be
@@ -198,6 +199,8 @@ pub struct Advice {
     // how many offers it was chosen from, and how many of them each limit keeps out
     seen: usize,
     kept_out: Vec<(String, usize)>,
+    // the sources that may have more
+    unfinished: Vec<String>,
 }
 
 impl Advice {
@@ -206,6 +209,7 @@ impl Advice {
         ranking: &Ranking,
         dossiers: &[Dossier],
         criteria: &Criteria,
+        coverage: &Coverage,
     ) -> Result<Self, AdviceError> {
         let bar = criteria.bar();
         let ranked = ranking.places().iter().take(2).collect::<Vec<_>>();
@@ -278,6 +282,7 @@ impl Advice {
             bar,
             seen: ranking.places().len() + ranking.excluded().len(),
             kept_out,
+            unfinished: coverage.unfinished(),
         })
     }
 
@@ -287,6 +292,7 @@ impl Advice {
         bar: Score,
         seen: usize,
         kept_out: Vec<(String, usize)>,
+        unfinished: Vec<String>,
     ) -> Self {
         Self {
             words: words.to_owned(),
@@ -294,6 +300,7 @@ impl Advice {
             bar,
             seen,
             kept_out,
+            unfinished,
         }
     }
 
@@ -345,5 +352,173 @@ impl Advice {
 
     pub fn kept_out(&self) -> &[(String, usize)] {
         &self.kept_out
+    }
+
+    pub fn unfinished(&self) -> &[String] {
+        &self.unfinished
+    }
+
+    pub fn offer(&self, listing: ListingNumber) -> Option<&Advised> {
+        self.offers().into_iter().find(|offer| offer.listing() == listing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::buying::check::{Check, Checked};
+    use crate::buying::criteria::{Comparison, Scale, Wish};
+    use crate::buying::offer::{Currency, Offer};
+    use crate::buying::purchase::Purchase;
+    use crate::buying::value::Number;
+    use crate::listing::{FindingPlace, ItemId, Listing};
+    use crate::search::{CounterpartyId, OrderId};
+    use crate::task::TaskId;
+
+    // sofas by how soft they are, from 0 to 100, those read whole marked so
+    fn ranked(purchase: &Purchase, sofas: &[(u32, f64, bool)]) -> (Vec<Dossier>, Ranking) {
+        let shop = CounterpartyId::new("big-shop");
+        let mut checks = Vec::new();
+        let mut listings = Vec::new();
+
+        for (number, softness, is_checked) in sofas {
+            let place = FindingPlace::new(OrderId::new(Uuid::from_u128(1)), u64::from(*number));
+            let softness = (Variable::new("softness"), Value::number(*softness));
+            let listing = Listing::new(
+                purchase.task(),
+                ListingNumber::new(*number),
+                ItemId::found(&shop, None, place),
+                shop.clone(),
+                place,
+                "Big sofa",
+                None,
+            )
+            .with_offer(Offer::new(None, BTreeMap::from([softness])));
+
+            if *is_checked {
+                checks.push(Check::new(
+                    purchase.task(),
+                    listing.number(),
+                    place,
+                    Checked::new(Vec::new(), Vec::new()),
+                    datetime!(2026-01-01 10:00 UTC),
+                ));
+            }
+            listings.push(listing);
+        }
+
+        let dossiers = purchase.dossiers(&listings, &[], &checks);
+        let ranking = purchase.ranking(&dossiers).unwrap();
+
+        (dossiers, ranking)
+    }
+
+    fn sofas_by_softness() -> Purchase {
+        let scale = Scale::Even {
+            nothing: Number::new(0.0),
+            full: Number::new(100.0),
+        };
+        let criteria = Criteria::new(
+            Currency::new("AED"),
+            Vec::new(),
+            vec![Wish::new(Variable::new("softness"), 10, scale, "to nap on")],
+            Comparison::default(),
+            Vec::new(),
+            Number::new(1.0),
+            Score::new(70),
+        );
+
+        Purchase::new(TaskId::new(Uuid::from_u128(2))).decided_by(criteria.unwrap())
+    }
+
+    fn named(listing: u32) -> Option<AdvisedDraft> {
+        Some(AdvisedDraft {
+            listing: ListingNumber::new(listing),
+            name: "Big sofa".to_owned(),
+            speaks_for: "It is soft".to_owned(),
+            speaks_against: None,
+        })
+    }
+
+    #[test]
+    fn advice_names_the_offers_the_ranking_leads_with_or_is_told_where_it_differs() {
+        let purchase = sofas_by_softness();
+        let criteria = purchase.criteria().unwrap();
+        let advise = |sofas: &[(u32, f64, bool)], lead, runner_up, nearest| {
+            let (dossiers, ranking) = ranked(&purchase, sofas);
+            let draft = AdviceDraft {
+                words: "Take it".to_owned(),
+                lead,
+                runner_up,
+                nearest,
+            };
+            let advice = Advice::new(&draft, &ranking, &dossiers, criteria, &Coverage::default());
+
+            advice.map(|advice| {
+                advice.offers().iter().map(|offer| offer.listing().value()).collect::<Vec<_>>()
+            })
+        };
+        let soft = [(1, 80.0, true), (2, 90.0, true), (3, 75.0, false)];
+        let hard = [(1, 40.0, true), (2, 60.0, true)];
+
+        assert_eq!(advise(&soft, named(2), named(1), None), Ok(vec![2, 1]));
+        assert_eq!(advise(&hard, None, None, named(2)), Ok(vec![2]));
+        assert_eq!(advise(&[], None, None, None), Ok(vec![]));
+
+        assert_eq!(
+            advise(&soft, named(1), named(2), None),
+            Err(AdviceError::Another {
+                role: "in the lead",
+                given: ListingNumber::new(1),
+                ranked: ListingNumber::new(2),
+            })
+        );
+        assert_eq!(
+            advise(&hard, named(2), None, None),
+            Err(AdviceError::BelowBar {
+                nearest: ListingNumber::new(2),
+                score: Score::new(60),
+                bar: Score::new(70),
+            })
+        );
+        assert_eq!(
+            advise(&[(3, 75.0, false)], named(3), None, None),
+            Err(AdviceError::Unchecked(ListingNumber::new(3)))
+        );
+    }
+
+    #[test]
+    fn advice_is_beaten_only_by_an_offer_past_the_bar_that_leads_over_the_one_it_named() {
+        let purchase = sofas_by_softness();
+        let (dossiers, ranking) = ranked(&purchase, &[(1, 80.0, true)]);
+        let draft = AdviceDraft {
+            words: "Take it".to_owned(),
+            lead: named(1),
+            runner_up: None,
+            nearest: None,
+        };
+        let advice = Advice::new(
+            &draft,
+            &ranking,
+            &dossiers,
+            purchase.criteria().unwrap(),
+            &Coverage::default(),
+        )
+        .unwrap();
+
+        let beaten = [
+            vec![(1, 80.0, true)],
+            vec![(1, 80.0, true), (2, 75.0, false)],
+            vec![(1, 80.0, true), (2, 95.0, false)],
+            vec![(2, 60.0, false)],
+        ]
+        .map(|sofas| advice.is_beaten(&ranked(&purchase, &sofas).1));
+
+        assert_eq!(beaten, [false, false, true, false]);
     }
 }

@@ -21,7 +21,7 @@ pub enum ReportError {
     Store(#[from] StoreError),
 }
 
-// keeps what a task found, in words or as picks, and wakes the chat agent to tell its person
+// keeps what a task found, in words or as advice, and wakes the chat agent to tell its person
 pub struct ReportTask<'a> {
     tables: TaskTables<'a>,
     batches: &'a dyn Batches,
@@ -85,7 +85,6 @@ mod tests {
 
     use super::*;
     use crate::repositories::Batches;
-    use crate::tasks::TaskTables;
     use crate::testing::FakeErrands;
 
     #[tokio::test]
@@ -103,7 +102,7 @@ mod tests {
         let mut batch = Batch::new();
         batch.write(Write::NewTask(task.clone()));
         store.commit(&batch).await.unwrap();
-        let tables = TaskTables::new(&store, &store, &store, &store, &store);
+        let tables = store.tables();
         let now = datetime!(2026-12-22 10:00 UTC);
 
         ReportTask::new(tables, &store)

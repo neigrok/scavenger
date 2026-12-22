@@ -4,8 +4,7 @@ pub mod list_tasks;
 pub mod plan;
 pub mod read_task;
 pub mod report;
-pub mod report_picks;
-pub mod show_picks;
+pub mod show_offers;
 pub mod start_task;
 pub mod stop_task;
 pub mod take_turn;
@@ -14,6 +13,7 @@ pub mod tell_task;
 pub mod wake_watches;
 pub mod watch_task;
 
+use crate::purchases::PurchaseTables;
 use crate::repositories::{
     ListingRepository, TaskReportRepository, TaskRepository, TaskSearchRepository,
     WatchScheduleRepository,
@@ -26,6 +26,7 @@ pub struct TaskTables<'a> {
     pub listings: &'a dyn ListingRepository,
     pub reports: &'a dyn TaskReportRepository,
     pub schedules: &'a dyn WatchScheduleRepository,
+    pub bought: PurchaseTables<'a>,
 }
 
 impl<'a> TaskTables<'a> {
@@ -35,6 +36,7 @@ impl<'a> TaskTables<'a> {
         listings: &'a dyn ListingRepository,
         reports: &'a dyn TaskReportRepository,
         schedules: &'a dyn WatchScheduleRepository,
+        bought: PurchaseTables<'a>,
     ) -> Self {
         Self {
             tasks,
@@ -42,6 +44,7 @@ impl<'a> TaskTables<'a> {
             listings,
             reports,
             schedules,
+            bought,
         }
     }
 }

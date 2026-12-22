@@ -4,13 +4,15 @@ use shopper_domain::batch::{Batch, Write};
 use sqlx::SqlitePool;
 
 use crate::answers::AnswerStore;
+use crate::checks::CheckStore;
 use crate::entries::EntryStore;
 use crate::facts::FactStore;
+use crate::kinds::KindStore;
 use crate::listings::ListingStore;
-use crate::markets::MarketStore;
 use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
+use crate::purchases::PurchaseStore;
 use crate::sessions::SessionStore;
 use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
@@ -38,7 +40,6 @@ impl Batches for BatchStore {
         for write in batch.writes() {
             match write {
                 Write::Message(message) => MessageStore::insert(&mut transaction, message).await?,
-                Write::Market(market) => MarketStore::put(&mut transaction, market).await?,
                 Write::NewPerson(person) => PersonStore::insert(&mut transaction, person).await?,
                 Write::ChangedPerson(person) => {
                     PersonStore::replace(&mut transaction, person).await?
@@ -65,7 +66,16 @@ impl Batches for BatchStore {
                 Write::ChangedSearch(search) => {
                     TaskSearchStore::replace(&mut transaction, search).await?
                 }
-                Write::Listing(listing) => ListingStore::insert(&mut transaction, listing).await?,
+                Write::Listing(listing) => ListingStore::put(&mut transaction, listing).await?,
+                Write::NewPurchase(purchase) => {
+                    PurchaseStore::insert(&mut transaction, purchase).await?
+                }
+                Write::ChangedPurchase(purchase) => {
+                    PurchaseStore::replace(&mut transaction, purchase).await?
+                }
+                Write::NewKind(kind) => KindStore::insert(&mut transaction, kind).await?,
+                Write::ChangedKind(kind) => KindStore::replace(&mut transaction, kind).await?,
+                Write::Check(check) => CheckStore::put(&mut transaction, check).await?,
                 Write::TaskReport(report) => {
                     TaskReportStore::insert(&mut transaction, report).await?
                 }
