@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use shopper_actions::buttons::press_button::{PressError, Pressed};
+use shopper_actions::buttons::press_button::Pressed;
 use shopper_actions::chat::Chat;
 use shopper_actions::messages::hear::{Hear, HearError, Hearing};
 use shopper_chat::telegram::TelegramInbox;
@@ -35,7 +35,18 @@ pub async fn listen(
         };
 
         for heard in &heard {
-            match hear.run(heard, bell.now()).await {
+            // the inbox has moved past it, so what can't be kept is tried until it is, or until a stop leaves it unconfirmed
+            let hearing = loop {
+                match hear.run(heard, bell.now()).await {
+                    Err(HearError::Store(error)) if !bell.is_stopping() => {
+                        warn!(%error, "what the bot heard can't be kept yet");
+                        bell.pause(RETRYING).await;
+                    }
+                    hearing => break hearing,
+                }
+            };
+
+            match hearing {
                 Ok(Hearing::Kept(message)) => {
                     turns.wake(message.person());
 
@@ -78,12 +89,10 @@ pub async fn listen(
                 Err(HearError::Chat(error)) => {
                     warn!(%error, "the bot couldn't answer what it heard")
                 }
-                Err(HearError::Press(error @ (PressError::Stop(_) | PressError::Task(_)))) => {
+                Err(HearError::Press(error)) => {
                     warn!(%error, "a person's press couldn't be done")
                 }
-                Err(HearError::Store(error) | HearError::Press(PressError::Store(error))) => {
-                    return Err(error.into());
-                }
+                Err(HearError::Store(error)) => return Err(error.into()),
             }
         }
     }

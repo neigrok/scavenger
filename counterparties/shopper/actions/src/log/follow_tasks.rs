@@ -3,27 +3,27 @@ use counterparty::placing::log::{Cursor, EventKind};
 use counterparty::placing::orders::Answer;
 use counterparty::placing::port::{Broker, BrokerError};
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::candidate::{FindingPlace, ItemId};
-use shopper_domain::listing::Listing;
+use shopper_domain::listing::{FindingPlace, ItemId, Listing};
 use shopper_domain::market::Market;
 use shopper_domain::search::{CounterpartyId, OrderId, SourceState};
 use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use shopper_domain::watch::WatchId;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use tracing::warn;
 
 use crate::findings::Findings;
-use crate::repositories::{
-    Batches, CommitError, CursorRepository, ListingRepository, StoreError, TaskRepository,
-    TaskSearchRepository, WatchScheduleRepository,
-};
+use crate::repositories::{Batches, CommitError, CursorRepository, PersonRepository, StoreError};
+use crate::searches::close_searches::CloseSearches;
+use crate::tasks::TaskTables;
 use crate::watches::record::{RecordSchedule, RecordScheduleError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FollowTasksError {
     #[error(transparent)]
     Broker(#[from] BrokerError),
+    #[error("what the broker's log tells can't be kept: {0}")]
+    Commit(#[from] CommitError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -34,35 +34,33 @@ pub enum TaskFollowed {
     AnotherLog,
 }
 
+// takes what the broker's log tells of the tasks' searches and watches, a page at a time. The page is passed only once
+// each of its events is kept, so an outage loses none
 pub struct FollowTasks<'a> {
     broker: &'a dyn Broker,
     cursor: &'a dyn CursorRepository,
-    searches: &'a dyn TaskSearchRepository,
-    listings: &'a dyn ListingRepository,
-    tasks: &'a dyn TaskRepository,
-    watches: &'a dyn WatchScheduleRepository,
+    tables: TaskTables<'a>,
+    people: &'a dyn PersonRepository,
     batches: &'a dyn Batches,
 }
 
 impl<'a> FollowTasks<'a> {
     const PAGE: usize = 500;
+    // what a watching task's looks bring is read together
+    const GATHERS: Duration = Duration::minutes(5);
 
     pub fn new(
         broker: &'a dyn Broker,
         cursor: &'a dyn CursorRepository,
-        searches: &'a dyn TaskSearchRepository,
-        listings: &'a dyn ListingRepository,
-        tasks: &'a dyn TaskRepository,
-        watches: &'a dyn WatchScheduleRepository,
+        tables: TaskTables<'a>,
+        people: &'a dyn PersonRepository,
         batches: &'a dyn Batches,
     ) -> Self {
         Self {
             broker,
             cursor,
-            searches,
-            listings,
-            tasks,
-            watches,
+            tables,
+            people,
             batches,
         }
     }
@@ -95,7 +93,19 @@ impl<'a> FollowTasks<'a> {
                     continue;
                 }
             };
-            if self.take(event.seq(), kind, now).await? {
+
+            let is_read = loop {
+                match self.take(event.seq(), kind, now).await {
+                    Ok(is_read) => break is_read,
+                    Err(FollowTasksError::Commit(error)) if error.is_outdated() => continue,
+                    Err(FollowTasksError::Broker(error)) if !error.is_outage() => {
+                        warn!(seq = event.seq().value(), %error, "the shopper passed over an event it can't follow");
+                        break false;
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
+            if is_read {
                 read += 1;
             }
         }
@@ -108,7 +118,7 @@ impl<'a> FollowTasks<'a> {
         seq: Seq,
         kind: &EventKind,
         now: OffsetDateTime,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<bool, FollowTasksError> {
         match kind {
             EventKind::OfferAnswered {
                 order,
@@ -117,7 +127,7 @@ impl<'a> FollowTasks<'a> {
                 reason,
             } => {
                 let order = OrderId::new(order.uuid());
-                let Some(search) = self.searches.find(order).await? else {
+                let Some(search) = self.tables.searches.find(order).await? else {
                     return Ok(false);
                 };
                 if !search.is_open() {
@@ -130,10 +140,7 @@ impl<'a> FollowTasks<'a> {
                         reason: reason.clone().unwrap_or_default(),
                     },
                 };
-                self.update_search(search, |search| {
-                    search.heard_from(&counterparty, state.clone())
-                })
-                .await?;
+                self.keep(search.heard_from(&counterparty, state)).await?;
                 Ok(true)
             }
             EventKind::OfferLooked {
@@ -142,7 +149,7 @@ impl<'a> FollowTasks<'a> {
                 missed,
             } => {
                 let order = OrderId::new(order.uuid());
-                let Some(search) = self.searches.find(order).await? else {
+                let Some(search) = self.tables.searches.find(order).await? else {
                     return Ok(false);
                 };
                 if !search.is_open() {
@@ -155,16 +162,13 @@ impl<'a> FollowTasks<'a> {
                         reason: reason.clone(),
                     },
                 };
-                self.update_search(search, |search| {
-                    search.heard_from(&counterparty, state.clone())
-                })
-                .await?;
+                self.keep(search.heard_from(&counterparty, state)).await?;
                 Ok(true)
             }
             EventKind::FindingPosted(posted) => {
                 let finding = posted.finding(seq);
                 let order = OrderId::new(finding.order_id().uuid());
-                let Some(search) = self.searches.find(order).await? else {
+                let Some(search) = self.tables.searches.find(order).await? else {
                     return Ok(false);
                 };
                 if !search.is_open() {
@@ -173,12 +177,9 @@ impl<'a> FollowTasks<'a> {
                 let now_from_finding = finding.envelope().observed_at();
                 match search.sought() {
                     Sought::Report { .. } => {
-                        let report =
-                            Findings::new(self.broker).report(&finding).await.map_err(|error| {
-                                StoreError::new("read a report", &error.to_string())
-                            })?;
+                        let report = Findings::new(self.broker).report(&finding).await?;
                         if let Some(report) = report {
-                            self.update_search(search, |search| search.reported(&report)).await?;
+                            self.keep(search.reported(&report)).await?;
                         }
                     }
                     Sought::Market { segment } => {
@@ -197,9 +198,7 @@ impl<'a> FollowTasks<'a> {
                             if let Some(updated) = self.brought(search.clone(), &counterparty) {
                                 batch.write(Write::ChangedSearch(updated));
                             }
-                            self.batches.commit(&batch).await.map_err(|error| {
-                                StoreError::new("keep a told market", &error.to_string())
-                            })?;
+                            self.batches.commit(&batch).await?;
                         }
                     }
                     Sought::Listings { .. } => {
@@ -215,7 +214,7 @@ impl<'a> FollowTasks<'a> {
                             finding.envelope().title(),
                             place,
                         );
-                        let number = self.listings.next_number(search.task()).await?;
+                        let number = self.tables.listings.next_number(search.task()).await?;
                         let listing = Listing::new(
                             search.task(),
                             number,
@@ -226,6 +225,7 @@ impl<'a> FollowTasks<'a> {
                             finding.envelope().web_url(),
                         );
                         let is_new = self
+                            .tables
                             .listings
                             .by_task(search.task())
                             .await?
@@ -236,38 +236,34 @@ impl<'a> FollowTasks<'a> {
                         if let Some(updated) = self.brought(search.clone(), &counterparty) {
                             batch.write(Write::ChangedSearch(updated));
                         }
+                        let wakes_at = now + Self::GATHERS;
                         if is_new
-                            && search.is_watch()
-                            && let Some(task) = self.tasks.find(search.task()).await?
+                            && search.is_scheduled()
+                            && let Some(task) = self.tables.tasks.find(search.task()).await?
                             && task.state() == TaskState::Watching
-                            && task
-                                .watch_wakes_at()
-                                .is_none_or(|at| at > now + time::Duration::minutes(5))
+                            && task.watch_wakes_at().is_none_or(|at| at > wakes_at)
                         {
-                            let waking =
-                                task.with_watch_wake(Some(now + time::Duration::minutes(5)));
-                            batch.write(Write::ChangedTask(waking));
+                            batch.write(Write::ChangedTask(task.waking_at(wakes_at)));
                         }
-                        self.batches.commit(&batch).await.map_err(|error| {
-                            StoreError::new("keep a listing", &error.to_string())
-                        })?;
+                        self.batches.commit(&batch).await?;
                     }
                 }
                 Ok(true)
             }
             EventKind::OrderEnded { order, .. } => {
                 let order = OrderId::new(order.uuid());
-                let Some(search) = self.searches.find(order).await? else {
+                if self.tables.searches.find(order).await?.is_none() {
                     return Ok(false);
-                };
-                if search.is_open() {
-                    self.update_search(search, |search| search.closed(now)).await?;
                 }
+
+                CloseSearches::new(self.tables, self.people, self.batches)
+                    .close(order, now)
+                    .await?;
                 Ok(true)
             }
             EventKind::CounterpartyUnregistered(counterparty) => {
                 let id = CounterpartyId::new(counterparty.id().as_str());
-                let open = self.searches.open().await?;
+                let open = self.tables.searches.open().await?;
                 for search in open {
                     let has = search.sources().iter().any(|s| {
                         s.counterparty() == &id
@@ -277,37 +273,30 @@ impl<'a> FollowTasks<'a> {
                             )
                     });
                     if has {
-                        self.update_search(search, |search| {
-                            search.heard_from(
-                                &id,
-                                SourceState::NotForThis {
-                                    reason: "no longer registered".to_owned(),
-                                },
-                            )
-                        })
-                        .await?;
+                        let gone = SourceState::NotForThis {
+                            reason: "no longer registered".to_owned(),
+                        };
+                        self.keep(search.heard_from(&id, gone)).await?;
                     }
                 }
                 Ok(false)
             }
             EventKind::ScheduleChanged { schedule, .. } => {
                 let id = WatchId::new(schedule.uuid());
-                if self.watches.find(id).await?.is_none() {
+                if self.tables.schedules.find(id).await?.is_none() {
                     return Ok(false);
                 }
                 let record = RecordSchedule::new(
                     self.broker,
-                    self.watches,
-                    self.searches,
-                    self.tasks,
+                    self.tables.schedules,
+                    self.tables.searches,
+                    self.tables.tasks,
                     self.batches,
                 );
                 match record.from_broker(id, now).await {
                     Ok(_) => Ok(true),
-                    Err(RecordScheduleError::Store(error)) => Err(error),
-                    Err(RecordScheduleError::Broker(error)) => {
-                        Err(StoreError::new("record a watch run", &error.to_string()))
-                    }
+                    Err(RecordScheduleError::Store(error)) => Err(error.into()),
+                    Err(RecordScheduleError::Broker(error)) => Err(error.into()),
                 }
             }
             EventKind::CounterpartyRegistered(_)
@@ -322,31 +311,10 @@ impl<'a> FollowTasks<'a> {
         (next.version() != search.version()).then_some(next)
     }
 
-    async fn update_search(
-        &self,
-        mut search: TaskSearch,
-        change: impl Fn(TaskSearch) -> TaskSearch,
-    ) -> Result<(), StoreError> {
-        for _ in 0..3 {
-            let updated = change(search.clone());
-            let mut batch = Batch::new();
-            batch.write(Write::ChangedSearch(updated.clone()));
-            match self.batches.commit(&batch).await {
-                Ok(()) => return Ok(()),
-                Err(CommitError::OutdatedSearch(_)) => {
-                    let Some(fresh) = self.searches.find(search.order()).await? else {
-                        return Ok(());
-                    };
-                    search = fresh;
-                }
-                Err(error) => {
-                    return Err(StoreError::new(
-                        "keep a search's source",
-                        &error.to_string(),
-                    ));
-                }
-            }
-        }
-        Ok(())
+    async fn keep(&self, search: TaskSearch) -> Result<(), CommitError> {
+        let mut batch = Batch::new();
+        batch.write(Write::ChangedSearch(search));
+
+        self.batches.commit(&batch).await
     }
 }

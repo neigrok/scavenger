@@ -1,8 +1,8 @@
 use counterparty::placing::ids::OrderId as BrokerOrderId;
 use counterparty::placing::port::Broker;
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::task::TaskState;
 use time::OffsetDateTime;
+use tracing::warn;
 
 use crate::repositories::{Batches, CommitError, StoreError, TaskRepository, TaskSearchRepository};
 
@@ -36,29 +36,21 @@ impl<'a> CancelOrders<'a> {
             let Some(task) = self.tasks.find(search.task()).await? else {
                 continue;
             };
-            let task_ended = matches!(
-                task.state(),
-                TaskState::Stopped | TaskState::Reported | TaskState::Failed
-            );
-            let replaced_legacy_watch =
-                search.is_watch() && !search.is_scheduled() && task.watch_cadence().is_some();
-            if !task_ended && !replaced_legacy_watch {
+            if !task.state().is_ended() {
                 continue;
             }
-            let confirmed =
-                match self.broker.cancel(BrokerOrderId::new(search.order().uuid())).await {
-                    Ok(_) => true,
-                    Err(error)
-                        if error.is_refused_as("order_not_active")
-                            || error.is_refused_as("not_found") =>
-                    {
-                        true
-                    }
-                    Err(_) => false,
-                };
-            if !confirmed {
-                continue;
+
+            match self.broker.cancel(BrokerOrderId::new(search.order().uuid())).await {
+                Ok(_) => {}
+                Err(error)
+                    if error.is_refused_as("order_not_active")
+                        || error.is_refused_as("not_found") => {}
+                Err(error) => {
+                    warn!(%error, "an ended task's order is canceled later");
+                    continue;
+                }
             }
+
             let closed = search.closed(now);
             let mut batch = Batch::new();
             batch.write(Write::ChangedSearch(closed));

@@ -5,17 +5,10 @@ use shopper_domain::memory::Fact;
 use shopper_domain::message::MessageId;
 use shopper_domain::people::Person;
 use shopper_domain::session::Session;
+use shopper_domain::task::Task;
 use time::OffsetDateTime;
 
-use crate::agent::{AgentError, Said};
-
-#[derive(Debug, thiserror::Error)]
-pub enum TurnFailure {
-    #[error("{0}")]
-    Model(#[from] AgentError),
-    #[error("a step of the turn can't be kept: {0}")]
-    Journal(String),
-}
+use crate::agent::{Said, TurnFailure};
 
 pub struct ChatTurn<'a> {
     person: &'a Person,
@@ -67,7 +60,8 @@ impl<'a> ChatTurn<'a> {
 pub trait ChatAgent: Send + Sync {
     fn edition(&self) -> &str;
 
-    fn recap(&self, person: &Person, facts: &[Fact], entries: &[Entry]) -> String;
+    // the first message of a new chapter, written from what is kept
+    fn recap(&self, person: &Person, facts: &[Fact], tasks: &[Task], entries: &[Entry]) -> String;
 
     async fn answer(&self, turn: &ChatTurn<'_>, journal: &dyn Journal)
     -> Result<Said, TurnFailure>;

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
@@ -7,6 +6,7 @@ use shopper_actions::repositories::{Batches, MarketRepository, StoreError};
 use shopper_actions::searches::place_search::PlaceSearch;
 use shopper_actions::searches::read_listings::ReadListings;
 use shopper_actions::searches::read_market::{MarketRead, ReadMarket};
+use shopper_actions::searches::read_reports::ReadReports;
 use shopper_actions::sessions::SessionTables;
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::plan::PlanTask;
@@ -15,13 +15,17 @@ use shopper_actions::tasks::report_picks::ReportPicks;
 use shopper_actions::watches::place::PlaceWatch;
 use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
+use shopper_domain::task_report::ReportBody;
 use time::OffsetDateTime;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 use tracing::warn;
 
+use crate::budget::Budget;
 use crate::skills::Skills;
 use crate::wire::{
-    AskAroundIn, PlanIn, ReadListingIn, ReadListingsIn, ReadMarketIn, ReportIn, SearchListingsIn,
-    SkillIn,
+    AskAroundIn, PlanIn, ReadListingIn, ReadListingsIn, ReadMarketIn, ReadReportsIn, ReportIn,
+    SearchListingsIn, SkillIn,
 };
 
 #[derive(Clone)]
@@ -86,6 +90,12 @@ impl<'a> TaskTools<'a> {
                 AskAroundIn::schema(),
             ),
             Tool::new(
+                "read_reports",
+                "Reads the reports that came in for something you asked around about: what each source says, who \
+                 said it, when and where.",
+                ReadReportsIn::schema(),
+            ),
+            Tool::new(
                 "plan",
                 "Replaces your steps, shown in your live message: each text with todo, doing or done.",
                 PlanIn::schema(),
@@ -133,16 +143,12 @@ impl<'a> TaskTools<'a> {
         self.skills.index()
     }
 
-    pub fn for_turn(
-        &self,
-        task: TaskId,
-        remaining_calls: usize,
-        now: OffsetDateTime,
-    ) -> TaskTurnTools<'_> {
+    pub fn for_turn(&self, task: TaskId, budget: Budget, now: OffsetDateTime) -> TaskTurnTools<'_> {
         TaskTurnTools {
             task,
             now,
-            budget: AtomicUsize::new(remaining_calls),
+            began: Instant::now(),
+            budget: Mutex::new(budget),
             tools: self,
         }
     }
@@ -151,7 +157,8 @@ impl<'a> TaskTools<'a> {
 pub struct TaskTurnTools<'a> {
     task: TaskId,
     now: OffsetDateTime,
-    budget: AtomicUsize,
+    began: Instant,
+    budget: Mutex<Budget>,
     tools: &'a TaskTools<'a>,
 }
 
@@ -178,13 +185,15 @@ enum ToolError {
     #[error("{0}")]
     Read(#[from] shopper_actions::searches::read_listings::ReadError),
     #[error("{0}")]
+    Reports(#[from] shopper_actions::searches::read_reports::ReadReportsError),
+    #[error("{0}")]
     Market(#[from] shopper_actions::searches::read_market::ReadMarketError),
     #[error("there is no skill called {name}; the skills are {names}", names = names.join(", "))]
     UnknownSkill { name: String, names: Vec<String> },
 }
 
 impl TaskTurnTools<'_> {
-    async fn run(&self, call: &ToolCall) -> Result<String, ToolError> {
+    async fn run(&self, call: &ToolCall, now: OffsetDateTime) -> Result<String, ToolError> {
         let input = call.input().get();
         let tables = self.tools.tables;
         let batches = self.tools.batches;
@@ -194,9 +203,7 @@ impl TaskTurnTools<'_> {
                 let ask = serde_json::from_str::<SearchListingsIn>(input)?;
                 let terms = ask.terms_json().map_err(|error| ToolError::Text(error.to_string()))?;
                 let task = tables.tasks.find(self.task).await?;
-                let watched = task
-                    .as_ref()
-                    .is_some_and(|task| task.watch_cadence().is_some() && !task.state().is_ended());
+                let watched = task.is_some_and(|task| task.wants_watch());
                 if watched {
                     PlaceWatch::new(tables.tasks, tables.schedules, batches)
                         .run(self.task, call.id(), ask.name(), &terms)
@@ -209,14 +216,14 @@ impl TaskTurnTools<'_> {
                         tables.searches,
                         batches,
                     )
-                    .run(self.now)
+                    .run(now)
                     .await
                     {
                         warn!(%error, "a watched search waits to start");
                     }
                 } else {
                     PlaceSearch::new(tables.searches, batches, self.tools.broker)
-                        .listings(self.task, call.id(), ask.name(), &terms, self.now)
+                        .listings(self.task, call.id(), ask.name(), &terms, now)
                         .await?;
                 }
                 let mut answer = if watched {
@@ -235,12 +242,7 @@ impl TaskTurnTools<'_> {
                 {
                     let market =
                         ReadMarket::new(tables, self.tools.markets, batches, self.tools.broker)
-                            .run(
-                                self.task,
-                                &format!("{}:market", call.id()),
-                                &segment,
-                                self.now,
-                            )
+                            .run(self.task, &format!("{}:market", call.id()), &segment, now)
                             .await?;
                     match market {
                         MarketRead::Told(text) => {
@@ -271,7 +273,7 @@ impl TaskTurnTools<'_> {
                 let segment =
                     read.segment_json().map_err(|error| ToolError::Text(error.to_string()))?;
                 match ReadMarket::new(tables, self.tools.markets, batches, self.tools.broker)
-                    .run(self.task, call.id(), &segment, self.now)
+                    .run(self.task, call.id(), &segment, now)
                     .await?
                 {
                     MarketRead::Told(text) => Ok(text),
@@ -283,18 +285,16 @@ impl TaskTurnTools<'_> {
             "ask_around" => {
                 let ask = serde_json::from_str::<AskAroundIn>(input)?;
                 PlaceSearch::new(tables.searches, batches, self.tools.broker)
-                    .report(
-                        self.task,
-                        call.id(),
-                        ask.about(),
-                        &ask.questions(),
-                        self.now,
-                    )
+                    .report(self.task, call.id(), ask.about(), &ask.questions(), now)
                     .await?;
                 Ok(format!(
                     "Asked around about {}; you will be woken when the reports are in.",
                     ask.about()
                 ))
+            }
+            "read_reports" => {
+                let read = serde_json::from_str::<ReadReportsIn>(input)?;
+                Ok(ReadReports::new(tables.searches).run(self.task, read.about()).await?)
             }
             "plan" => {
                 let plan = serde_json::from_str::<PlanIn>(input)?;
@@ -304,14 +304,16 @@ impl TaskTurnTools<'_> {
             }
             "report" => {
                 let report = serde_json::from_str::<ReportIn>(input)?;
-                ReportTask::new(tables, batches).run(self.task, report.words(), self.now).await?;
+                ReportTask::new(tables, batches)
+                    .run(self.task, ReportBody::Words(report.words().to_owned()), now)
+                    .await?;
                 Ok("Reported to the chat agent.".to_owned())
             }
             "report_picks" => {
                 let input = serde_json::from_str::<crate::wire::ReportPicksIn>(input)?;
                 let proposal = input.proposal().map_err(ToolError::Text)?;
                 ReportPicks::new(tables, self.tools.sessions, batches)
-                    .run(self.task, proposal, self.now)
+                    .run(self.task, proposal, now)
                     .await?;
                 Ok("Reported the picks to the chat agent.".to_owned())
             }
@@ -341,14 +343,23 @@ impl Toolbox for TaskTurnTools<'_> {
     }
 
     async fn answer(&self, call: &ToolCall) -> ToolOutcome {
-        if self.budget.load(Ordering::Relaxed) == 0 {
-            return ToolOutcome::Failed(
-                "the task's budget of 150 tool calls is spent: report what you have now".to_owned(),
-            );
+        let now = self.now + self.began.elapsed();
+        let mut budget = self.budget.lock().await;
+        if Budget::is_counted(call.name())
+            && let Err(spent) = budget.spend(now)
+        {
+            return ToolOutcome::Failed(spent);
         }
-        self.budget.fetch_sub(1, Ordering::Relaxed);
-        match self.run(call).await {
-            Ok(answer) => ToolOutcome::Done(answer),
+
+        match self.run(call, now).await {
+            Ok(answer) if Budget::is_report(call.name()) => {
+                budget.reported();
+                ToolOutcome::Done(answer)
+            }
+            Ok(answer) => match budget.warning(self.now + self.began.elapsed()) {
+                Some(warning) => ToolOutcome::Done(format!("{answer}\n\n{warning}")),
+                None => ToolOutcome::Done(answer),
+            },
             Err(
                 error @ ToolError::Unknown(_)
                 | error @ ToolError::Json(_)

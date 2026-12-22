@@ -3,6 +3,7 @@ use crate::entry::Entry;
 use crate::listing::Listing;
 use crate::market::Market;
 use crate::memory::Fact;
+use crate::message::Message;
 use crate::notice::{NewNotice, Notice};
 use crate::people::{Person, TelegramId};
 use crate::session::Session;
@@ -14,6 +15,7 @@ use crate::watch::WatchSchedule;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
     Market(Market),
+    Message(Message),
     NewPerson(Person),
     ChangedPerson(Person),
     NewSession(Session),

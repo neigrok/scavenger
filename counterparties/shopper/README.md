@@ -20,10 +20,15 @@ It places orders and never takes them, so it never registers.
 
 - **One loop.** Each session is one agent's transcript and notices. A turn claims the session, appends notices and how
   things stand, runs the model and tools, checks stop rules, and releases. Replies and tool answers are journaled as
-  they are made; a restart answers any unanswered tool call instead of running it twice. A turn that fails at a write
-  because another process changed the session stops.
+  they are made; a turn cut off by a restart or by its time answers its open tool calls as not known to have run, instead
+  of running them twice, so a transcript is always one the API takes. A turn that fails at a write because another
+  process changed the session stops.
+- **What makes a task due** is one rule: its session has an unread notice that wakes it, or was left in the middle of a
+  turn, and the task was not stopped or given up. What comes while a turn runs is read in the next one. Once a task has
+  reported, only what it is told wakes it: what its late searches bring does not.
 - **Chat sessions** belong to a person. They answer questions from the web, remember facts about the person, start and
-  manage tasks, react, and show picks or listings. Their instructions stay short and general.
+  manage tasks, react, and show picks or listings. An answer goes out as a reaction, then its words, then each listing it
+  shows, and what went out is kept as it goes. Their instructions stay short and general.
 - **Tasks** are started by the chat agent with a title and brief, and run in a worker pool, the person with the fewest
   open tasks first. Each has a plan shown in a live Telegram message, places searches and waits to be woken. A task
   that reports is done unless told more or watched.
@@ -37,7 +42,7 @@ It places orders and never takes them, so it never registers.
   together; it reads them beside its picks and reports again only when something beats one. Stopping, expiring or
   failing a task ends its schedules and cancels their open runs.
 - **Chapters** are append-only transcripts. A new chapter starts, with a recap from the store, when the model,
-  instructions or tools change, or when a chapter passes 100K tokens. Turn-scoped system messages use the API's
+  instructions or tools change, when a chapter passes 100K tokens, or when a chapter was left in a state the API refuses. Turn-scoped system messages use the API's
   `clear_at` beta; server web search and fetch blocks are kept byte for byte.
 
 ## Rules held in code
@@ -49,8 +54,10 @@ It places orders and never takes them, so it never registers.
 - **Plain words.** Markdown in the chat agent's last words breaks a stop check and it rewrites them once.
 - **Nothing left hanging.** A task that ends a turn with nothing open and nothing reported is sent back once; if it
   fails again, its last words are reported for it.
-- **Limits.** A chat turn has 120 s and 20 tool calls; a task turn has a budget and timeout, and a task failing three
-  turns is marked failed and its person's chat hears of it.
+- **Limits.** A chat turn has 120 s and 20 tool calls. A task has 150 tool calls and an hour to each report, counted from
+  when it was asked or told more; it is told when either is nearly over, and after it only `plan` and the reports run. A
+  watching task owes no report, and has 150 calls a turn. One turn of a task has an hour and 60 tool calls. A task
+  failing three turns in a row is marked failed and its person's chat hears of it.
 - **Who may do what.** Only the chat agent talks to the person and manages tasks; only tasks place searches.
 
 ## Words
@@ -72,7 +79,7 @@ It places orders and never takes them, so it never registers.
 `read_task`, `show_picks`, `show_listings`, `react`, `remember`, `forget`, `read_skill`.
 
 **Task agent:** `web_search`, `web_fetch`, `search_listings`, `read_listings`, `read_listing`, `read_market`,
-`ask_around`, `plan`, `report`, `report_picks`, `read_skill`.
+`ask_around`, `read_reports`, `plan`, `report`, `report_picks`, `read_skill`.
 
 ## Data
 
@@ -83,13 +90,14 @@ Its own SQLite file, `data/shopper.db`:
 | `sessions` | a chat or task session: chapter, edition, state, version |
 | `entries` | a session's transcript, append-only by number, blocks as the API had them |
 | `notices` | what waits for a session, whether it wakes it, and the turn that took it |
-| `tasks` | title, brief, state, plan, watch, the message that asked, tries, version |
+| `tasks` | title, brief, state, plan, watch, the message that asked, tries, when its report is due, version |
 | `searches` | a task's orders: what was sought, sources, when placed, when over, the watch it belongs to |
 | `watch_schedules` | a watched listing search: its cadence, broker schedule state and current run |
 | `listings` | a task's things found, numbered within the task, with the person's mark |
 | `reports` | a task's reports, words or picks as JSON |
 | `facts` | each person's noted facts |
-| `people`, `messages`, `answers`, `live_messages`, `showings`, `markets`, `cursor` | access and Telegram delivery, live task messages, shown listings, kept markets, broker log position |
+| `answers` | what a person is told: words, a reaction, listings still to show, and whether it went out |
+| `people`, `messages`, `live_messages`, `showings`, `markets`, `cursor` | access and Telegram delivery, live task messages, shown listings, kept markets, broker log position |
 
 Findings and files are read from the broker, never copied. A fresh database starts with these tables; the errands'
 tables were dropped.
@@ -120,9 +128,9 @@ chat loops, the task worker pool, log follower, search closing, cancellation, wa
 counterparties/shopper/
   domain/    messages, answers, people; sessions, entries, notices; tasks and plans; searches, sources,
              listings, markets, reports; needs, picks and score; facts; pure
-  actions/   one file per action: messages/hear; sessions/take_turn; tasks/*; searches/*; watches/*; memory/*;
+  actions/   one file per action: messages/hear; sessions/take_turn, chapter and journal; tasks/*; searches/*; watches/*; memory/*;
              log/follow_tasks; answers/send_answers; buttons/press_button; live/paint_tasks; people/*
-  agent/     chat.md and task.md; chat_tools, task_tools; wire; text; recap; stop_checks; skills
+  agent/     chat.md and task.md; session_talk, chat_agent, task_agent; chat_tools, task_tools, budget; wire; text; recap; stop_checks; skills
   skills/    one page per skill  (cars-in-the-uae, choosing-what-to-buy, judging-a-listing,
              things-for-babies, prices)
   store/     SQLite repositories, the batch that commits them together, and migrations

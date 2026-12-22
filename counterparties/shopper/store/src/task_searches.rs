@@ -146,7 +146,6 @@ struct SearchRow {
     state: String,
     placed_at: i64,
     over_at: Option<i64>,
-    watch_until: Option<i64>,
     schedule_id: Option<String>,
     version: u32,
 }
@@ -173,7 +172,6 @@ impl SearchRow {
             state: state.to_owned(),
             placed_at: milliseconds(search.placed_at()),
             over_at: search.over_at().map(milliseconds),
-            watch_until: search.watch_until().map(milliseconds),
             schedule_id: search.schedule().map(|watch| watch.uuid().to_string()),
             version: search.version(),
         })
@@ -199,7 +197,6 @@ impl SearchRow {
         };
         let placed_at = time(self.placed_at)?;
         let over_at = self.over_at.map(time).transpose()?;
-        let watch_until = self.watch_until.map(time).transpose()?;
         let schedule = self
             .schedule_id
             .map(|watch| {
@@ -216,7 +213,6 @@ impl SearchRow {
             sources,
             placed_at,
             over_at,
-            watch_until,
             schedule,
             self.version,
         ))
@@ -230,8 +226,8 @@ impl TaskSearchStore {
     ) -> Result<(), CommitError> {
         let row = SearchRow::new(search)?;
         sqlx::query(
-            "INSERT INTO searches (order_id, task, sought, sources, state, placed_at, over_at, watch_until, schedule_id, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING",
+            "INSERT INTO searches (order_id, task, sought, sources, state, placed_at, over_at, schedule_id, version) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING",
         )
         .bind(row.order_id)
         .bind(row.task)
@@ -240,7 +236,6 @@ impl TaskSearchStore {
         .bind(row.state)
         .bind(row.placed_at)
         .bind(row.over_at)
-        .bind(row.watch_until)
         .bind(row.schedule_id)
         .bind(row.version)
         .execute(connection)
@@ -255,14 +250,13 @@ impl TaskSearchStore {
     ) -> Result<(), CommitError> {
         let row = SearchRow::new(search)?;
         let updated = sqlx::query(
-            "UPDATE searches SET sought = ?, sources = ?, state = ?, over_at = ?, watch_until = ?, schedule_id = ?, version = ? \
+            "UPDATE searches SET sought = ?, sources = ?, state = ?, over_at = ?, schedule_id = ?, version = ? \
              WHERE order_id = ? AND version = ?",
         )
         .bind(row.sought)
         .bind(row.sources)
         .bind(row.state)
         .bind(row.over_at)
-        .bind(row.watch_until)
         .bind(row.schedule_id)
         .bind(row.version)
         .bind(&row.order_id)

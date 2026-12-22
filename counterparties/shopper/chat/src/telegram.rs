@@ -1,10 +1,9 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId, TaskLive};
 use shopper_domain::answer::Reaction;
-use shopper_domain::listing::{Listing, ListingNumber};
+use shopper_domain::listing::Listing;
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
@@ -213,63 +212,51 @@ impl Chat for TelegramChat {
             .map_err(|e| Self::trouble(doing, e))
     }
 
-    async fn show_task_picks(
+    async fn show_task_pick(
         &self,
         task: &Task,
         picks: &ListingPicks,
-        listings: &[Listing],
-        photos: &HashMap<ListingNumber, Photo>,
-    ) -> Result<Vec<TaskShowing>, ChatError> {
-        let chat = ChatId::new(task.person().value());
-        let mut shown = Vec::new();
-        let count = picks.picks().len();
-        for (index, pick) in picks.picks().iter().enumerate() {
-            let listing = listings.iter().find(|l| l.number() == pick.listing());
-            let page = task_pick_page(
-                index + 1,
-                pick,
-                listing,
-                photos.get(&pick.listing()),
-                index + 1 == count,
-            );
-            let sent = self
-                .bot
-                .send_page(chat, &page)
-                .await
-                .map_err(|e| Self::trouble("show a pick", e))?;
-            shown.push(TaskShowing::new(
-                task.id(),
-                self.sent_as(task.person(), sent),
-                vec![pick.listing()],
-            ));
-        }
-        Ok(shown)
+        listing: &Listing,
+        photo: Option<&Photo>,
+    ) -> Result<TaskShowing, ChatError> {
+        let doing = "show a pick";
+        let picks = picks.picks();
+        let Some(index) = picks.iter().position(|pick| pick.listing() == listing.number()) else {
+            return Err(ChatError::Refused {
+                doing: doing.to_owned(),
+                reason: format!("listing #{} is none of the picks", listing.number().value()),
+            });
+        };
+
+        let is_last = index + 1 == picks.len();
+        let page = task_pick_page(index + 1, &picks[index], listing, photo, is_last);
+        let sent = self
+            .bot
+            .send_page(ChatId::new(task.person().value()), &page)
+            .await
+            .map_err(|error| Self::trouble(doing, error))?;
+
+        let message = self.sent_as(task.person(), sent);
+        Ok(TaskShowing::new(task.id(), message, vec![listing.number()]))
     }
 
-    async fn show_task_listings(
+    async fn show_task_listing(
         &self,
         task: &Task,
-        listings: &[&Listing],
-        photos: &HashMap<ListingNumber, Photo>,
-    ) -> Result<Vec<TaskShowing>, ChatError> {
-        let chat = ChatId::new(task.person().value());
-        let mut shown = Vec::new();
-        for listing in listings {
-            let sent = self
-                .bot
-                .send_page(
-                    chat,
-                    &task_listing_page(listing, photos.get(&listing.number())),
-                )
-                .await
-                .map_err(|e| Self::trouble("show a listing", e))?;
-            shown.push(TaskShowing::new(
-                task.id(),
-                self.sent_as(task.person(), sent),
-                vec![listing.number()],
-            ));
-        }
-        Ok(shown)
+        listing: &Listing,
+        photo: Option<&Photo>,
+    ) -> Result<TaskShowing, ChatError> {
+        let sent = self
+            .bot
+            .send_page(
+                ChatId::new(task.person().value()),
+                &task_listing_page(listing, photo),
+            )
+            .await
+            .map_err(|error| Self::trouble("show a listing", error))?;
+
+        let message = self.sent_as(task.person(), sent);
+        Ok(TaskShowing::new(task.id(), message, vec![listing.number()]))
     }
 
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {

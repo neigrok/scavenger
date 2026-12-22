@@ -1,7 +1,7 @@
 use counterparty::placing::orders::Content;
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::task::{TaskId, TaskState};
-use shopper_domain::watch::WatchSchedule;
+use shopper_domain::task::TaskId;
+use shopper_domain::watch::{WatchSchedule, WatchState};
 
 use crate::repositories::{Batches, StoreError, TaskRepository, WatchScheduleRepository};
 use crate::watches::watch_id;
@@ -10,8 +10,8 @@ use crate::watches::watch_id;
 pub enum PlaceWatchError {
     #[error("this task doesn't exist")]
     Unknown(TaskId),
-    #[error("task {0} is {1}, so it can't start a watch")]
-    Ended(TaskId, &'static str),
+    #[error("task {0} isn't watched, so its searches can't be scheduled")]
+    NotWatched(TaskId),
     #[error("the search can't be an order: {0}")]
     Content(String),
     #[error(transparent)]
@@ -48,22 +48,16 @@ impl<'a> PlaceWatch<'a> {
         let Some(loaded) = self.tasks.find(task).await? else {
             return Err(PlaceWatchError::Unknown(task));
         };
-        let Some(cadence) = loaded.watch_cadence() else {
-            return Err(PlaceWatchError::Ended(task, loaded.state().name()));
+        let Some(cadence) = loaded.watch_cadence().filter(|_| loaded.wants_watch()) else {
+            return Err(PlaceWatchError::NotWatched(task));
         };
-        match loaded.state() {
-            TaskState::Stopped => return Err(PlaceWatchError::Ended(task, "stopped")),
-            TaskState::Failed => return Err(PlaceWatchError::Ended(task, "failed")),
-            TaskState::Reported => return Err(PlaceWatchError::Ended(task, "reported")),
-            TaskState::Working | TaskState::Waiting | TaskState::Watching => {}
-        }
         Content::typed(terms.to_owned())
             .map_err(|error| PlaceWatchError::Content(error.to_string()))?;
 
         let base = format!("search:{call_id}");
         let id = watch_id(task, &base);
         if let Some(existing) = self.watches.find(id).await?
-            && existing.state() != shopper_domain::watch::WatchState::Ended
+            && existing.state() != WatchState::Ended
         {
             return Ok(existing);
         }

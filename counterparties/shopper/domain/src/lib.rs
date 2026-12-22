@@ -1,6 +1,5 @@
 pub mod answer;
 pub mod batch;
-pub mod candidate;
 pub mod entry;
 pub mod listing;
 pub mod market;
@@ -9,7 +8,6 @@ pub mod message;
 pub mod needs;
 pub mod notice;
 pub mod people;
-pub mod picks;
 pub mod report;
 pub mod search;
 pub mod session;

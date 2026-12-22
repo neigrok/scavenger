@@ -12,7 +12,7 @@ use shopper_actions::searches::close_searches::CloseSearches;
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::due::DueTasks;
 use shopper_actions::tasks::end_watches::EndWatches;
-use shopper_actions::tasks::take_turn::TakeTaskTurn;
+use shopper_actions::tasks::take_turn::{TakeTaskTurn, TaskTurnOutcome};
 use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_actions::watches::settle::SettleWatches;
@@ -39,14 +39,14 @@ pub struct TaskScheduler<'a> {
 }
 
 impl<'a> TaskScheduler<'a> {
+    const RETRYING: Duration = Duration::from_secs(30);
+
     pub async fn follow(&self, bell: &Bell<'_>) -> Result<(), Error> {
         let follow = FollowTasks::new(
             self.broker,
             self.cursor,
-            self.tables.searches,
-            self.tables.listings,
-            self.tables.tasks,
-            self.tables.schedules,
+            self.tables,
+            self.people,
             self.batches,
         );
         while !bell.is_stopping() {
@@ -56,20 +56,17 @@ impl<'a> TaskScheduler<'a> {
                     warn!(%error, "the broker's log can't be read yet");
                     bell.pause(Duration::from_secs(5)).await;
                 }
-                Err(FollowTasksError::Store(error)) => return Err(error.into()),
+                Err(error @ (FollowTasksError::Commit(_) | FollowTasksError::Store(_))) => {
+                    warn!(%error, "what the broker's log tells can't be kept yet");
+                    bell.pause(Duration::from_secs(5)).await;
+                }
             }
         }
         Ok(())
     }
 
     pub async fn close(&self, bell: &Bell<'_>) -> Result<(), Error> {
-        let close = CloseSearches::new(
-            self.tables.searches,
-            self.tables.tasks,
-            self.tables.listings,
-            self.people,
-            self.batches,
-        );
+        let close = CloseSearches::new(self.tables, self.people, self.batches);
         let wake = WakeWatches::new(self.tables, self.people, self.batches);
         let end = EndWatches::new(self.tables, self.batches);
         while !bell.is_stopping() {
@@ -82,7 +79,7 @@ impl<'a> TaskScheduler<'a> {
             if let Err(error) = end.run(bell.now()).await {
                 warn!(%error, "a watch can't be ended yet");
             }
-            pause(bell, Duration::from_secs(1)).await;
+            bell.pause(Duration::from_secs(1)).await;
         }
         Ok(())
     }
@@ -106,7 +103,7 @@ impl<'a> TaskScheduler<'a> {
                 warn!(%error, "the running watches can't be checked yet");
             }
             turns = turns.wrapping_add(1);
-            pause(bell, Duration::from_secs(2)).await;
+            bell.pause(Duration::from_secs(2)).await;
         }
         Ok(())
     }
@@ -122,7 +119,7 @@ impl<'a> TaskScheduler<'a> {
             if let Err(error) = cancel.run(bell.now()).await {
                 warn!(%error, "a stopped task's orders can't be canceled yet");
             }
-            pause(bell, Duration::from_secs(3)).await;
+            bell.pause(Duration::from_secs(3)).await;
         }
         Ok(())
     }
@@ -146,25 +143,56 @@ impl<'a> TaskScheduler<'a> {
             self.agent,
         );
         while !bell.is_stopping() {
-            let candidates = due.run().await?;
+            let candidates = match due.run().await {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    warn!(%error, "the due tasks can't be read yet");
+                    bell.pause(Self::RETRYING).await;
+                    continue;
+                }
+            };
             let picked = {
                 let mut running = running.lock().unwrap_or_else(PoisonError::into_inner);
                 candidates.into_iter().find(|id| running.insert(*id))
             };
             let Some(id) = picked else {
-                pause(bell, Duration::from_millis(250)).await;
+                bell.pause(Duration::from_millis(250)).await;
                 continue;
             };
 
             let outcome = take.run(id, bell.now()).await;
-            running.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
-            match outcome {
-                Ok(outcome) => info!(task = %id, ?outcome, "a task took its turn"),
-                Err(error) => {
-                    warn!(task = %id, %error, "a task's turn couldn't be kept");
-                    pause(bell, Duration::from_secs(1)).await;
+            let is_failing = match outcome {
+                Ok(TaskTurnOutcome::Unkept(reason)) => {
+                    warn!(task = %id, %reason, "a task's turn stopped at a step it couldn't keep");
+                    true
                 }
+                Ok(TaskTurnOutcome::Retrying) => {
+                    warn!(task = %id, "a task's turn failed, and is tried again");
+                    true
+                }
+                Ok(
+                    outcome @ (TaskTurnOutcome::Idle
+                    | TaskTurnOutcome::Continuing
+                    | TaskTurnOutcome::Waiting
+                    | TaskTurnOutcome::Reported
+                    | TaskTurnOutcome::Watched
+                    | TaskTurnOutcome::Stopped
+                    | TaskTurnOutcome::Failed),
+                ) => {
+                    info!(task = %id, ?outcome, "a task took its turn");
+                    false
+                }
+                Err(error) => {
+                    warn!(task = %id, %error, "a task's turn can't be taken yet");
+                    true
+                }
+            };
+
+            // a failing task rests before anyone takes it again, so an outage doesn't spend its tries at once
+            if is_failing {
+                bell.pause(Self::RETRYING).await;
             }
+            running.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
         }
         Ok(())
     }
@@ -187,15 +215,8 @@ impl<'a> TaskScheduler<'a> {
                     warn!(%error, "a task's live message can't be drawn yet");
                 }
             }
-            pause(bell, Duration::from_secs(1)).await;
+            bell.pause(Duration::from_secs(1)).await;
         }
         Ok(())
-    }
-}
-
-async fn pause(bell: &Bell<'_>, time: Duration) {
-    tokio::select! {
-        _ = tokio::time::sleep(time) => {}
-        _ = bell.stopped() => {}
     }
 }

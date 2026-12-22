@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 
 use crate::listing::ListingNumber;
 use crate::needs::{Judged, Need, Score};
-use crate::picks::Warning;
+use crate::report::Claim;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListingPick {
@@ -83,6 +83,30 @@ impl ListingPassedOver {
     }
     pub fn listings(&self) -> &[ListingNumber] {
         &self.listings
+    }
+}
+
+// what a buyer of such things has to know before paying, and whose word it rests on
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    text: String,
+    source: Claim,
+}
+
+impl Warning {
+    pub fn new(text: &str, source: Claim) -> Self {
+        Self {
+            text: text.to_owned(),
+            source,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn source(&self) -> &Claim {
+        &self.source
     }
 }
 
@@ -168,4 +192,76 @@ pub struct PicksProposal {
     pub picks: Vec<PickDraft>,
     pub warnings: Vec<WarningDraft>,
     pub passed_over: Vec<(String, Vec<ListingNumber>)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::needs::{Meets, Weight};
+
+    #[test]
+    fn a_thing_that_fails_a_need_of_safety_is_never_advised_and_the_rest_go_best_first_by_their_score()
+     {
+        let rear_seats = Need::new(
+            "Safe for a baby in the back",
+            Weight::Safety,
+            "a baby rides in the back",
+        );
+        let cheap = Need::new("Cheap to own", Weight::Must, "you said so");
+        let pick = |number, name: &str, judged| {
+            let listing = ListingNumber::new(number);
+            ListingPick::new(listing, name, None, None, "Cheap", None, judged)
+        };
+
+        let small_car = pick(
+            1,
+            "Small car",
+            vec![
+                Judged::new(&rear_seats, Meets::No, "front airbags only"),
+                Judged::new(&cheap, Meets::Yes, "2,000 AED a year"),
+            ],
+        );
+        let older_car = pick(
+            2,
+            "Older car",
+            vec![
+                Judged::new(&rear_seats, Meets::Unknown, ""),
+                Judged::new(&cheap, Meets::Yes, "2,200 AED a year"),
+            ],
+        );
+        let family_car = pick(
+            3,
+            "Family car",
+            vec![
+                Judged::new(&rear_seats, Meets::Yes, "seven airbags"),
+                Judged::new(&cheap, Meets::Partly, "3,000 AED a year"),
+            ],
+        );
+        let too_old = ListingPassedOver::new("Too old", vec![ListingNumber::new(4)]);
+
+        let picks = ListingPicks::new(
+            "Take the family car.",
+            Vec::new(),
+            vec![small_car, older_car, family_car],
+            vec![too_old],
+        );
+
+        let picked = picks.picks().iter().map(|pick| (pick.name(), pick.score().map(Score::value)));
+        let passed_over =
+            picks.passed_over().iter().map(|passed| (passed.why(), passed.listings()));
+        assert_eq!(
+            picked.collect::<Vec<_>>(),
+            [("Family car", Some(80)), ("Older car", Some(55))]
+        );
+        assert_eq!(
+            passed_over.collect::<Vec<_>>(),
+            [
+                (
+                    "Safe for a baby in the back: front airbags only",
+                    &[ListingNumber::new(1)][..]
+                ),
+                ("Too old", &[ListingNumber::new(4)][..]),
+            ]
+        );
+    }
 }

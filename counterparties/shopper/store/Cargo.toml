@@ -18,6 +18,8 @@ time.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+counterparty = { workspace = true, features = ["testing"] }
+llm.workspace = true
 shopper-actions = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio.workspace = true

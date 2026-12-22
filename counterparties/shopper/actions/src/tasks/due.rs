@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use shopper_domain::task::{Task, TaskId};
+use shopper_domain::task::TaskId;
 
 use crate::repositories::{StoreError, TaskRepository};
 
-// tasks that are due, the person with the fewest open tasks first
+// tasks with something to read, or cut off in the middle of a turn: the person with the fewest open tasks first
 pub struct DueTasks<'a> {
     tasks: &'a dyn TaskRepository,
 }
@@ -15,14 +15,13 @@ impl<'a> DueTasks<'a> {
     }
 
     pub async fn run(&self) -> Result<Vec<TaskId>, StoreError> {
-        let working = self.tasks.working().await?;
+        let mut due = self.tasks.due().await?;
         let mut counts: HashMap<_, usize> = HashMap::new();
-        for task in &working {
+        for task in &due {
             let count = self.tasks.open_count(task.person()).await?;
             counts.insert(task.person(), count);
         }
-        let mut working: Vec<Task> = working;
-        working.sort_by_key(|task| (counts.get(&task.person()).copied().unwrap_or(0), task.id()));
-        Ok(working.into_iter().map(|task| task.id()).collect())
+        due.sort_by_key(|task| (counts.get(&task.person()).copied().unwrap_or(0), task.id()));
+        Ok(due.into_iter().map(|task| task.id()).collect())
     }
 }

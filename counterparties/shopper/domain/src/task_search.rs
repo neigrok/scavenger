@@ -31,6 +31,13 @@ impl Sought {
         }
     }
 
+    pub fn is_report(&self) -> bool {
+        match self {
+            Sought::Report { .. } => true,
+            Sought::Listings { .. } | Sought::Market { .. } => false,
+        }
+    }
+
     pub fn reports(&self) -> &[Report] {
         match self {
             Sought::Listings { .. } | Sought::Market { .. } => &[],
@@ -49,7 +56,6 @@ pub struct TaskSearch {
     sources: Vec<Source>,
     placed_at: OffsetDateTime,
     over_at: Option<OffsetDateTime>,
-    watch_until: Option<OffsetDateTime>,
     schedule: Option<WatchId>,
     version: u32,
 }
@@ -64,7 +70,6 @@ impl TaskSearch {
             sources: Vec::new(),
             placed_at,
             over_at: None,
-            watch_until: None,
             schedule: None,
             version: 1,
         }
@@ -89,17 +94,8 @@ impl TaskSearch {
             sources: Vec::new(),
             placed_at,
             over_at: None,
-            watch_until: None,
             schedule: Some(schedule),
             version: 1,
-        }
-    }
-
-    pub fn with_watch_until(self, until: OffsetDateTime) -> Self {
-        Self {
-            watch_until: Some(until),
-            version: self.version + 1,
-            ..self
         }
     }
 
@@ -112,7 +108,6 @@ impl TaskSearch {
         sources: Vec<Source>,
         placed_at: OffsetDateTime,
         over_at: Option<OffsetDateTime>,
-        watch_until: Option<OffsetDateTime>,
         schedule: Option<WatchId>,
         version: u32,
     ) -> Self {
@@ -124,7 +119,6 @@ impl TaskSearch {
             sources,
             placed_at,
             over_at,
-            watch_until,
             schedule,
             version,
         }
@@ -162,20 +156,12 @@ impl TaskSearch {
         self.version
     }
 
-    pub fn watch_until(&self) -> Option<OffsetDateTime> {
-        self.watch_until
-    }
-
     pub fn schedule(&self) -> Option<WatchId> {
         self.schedule
     }
 
     pub fn is_scheduled(&self) -> bool {
         self.schedule.is_some()
-    }
-
-    pub fn is_watch(&self) -> bool {
-        self.schedule.is_some() || self.watch_until.is_some()
     }
 
     pub fn asked(self, counterparties: &[(CounterpartyId, String)]) -> Self {
@@ -290,17 +276,5 @@ impl TaskSearch {
             SearchState::Open => self.sources.iter().all(Source::is_done),
             SearchState::Closed | SearchState::Failed => true,
         }
-    }
-
-    pub fn is_awaited(&self) -> bool {
-        match self.state {
-            SearchState::Due => true,
-            SearchState::Open => self.sources.iter().any(Source::is_awaited),
-            SearchState::Closed | SearchState::Failed => false,
-        }
-    }
-
-    pub fn has_failed(&self) -> bool {
-        self.state == SearchState::Failed
     }
 }

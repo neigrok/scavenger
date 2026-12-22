@@ -1,97 +1,54 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use llm::conversation::{Conversation, Ending, Journal, Message, Talk, ToolAnswer, ToolOutcome};
-use serde_json::json;
-use sha2::{Digest, Sha256};
-use shopper_actions::agent::{AgentError, Said};
-use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn, TurnFailure};
+use llm::conversation::{Journal, Message, Talk};
+use shopper_actions::agent::{AgentError, Said, TurnFailure};
+use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
+use shopper_actions::sessions::journal::restored;
 use shopper_domain::entry::Entry;
 use shopper_domain::memory::Fact;
 use shopper_domain::people::Person;
+use shopper_domain::task::Task;
 
 use crate::chat_tools::{ChatBackend, ChatTools};
 use crate::recap;
+use crate::session_talk::SessionTalk;
 use crate::stop_checks;
-use crate::text;
-
-const INSTRUCTIONS: &str = include_str!("chat.md");
-const RESTART_ANSWER: &str =
-    "Not known whether this ran: the shopper restarted. Check before doing it again.";
-const MOST_TIME: Duration = Duration::from_secs(120);
 
 pub struct LlmChat<'a> {
-    talk: Talk,
+    talk: SessionTalk,
     tools: ChatTools<'a>,
-    reference: String,
-    edition: String,
 }
 
 impl<'a> LlmChat<'a> {
+    const INSTRUCTIONS: &'static str = include_str!("chat.md");
+    const MOST_TIME: Duration = Duration::from_secs(120);
+
     pub fn new(talk: Talk, backend: ChatBackend<'a>, model: &str, effort: &str) -> Self {
         let tools = ChatTools::new(backend);
-        let reference = format!(
-            "What a buyer needs to know of a field, read by name with read_skill when the work calls for it:\n{}",
-            tools.skill_index()
-        );
-        let edition = digest(
-            model,
-            effort,
-            &reference,
+        let talk = SessionTalk::new(
+            talk,
+            Self::MOST_TIME,
+            Self::INSTRUCTIONS,
+            &tools.skill_index(),
             tools.tools(),
             tools.server_tools(),
+            model,
+            effort,
         );
 
-        Self {
-            talk,
-            tools,
-            reference,
-            edition,
-        }
+        Self { talk, tools }
     }
-
-    fn conversation(&self, messages: Vec<Message>) -> Conversation {
-        Conversation::new(INSTRUCTIONS.to_owned(), self.reference.clone(), messages)
-    }
-}
-
-fn digest(
-    model: &str,
-    effort: &str,
-    reference: &str,
-    tools: &[llm::conversation::Tool],
-    server_tools: &[llm::conversation::ServerTool],
-) -> String {
-    let tools = tools
-        .iter()
-        .map(|tool| {
-            json!({
-                "name": tool.name(),
-                "description": tool.description(),
-                "input_schema": tool.input_schema(),
-            })
-        })
-        .chain(server_tools.iter().map(llm::conversation::ServerTool::spec))
-        .collect::<Vec<_>>();
-    let tools = serde_json::to_string(&tools).unwrap_or_default();
-
-    let mut sha256 = Sha256::new();
-    for part in [model, effort, INSTRUCTIONS, reference, &tools] {
-        sha256.update((part.len() as u64).to_le_bytes());
-        sha256.update(part.as_bytes());
-    }
-
-    sha256.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[async_trait]
 impl ChatAgent for LlmChat<'_> {
     fn edition(&self) -> &str {
-        &self.edition
+        self.talk.edition()
     }
 
-    fn recap(&self, person: &Person, facts: &[Fact], entries: &[Entry]) -> String {
-        recap::chat(person, facts, entries)
+    fn recap(&self, person: &Person, facts: &[Fact], tasks: &[Task], entries: &[Entry]) -> String {
+        recap::chat(person, facts, tasks, entries)
     }
 
     async fn answer(
@@ -99,98 +56,32 @@ impl ChatAgent for LlmChat<'_> {
         turn: &ChatTurn<'_>,
         journal: &dyn Journal,
     ) -> Result<Said, TurnFailure> {
-        let taking = self.take_turn(turn, journal);
-        match tokio::time::timeout(MOST_TIME, taking).await {
-            Ok(answered) => answered,
-            Err(_) => Err(TurnFailure::Model(AgentError::new(&format!(
-                "the turn ran past its {} s",
-                MOST_TIME.as_secs()
-            )))),
-        }
-    }
-}
-
-impl LlmChat<'_> {
-    async fn take_turn(
-        &self,
-        turn: &ChatTurn<'_>,
-        journal: &dyn Journal,
-    ) -> Result<Said, TurnFailure> {
         let toolbox =
             self.tools.for_turn(turn.person(), turn.session().id(), turn.asked(), turn.now());
-        let mut messages = text::messages(turn.entries())
-            .map_err(|error| TurnFailure::Model(AgentError::new(&error.to_string())))?;
+        let until = self.talk.until();
+        let kept = restored(turn.entries()).map_err(|error| AgentError::new(&error.to_string()))?;
 
-        let mut reply = match messages.last().cloned() {
-            Some(Message::Model(reply)) if !reply.is_paused() && reply.calls().is_empty() => {
-                Some(reply)
-            }
-            Some(Message::Model(reply)) if !reply.is_paused() && !reply.calls().is_empty() => {
-                let answers = reply
-                    .calls()
-                    .into_iter()
-                    .map(|call| {
-                        ToolAnswer::new(call, ToolOutcome::Failed(RESTART_ANSWER.to_owned()))
-                    })
-                    .collect();
-                let message = Message::Answers(answers);
-                journal
-                    .keep(&message)
-                    .await
-                    .map_err(|error| TurnFailure::Journal(error.to_string()))?;
-                messages.push(message);
-                None
-            }
-            _ => None,
-        };
+        let (mut messages, mut words) = self.talk.take(kept, &toolbox, journal, until).await?;
 
-        let mut checked = false;
-        loop {
-            let latest = match reply.take() {
-                Some(reply) => reply,
-                None => {
-                    let conversation = self.conversation(messages.clone());
-                    let ended = self.talk.turn(conversation, &toolbox, journal).await;
-                    match ended.ending() {
-                        Ending::Replied(reply) => {
-                            messages.extend(ended.steps().iter().cloned());
-                            messages.push(Message::Model(reply.clone()));
-                            reply.clone()
-                        }
-                        Ending::Failed(error) => {
-                            return Err(TurnFailure::Model(AgentError::new(&error.to_string())));
-                        }
-                        Ending::Unkept(error) => {
-                            return Err(TurnFailure::Journal(error.to_string()));
-                        }
-                    }
-                }
-            };
+        if let Some(reason) = stop_checks::chat_words(&words) {
+            let sent_back = Message::User(format!("(Not from {}: {reason})", turn.person().name()));
+            journal
+                .keep(&sent_back)
+                .await
+                .map_err(|error| TurnFailure::Journal(error.to_string()))?;
+            messages.push(sent_back);
 
-            if let Some(reason) = stop_checks::chat_words(&latest.text())
-                && !checked
-            {
-                checked = true;
-                let harness = format!("(Not from {}: {})", turn.person().name(), reason);
-                let message = Message::User(harness);
-                journal
-                    .keep(&message)
-                    .await
-                    .map_err(|error| TurnFailure::Journal(error.to_string()))?;
-                messages.push(message);
-                continue;
-            }
-
-            let words = latest.text().trim().to_owned();
-            let reaction = toolbox.reaction().await;
-            if words.is_empty() && reaction.is_none() {
-                return Err(TurnFailure::Model(AgentError::new(
-                    "the model answered with blank space, and reacted with nothing",
-                )));
-            }
-
-            return Ok(Said::new(&words).with_reaction(reaction));
+            (messages, words) = self.talk.take(messages, &toolbox, journal, until).await?;
         }
+
+        let said = toolbox.said(&words, &messages).await;
+        if said.is_blank() {
+            let reason =
+                "the model answered with blank space, and neither reacted nor showed anything";
+            return Err(AgentError::new(reason).into());
+        }
+
+        Ok(said)
     }
 }
 
@@ -205,19 +96,28 @@ mod tests {
     use counterparty::placing::testing::FakeBroker;
     use llm::LlmError;
     use llm::conversation::{
-        Block, Calls, Conversation, JournalError, Reply, ServerTool, Talker, Tool, ToolCall,
+        Block, Calls, Conversation, JournalError, Reply, ServerTool, Talker, Tool, ToolAnswer,
+        ToolCall, ToolOutcome,
     };
     use serde_json::json;
     use serde_json::value::RawValue;
+    use shopper_actions::repositories::Batches;
     use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
+    use shopper_actions::sessions::journal::recorded;
     use shopper_actions::tasks::TaskTables;
-    use shopper_actions::testing::{FakeChat, FakeErrands};
+    use shopper_actions::testing::FakeErrands;
+    use shopper_domain::answer::{Reaction, Showing};
+    use shopper_domain::batch::{Batch, Write};
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
+    use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::memory::Fact;
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::{Person, TelegramId};
+    use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::session::{Session, SessionId};
+    use shopper_domain::task::TaskId;
     use time::macros::datetime;
+    use uuid::Uuid;
 
     use super::*;
     use crate::skills::Skills;
@@ -316,7 +216,6 @@ mod tests {
         });
         let skills = Arc::new(Skills::load(folder).unwrap());
         let talk = Talk::new(Box::new(ScriptedTalker(Arc::clone(&scripted))), 20);
-        let chat = Box::leak(Box::new(FakeChat::new()));
         let broker = Box::leak(Box::new(FakeBroker::new(
             Connection::new(
                 "http://broker.test/".parse().unwrap(),
@@ -330,8 +229,6 @@ mod tests {
             tasks: TaskTables::new(store, store, store, store, store),
             skills,
             task_edition: "task-edition".to_owned(),
-            chat,
-            showings: store,
             broker,
         };
         let agent = LlmChat::new(talk, backend, "claude-opus-5-5", "low");
@@ -540,8 +437,78 @@ mod tests {
         assert_eq!(said.words(), "Noted.");
         let asked = scripted.asked.lock().unwrap();
         assert!(asked[0].messages.last().unwrap().starts_with("answers:"));
-        assert!(asked[0].messages.last().unwrap().contains("Not known whether this ran"));
-        assert!(journal.0.lock().unwrap()[0].contains("Not known whether this ran"));
+        assert!(asked[0].messages.last().unwrap().contains("not known whether this ran"));
+        assert!(journal.0.lock().unwrap()[0].contains("not known whether this ran"));
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_only_reacts_and_shows_keeps_what_it_asked_for_before_a_restart() {
+        let store = FakeErrands::new();
+        let folder = skill_folder();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let session = Session::new_chat(john.telegram(), "edition");
+
+        let task = Task::new(
+            TaskId::new(Uuid::from_u128(1)),
+            john.telegram(),
+            "A car",
+            "Under 80k",
+            asked(&john),
+        );
+        let dubizzle = CounterpartyId::new("dubizzle");
+        let place = FindingPlace::new(OrderId::new(Uuid::from_u128(2)), 1);
+        let camry = Listing::new(
+            task.id(),
+            ListingNumber::new(1),
+            ItemId::found(&dubizzle, None, place),
+            dubizzle,
+            place,
+            "Camry 2019",
+            None,
+        );
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(task.clone()));
+        batch.write(Write::Listing(camry));
+        store.commit(&batch).await.unwrap();
+
+        let show = json!({ "task": task.id().to_string(), "numbers": [1] }).to_string();
+        let calls = vec![
+            ToolCall::new("c1", "react", raw(r#"{"emoji":"👌"}"#)),
+            ToolCall::new("c2", "show_listings", raw(&show)),
+            ToolCall::new("c3", "show_listings", raw(&show)),
+        ];
+        let answers = calls
+            .iter()
+            .map(|call| ToolAnswer::new(call, ToolOutcome::Done("Fine.".to_owned())))
+            .collect();
+        let entries = [
+            Message::User("Show me the Camry".to_owned()),
+            Message::TurnSystem("It is noon.".to_owned()),
+            Message::Model(Reply::new(calls.into_iter().map(Block::Call).collect())),
+            Message::Answers(answers),
+        ]
+        .iter()
+        .zip(1..)
+        .map(|(message, number)| {
+            let (role, clear_at, blocks) = recorded(message).unwrap();
+            Entry::new(session.id(), 1, EntryNumber::new(number), role, &blocks)
+                .with_clear_at(clear_at)
+        })
+        .collect::<Vec<_>>();
+
+        let silent = Ok(Reply::new(Vec::new()));
+        let (agent, _) = chat_agent(vec![silent], &store, folder.path());
+        let now = datetime!(2026-12-22 10:00 UTC);
+        let turn = ChatTurn::new(&john, &session, &entries, now, asked(&john));
+
+        let said = agent.answer(&turn, &RecordingJournal(Mutex::new(Vec::new()))).await.unwrap();
+
+        assert_eq!(
+            said,
+            Said::new("")
+                .with_reaction(Some(Reaction::Done))
+                .with_showings(vec![Showing::Listing(task.id(), ListingNumber::new(1))])
+        );
     }
 
     #[test]
@@ -550,7 +517,6 @@ mod tests {
         let folder = skill_folder();
         let (agent, _) = chat_agent(vec![], &store, folder.path());
         let skills = Arc::new(Skills::load(folder.path()).unwrap());
-        let chat = Box::leak(Box::new(FakeChat::new()));
         let broker = Box::leak(Box::new(FakeBroker::new(
             Connection::new(
                 "http://broker.test/".parse().unwrap(),
@@ -564,8 +530,6 @@ mod tests {
             tasks: TaskTables::new(&store, &store, &store, &store, &store),
             skills,
             task_edition: "task-edition".to_owned(),
-            chat,
-            showings: &store,
             broker,
         };
         let other = LlmChat::new(

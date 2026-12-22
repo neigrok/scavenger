@@ -186,6 +186,29 @@ impl AskAroundIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ReadReportsIn {
+    about: String,
+}
+
+impl ReadReportsIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "about": { "type": "string", "description": "What you asked around about, as you wrote it then." }
+            },
+            "required": ["about"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn about(&self) -> &str {
+        self.about.trim()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReadListingsIn {
     page: Option<usize>,
 }

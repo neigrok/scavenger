@@ -19,7 +19,7 @@ impl<'a> EndWatches<'a> {
         let mut closed = 0;
         for task in ended {
             let watches = self.tables.schedules.by_task(task.id()).await?;
-            let stopped = task.stop_watching();
+            let stopped = task.unwatched();
             let ending = watches
                 .into_iter()
                 .filter(|watch| watch.state().is_active())

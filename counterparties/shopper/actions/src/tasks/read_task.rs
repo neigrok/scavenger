@@ -1,11 +1,11 @@
 use shopper_domain::listing::Listing;
 use shopper_domain::task::{PlanMark, Task, TaskId};
-
-use crate::repositories::StoreError;
-use crate::tasks::TaskTables;
 use shopper_domain::task_report::TaskReport;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use shopper_domain::watch::{WatchSchedule, WatchState};
+
+use crate::repositories::StoreError;
+use crate::tasks::TaskTables;
 
 #[derive(Clone, Debug)]
 pub struct TaskReading {
@@ -42,11 +42,7 @@ impl TaskReading {
             out.push_str("\nnone");
         }
         for search in &self.searches {
-            let state = if search.is_open() {
-                if search.is_done() { "over" } else { "open" }
-            } else {
-                "over"
-            };
+            let state = if search.is_done() { "over" } else { "open" };
             let what = match search.sought() {
                 Sought::Listings { name, .. } => format!("listings for {name}"),
                 Sought::Market { segment } => format!("market of {}", segment.json()),
@@ -54,7 +50,7 @@ impl TaskReading {
             };
             out.push_str(&format!("\n- {}: {state}", what));
             for source in search.sources() {
-                out.push_str(&format!("; {} {:?}", source.title(), source.state()));
+                out.push_str(&format!("; {} {}", source.title(), source.state().words()));
             }
         }
         out.push_str(&format!("\nListings found: {}", self.listings.len()));
@@ -63,10 +59,7 @@ impl TaskReading {
                 .watch_until()
                 .map(|until| format!(", until {}", until.date()))
                 .unwrap_or_default();
-            out.push_str(&format!(
-                "\nWatch: every {}{until}",
-                cadence.name().replace('_', " ")
-            ));
+            out.push_str(&format!("\nWatch: {}{until}", cadence.words()));
             for watch in self.watches.iter().filter(|watch| watch.state() != WatchState::Ended) {
                 out.push_str(&format!("\n- {}: {}", watch.name(), watch.state().name()));
                 if let Some(error) = watch.last_error() {

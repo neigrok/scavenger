@@ -201,7 +201,10 @@ mod tests {
             "27 inch OLED",
             asked,
         )
-        .watching_on(WatchCadence::Every6Hours, now + time::Duration::days(30), 2);
+        .reported(false, 0)
+        .unwrap()
+        .watched(WatchCadence::Every6Hours, now + time::Duration::days(30), 2)
+        .unwrap();
         let watch = WatchSchedule::new(
             WatchId::new(Uuid::from_u128(2)),
             task.id(),
@@ -209,7 +212,10 @@ mod tests {
             r#"{"want":"Dell display"}"#,
             WatchCadence::Every6Hours,
         )
-        .running(OrderId::new(Uuid::from_u128(3)));
+        .running(
+            Some(OrderId::new(Uuid::from_u128(3))),
+            Some("the broker is away".to_owned()),
+        );
         let mut batch = Batch::new();
         batch.write(Write::NewTask(task.clone()));
         batch.write(Write::NewWatch(watch.clone()));

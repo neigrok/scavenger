@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
+use tokio::time::{Instant, timeout_at};
 use tracing::warn;
 
 use crate::LlmError;
@@ -39,6 +40,46 @@ impl Conversation {
         messages.push(message);
 
         Self { messages, ..self }
+    }
+
+    // whether a person may speak next: the API refuses their message while a call waits for its answer, a server tool
+    // for its result, or a system message for the model's reply
+    pub fn takes_user_message(messages: &[Message]) -> bool {
+        let replies = messages.iter().filter_map(|message| match message {
+            Message::Model(reply) => Some(reply),
+            Message::User(_)
+            | Message::System(_)
+            | Message::TurnSystem(_)
+            | Message::Answers(_) => None,
+        });
+        let server_tools = replies
+            .flat_map(|reply| reply.blocks())
+            .filter_map(|block| match block {
+                Block::Opaque(raw) => serde_json::from_str::<ServerToolBlock>(raw.get()).ok(),
+                Block::Text(_) | Block::Call(_) => None,
+            })
+            .collect::<Vec<_>>();
+        let is_answered =
+            |id: &str| server_tools.iter().any(|block| block.tool_use_id.as_deref() == Some(id));
+        let is_waiting = server_tools.iter().any(|block| {
+            block.kind == "server_tool_use" && !block.id.as_deref().is_some_and(is_answered)
+        });
+        let is_unanswered = messages.windows(2).any(|pair| match (&pair[0], &pair[1]) {
+            (Message::Model(reply), Message::Answers(_)) => reply.calls().is_empty(),
+            (Message::Model(reply), _) => !reply.calls().is_empty(),
+            (Message::System(_) | Message::TurnSystem(_), next) => {
+                matches!(next, Message::User(_) | Message::Answers(_))
+            }
+            (Message::User(_) | Message::Answers(_), _) => false,
+        });
+        let is_replied = match messages.last() {
+            None => true,
+            Some(Message::Model(reply)) => reply.calls().is_empty(),
+            Some(Message::User(_) | Message::Answers(_)) => true,
+            Some(Message::System(_) | Message::TurnSystem(_)) => false,
+        };
+
+        is_replied && !is_unanswered && !is_waiting
     }
 }
 
@@ -114,6 +155,22 @@ impl Reply {
             raw: Some(content),
             paused,
         })
+    }
+
+    // a reply as it was kept: one that ends in a server tool's call or result was paused, not ended
+    pub fn restored(content: Vec<Box<RawValue>>) -> Result<Self, LlmError> {
+        let reply = Self::read_content(content, false)?;
+        let ends_in_server_tool = match reply.blocks.last() {
+            Some(Block::Opaque(raw)) => {
+                serde_json::from_str::<BlockKind>(raw.get()).is_ok_and(|block| {
+                    block.kind == "server_tool_use" || block.kind.ends_with("_tool_result")
+                })
+            }
+            Some(Block::Text(_) | Block::Call(_)) | None => false,
+        };
+        let paused = ends_in_server_tool && reply.calls().is_empty();
+
+        Ok(Self { paused, ..reply })
     }
 
     pub fn blocks(&self) -> &[Block] {
@@ -192,6 +249,14 @@ impl ToolCall {
 struct BlockKind {
     #[serde(rename = "type")]
     kind: String,
+}
+
+#[derive(Deserialize)]
+struct ServerToolBlock {
+    #[serde(rename = "type")]
+    kind: String,
+    id: Option<String>,
+    tool_use_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -359,72 +424,132 @@ impl Journal for NoJournal {
     }
 }
 
-// once a turn has made its most calls, the model is asked to reply without tools: a turn ends in words
+// once a turn has made its most calls, the model is asked to reply without tools: a turn ends in words. Every call the
+// model made is kept with its answer however the turn ends, so its transcript can always be gone on with
 pub struct Talk {
     talker: Box<dyn Talker>,
     most_calls: usize,
 }
 
 impl Talk {
+    const MOST_PAUSES: usize = 16;
+
     pub fn new(talker: Box<dyn Talker>, most_calls: usize) -> Self {
         Self { talker, most_calls }
     }
 
+    // a conversation cut off after a reply goes on from it: its calls are answered as not known to have run, and one
+    // that called nothing is the turn's reply
     pub async fn turn(
         &self,
         mut conversation: Conversation,
         toolbox: &dyn Toolbox,
         journal: &dyn Journal,
+        until: Instant,
     ) -> Turn {
-        let start = conversation.messages().len();
+        if let Some(Message::Model(reply)) = conversation.messages().last()
+            && !reply.is_paused()
+        {
+            let reply = reply.clone();
+            if reply.calls().is_empty() {
+                return Turn::new(conversation, Ending::Replied(reply));
+            }
+
+            let answers = reply
+                .calls()
+                .into_iter()
+                .map(|call| {
+                    let unknown = "not known whether this ran: the turn was cut off by a restart. Check before \
+                                   doing it again";
+                    ToolAnswer::new(call, ToolOutcome::Failed(unknown.to_owned()))
+                })
+                .collect();
+            let answered = Message::Answers(answers);
+            if let Err(error) = journal.keep(&answered).await {
+                return Turn::new(conversation, Ending::Unkept(error));
+            }
+            conversation = conversation.with_message(answered);
+        }
+
         let mut calls_made = 0;
         let mut pauses = 0;
 
         let ending = loop {
+            if Instant::now() >= until {
+                break Ending::OutOfTime;
+            }
+
             let calls = if calls_made < self.most_calls {
                 Calls::Left
             } else {
                 Calls::Spent
             };
-            let reply = match self
-                .talker
-                .reply(
-                    &conversation,
-                    toolbox.tools(),
-                    toolbox.server_tools(),
-                    calls,
-                )
-                .await
-            {
-                Ok(reply) => reply,
-                Err(error) => break Ending::Failed(error),
+            let replying = self.talker.reply(
+                &conversation,
+                toolbox.tools(),
+                toolbox.server_tools(),
+                calls,
+            );
+            let reply = match timeout_at(until, replying).await {
+                Ok(Ok(reply)) => reply,
+                Ok(Err(error)) => break Ending::Failed(error),
+                Err(_) => break Ending::OutOfTime,
             };
 
-            if let Err(error) = journal.keep(&Message::Model(reply.clone())).await {
+            let has_calls = !reply.calls().is_empty();
+            if !reply.is_paused() && !has_calls && reply.text().trim().is_empty() {
+                break Ending::Silent;
+            }
+
+            let replied = Message::Model(reply.clone());
+            if let Err(error) = journal.keep(&replied).await {
                 break Ending::Unkept(error);
             }
+            conversation = conversation.with_message(replied);
 
             if reply.is_paused() {
                 pauses += 1;
-                if pauses > 16 {
+                if pauses > Self::MOST_PAUSES {
                     break Ending::Failed(LlmError::Unusable {
-                        reason: "the reply paused more than 16 times without ending".to_owned(),
+                        reason: format!(
+                            "the reply paused more than {} times without ending",
+                            Self::MOST_PAUSES
+                        ),
                     });
                 }
-
-                conversation = conversation.with_message(Message::Model(reply));
                 continue;
             }
 
-            if reply.calls().is_empty() && reply.text().is_empty() {
-                break Ending::Failed(LlmError::Unusable {
-                    reason: "the model ended its turn without a word".to_owned(),
-                });
-            }
-
-            if reply.calls().is_empty() {
+            if !has_calls {
                 break Ending::Replied(reply);
             }
+
+            let mut answers = Vec::new();
+            for call in reply.calls() {
+                let outcome = if calls_made == self.most_calls {
+                    ToolOutcome::Failed(
+                        "not run: the turn has no tool calls left, reply with what you have"
+                            .to_owned(),
+                    )
+                } else if Instant::now() >= until {
+                    ToolOutcome::Failed("not run: the turn ran out of time".to_owned())
+                } else {
+                    calls_made += 1;
+                    timeout_at(until, toolbox.answer(call)).await.unwrap_or_else(|_| {
+                        ToolOutcome::Failed(
+                            "not known whether this ran: the turn ran out of time. Check before doing it again"
+                                .to_owned(),
+                        )
+                    })
+                };
+                answers.push(ToolAnswer::new(call, outcome));
+            }
+
+            let answered = Message::Answers(answers);
+            if let Err(error) = journal.keep(&answered).await {
+                break Ending::Unkept(error);
+            }
+            conversation = conversation.with_message(answered);
 
             if calls == Calls::Spent {
                 break Ending::Failed(LlmError::Unusable {
@@ -434,63 +559,45 @@ impl Talk {
                     ),
                 });
             }
-
-            let mut answers = Vec::new();
-            for call in reply.calls() {
-                if calls_made == self.most_calls {
-                    let refused = ToolOutcome::Failed(
-                        "not run: the turn has no tool calls left, reply with what you have"
-                            .to_owned(),
-                    );
-                    answers.push(ToolAnswer::new(call, refused));
-                    continue;
-                }
-
-                calls_made += 1;
-                let outcome = toolbox.answer(call).await;
-                answers.push(ToolAnswer::new(call, outcome));
-            }
-
             if calls_made == self.most_calls {
                 warn!(
                     most_calls = self.most_calls,
                     "the turn spent its tool calls"
                 );
             }
-
-            let answered = Message::Answers(answers);
-            if let Err(error) = journal.keep(&answered).await {
-                break Ending::Unkept(error);
-            }
-
-            conversation = conversation.with_message(Message::Model(reply)).with_message(answered);
         };
 
-        Turn::new(conversation.messages()[start..].to_vec(), ending)
+        Turn::new(conversation, ending)
     }
 }
 
 #[derive(Debug)]
 pub enum Ending {
     Replied(Reply),
+    // a blank reply: the model said all it had to by its calls. The API doesn't take one back, so it is not kept
+    Silent,
     Failed(LlmError),
+    OutOfTime,
     Unkept(JournalError),
 }
 
-// the model's replies that called tools and their answers, in order, kept however the turn ended
+// the conversation with every reply and answer the turn kept, its last reply among them, however the turn ended
 #[derive(Debug)]
 pub struct Turn {
-    steps: Vec<Message>,
+    conversation: Conversation,
     ending: Ending,
 }
 
 impl Turn {
-    pub fn new(steps: Vec<Message>, ending: Ending) -> Self {
-        Self { steps, ending }
+    pub fn new(conversation: Conversation, ending: Ending) -> Self {
+        Self {
+            conversation,
+            ending,
+        }
     }
 
-    pub fn steps(&self) -> &[Message] {
-        &self.steps
+    pub fn conversation(&self) -> &Conversation {
+        &self.conversation
     }
 
     pub fn ending(&self) -> &Ending {
@@ -502,6 +609,7 @@ impl Turn {
 mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use serde_json::json;
 
@@ -642,10 +750,20 @@ mod tests {
         }
     }
 
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    fn lines(turn: &Turn) -> Vec<String> {
+        turn.conversation().messages().iter().map(line).collect()
+    }
+
     fn ending(turn: &Turn) -> String {
         match turn.ending() {
             Ending::Replied(reply) => format!("replied: {}", reply.text()),
+            Ending::Silent => "silent".to_owned(),
             Ending::Failed(error) => format!("failed: {error}"),
+            Ending::OutOfTime => "out of time".to_owned(),
             Ending::Unkept(error) => format!("unkept: {error}"),
         }
     }
@@ -667,7 +785,7 @@ mod tests {
         let (talk, asked) = talk(replies, 5);
         let prices = prices();
 
-        let turn = talk.turn(conversation(), &prices, &NoJournal).await;
+        let turn = talk.turn(conversation(), &prices, &NoJournal, soon()).await;
 
         assert_eq!(
             *prices.asked.lock().unwrap(),
@@ -689,10 +807,9 @@ mod tests {
             ]
         );
 
-        assert_eq!(
-            turn.steps().iter().map(line).collect::<Vec<_>>(),
-            asked[2].lines[1..]
-        );
+        let kept = lines(&turn);
+        assert_eq!(kept[..5], asked[2].lines);
+        assert_eq!(kept[5..], ["model: The blue sofa is 1,000 AED."]);
         assert_eq!(ending(&turn), "replied: The blue sofa is 1,000 AED.");
     }
 
@@ -708,7 +825,7 @@ mod tests {
         let (talk, asked) = talk(replies, 1);
         let prices = prices();
 
-        let turn = talk.turn(conversation(), &prices, &NoJournal).await;
+        let turn = talk.turn(conversation(), &prices, &NoJournal, soon()).await;
 
         assert_eq!(*prices.asked.lock().unwrap(), [r#"{"item":"Blue sofa"}"#]);
 
@@ -738,10 +855,10 @@ mod tests {
         let (talk, _) = talk(replies, 5);
         let prices = prices();
 
-        let turn = talk.turn(conversation(), &prices, &NoJournal).await;
+        let turn = talk.turn(conversation(), &prices, &NoJournal, soon()).await;
 
         assert_eq!(
-            turn.steps().iter().map(line).collect::<Vec<_>>(),
+            lines(&turn)[1..],
             [
                 r#"model: c1 price {"item":"Blue sofa"}"#,
                 "answers: c1 1,000 AED"
@@ -754,19 +871,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_reply_with_neither_words_nor_calls_fails_the_turn() {
+    async fn a_blank_reply_ends_the_turn_in_silence_and_is_not_kept() {
         let thinking = RawValue::from_string(r#"{"type":"thinking","signature":"s1"}"#.to_owned());
-        let (talk, _) = talk(
-            vec![Ok(Reply::new(vec![Block::Opaque(thinking.unwrap())]))],
-            5,
-        );
+        let replies = vec![
+            Ok(Reply::new(vec![price_call("c1", "Blue sofa")])),
+            Ok(Reply::new(vec![
+                Block::Opaque(thinking.unwrap()),
+                Block::Text(" ".to_owned()),
+            ])),
+        ];
+        let (talk, _) = talk(replies, 5);
 
-        let turn = talk.turn(conversation(), &prices(), &NoJournal).await;
+        let turn = talk.turn(conversation(), &prices(), &NoJournal, soon()).await;
 
+        assert_eq!(ending(&turn), "silent");
         assert_eq!(
-            ending(&turn),
-            "failed: the model's answer is unusable: the model ended its turn without a word"
+            lines(&turn)[1..],
+            [
+                r#"model: c1 price {"item":"Blue sofa"}"#,
+                "answers: c1 1,000 AED"
+            ]
         );
+        assert!(Conversation::takes_user_message(
+            turn.conversation().messages()
+        ));
     }
 
     #[tokio::test]
@@ -793,7 +921,7 @@ mod tests {
         let (talk, _) = talk(replies, 5);
         let journal = RecordingJournal(Mutex::new(Vec::new()));
 
-        let turn = talk.turn(conversation(), &prices(), &journal).await;
+        let turn = talk.turn(conversation(), &prices(), &journal, soon()).await;
 
         assert_eq!(ending(&turn), "replied: The blue sofa is 1,000 AED.");
         assert_eq!(
@@ -820,11 +948,129 @@ mod tests {
 
         let (talk, _) = talk(vec![said("Hello.")], 5);
 
-        let turn = talk.turn(conversation(), &prices(), &BrokenJournal).await;
+        let turn = talk.turn(conversation(), &prices(), &BrokenJournal, soon()).await;
 
         assert_eq!(
             ending(&turn),
             "unkept: a step of the turn can't be kept: the disk is gone"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_out_of_time_in_a_tool_answers_every_call_so_its_transcript_can_go_on() {
+        struct SlowShop(Vec<Tool>);
+
+        #[async_trait]
+        impl Toolbox for SlowShop {
+            fn tools(&self) -> &[Tool] {
+                &self.0
+            }
+
+            fn server_tools(&self) -> &[ServerTool] {
+                &[]
+            }
+
+            async fn answer(&self, _: &ToolCall) -> ToolOutcome {
+                std::future::pending().await
+            }
+        }
+
+        let calls = Reply::new(vec![
+            price_call("c1", "Blue sofa"),
+            price_call("c2", "Red chair"),
+        ]);
+        let (talk, _) = talk(vec![Ok(calls)], 5);
+
+        let turn = talk.turn(conversation(), &SlowShop(Vec::new()), &NoJournal, soon()).await;
+
+        assert_eq!(ending(&turn), "out of time");
+        assert_eq!(
+            lines(&turn)[2],
+            "answers: c1 failed: not known whether this ran: the turn ran out of time. Check before doing it again · \
+             c2 failed: not run: the turn ran out of time"
+        );
+        let sorry = Message::Model(Reply::new(vec![Block::Text("Sorry.".to_owned())]));
+        let closed = turn.conversation().clone().with_message(sorry);
+        assert!(Conversation::takes_user_message(closed.messages()));
+    }
+
+    #[tokio::test]
+    async fn a_conversation_cut_off_at_a_call_goes_on_with_it_answered_and_one_cut_off_at_a_reply_ends_with_it()
+     {
+        let cut = Message::Model(Reply::new(vec![price_call("c1", "Blue sofa")]));
+        let (talk, _) = talk(vec![said("It is 1,000 AED.")], 5);
+
+        let resumed = talk
+            .turn(
+                conversation().with_message(cut),
+                &prices(),
+                &NoJournal,
+                soon(),
+            )
+            .await;
+        let ended = talk
+            .turn(
+                resumed.conversation().clone(),
+                &prices(),
+                &NoJournal,
+                soon(),
+            )
+            .await;
+
+        assert_eq!(
+            lines(&resumed)[1..],
+            [
+                r#"model: c1 price {"item":"Blue sofa"}"#,
+                "answers: c1 failed: not known whether this ran: the turn was cut off by a restart. Check before doing \
+                 it again",
+                "model: It is 1,000 AED."
+            ]
+        );
+        assert_eq!(lines(&ended), lines(&resumed));
+        assert_eq!(ending(&ended), "replied: It is 1,000 AED.");
+    }
+
+    #[test]
+    fn a_person_may_speak_only_after_a_reply_with_every_call_answered() {
+        let raw = |json: &str| RawValue::from_string(json.to_owned()).unwrap();
+        let user = || Message::User("A sofa".to_owned());
+        let reply = || Message::Model(Reply::new(vec![Block::Text("Here.".to_owned())]));
+        let searching =
+            raw(r#"{"type":"server_tool_use","id":"s1","name":"web_search","input":{}}"#);
+        let found = raw(r#"{"type":"web_search_tool_result","tool_use_id":"s1","content":[]}"#);
+        let paused = Reply::restored(vec![searching]).unwrap();
+        let finished =
+            Reply::restored(vec![found, raw(r#"{"type":"text","text":"Found."}"#)]).unwrap();
+        assert_eq!((paused.is_paused(), finished.is_paused()), (true, false));
+
+        let takes = [
+            vec![],
+            vec![user(), reply()],
+            vec![
+                user(),
+                Message::Model(paused.clone()),
+                Message::Model(finished),
+            ],
+            vec![user()],
+            vec![user(), Message::TurnSystem("It is noon.".to_owned())],
+            vec![
+                user(),
+                Message::TurnSystem("It is noon.".to_owned()),
+                user(),
+                reply(),
+            ],
+            vec![
+                user(),
+                Message::Model(Reply::new(vec![price_call("c1", "Blue sofa")])),
+                user(),
+                reply(),
+            ],
+            vec![user(), Message::Model(paused), reply()],
+        ]
+        .iter()
+        .map(|messages| Conversation::takes_user_message(messages))
+        .collect::<Vec<_>>();
+
+        assert_eq!(takes, [true, true, true, true, false, false, false, false]);
     }
 }

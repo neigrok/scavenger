@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -13,6 +14,9 @@ use crate::answer::Answering;
 use crate::error::Error;
 use crate::owner::AccessKey;
 use crate::timing::Bell;
+
+// how long an answer of the owner that couldn't be kept waits before it is tried again
+const RETRYING: Duration = Duration::from_secs(5);
 
 // each person's turns wait to be woken by their words, so one person's turn never holds up another's
 #[derive(Default)]
@@ -60,15 +64,13 @@ pub async fn serve_people(
     loop {
         tokio::select! {
             Some(person) = admitted.recv() => serving.push(serve(person)),
-            Some(served) = serving.next() => served?,
+            Some(()) = serving.next() => {}
             () = bell.stopped() => break,
         }
     }
 
     // a stop lets each person's turn under way finish, and its answer go out
-    while let Some(served) = serving.next().await {
-        served?;
-    }
+    while let Some(()) = serving.next().await {}
 
     Ok(())
 }
@@ -105,7 +107,18 @@ pub async fn judge(
             continue;
         };
 
-        match judge_access.run(key.person(), verdict).await? {
+        // the owner answers once, so an answer that can't be kept is tried until it is
+        let judged = loop {
+            match judge_access.run(key.person(), verdict).await {
+                Err(error) if !bell.is_stopping() => {
+                    warn!(%error, "the owner's answer can't be kept yet");
+                    bell.pause(RETRYING).await;
+                }
+                judged => break judged?,
+            }
+        };
+
+        match judged {
             Judged::Done { person, told } => {
                 if let Err(error) = told {
                     warn!(person = person.name(), %error, "a person can't be told what the owner said");

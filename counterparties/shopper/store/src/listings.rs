@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{CommitError, ListingRepository, StoreError};
-use shopper_domain::candidate::{FindingPlace, ItemId, Mark};
-use shopper_domain::listing::{Listing, ListingNumber};
+use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::task::TaskId;
 use sqlx::{SqliteConnection, SqlitePool};

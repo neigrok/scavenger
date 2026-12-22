@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{MarketRepository, StoreError};
-use shopper_domain::candidate::FindingPlace;
+use shopper_domain::listing::FindingPlace;
 use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};

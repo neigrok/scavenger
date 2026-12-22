@@ -1075,7 +1075,12 @@ mod tests {
         };
 
         let turn = Talk::new(Box::new(claude), 5)
-            .turn(conversation, &shop, &crate::conversation::NoJournal)
+            .turn(
+                conversation,
+                &shop,
+                &crate::conversation::NoJournal,
+                tokio::time::Instant::now() + Duration::from_secs(60),
+            )
             .await;
 
         let Ending::Replied(reply) = turn.ending() else {

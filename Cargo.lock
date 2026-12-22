@@ -3995,6 +3995,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "counterparty",
+ "llm",
  "log",
  "serde",
  "serde_json",

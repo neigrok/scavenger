@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::session::{SessionId, TurnId};
-use crate::task::TaskId;
+use crate::task::{TaskId, TaskState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoticeId(i64);
@@ -19,6 +19,8 @@ impl NoticeId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeKind {
     Words,
+    // what comes of a task's own work: a search over, new listings, a failed turn
+    Progress,
     TaskReport,
 }
 
@@ -26,6 +28,7 @@ impl NoticeKind {
     pub fn as_str(self) -> &'static str {
         match self {
             NoticeKind::Words => "words",
+            NoticeKind::Progress => "progress",
             NoticeKind::TaskReport => "task_report",
         }
     }
@@ -33,6 +36,7 @@ impl NoticeKind {
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "words" => Some(NoticeKind::Words),
+            "progress" => Some(NoticeKind::Progress),
             "task_report" => Some(NoticeKind::TaskReport),
             _ => None,
         }
@@ -61,6 +65,17 @@ impl NewNotice {
         }
     }
 
+    pub fn progress(session: SessionId, text: &str, kept_at: OffsetDateTime) -> Self {
+        Self {
+            session,
+            text: text.to_owned(),
+            kind: NoticeKind::Progress,
+            task: None,
+            wakes: true,
+            kept_at,
+        }
+    }
+
     pub fn task_report(
         session: SessionId,
         task: TaskId,
@@ -75,10 +90,6 @@ impl NewNotice {
             wakes: true,
             kept_at,
         }
-    }
-
-    pub fn with_kind(self, kind: NoticeKind) -> Self {
-        Self { kind, ..self }
     }
 
     pub fn kind(&self) -> NoticeKind {
@@ -164,6 +175,19 @@ impl Notice {
 
     pub fn wakes(&self) -> bool {
         self.wakes
+    }
+
+    // whether a task in this state takes a turn to read it. One that has reported is done with its own work, and only
+    // what it is told starts it again
+    pub fn wakes_task(&self, state: TaskState) -> bool {
+        match state {
+            TaskState::Working | TaskState::Waiting | TaskState::Watching => self.wakes,
+            TaskState::Reported => match self.kind {
+                NoticeKind::Words | NoticeKind::TaskReport => self.wakes,
+                NoticeKind::Progress => false,
+            },
+            TaskState::Stopped | TaskState::Failed => false,
+        }
     }
 
     pub fn turn(&self) -> Option<TurnId> {

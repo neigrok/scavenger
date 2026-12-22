@@ -1,13 +1,13 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::notice::NewNotice;
 use shopper_domain::session::SessionId;
-use shopper_domain::task::{TaskId, TaskState};
+use shopper_domain::task::{TaskId, TaskOver};
 use shopper_domain::task_report::{ReportBody, TaskReport};
 use time::OffsetDateTime;
 
 use crate::repositories::{Batches, CommitError, StoreError};
 use crate::tasks::TaskTables;
-use crate::tasks::read_task::TaskReading;
+use crate::tasks::read_task::ReadTask;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReportError {
@@ -15,12 +15,13 @@ pub enum ReportError {
     Unknown(TaskId),
     #[error("the report is blank")]
     Blank,
-    #[error("task {id} is {state}, so it can't report")]
-    Ended { id: TaskId, state: &'static str },
+    #[error(transparent)]
+    Over(#[from] TaskOver),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
+// keeps what a task found, in words or as picks, and wakes the chat agent to tell its person
 pub struct ReportTask<'a> {
     tables: TaskTables<'a>,
     batches: &'a dyn Batches,
@@ -34,78 +35,32 @@ impl<'a> ReportTask<'a> {
     pub async fn run(
         &self,
         id: TaskId,
-        words: &str,
+        body: ReportBody,
         now: OffsetDateTime,
     ) -> Result<TaskReport, ReportError> {
-        let words = words.trim();
-        if words.is_empty() {
+        if body.words().is_some_and(|words| words.trim().is_empty()) {
             return Err(ReportError::Blank);
         }
 
         loop {
-            let Some(task) = self.tables.tasks.find(id).await? else {
+            let Some(mut reading) = ReadTask::new(self.tables).run(id).await? else {
                 return Err(ReportError::Unknown(id));
             };
-            match task.state() {
-                TaskState::Stopped => {
-                    return Err(ReportError::Ended {
-                        id,
-                        state: "stopped",
-                    });
-                }
-                TaskState::Failed => {
-                    return Err(ReportError::Ended {
-                        id,
-                        state: "failed",
-                    });
-                }
-                TaskState::Working
-                | TaskState::Waiting
-                | TaskState::Reported
-                | TaskState::Watching => {}
-            }
             let number = self.tables.reports.next_number(id).await?;
-            let report = TaskReport::new(id, number, ReportBody::Words(words.to_owned()));
-            let mut reports = self.tables.reports.by_task(id).await?;
-            reports.push(report.clone());
-            let searches = self.tables.searches.by_task(id).await?;
-            let listings = self.tables.listings.by_task(id).await?;
-            let watches = self.tables.schedules.by_task(id).await?;
-            let watching = task.watch_cadence().is_some()
-                && watches.iter().any(|watch| watch.state().is_active());
-            let reported = match task.state() {
-                TaskState::Watching => task.clone().with_state(TaskState::Watching),
-                TaskState::Working | TaskState::Waiting | TaskState::Reported if watching => {
-                    let from = listings.iter().map(|l| l.number().value()).max().unwrap_or(0);
-                    task.clone().watching(from)
-                }
-                TaskState::Working | TaskState::Waiting | TaskState::Reported => {
-                    if task.watch_cadence().is_some() {
-                        task.clone().reported_without_watch()
-                    } else {
-                        task.clone().with_state(TaskState::Reported)
-                    }
-                }
-                TaskState::Stopped | TaskState::Failed => {
-                    return Err(ReportError::Ended {
-                        id,
-                        state: task.state().name(),
-                    });
-                }
-            };
-            let reading = TaskReading {
-                task: reported.clone(),
-                searches,
-                reports,
-                listings,
-                watches: watches.clone(),
-            };
-            let notice =
-                NewNotice::task_report(SessionId::chat(task.person()), id, &reading.words(), now);
+
+            let is_scheduled = reading.watches.iter().any(|watch| watch.state().is_active());
+            let seen = reading.listings.iter().map(|listing| listing.number().value()).max();
+            let report = TaskReport::new(id, number, body.clone());
+            reading.task = reading.task.reported(is_scheduled, seen.unwrap_or(0))?;
+            reading.reports.push(report.clone());
+
+            let chat = SessionId::chat(reading.task.person());
+            let notice = NewNotice::task_report(chat, id, &reading.words(), now);
             let mut batch = Batch::new();
             batch.write(Write::TaskReport(report.clone()));
-            batch.write(Write::ChangedTask(reported));
+            batch.write(Write::ChangedTask(reading.task));
             batch.write(Write::Notice(notice));
+
             match self.batches.commit(&batch).await {
                 Ok(()) => return Ok(report),
                 Err(CommitError::OutdatedTask(_)) => continue,
@@ -151,7 +106,14 @@ mod tests {
         let tables = TaskTables::new(&store, &store, &store, &store, &store);
         let now = datetime!(2026-12-22 10:00 UTC);
 
-        ReportTask::new(tables, &store).run(task.id(), "A 2019 Camry for 60k.", now).await.unwrap();
+        ReportTask::new(tables, &store)
+            .run(
+                task.id(),
+                ReportBody::Words("A 2019 Camry for 60k.".to_owned()),
+                now,
+            )
+            .await
+            .unwrap();
 
         let kept =
             crate::repositories::TaskRepository::find(&store, task.id()).await.unwrap().unwrap();

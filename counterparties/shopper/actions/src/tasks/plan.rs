@@ -1,5 +1,5 @@
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::task::{Plan, Task, TaskId, TaskState};
+use shopper_domain::task::{Plan, Task, TaskId, TaskOver};
 
 use crate::repositories::{Batches, CommitError, StoreError, TaskRepository};
 
@@ -7,8 +7,8 @@ use crate::repositories::{Batches, CommitError, StoreError, TaskRepository};
 pub enum PlanError {
     #[error("this task doesn't exist")]
     Unknown(TaskId),
-    #[error("the task was stopped or failed")]
-    Ended,
+    #[error(transparent)]
+    Over(#[from] TaskOver),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -28,8 +28,8 @@ impl<'a> PlanTask<'a> {
             let Some(task) = self.tasks.find(id).await? else {
                 return Err(PlanError::Unknown(id));
             };
-            if matches!(task.state(), TaskState::Stopped | TaskState::Failed) {
-                return Err(PlanError::Ended);
+            if task.state().is_over() {
+                return Err(TaskOver::new(id, task.state()).into());
             }
             let planned = task.with_plan(plan.clone());
             let mut batch = Batch::new();

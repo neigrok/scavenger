@@ -1,9 +1,15 @@
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::{AnswerRepository, StoreError};
-use shopper_domain::answer::{Answer, AnswerId, Delivery, Reaction};
+use shopper_domain::answer::{Answer, AnswerId, Delivery, Reaction, Showing};
+use shopper_domain::listing::ListingNumber;
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
+use shopper_domain::task::TaskId;
 use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
+
+use crate::documents::{read, written};
 
 pub struct AnswerStore {
     pool: SqlitePool,
@@ -18,11 +24,11 @@ impl AnswerStore {
         connection: &mut SqliteConnection,
         answer: &Answer,
     ) -> Result<(), shopper_actions::repositories::CommitError> {
-        let row = AnswerRow::from(answer);
+        let row = AnswerRow::new(answer)?;
 
         sqlx::query(
-            "INSERT INTO answers (person, answering_bot, answering, text, reaction, delivery) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO answers (person, answering_bot, answering, text, reaction, delivery, showings) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(row.person)
         .bind(row.answering_bot)
@@ -30,11 +36,47 @@ impl AnswerStore {
         .bind(row.text)
         .bind(row.reaction)
         .bind(row.delivery)
+        .bind(row.showings)
         .execute(connection)
         .await
         .map_err(|error| StoreError::new("keep an answer", &error.to_string()))?;
 
         Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "as", rename_all = "snake_case")]
+enum ShowingDocument {
+    Pick { task: Uuid, listing: u32 },
+    Listing { task: Uuid, listing: u32 },
+}
+
+impl From<Showing> for ShowingDocument {
+    fn from(showing: Showing) -> Self {
+        match showing {
+            Showing::Pick(task, listing) => Self::Pick {
+                task: task.uuid(),
+                listing: listing.value(),
+            },
+            Showing::Listing(task, listing) => Self::Listing {
+                task: task.uuid(),
+                listing: listing.value(),
+            },
+        }
+    }
+}
+
+impl From<ShowingDocument> for Showing {
+    fn from(document: ShowingDocument) -> Self {
+        match document {
+            ShowingDocument::Pick { task, listing } => {
+                Showing::Pick(TaskId::new(task), ListingNumber::new(listing))
+            }
+            ShowingDocument::Listing { task, listing } => {
+                Showing::Listing(TaskId::new(task), ListingNumber::new(listing))
+            }
+        }
     }
 }
 
@@ -49,10 +91,11 @@ struct AnswerRow {
     delivery: String,
     sent_by: Option<i64>,
     sent_as: Option<i64>,
+    showings: String,
 }
 
-impl From<&Answer> for AnswerRow {
-    fn from(answer: &Answer) -> Self {
+impl AnswerRow {
+    fn new(answer: &Answer) -> Result<Self, StoreError> {
         let answering = answer.answering();
         let (delivery, sent) = match answer.delivery() {
             Delivery::Unsent => ("unsent", None),
@@ -60,7 +103,10 @@ impl From<&Answer> for AnswerRow {
             Delivery::Refused => ("refused", None),
         };
 
-        Self {
+        let showings = answer.showings().iter().copied().map(ShowingDocument::from);
+        let showings = written(&showings.collect::<Vec<_>>())?;
+
+        Ok(Self {
             kept: answer.id().map(AnswerId::value).unwrap_or(0),
             person: answering.person().value(),
             answering_bot: answering.bot().value(),
@@ -70,7 +116,8 @@ impl From<&Answer> for AnswerRow {
             delivery: delivery.to_owned(),
             sent_by: sent.map(|sent| sent.bot().value()),
             sent_as: sent.map(|sent| sent.number().value()),
-        }
+            showings,
+        })
     }
 }
 
@@ -113,6 +160,9 @@ impl TryFrom<AnswerRow> for Answer {
             }
         };
 
+        let showings = read::<Vec<ShowingDocument>>(&row.showings)?;
+        let showings = showings.into_iter().map(Showing::from).collect();
+
         let answering = MessageId::new(
             TelegramId::new(row.answering_bot),
             person,
@@ -125,32 +175,13 @@ impl TryFrom<AnswerRow> for Answer {
             &row.text,
             reaction,
             delivery,
+            showings,
         ))
     }
 }
 
 #[async_trait]
 impl AnswerRepository for AnswerStore {
-    async fn add(&self, answer: &Answer) -> Result<(), StoreError> {
-        let row = AnswerRow::from(answer);
-
-        sqlx::query(
-            "INSERT INTO answers (person, answering_bot, answering, text, reaction, delivery) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(row.person)
-        .bind(row.answering_bot)
-        .bind(row.answering)
-        .bind(row.text)
-        .bind(row.reaction)
-        .bind(row.delivery)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("keep an answer", &error.to_string()))?;
-
-        Ok(())
-    }
-
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Answer>, StoreError> {
         let rows = sqlx::query_as::<_, AnswerRow>(
             "SELECT * FROM (SELECT * FROM answers WHERE person = ? ORDER BY kept DESC LIMIT ?) \
@@ -165,9 +196,10 @@ impl AnswerRepository for AnswerStore {
         rows.into_iter().map(Answer::try_from).collect()
     }
 
-    async fn unsent(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError> {
+    async fn undelivered(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError> {
         let rows = sqlx::query_as::<_, AnswerRow>(
-            "SELECT * FROM answers WHERE person = ? AND delivery = 'unsent' ORDER BY kept",
+            "SELECT * FROM answers WHERE person = ? AND (delivery = 'unsent' OR showings <> '[]') \
+             ORDER BY kept",
         )
         .bind(person.value())
         .fetch_all(&self.pool)
@@ -178,42 +210,22 @@ impl AnswerRepository for AnswerStore {
     }
 
     async fn put(&self, answer: &Answer) -> Result<(), StoreError> {
-        let row = AnswerRow::from(answer);
+        let row = AnswerRow::new(answer)?;
 
-        match answer.id() {
-            Some(id) => {
-                sqlx::query(
-                    "UPDATE answers SET text = ?, reaction = ?, delivery = ?, sent_by = ?, sent_as = ? \
-                     WHERE kept = ?",
-                )
-                .bind(row.text)
-                .bind(row.reaction)
-                .bind(row.delivery)
-                .bind(row.sent_by)
-                .bind(row.sent_as)
-                .bind(id.value())
-                .execute(&self.pool)
-                .await
-                .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
-            }
-            None => {
-                sqlx::query(
-                    "UPDATE answers SET text = ?, reaction = ?, delivery = ?, sent_by = ?, sent_as = ? \
-                     WHERE answering_bot = ? AND person = ? AND answering = ?",
-                )
-                .bind(row.text)
-                .bind(row.reaction)
-                .bind(row.delivery)
-                .bind(row.sent_by)
-                .bind(row.sent_as)
-                .bind(row.answering_bot)
-                .bind(row.person)
-                .bind(row.answering)
-                .execute(&self.pool)
-                .await
-                .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
-            }
-        }
+        sqlx::query(
+            "UPDATE answers SET text = ?, reaction = ?, delivery = ?, sent_by = ?, sent_as = ?, showings = ? \
+             WHERE kept = ?",
+        )
+        .bind(row.text)
+        .bind(row.reaction)
+        .bind(row.delivery)
+        .bind(row.sent_by)
+        .bind(row.sent_as)
+        .bind(row.showings)
+        .bind(row.kept)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("put an answer", &error.to_string()))?;
 
         Ok(())
     }
@@ -221,84 +233,78 @@ impl AnswerRepository for AnswerStore {
 
 #[cfg(test)]
 mod tests {
+    use shopper_actions::repositories::Batches;
+    use shopper_domain::batch::{Batch, Write};
+
     use super::*;
     use crate::Database;
 
     #[tokio::test]
-    async fn answers_are_kept_by_their_own_id_one_after_another_and_waits_unsent_until_put_sent() {
+    async fn answers_are_kept_by_their_own_id_and_wait_until_their_words_and_showings_went_out() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("shopper.db");
+        let database = Database::open(&folder.path().join("shopper.db")).await.unwrap();
+        let answers = database.answers();
         let john = TelegramId::new(100);
         let jane = TelegramId::new(200);
         let message = |bot, person, number| {
             MessageId::new(TelegramId::new(bot), person, MessageNumber::new(number))
         };
 
-        let database = Database::open(&path).await.unwrap();
-        let answers = database.answers();
-        let colour = Answer::new(message(111, john, 2), "Which colour?");
+        let task = TaskId::new(Uuid::from_u128(1));
+        let pick = Showing::Pick(task, ListingNumber::new(3));
+        let listing = Showing::Listing(task, ListingNumber::new(4));
+        let mut batch = Batch::new();
+        for answer in [
+            Answer::new(message(111, john, 2), "Which colour?"),
+            Answer::new(message(111, john, 4), "Grey it is"),
+            Answer::new(message(111, jane, 1), "Which bike?"),
+            Answer::new(message(111, john, 6), "").with_reaction(Some(Reaction::Glad)),
+            // an answer comes to a task's report too, with the same newest message it last read
+            Answer::new(message(111, john, 2), "Two are worth it")
+                .with_showings(vec![pick, listing]),
+            Answer::new(message(222, john, 2), " "),
+        ] {
+            batch.write(Write::Answer(answer));
+        }
+        database.batches().commit(&batch).await.unwrap();
 
-        answers.add(&colour).await.unwrap();
-        answers.add(&Answer::new(message(111, john, 4), "Grey it is")).await.unwrap();
-        answers.add(&Answer::new(message(111, jane, 1), "Which bike?")).await.unwrap();
-        let thanks = Answer::new(message(111, john, 6), "").with_reaction(Some(Reaction::Glad));
-        answers.add(&thanks).await.unwrap();
-        let thanks = answers
-            .unsent(john)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|a| a.answering() == message(111, john, 6))
-            .unwrap();
-        answers.put(&thanks.sent(None)).await.unwrap();
-        // an answer comes to a task's report too, with the same newest message it last read
-        answers.add(&Answer::new(message(111, john, 2), "Again")).await.unwrap();
+        let waiting = answers.undelivered(john).await.unwrap();
+        let [colour, _, thanks, picks, blank] = &waiting[..] else {
+            panic!("{waiting:?}");
+        };
+        answers.put(&colour.clone().sent(Some(message(222, john, 1)))).await.unwrap();
+        answers.put(&thanks.clone().sent(None)).await.unwrap();
+        answers.put(&picks.clone().sent(None).shown(pick)).await.unwrap();
+        answers.put(&blank.clone().refused()).await.unwrap();
 
-        let colour = answers
-            .recent(john, 10)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|a| a.text() == "Which colour?")
-            .unwrap();
-        answers.put(&colour.sent(Some(message(222, john, 1)))).await.unwrap();
-        let blank = Answer::new(message(222, john, 2), " ");
-        answers.add(&blank).await.unwrap();
-        let blank =
-            answers.unsent(john).await.unwrap().into_iter().find(|a| a.text() == " ").unwrap();
-        answers.put(&blank.refused()).await.unwrap();
-        let unsent = answers.unsent(john).await.unwrap();
+        let undelivered = answers.undelivered(john).await.unwrap();
         let recent = answers.recent(john, 10).await.unwrap();
 
-        let unsent = unsent.iter().map(Answer::text).collect::<Vec<_>>();
+        let undelivered =
+            undelivered.iter().map(|answer| (answer.text(), answer.showings())).collect::<Vec<_>>();
         let recent = recent
             .iter()
-            .map(|answer| {
-                let said = match answer.reaction() {
-                    Some(reaction) => format!("{}{}", answer.text(), reaction.emoji()),
-                    None => answer.text().to_owned(),
-                };
-
-                match answer.delivery() {
-                    Delivery::Sent(Some(sent)) => {
-                        let number = sent.number().value();
-                        format!("{said}: sent as {number} of bot {}", sent.bot())
-                    }
-                    delivery @ (Delivery::Unsent | Delivery::Sent(None) | Delivery::Refused) => {
-                        format!("{said}: {delivery:?}")
-                    }
-                }
-            })
+            .map(|answer| (answer.text(), answer.reaction(), answer.delivery()))
             .collect::<Vec<_>>();
-        assert_eq!(unsent, ["Grey it is", "Again"]);
+        assert_eq!(
+            undelivered,
+            [
+                ("Grey it is", &[][..]),
+                ("Two are worth it", &[listing][..])
+            ]
+        );
         assert_eq!(
             recent,
             [
-                "Which colour?: sent as 1 of bot 222",
-                "Grey it is: Unsent",
-                "❤: Sent(None)",
-                "Again: Unsent",
-                " : Refused"
+                (
+                    "Which colour?",
+                    None,
+                    Delivery::Sent(Some(message(222, john, 1)))
+                ),
+                ("Grey it is", None, Delivery::Unsent),
+                ("", Some(Reaction::Glad), Delivery::Sent(None)),
+                ("Two are worth it", None, Delivery::Sent(None)),
+                (" ", None, Delivery::Refused),
             ]
         );
     }

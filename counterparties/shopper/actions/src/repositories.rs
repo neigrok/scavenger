@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
-use shopper_domain::candidate::Mark;
 use shopper_domain::entry::{Entry, EntryNumber};
+use shopper_domain::listing::Mark;
 use shopper_domain::listing::{Listing, ListingNumber};
 use shopper_domain::market::{Market, SegmentId};
 use shopper_domain::memory::Fact;
@@ -42,15 +42,13 @@ pub trait PersonRepository: Send + Sync {
 
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
-    async fn add(&self, message: &Message) -> Result<(), StoreError>;
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Message>, StoreError>;
 }
 
 #[async_trait]
 pub trait AnswerRepository: Send + Sync {
-    async fn add(&self, answer: &Answer) -> Result<(), StoreError>;
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Answer>, StoreError>;
-    async fn unsent(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError>;
+    async fn undelivered(&self, person: TelegramId) -> Result<Vec<Answer>, StoreError>;
     async fn put(&self, answer: &Answer) -> Result<(), StoreError>;
 }
 
@@ -62,6 +60,7 @@ pub trait SessionRepository: Send + Sync {
 #[async_trait]
 pub trait EntryRepository: Send + Sync {
     async fn chapter(&self, session: SessionId, chapter: u32) -> Result<Vec<Entry>, StoreError>;
+    async fn by_session(&self, session: SessionId) -> Result<Vec<Entry>, StoreError>;
     async fn next_number(&self, session: SessionId) -> Result<EntryNumber, StoreError>;
 }
 
@@ -96,7 +95,8 @@ pub trait TaskRepository: Send + Sync {
         include_ended: bool,
     ) -> Result<Vec<Task>, StoreError>;
     async fn open_count(&self, person: TelegramId) -> Result<usize, StoreError>;
-    async fn working(&self) -> Result<Vec<Task>, StoreError>;
+    // tasks not over for good whose session has something unread to wake it, or was left in the middle of a turn
+    async fn due(&self) -> Result<Vec<Task>, StoreError>;
     async fn open_all(&self) -> Result<Vec<Task>, StoreError>;
     async fn waking_watch(&self, now: OffsetDateTime) -> Result<Vec<Task>, StoreError>;
     async fn ended_watch(&self, now: OffsetDateTime) -> Result<Vec<Task>, StoreError>;
@@ -174,8 +174,24 @@ pub enum CommitError {
     OutdatedSearch(OrderId),
     #[error("watch {0} was changed by someone else since it was read")]
     OutdatedWatch(WatchId),
+    #[error("message {} is kept already", .0.number().value())]
+    KeptMessage(MessageId),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+impl CommitError {
+    // something it changes was changed meanwhile: what was decided is decided again from how things are now
+    pub fn is_outdated(&self) -> bool {
+        match self {
+            CommitError::OutdatedPerson(_)
+            | CommitError::OutdatedSession(_)
+            | CommitError::OutdatedTask(_)
+            | CommitError::OutdatedSearch(_)
+            | CommitError::OutdatedWatch(_) => true,
+            CommitError::KeptMessage(_) | CommitError::Store(_) => false,
+        }
+    }
 }
 
 #[async_trait]

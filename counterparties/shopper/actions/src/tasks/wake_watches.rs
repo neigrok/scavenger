@@ -1,11 +1,13 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::notice::NewNotice;
+use shopper_domain::people::Person;
 use shopper_domain::session::SessionId;
 use time::OffsetDateTime;
 
 use crate::repositories::{Batches, CommitError, PersonRepository, StoreError};
 use crate::tasks::TaskTables;
 
+// wakes a watching task once what its looks brought has gathered for a while
 pub struct WakeWatches<'a> {
     tables: TaskTables<'a>,
     people: &'a dyn PersonRepository,
@@ -32,28 +34,28 @@ impl<'a> WakeWatches<'a> {
             let listings = self.tables.listings.by_task(task.id()).await?;
             let new = listings
                 .iter()
-                .filter(|l| l.number().value() > task.watch_from())
-                .map(|l| format!("#{} \"{}\"", l.number().value(), l.title()))
+                .map(|listing| listing.number().value())
+                .filter(|number| *number > task.watch_from())
                 .collect::<Vec<_>>();
-            let owner = self
-                .people
-                .find(task.person())
-                .await?
-                .map(|p| p.name().to_owned())
-                .unwrap_or_else(|| "the shopper".to_owned());
-            let text = if new.is_empty() {
-                format!("(Not from {owner}: a look while watching found nothing new.)")
-            } else {
-                format!(
-                    "(Not from {owner}: new while watching: {}. Read them beside your picks: report picks again only if something beats one of them, or report the new ones that would do if you have no picks yet.)",
-                    new.join(", ")
-                )
-            };
-            let notice = NewNotice::new(SessionId::task(task.id().uuid()), &text, true, now);
-            let cleared = task.with_watch_wake(None);
+            let newest = new.iter().copied().max().unwrap_or(task.watch_from());
+            let looked = task.clone().looked(newest);
+
             let mut batch = Batch::new();
-            batch.write(Write::ChangedTask(cleared));
-            batch.write(Write::Notice(notice));
+            batch.write(Write::ChangedTask(looked));
+            if !new.is_empty() {
+                let person = self.people.find(task.person()).await?;
+                let owner = person.as_ref().map_or("the shopper", Person::name);
+                let numbers =
+                    new.iter().map(|number| format!("#{number}")).collect::<Vec<_>>().join(", ");
+                let told = format!(
+                    "(Not from {owner}: new while watching: {numbers}. Read them with read_listings beside your \
+                     picks: report picks again only if something beats one of them, or report the new ones that \
+                     would do if you have no picks yet.)"
+                );
+                let session = SessionId::task(task.id().uuid());
+                batch.write(Write::Notice(NewNotice::progress(session, &told, now)));
+            }
+
             match self.batches.commit(&batch).await {
                 Ok(()) => woken += 1,
                 Err(CommitError::OutdatedTask(_)) => {}

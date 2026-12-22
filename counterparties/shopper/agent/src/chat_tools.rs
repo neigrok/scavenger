@@ -1,32 +1,33 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use counterparty::placing::port::Broker;
-use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
-use shopper_actions::chat::Chat;
+use llm::conversation::{Message, ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
+use shopper_actions::agent::Said;
 use shopper_actions::memory::forget::Forget;
 use shopper_actions::memory::remember::Remember;
-use shopper_actions::repositories::{Batches, SessionRepository, TaskShowingRepository};
+use shopper_actions::repositories::{Batches, SessionRepository};
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::list_tasks::ListTasks;
 use shopper_actions::tasks::read_task::ReadTask;
-use shopper_actions::tasks::show_picks::{ShowError, ShowListings, ShowPicks};
+use shopper_actions::tasks::show_picks::{ShowError, ShowPicks};
 use shopper_actions::tasks::start_task::{StartTask, Started};
 use shopper_actions::tasks::stop_task::StopTask;
 use shopper_actions::tasks::tell_task::TellTask;
 use shopper_actions::tasks::watch_task::WatchTask;
-use shopper_domain::answer::Reaction;
+use shopper_domain::answer::Showing;
 use shopper_domain::message::MessageId;
 use shopper_domain::people::Person;
 use shopper_domain::session::SessionId;
+use shopper_domain::task::Task;
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
 use tracing::warn;
 
 use crate::skills::Skills;
 use crate::wire::{
-    ForgetIn, ListTasksIn, ReactIn, RememberIn, SkillIn, StartTaskIn, TaskIn, TellTaskIn,
-    WatchTaskIn,
+    ForgetIn, ListTasksIn, ReactIn, RememberIn, ShowListingsIn, SkillIn, StartTaskIn, TaskIn,
+    TellTaskIn, WatchTaskIn,
 };
 
 #[derive(Clone)]
@@ -36,8 +37,6 @@ pub struct ChatBackend<'a> {
     pub tasks: TaskTables<'a>,
     pub skills: Arc<Skills>,
     pub task_edition: String,
-    pub chat: &'a dyn Chat,
-    pub showings: &'a dyn TaskShowingRepository,
     pub broker: &'a dyn Broker,
 }
 
@@ -47,8 +46,6 @@ pub struct ChatTools<'a> {
     tasks: TaskTables<'a>,
     task_edition: String,
     skills: Arc<Skills>,
-    chat: &'a dyn Chat,
-    showings: &'a dyn TaskShowingRepository,
     broker: &'a dyn Broker,
     tools: Vec<Tool>,
     server_tools: Vec<ServerTool>,
@@ -62,8 +59,6 @@ impl<'a> ChatTools<'a> {
             tasks,
             skills,
             task_edition,
-            chat,
-            showings,
             broker,
         } = backend;
         let tools = vec![
@@ -127,8 +122,8 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "show_listings",
-                "Shows this person a few listings a task found, with numbers, titles, prices and links.",
-                crate::wire::ShowListingsIn::schema(),
+                "Shows this person a few listings a task found, at most five, each as a message of its own after your words.",
+                ShowListingsIn::schema(),
             ),
         ];
         let server_tools = vec![ServerTool::web_search(8), ServerTool::web_fetch(5)];
@@ -139,8 +134,6 @@ impl<'a> ChatTools<'a> {
             tasks,
             task_edition,
             skills,
-            chat,
-            showings,
             broker,
             tools,
             server_tools,
@@ -171,7 +164,6 @@ impl<'a> ChatTools<'a> {
             session,
             asked,
             now,
-            reaction: Mutex::new(None),
             chat: self,
         }
     }
@@ -182,7 +174,6 @@ pub struct ChatTurnTools<'a> {
     session: SessionId,
     asked: MessageId,
     now: OffsetDateTime,
-    reaction: Mutex<Option<Reaction>>,
     chat: &'a ChatTools<'a>,
 }
 
@@ -228,7 +219,6 @@ impl ChatTurnTools<'_> {
             "react" => {
                 let react = serde_json::from_str::<ReactIn>(input)?;
                 let reaction = react.reaction()?;
-                *self.reaction.lock().await = Some(reaction);
 
                 Ok(format!(
                     "They will see {} on their message.",
@@ -292,11 +282,10 @@ impl ChatTurnTools<'_> {
             }
             "tell_task" => {
                 let tell = serde_json::from_str::<TellTaskIn>(input)?;
-                let task =
-                    TellTask::new(self.chat.tasks.tasks, self.chat.sessions, self.chat.batches)
-                        .run(self.person.telegram(), tell.task(), tell.words(), self.now)
-                        .await
-                        .map_err(|error| ToolError::Task(error.to_string()))?;
+                let task = TellTask::new(self.chat.tasks.tasks, self.chat.batches)
+                    .run(self.person.telegram(), tell.task(), tell.words(), self.now)
+                    .await
+                    .map_err(|error| ToolError::Task(error.to_string()))?;
                 Ok(format!("Told task {} \"{}\".", task.id(), task.title()))
             }
             "stop_task" => {
@@ -319,18 +308,7 @@ impl ChatTurnTools<'_> {
                     .await?;
                 match tasks.as_slice() {
                     [] => Ok("They have no tasks yet.".to_owned()),
-                    tasks => Ok(tasks
-                        .iter()
-                        .map(|task| {
-                            format!(
-                                "- {} \"{}\": {}",
-                                task.id(),
-                                task.title(),
-                                task.state().name()
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")),
+                    tasks => Ok(tasks.iter().map(Task::line).collect::<Vec<_>>().join("\n")),
                 }
             }
             "read_task" => {
@@ -364,45 +342,85 @@ impl ChatTurnTools<'_> {
                 ))
             }
             "show_picks" => {
-                let read = serde_json::from_str::<TaskIn>(input)?;
-                let reading = ReadTask::new(self.chat.tasks)
-                    .run(read.task())
-                    .await?
-                    .filter(|reading| reading.task.person() == self.person.telegram())
-                    .ok_or(ToolError::UnknownTask(read.task()))?;
-                let count = ShowPicks::new(
-                    self.chat.tasks,
-                    self.chat.showings,
-                    self.chat.broker,
-                    self.chat.chat,
-                )
-                .run(reading.task.id())
-                .await?;
-                Ok(format!("Showed {count} picks."))
+                let picks = self.showings(call).await?.len();
+
+                Ok(format!(
+                    "Its picks, {picks} in all, go out after your words, each a message of its own."
+                ))
             }
             "show_listings" => {
-                let show = serde_json::from_str::<crate::wire::ShowListingsIn>(input)?;
-                let reading = ReadTask::new(self.chat.tasks)
-                    .run(show.task())
-                    .await?
-                    .filter(|reading| reading.task.person() == self.person.telegram())
-                    .ok_or(ToolError::UnknownTask(show.task()))?;
-                let count = ShowListings::new(
-                    self.chat.tasks,
-                    self.chat.showings,
-                    self.chat.broker,
-                    self.chat.chat,
-                )
-                .run(reading.task.id(), &show.numbers())
-                .await?;
-                Ok(format!("Showed {count} listings."))
+                let listings = self.showings(call).await?.len();
+
+                Ok(format!(
+                    "These listings, {listings} in all, go out after your words, each a message of its own."
+                ))
             }
             unknown => Err(ToolError::Unknown(unknown.to_owned())),
         }
     }
 
-    pub async fn reaction(&self) -> Option<Reaction> {
-        *self.reaction.lock().await
+    async fn showings(&self, call: &ToolCall) -> Result<Vec<Showing>, ToolError> {
+        let show = ShowPicks::new(self.chat.tasks);
+        let person = self.person.telegram();
+        let input = call.input().get();
+
+        match call.name() {
+            "show_picks" => {
+                let picks = serde_json::from_str::<TaskIn>(input)?;
+                Ok(show.picks(person, picks.task()).await?)
+            }
+            "show_listings" => {
+                let listings = serde_json::from_str::<ShowListingsIn>(input)?;
+                Ok(show.listings(person, listings.task(), &listings.numbers()).await?)
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    // what the turn comes to: its last words, with the reaction and the listings its calls asked for. Read from the
+    // transcript, so a turn that went on after a restart keeps what it asked for before
+    pub async fn said(&self, words: &str, messages: &[Message]) -> Said {
+        let opened = messages.iter().rposition(|message| matches!(message, Message::TurnSystem(_)));
+        let taken = &messages[opened.unwrap_or(0)..];
+
+        let mut done = HashSet::new();
+        let mut calls = Vec::new();
+        for message in taken {
+            match message {
+                Message::Model(reply) => calls.extend(reply.calls()),
+                Message::Answers(answers) => {
+                    let ran = answers
+                        .iter()
+                        .filter(|answer| matches!(answer.outcome(), ToolOutcome::Done(_)));
+                    done.extend(ran.map(|answer| answer.call_id()));
+                }
+                Message::User(_) | Message::System(_) | Message::TurnSystem(_) => {}
+            }
+        }
+
+        let mut reaction = None;
+        let mut showings = Vec::new();
+        for call in calls.into_iter().filter(|call| done.contains(call.id())) {
+            if call.name() == "react" {
+                let react = serde_json::from_str::<ReactIn>(call.input().get()).ok();
+                reaction = react.and_then(|react| react.reaction().ok()).or(reaction);
+            }
+
+            match self.showings(call).await {
+                Ok(asked) => {
+                    for showing in asked {
+                        if !showings.contains(&showing) {
+                            showings.push(showing);
+                        }
+                    }
+                }
+                Err(error) => {
+                    warn!(tool = call.name(), %error, "what an answer was to show can't be shown any more");
+                }
+            }
+        }
+
+        Said::new(words).with_reaction(reaction).with_showings(showings)
     }
 }
 

@@ -33,6 +33,18 @@ pub enum SourceState {
     NotForThis { reason: String },
 }
 
+impl SourceState {
+    pub fn words(&self) -> String {
+        match self {
+            SourceState::Asked => "asked".to_owned(),
+            SourceState::Looking => "looking".to_owned(),
+            SourceState::Done => "done".to_owned(),
+            SourceState::Failing { reason } => format!("failing: {reason}"),
+            SourceState::NotForThis { reason } => format!("not for this: {reason}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
     counterparty: CounterpartyId,

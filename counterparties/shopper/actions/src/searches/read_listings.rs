@@ -1,6 +1,5 @@
 use counterparty::placing::port::{Broker, BrokerError};
-use shopper_domain::candidate::Mark;
-use shopper_domain::listing::{Listing, ListingNumber};
+use shopper_domain::listing::{Listing, ListingNumber, Mark};
 use shopper_domain::task::TaskId;
 
 use crate::findings::Findings;
@@ -24,7 +23,7 @@ impl<'a> ReadListings<'a> {
             return Ok("No listings have been found for this task yet.".to_owned());
         }
         let pages = listings.len().div_ceil(PAGE).max(1);
-        let page = page.max(1);
+        let page = page.clamp(1, pages);
         let start = (page - 1) * PAGE;
         let slice = listings.iter().skip(start).take(PAGE).collect::<Vec<_>>();
         let mut lines = Vec::new();
@@ -35,7 +34,8 @@ impl<'a> ReadListings<'a> {
         let lines = lines.join("\n");
 
         Ok(format!(
-            "Listings {start} to {} of {}, page {page} of {pages}:\n{lines}",
+            "Listings {} to {} of {}, page {page} of {pages}:\n{lines}",
+            start + 1,
             start + slice.len(),
             listings.len()
         ))

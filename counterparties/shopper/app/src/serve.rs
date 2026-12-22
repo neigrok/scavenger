@@ -39,7 +39,7 @@ use crate::listen::listen;
 use crate::owner::OperatorOwner;
 use crate::people::{Turns, judge, serve_people};
 use crate::tasks::TaskScheduler;
-use crate::timing::{Bell, RingingBatches, SystemClock};
+use crate::timing::{Bell, SystemClock};
 
 const FALLBACK: &str = "claude-sonnet-5-5";
 const MOST_CALLS: usize = 20;
@@ -92,8 +92,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     });
 
     let bell = Bell::new(&SystemClock, &stopping);
-    let kept_batches = database.batches();
-    let batches = RingingBatches::new(&kept_batches, &bell);
+    let batches = database.batches();
     let broker = HttpBroker::new(connection, broker_token).map_err(Error::Broker)?;
 
     let inbox = TelegramInbox::new(Bot::new(&token), account);
@@ -137,8 +136,6 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         tasks: tables,
         skills: Arc::clone(&skills),
         task_edition,
-        chat: &chat,
-        showings: &task_showings,
         broker: &broker,
     };
     let chat_agent = LlmChat::new(chat_talk, chat_backend, &chat_model, &chat_effort);
@@ -158,15 +155,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         &chat,
         &broker,
     );
-    let hear = Hear::new(
-        &people,
-        &messages,
-        &batches,
-        &owner,
-        press_button,
-        &chat,
-        &edition,
-    );
+    let hear = Hear::new(&people, &batches, &owner, press_button, &chat, &edition);
     let judge_access = JudgeAccess::new(&people, &batches, &chat);
     let (said_by_operator, said) = mpsc::channel(16);
     let (admitted, admissions) = mpsc::channel(16);
@@ -179,7 +168,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         &batches,
         &chat_agent,
     );
-    let send_answers = SendAnswers::new(&answers, &chat);
+    let send_answers = SendAnswers::new(&answers, tables, &task_showings, &broker, &chat);
     let answering = Answering::new(take_turn, send_answers, &bell, operator);
 
     let scheduler = TaskScheduler {

@@ -1,7 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use uuid::{Uuid, uuid};
 
-use crate::candidate::FindingPlace;
+use crate::listing::FindingPlace;
 use crate::search::CounterpartyId;
 
 // the namespace segments are named in

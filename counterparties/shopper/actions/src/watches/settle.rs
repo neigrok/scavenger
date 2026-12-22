@@ -1,18 +1,17 @@
-use counterparty::placing::ids::ScheduleId;
+use counterparty::placing::ids::{OrderId, ScheduleId};
 use counterparty::placing::orders::Content;
 use counterparty::placing::port::{Broker, BrokerError};
 use counterparty::placing::schedules::ScheduleTerms;
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::task::{Task, TaskState};
-use shopper_domain::task_search::Sought;
-use shopper_domain::watch::{WatchCadence, WatchSchedule, WatchState};
-use time::{Duration, OffsetDateTime};
+use shopper_domain::task::Task;
+use shopper_domain::watch::{WatchSchedule, WatchState};
+use time::OffsetDateTime;
 
 use crate::repositories::{
-    Batches, CommitError, StoreError, TaskRepository, TaskSearchRepository, WatchScheduleRepository,
+    Batches, StoreError, TaskRepository, TaskSearchRepository, WatchScheduleRepository,
 };
 use crate::watches::record::{RecordSchedule, RecordScheduleError};
-use crate::watches::{ACTIVE_FOR, first_order_id, watch_id};
+use crate::watches::{ACTIVE_FOR, first_order_id};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettleWatchesError {
@@ -24,8 +23,7 @@ pub enum SettleWatchesError {
     Record(#[from] RecordScheduleError),
 }
 
-// turns a task's requested watches into broker schedules, ends the ones no longer wanted, and upgrades
-// watches left open by the previous release
+// turns a task's requested watches into broker schedules, and ends the ones no longer wanted
 pub struct SettleWatches<'a> {
     broker: &'a dyn Broker,
     tasks: &'a dyn TaskRepository,
@@ -52,7 +50,6 @@ impl<'a> SettleWatches<'a> {
     }
 
     pub async fn run(&self, now: OffsetDateTime) -> Result<usize, SettleWatchesError> {
-        self.convert_legacy(now).await?;
         let unsettled = self.watches.unsettled().await?;
         let mut settled = 0;
         let mut failure = None;
@@ -67,7 +64,7 @@ impl<'a> SettleWatches<'a> {
         }
         for watch in self.watches.running().await? {
             let task = self.tasks.find(watch.task()).await?;
-            if task.as_ref().is_some_and(wants_watch) {
+            if task.as_ref().is_some_and(Task::wants_watch) {
                 continue;
             }
             let ended = async {
@@ -96,7 +93,7 @@ impl<'a> SettleWatches<'a> {
         match watch.state() {
             WatchState::Pending => {
                 let task = self.tasks.find(watch.task()).await?;
-                if task.as_ref().is_none_or(|task| !wants_watch(task)) {
+                if task.as_ref().is_none_or(|task| !task.wants_watch()) {
                     self.move_to_ending(watch).await?;
                     self.end(watch).await?;
                 } else {
@@ -143,18 +140,17 @@ impl<'a> SettleWatches<'a> {
             ACTIVE_FOR.to_owned(),
         );
         let saved = self.broker.save_schedule(id, &terms).await?;
-        let remote = match saved.value().current_order() {
-            Some(_) => saved.value().clone(),
-            None => self
-                .broker
-                .run_schedule(
-                    id,
-                    counterparty::placing::ids::OrderId::new(first_order_id(watch.id()).uuid()),
-                )
-                .await?
-                .value()
-                .clone(),
+
+        // it looks at once when it starts, and only then: a changed cadence waits for its hour
+        let first_look = first_order_id(watch.id());
+        let has_looked = saved.value().current_order().is_some()
+            || self.searches.find(first_look).await?.is_some();
+        let remote = if has_looked {
+            saved
+        } else {
+            self.broker.run_schedule(id, OrderId::new(first_look.uuid())).await?
         };
+
         RecordSchedule::new(
             self.broker,
             self.watches,
@@ -162,118 +158,53 @@ impl<'a> SettleWatches<'a> {
             self.tasks,
             self.batches,
         )
-        .apply(&remote, now)
+        .apply(remote.value(), now)
         .await?;
         Ok(())
     }
 
     async fn end(&self, watch: &WatchSchedule) -> Result<(), SettleWatchesError> {
-        let id = ScheduleId::new(watch.id().uuid());
-        let ended = match self.broker.end_schedule(id).await {
-            Ok(()) => true,
+        match self.broker.end_schedule(ScheduleId::new(watch.id().uuid())).await {
+            Ok(()) => {}
             Err(error)
-                if error.is_refused_as("schedule_ended") || error.is_refused_as("not_found") =>
-            {
-                true
-            }
+                if error.is_refused_as("schedule_ended") || error.is_refused_as("not_found") => {}
             Err(error) => return Err(error.into()),
-        };
-        if !ended {
-            return Ok(());
         }
-        for _ in 0..4 {
-            let Some(local) = self.watches.find(watch.id()).await? else {
+
+        loop {
+            let local = self.watches.find(watch.id()).await?;
+            let Some(local) = local.filter(|local| local.state() != WatchState::Ended) else {
                 return Ok(());
             };
-            if local.state() == WatchState::Ended {
-                return Ok(());
-            }
-            let ended = local.ended();
+
             let mut batch = Batch::new();
-            batch.write(Write::ChangedWatch(ended));
+            batch.write(Write::ChangedWatch(local.ended()));
             match self.batches.commit(&batch).await {
                 Ok(()) => return Ok(()),
-                Err(CommitError::OutdatedWatch(_)) => continue,
+                Err(error) if error.is_outdated() => continue,
                 Err(error) => {
                     return Err(StoreError::new("end a watch", &error.to_string()).into());
                 }
             }
         }
-        Ok(())
     }
 
     async fn move_to_ending(&self, watch: &WatchSchedule) -> Result<(), SettleWatchesError> {
-        for _ in 0..4 {
-            let Some(local) = self.watches.find(watch.id()).await? else {
+        loop {
+            let local = self.watches.find(watch.id()).await?;
+            let Some(local) = local.filter(|local| local.state().is_active()) else {
                 return Ok(());
             };
-            if !local.state().is_active() {
-                return Ok(());
-            }
-            let ending = local.ending();
+
             let mut batch = Batch::new();
-            batch.write(Write::ChangedWatch(ending));
+            batch.write(Write::ChangedWatch(local.ending()));
             match self.batches.commit(&batch).await {
                 Ok(()) => return Ok(()),
-                Err(CommitError::OutdatedWatch(_)) => continue,
+                Err(error) if error.is_outdated() => continue,
                 Err(error) => {
                     return Err(StoreError::new("end an unwanted watch", &error.to_string()).into());
                 }
             }
         }
-        Ok(())
     }
-
-    async fn convert_legacy(&self, now: OffsetDateTime) -> Result<usize, SettleWatchesError> {
-        let mut converted = 0;
-        for task in self.tasks.open_all().await? {
-            if task.state() != TaskState::Watching || task.watch_cadence().is_some() {
-                continue;
-            }
-            let searches = self.searches.by_task(task.id()).await?;
-            let originals = searches
-                .iter()
-                .filter(|search| {
-                    !search.is_watch() && matches!(search.sought(), Sought::Listings { .. })
-                })
-                .collect::<Vec<_>>();
-            if originals.is_empty() {
-                continue;
-            }
-            let existing = self.watches.by_task(task.id()).await?;
-            let until = task.watch_until().unwrap_or_else(|| now + Duration::days(30));
-            let task_id = task.id();
-            let updated = task.with_watch_request(WatchCadence::default_cadence(), until);
-            let mut batch = Batch::new();
-            batch.write(Write::ChangedTask(updated));
-            for search in originals {
-                let Sought::Listings { name, terms } = search.sought() else {
-                    continue;
-                };
-                let id = watch_id(task_id, &format!("legacy:{}", search.order().uuid()));
-                if existing.iter().any(|watch| watch.id() == id) {
-                    continue;
-                }
-                let watch =
-                    WatchSchedule::new(id, task_id, name, terms, WatchCadence::default_cadence());
-                batch.write(Write::NewWatch(watch));
-            }
-            match self.batches.commit(&batch).await {
-                Ok(()) => converted += 1,
-                Err(CommitError::OutdatedTask(_) | CommitError::OutdatedWatch(_)) => {}
-                Err(error) => {
-                    return Err(StoreError::new("upgrade a watch", &error.to_string()).into());
-                }
-            }
-        }
-        Ok(converted)
-    }
-}
-
-fn wants_watch(task: &Task) -> bool {
-    task.watch_cadence().is_some()
-        && !matches!(
-            task.state(),
-            TaskState::Reported | TaskState::Stopped | TaskState::Failed
-        )
 }

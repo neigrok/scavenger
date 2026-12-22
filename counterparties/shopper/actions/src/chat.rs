@@ -1,10 +1,8 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use shopper_domain::answer::Reaction;
-use shopper_domain::candidate::Mark;
-use shopper_domain::listing::{Listing, ListingNumber};
+use shopper_domain::listing::{Listing, ListingNumber, Mark};
 use shopper_domain::message::MessageId;
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
@@ -50,10 +48,7 @@ pub enum Button {
     Stop,
     Watch,
     Unwatch,
-    Mark {
-        candidate: shopper_domain::candidate::CandidateNumber,
-        mark: Mark,
-    },
+    Mark { listing: ListingNumber, mark: Mark },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,19 +127,19 @@ pub trait Chat: Send + Sync {
         message: &TaskLiveMessage,
         live: &TaskLive,
     ) -> Result<(), ChatError>;
-    async fn show_task_picks(
+    async fn show_task_pick(
         &self,
         task: &Task,
         picks: &ListingPicks,
-        listings: &[Listing],
-        photos: &HashMap<ListingNumber, Photo>,
-    ) -> Result<Vec<TaskShowing>, ChatError>;
-    async fn show_task_listings(
+        listing: &Listing,
+        photo: Option<&Photo>,
+    ) -> Result<TaskShowing, ChatError>;
+    async fn show_task_listing(
         &self,
         task: &Task,
-        listings: &[&Listing],
-        photos: &HashMap<ListingNumber, Photo>,
-    ) -> Result<Vec<TaskShowing>, ChatError>;
+        listing: &Listing,
+        photo: Option<&Photo>,
+    ) -> Result<TaskShowing, ChatError>;
     async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError>;
     async fn leave(&self, group: GroupId) -> Result<(), ChatError>;
 }

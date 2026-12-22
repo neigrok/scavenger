@@ -7,12 +7,13 @@ use counterparty::placing::port::{Broker, Window};
 use serde_json::{Map, Value, json};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::market::Segment;
-use shopper_domain::search::CounterpartyId;
+use shopper_domain::search::{CounterpartyId, SearchState};
 use shopper_domain::task::TaskId;
 use shopper_domain::task_search::{Sought, TaskSearch};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
+use tracing::warn;
 
-use crate::repositories::{Batches, CommitError, StoreError, TaskSearchRepository};
+use crate::repositories::{Batches, StoreError, TaskSearchRepository};
 use crate::tasks::order_id;
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +33,8 @@ pub struct PlaceSearch<'a> {
 }
 
 impl<'a> PlaceSearch<'a> {
+    const ACTIVE_FOR: Duration = Duration::minutes(15);
+
     pub fn new(
         searches: &'a dyn TaskSearchRepository,
         batches: &'a dyn Batches,
@@ -52,45 +55,14 @@ impl<'a> PlaceSearch<'a> {
         terms: &str,
         now: OffsetDateTime,
     ) -> Result<TaskSearch, PlaceError> {
-        self.listings_until(
-            task,
-            call_id,
-            name,
-            terms,
-            now + time::Duration::minutes(15),
-            None,
-            now,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn listings_until(
-        &self,
-        task: TaskId,
-        call_id: &str,
-        name: &str,
-        terms: &str,
-        active_until: OffsetDateTime,
-        watch_until: Option<OffsetDateTime>,
-        now: OffsetDateTime,
-    ) -> Result<TaskSearch, PlaceError> {
         let content = Content::typed(terms.to_owned())
             .map_err(|error| PlaceError::Content(error.to_string()))?;
         let sought = Sought::Listings {
             name: name.trim().to_owned(),
             terms: terms.to_owned(),
         };
-        self.place(
-            task,
-            call_id,
-            sought,
-            content,
-            active_until,
-            watch_until,
-            now,
-        )
-        .await
+
+        self.place(task, call_id, sought, content, now).await
     }
 
     pub async fn market(
@@ -108,16 +80,8 @@ impl<'a> PlaceSearch<'a> {
         let sought = Sought::Market {
             segment: Segment::new(segment_json),
         };
-        self.place(
-            task,
-            call_id,
-            sought,
-            content,
-            now + time::Duration::minutes(15),
-            None,
-            now,
-        )
-        .await
+
+        self.place(task, call_id, sought, content, now).await
     }
 
     pub async fn report(
@@ -141,42 +105,24 @@ impl<'a> PlaceSearch<'a> {
             questions: questions.to_vec(),
             reports: Vec::new(),
         };
-        self.place(
-            task,
-            call_id,
-            sought,
-            content,
-            now + time::Duration::minutes(15),
-            None,
-            now,
-        )
-        .await
+
+        self.place(task, call_id, sought, content, now).await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn place(
         &self,
         task: TaskId,
         call_id: &str,
         sought: Sought,
         content: Content,
-        active_until: OffsetDateTime,
-        watch_until: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<TaskSearch, PlaceError> {
         let order = order_id(task, call_id);
         let search = match self.searches.find(order).await? {
-            Some(existing) => {
-                if existing.state() != shopper_domain::search::SearchState::Due {
-                    return Ok(existing);
-                }
-                existing
-            }
+            Some(placed) if placed.state() != SearchState::Due => return Ok(placed),
+            Some(due) => due,
             None => {
-                let mut search = TaskSearch::new(order, task, sought, now);
-                if let Some(until) = watch_until {
-                    search = search.with_watch_until(until);
-                }
+                let search = TaskSearch::new(order, task, sought, now);
                 let mut batch = Batch::new();
                 batch.write(Write::NewSearch(search.clone()));
                 self.batches
@@ -187,35 +133,35 @@ impl<'a> PlaceSearch<'a> {
             }
         };
 
-        let published = match self
-            .broker
-            .publish(&NewOrder::new(
-                BrokerOrderId::new(search.order().uuid()),
-                active_until,
-                content,
-            ))
-            .await
-        {
+        let new_order = NewOrder::new(
+            BrokerOrderId::new(order.uuid()),
+            now + Self::ACTIVE_FOR,
+            content,
+        );
+        let published = match self.broker.publish(&new_order).await {
             Ok(published) => published,
             Err(error) => {
-                let failed = search.failed(now);
-                let mut batch = Batch::new();
-                batch.write(Write::ChangedSearch(failed));
-                let _ = self.batches.commit(&batch).await;
+                self.keep(search, |search| search.failed(now)).await?;
                 return Err(PlaceError::Broker(error.to_string()));
             }
         };
 
-        let counterparties = self
+        // the order is out whether or not the broker names who it went to
+        let registered = self
             .broker
             .counterparties(Some(CounterpartyState::Registered), Window::new(0, 100))
-            .await
-            .map_err(|error| PlaceError::Broker(error.to_string()))?;
-        let titles = counterparties
-            .items()
-            .iter()
-            .map(|counterparty| (counterparty.id().as_str(), counterparty.title()))
-            .collect::<HashMap<_, _>>();
+            .await;
+        let titles = match &registered {
+            Ok(registered) => registered
+                .items()
+                .iter()
+                .map(|counterparty| (counterparty.id().as_str(), counterparty.title()))
+                .collect(),
+            Err(error) => {
+                warn!(%error, "a search's counterparties go by their ids");
+                HashMap::new()
+            }
+        };
         let offered = published
             .offers()
             .iter()
@@ -225,15 +171,33 @@ impl<'a> PlaceSearch<'a> {
                 (CounterpartyId::new(counterparty), title.to_owned())
             })
             .collect::<Vec<_>>();
-        let asked = search.asked(&offered);
-        let mut batch = Batch::new();
-        batch.write(Write::ChangedSearch(asked.clone()));
-        match self.batches.commit(&batch).await {
-            Ok(()) => Ok(asked),
-            Err(CommitError::OutdatedSearch(_)) => {
-                Ok(self.searches.find(order).await?.unwrap_or(asked))
+
+        Ok(self.keep(search, |search| search.asked(&offered)).await?)
+    }
+
+    // the broker's log may tell of the search before it is kept as placed: the change is made again on what it says
+    async fn keep(
+        &self,
+        mut search: TaskSearch,
+        change: impl Fn(TaskSearch) -> TaskSearch,
+    ) -> Result<TaskSearch, StoreError> {
+        loop {
+            let changed = change(search.clone());
+            let mut batch = Batch::new();
+            batch.write(Write::ChangedSearch(changed.clone()));
+
+            match self.batches.commit(&batch).await {
+                Ok(()) => return Ok(changed),
+                Err(error) if error.is_outdated() => {
+                    let Some(fresh) = self.searches.find(search.order()).await? else {
+                        return Ok(changed);
+                    };
+                    search = fresh;
+                }
+                Err(error) => {
+                    return Err(StoreError::new("keep a placed search", &error.to_string()));
+                }
             }
-            Err(error) => Err(StoreError::new("keep a placed search", &error.to_string()).into()),
         }
     }
 }

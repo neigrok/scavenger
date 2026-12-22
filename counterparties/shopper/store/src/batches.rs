@@ -8,6 +8,7 @@ use crate::entries::EntryStore;
 use crate::facts::FactStore;
 use crate::listings::ListingStore;
 use crate::markets::MarketStore;
+use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
 use crate::sessions::SessionStore;
@@ -36,6 +37,7 @@ impl Batches for BatchStore {
         let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(failed)?;
         for write in batch.writes() {
             match write {
+                Write::Message(message) => MessageStore::insert(&mut transaction, message).await?,
                 Write::Market(market) => MarketStore::put(&mut transaction, market).await?,
                 Write::NewPerson(person) => PersonStore::insert(&mut transaction, person).await?,
                 Write::ChangedPerson(person) => {

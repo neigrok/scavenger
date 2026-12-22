@@ -1,36 +1,41 @@
-use llm::conversation::Message;
+use llm::conversation::{Block, Journal, Message, Reply};
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::entry::{ClearAt, Entry, EntryNumber, EntryRole};
-use shopper_domain::notice::NewNotice;
-use shopper_domain::notice::Notice;
+use shopper_domain::notice::{NewNotice, Notice};
 use shopper_domain::people::Person;
-use shopper_domain::session::{Session, SessionId, SessionState, TurnId};
-use shopper_domain::task::{TaskId, TaskState};
-use time::{OffsetDateTime, UtcOffset};
-use uuid::Uuid;
+use shopper_domain::session::{Session, SessionId, SessionState};
+use shopper_domain::task::{Task, TaskId, TaskState};
+use shopper_domain::task_report::ReportBody;
+use shopper_domain::task_search::TaskSearch;
+use time::OffsetDateTime;
 
+use crate::agent::{AgentError, TurnFailure};
 use crate::repositories::{Batches, CommitError, PersonRepository, StoreError};
 use crate::sessions::SessionTables;
+use crate::sessions::chapter::{Chapter, dubai_time};
 use crate::sessions::journal::SessionWriter;
 
 use super::TaskTables;
-use super::report::ReportTask;
-use super::task_agent::{TaskAgent, TaskTurn, TurnFailure};
+use super::read_task::ReadTask;
+use super::report::{ReportError, ReportTask};
+use super::task_agent::{TaskAgent, TaskTurn};
 
-const MOST_TOKENS: usize = 100_000;
-
-#[derive(Debug)]
+// how a task stands once its turn is over
+#[derive(Debug, PartialEq, Eq)]
 pub enum TaskTurnOutcome {
     Idle,
+    // something came for it to read while it worked, and its next turn reads it
+    Continuing,
     Waiting,
     Reported,
+    Watched,
+    Retrying,
     Stopped,
     Failed,
-    Retrying,
-    Watched,
     Unkept(String),
 }
 
+// takes one turn of a task: claims its session, lets its agent work, and leaves the task waiting, reported, watching or
+// given up. A turn cut off by a restart goes on from its transcript
 pub struct TakeTaskTurn<'a> {
     sessions: SessionTables<'a>,
     tables: TaskTables<'a>,
@@ -67,293 +72,264 @@ impl<'a> TakeTaskTurn<'a> {
         let Some(person) = self.people.find(task.person()).await? else {
             return Ok(TaskTurnOutcome::Idle);
         };
-        let session_id = SessionId::task(id.uuid());
-        let Some(session) = self.sessions.sessions.find(session_id).await? else {
+        let Some(session) = self.sessions.sessions.find(SessionId::task(id.uuid())).await? else {
             return Ok(TaskTurnOutcome::Idle);
         };
 
-        let (session, mut entries, next_number) = match session.state() {
+        let chapter = match session.state() {
             SessionState::Idle => {
-                if matches!(
-                    task.state(),
-                    TaskState::Stopped | TaskState::Reported | TaskState::Failed
-                ) {
-                    return Ok(TaskTurnOutcome::Idle);
-                }
-                let Some(claimed) = self.claim(id, &person, &task, session, now).await? else {
+                let Some(claimed) = self.claim(&person, task, session, now).await? else {
                     return Ok(TaskTurnOutcome::Idle);
                 };
                 claimed
             }
-            SessionState::Working { .. } => {
-                if task.state() == TaskState::Stopped {
-                    return Ok(TaskTurnOutcome::Stopped);
-                }
-                let current = self.sessions.entries.chapter(session_id, session.chapter()).await?;
-                let next = self.sessions.entries.next_number(session_id).await?;
-                (session, current, next)
-            }
+            SessionState::Working { .. } => Chapter::load(self.sessions, session).await?,
         };
-
-        let writer = SessionWriter::new(self.batches, session, next_number);
-        let mut retried = false;
+        let writer = SessionWriter::new(self.batches, chapter.session().clone(), chapter.next());
+        let mut entries = chapter.entries().to_vec();
+        let mut is_sent_back = false;
 
         loop {
-            let Some(current_task) = self.tables.tasks.find(id).await? else {
+            let Some(task) = self.tables.tasks.find(id).await? else {
                 return Ok(TaskTurnOutcome::Idle);
             };
-            let current_session = writer.session().await;
-            let turn = TaskTurn::new(&current_task, &current_session, &entries, now);
-            let answered = self.agent.answer(&turn, &writer).await;
-            match answered {
-                Ok(said) => {
-                    let Some(fresh) = self.tables.tasks.find(id).await? else {
-                        return Ok(TaskTurnOutcome::Idle);
-                    };
-                    match fresh.state() {
-                        TaskState::Stopped => {
-                            self.release(&writer, None).await?;
-                            return Ok(TaskTurnOutcome::Stopped);
-                        }
-                        TaskState::Reported => {
-                            self.release(&writer, None).await?;
-                            return Ok(TaskTurnOutcome::Reported);
-                        }
-                        TaskState::Failed => {
-                            self.release(&writer, None).await?;
-                            return Ok(TaskTurnOutcome::Failed);
-                        }
-                        TaskState::Watching => {
-                            let newest = self
-                                .tables
-                                .listings
-                                .by_task(id)
-                                .await?
-                                .iter()
-                                .map(|l| l.number().value())
-                                .max()
-                                .unwrap_or(0);
-                            let watched = fresh.clone().with_watch_round(newest);
-                            self.release(&writer, Some(watched)).await?;
-                            return Ok(TaskTurnOutcome::Watched);
-                        }
-                        TaskState::Working | TaskState::Waiting => {}
-                    }
-
-                    let searches = self.tables.searches.by_task(id).await?;
-                    let open = searches.iter().any(|search| search.is_open());
-                    if open {
-                        let waiting = if fresh.state() == TaskState::Waiting {
-                            fresh.clone()
-                        } else {
-                            fresh.clone().with_state(TaskState::Waiting)
-                        };
-                        if fresh.state() != TaskState::Waiting {
-                            self.release(&writer, Some(waiting)).await?;
-                        } else {
-                            self.release(&writer, None).await?;
-                        }
-                        return Ok(TaskTurnOutcome::Waiting);
-                    }
-
-                    if !retried {
-                        retried = true;
-                        let owner = self
-                            .people
-                            .find(fresh.person())
-                            .await?
-                            .map(|person| person.name().to_owned())
-                            .unwrap_or_else(|| "the shopper".to_owned());
-                        let harness = format!(
-                            "(Not from {owner}: nothing is left open and nothing has been reported. Use report with \
-                             what you found, or place another search. If nothing would do, report what was found \
-                             and why.)"
-                        );
-                        let kept = Message::User(harness);
-                        if let Err(error) = llm::conversation::Journal::keep(&writer, &kept).await {
-                            return Ok(TaskTurnOutcome::Unkept(error.to_string()));
-                        }
-                        let current_session = writer.session().await;
-                        entries = self
-                            .sessions
-                            .entries
-                            .chapter(session_id, current_session.chapter())
-                            .await?;
-                        continue;
-                    }
-
-                    let words = match said.words().trim() {
-                        "" => "The task ended without a report.",
-                        words => words,
-                    };
-                    let report =
-                        ReportTask::new(self.tables, self.batches).run(id, words, now).await;
-                    if let Err(error) = report {
-                        return Ok(TaskTurnOutcome::Unkept(error.to_string()));
-                    }
-                    self.release(&writer, None).await?;
-                    return Ok(TaskTurnOutcome::Reported);
-                }
+            let session = writer.session().await;
+            let turn = TaskTurn::new(&task, &session, &entries, now);
+            let said = match self.agent.answer(&turn, &writer).await {
+                Ok(said) => said,
                 Err(TurnFailure::Model(error)) => {
-                    let Some(fresh) = self.tables.tasks.find(id).await? else {
-                        return Ok(TaskTurnOutcome::Idle);
-                    };
-                    if fresh.state() == TaskState::Stopped {
-                        self.release(&writer, None).await?;
-                        return Ok(TaskTurnOutcome::Stopped);
-                    }
-                    if fresh.state() == TaskState::Reported {
-                        self.release(&writer, None).await?;
-                        return Ok(TaskTurnOutcome::Reported);
-                    }
-                    let tries = fresh.tries() + 1;
-                    let owner = self
-                        .people
-                        .find(fresh.person())
-                        .await?
-                        .map(|person| person.name().to_owned())
-                        .unwrap_or_else(|| "the shopper".to_owned());
-                    if tries >= 3 {
-                        let failed = fresh.clone().with_tries_and_state(tries, TaskState::Failed);
-                        let notice = NewNotice::new(
-                            SessionId::chat(fresh.person()),
-                            &format!(
-                                "(Not from {owner}: the task \"{}\" failed: {error})",
-                                fresh.title()
-                            ),
-                            true,
-                            now,
-                        );
-                        self.release_with_task(&writer, Some(failed), Some(notice)).await?;
-                        return Ok(TaskTurnOutcome::Failed);
-                    }
-                    let retried_task = fresh.clone().with_tries(tries);
-                    let notice = NewNotice::new(
-                        SessionId::task(id.uuid()),
-                        &format!(
-                            "(Not from {owner}: the last turn of this task failed: {error}. It tries again.)"
-                        ),
-                        true,
-                        now,
-                    );
-                    self.release_with_task(&writer, Some(retried_task), Some(notice)).await?;
-                    return Ok(TaskTurnOutcome::Retrying);
+                    return self.give_up(&writer, &person, id, &error, now).await;
                 }
-                Err(TurnFailure::Journal(reason)) => {
-                    return Ok(TaskTurnOutcome::Unkept(reason));
+                Err(TurnFailure::Journal(reason)) => return self.unkept(id, reason).await,
+            };
+
+            if let Some(outcome) = self.finish(&writer, id).await? {
+                return Ok(outcome);
+            }
+
+            if !is_sent_back {
+                let sent_back = format!(
+                    "(Not from {}: nothing is left open and nothing has been reported. Use report with what you \
+                     found, or place another search. If nothing would do, report what was found and why.)",
+                    person.name()
+                );
+                if let Err(error) = writer.keep(&Message::User(sent_back)).await {
+                    return self.unkept(id, error.to_string()).await;
+                }
+
+                entries = self.sessions.entries.chapter(session.id(), session.chapter()).await?;
+                is_sent_back = true;
+                continue;
+            }
+
+            let words = match said.words().trim() {
+                "" => "The task ended without a report.",
+                words => words,
+            };
+            let reported = ReportTask::new(self.tables, self.batches)
+                .run(id, ReportBody::Words(words.to_owned()), now)
+                .await;
+            match reported {
+                Ok(_) | Err(ReportError::Over(_)) => {}
+                Err(ReportError::Store(error)) => return Err(error),
+                Err(error @ (ReportError::Unknown(_) | ReportError::Blank)) => {
+                    return Ok(TaskTurnOutcome::Unkept(error.to_string()));
+                }
+            }
+
+            let outcome = self.finish(&writer, id).await?;
+            return Ok(outcome.unwrap_or_else(|| {
+                TaskTurnOutcome::Unkept("the task went on after its report".to_owned())
+            }));
+        }
+    }
+
+    // claims an idle session with a waking notice: all it was told, and how things stand, open the turn
+    async fn claim(
+        &self,
+        person: &Person,
+        task: Task,
+        session: Session,
+        now: OffsetDateTime,
+    ) -> Result<Option<Chapter>, StoreError> {
+        let notices = self.sessions.notices.untaken(session.id()).await?;
+        if !notices.iter().any(|notice| notice.wakes_task(task.state())) {
+            return Ok(None);
+        }
+        let Ok(woken) = task.clone().woken() else {
+            return Ok(None);
+        };
+
+        let chapter = Chapter::load(self.sessions, session).await?;
+        let chapter = if chapter.goes_on(self.agent.edition()) {
+            chapter
+        } else {
+            let Some(reading) = ReadTask::new(self.tables).run(task.id()).await? else {
+                return Ok(None);
+            };
+            let recap = self.agent.recap(person, &reading, chapter.entries());
+            chapter.followed_by(self.agent.edition(), &recap)?
+        };
+
+        let told = notices.iter().map(Notice::text).collect::<Vec<_>>().join("\n\n");
+        let due = woken
+            .report_by()
+            .map(|at| format!("Your report is due by {}.", dubai_time(at)))
+            .into_iter()
+            .collect::<Vec<_>>();
+        let chapter = chapter.with_message(&Message::User(told))?.with_standing(now, &due)?;
+
+        let (claimed, mut batch) = chapter.claimed(&notices)?;
+        if woken != task {
+            batch.write(Write::ChangedTask(woken));
+        }
+        match self.batches.commit(&batch).await {
+            Ok(()) => Ok(Some(claimed)),
+            Err(error) if error.is_outdated() => Ok(None),
+            Err(error) => Err(StoreError::new("claim a task session", &error.to_string())),
+        }
+    }
+
+    // releases the session with the task as it stands now, decided again if the task changed meanwhile. None when a task
+    // at work has nothing to wait for: its turn is not over yet
+    async fn finish(
+        &self,
+        writer: &SessionWriter<'_>,
+        id: TaskId,
+    ) -> Result<Option<TaskTurnOutcome>, StoreError> {
+        loop {
+            let Some(task) = self.tables.tasks.find(id).await? else {
+                return Ok(Some(TaskTurnOutcome::Idle));
+            };
+            let session = writer.session().await;
+            let untaken = self.sessions.notices.untaken(session.id()).await?;
+            let searches = self.tables.searches.by_task(id).await?;
+
+            let (task, outcome) = match task.state() {
+                TaskState::Stopped => (None, TaskTurnOutcome::Stopped),
+                TaskState::Failed => (None, TaskTurnOutcome::Failed),
+                TaskState::Reported => (None, TaskTurnOutcome::Reported),
+                TaskState::Watching => (Some(task.turned()), TaskTurnOutcome::Watched),
+                TaskState::Working | TaskState::Waiting => {
+                    if untaken.iter().any(|notice| notice.wakes_task(task.state())) {
+                        (Some(task.turned()), TaskTurnOutcome::Continuing)
+                    } else if searches.iter().any(TaskSearch::is_open) {
+                        (Some(task.waiting()), TaskTurnOutcome::Waiting)
+                    } else {
+                        return Ok(None);
+                    }
+                }
+            };
+
+            match self.release(session, task, None).await {
+                Ok(()) => return Ok(Some(outcome)),
+                Err(CommitError::OutdatedTask(_)) => continue,
+                Err(error @ CommitError::OutdatedSession(_)) => {
+                    return Ok(Some(self.unkept(id, error.to_string()).await?));
+                }
+                Err(error) => {
+                    return Err(StoreError::new(
+                        "release a task session",
+                        &error.to_string(),
+                    ));
                 }
             }
         }
     }
 
-    async fn claim(
+    // a turn the model failed: it is tried again, until too many fail one after another and the task is given up
+    async fn give_up(
         &self,
-        id: TaskId,
+        writer: &SessionWriter<'_>,
         person: &Person,
-        task: &shopper_domain::task::Task,
-        session: Session,
+        id: TaskId,
+        error: &AgentError,
         now: OffsetDateTime,
-    ) -> Result<Option<(Session, Vec<Entry>, EntryNumber)>, StoreError> {
-        let session_id = session.id();
-        let notices = self.sessions.notices.untaken(session_id).await?;
-        if !notices.iter().any(Notice::wakes) {
-            return Ok(None);
+    ) -> Result<TaskTurnOutcome, StoreError> {
+        let closing = Reply::new(vec![Block::Text(format!(
+            "This turn ended early: {error}."
+        ))]);
+        if let Err(error) = writer.keep(&Message::Model(closing)).await {
+            return self.unkept(id, error.to_string()).await;
         }
-        let chapter_entries = self.sessions.entries.chapter(session_id, session.chapter()).await?;
-        let next = self.sessions.entries.next_number(session_id).await?;
-        let tokens =
-            chapter_entries.iter().map(|entry| entry.blocks().chars().count()).sum::<usize>() / 4;
-        let rotate = session.edition() != self.agent.edition() || tokens > MOST_TOKENS;
-        let turn = TurnId::new(Uuid::new_v4());
-        let mut pending = Vec::new();
-        let mut number = next;
 
-        let session = if rotate {
-            let searches = self.tables.searches.by_task(id).await?;
-            let reports = self.tables.reports.by_task(id).await?;
-            let recap = self.agent.recap(person, task, &searches, &reports, &chapter_entries);
-            pending.push(Entry::new(
-                session_id,
-                session.chapter() + 1,
-                number,
-                EntryRole::User,
-                &text_blocks(&recap),
-            ));
-            number = number.next();
-            session.with_next_chapter(self.agent.edition())
-        } else {
-            session
-        };
-        let chapter = session.chapter();
-        let claimed = session
-            .claim(turn)
-            .map_err(|error| StoreError::new("claim a task session", &error.to_string()))?;
-        let said = notices.iter().map(Notice::text).collect::<Vec<_>>().join("\n\n");
-        pending.push(Entry::new(
-            session_id,
-            chapter,
-            number,
-            EntryRole::User,
-            &text_blocks(&said),
-        ));
-        number = number.next();
-        pending.push(
-            Entry::new(
-                session_id,
-                chapter,
-                number,
-                EntryRole::System,
-                &text_blocks(&standing_text(now)),
+        loop {
+            let Some(task) = self.tables.tasks.find(id).await? else {
+                return Ok(TaskTurnOutcome::Idle);
+            };
+            if task.state().is_ended() {
+                let finished = self.finish(writer, id).await?;
+                return Ok(finished.unwrap_or(TaskTurnOutcome::Continuing));
+            }
+
+            let tried = task.tried();
+            let (notice, outcome) = if tried.state().is_over() {
+                let told = format!(
+                    "(Not from {}: the task \"{}\" was given up after {} failed turns in a row: {error})",
+                    person.name(),
+                    tried.title(),
+                    tried.tries()
+                );
+                let chat = SessionId::chat(tried.person());
+                (
+                    NewNotice::new(chat, &told, true, now),
+                    TaskTurnOutcome::Failed,
+                )
+            } else {
+                let told = format!(
+                    "(Not from {}: your last turn failed: {error}. Go on from where it ended.)",
+                    person.name()
+                );
+                let session = SessionId::task(id.uuid());
+                (
+                    NewNotice::progress(session, &told, now),
+                    TaskTurnOutcome::Retrying,
+                )
+            };
+
+            match self.release(writer.session().await, Some(tried), Some(notice)).await {
+                Ok(()) => return Ok(outcome),
+                Err(CommitError::OutdatedTask(_)) => continue,
+                Err(error @ CommitError::OutdatedSession(_)) => {
+                    return self.unkept(id, error.to_string()).await;
+                }
+                Err(error) => {
+                    return Err(StoreError::new(
+                        "release a task session",
+                        &error.to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    // a task stopped while its turn ran had its session released with it, so the turn has nowhere to keep its steps
+    async fn unkept(&self, id: TaskId, reason: String) -> Result<TaskTurnOutcome, StoreError> {
+        let task = self.tables.tasks.find(id).await?;
+
+        match task.map(|task| task.state()) {
+            Some(TaskState::Stopped) => Ok(TaskTurnOutcome::Stopped),
+            Some(
+                TaskState::Working
+                | TaskState::Waiting
+                | TaskState::Reported
+                | TaskState::Watching
+                | TaskState::Failed,
             )
-            .with_clear_at(Some(ClearAt::NextUserMessage)),
-        );
-        number = number.next();
-
-        let mut batch = Batch::new();
-        batch.write(Write::ChangedSession(claimed.clone()));
-        for entry in &pending {
-            batch.write(Write::Entry(entry.clone()));
+            | None => Ok(TaskTurnOutcome::Unkept(reason)),
         }
-        for notice in &notices {
-            batch.write(Write::TakenNotice(notice.clone().taken(turn)));
-        }
-        if task.state() == TaskState::Waiting {
-            batch.write(Write::ChangedTask(
-                task.clone().with_state(TaskState::Working),
-            ));
-        }
-        match self.batches.commit(&batch).await {
-            Ok(()) => {}
-            Err(CommitError::OutdatedSession(_) | CommitError::OutdatedTask(_)) => return Ok(None),
-            Err(error) => return Err(StoreError::new("claim a task session", &error.to_string())),
-        }
-        let mut conversation = chapter_entries;
-        if rotate {
-            conversation = pending;
-        } else {
-            conversation.extend(pending);
-        }
-        Ok(Some((claimed, conversation, number)))
     }
 
     async fn release(
         &self,
-        writer: &SessionWriter<'_>,
-        task: Option<shopper_domain::task::Task>,
-    ) -> Result<(), StoreError> {
-        self.release_with_task(writer, task, None).await
-    }
-
-    async fn release_with_task(
-        &self,
-        writer: &SessionWriter<'_>,
-        task: Option<shopper_domain::task::Task>,
+        session: Session,
+        task: Option<Task>,
         notice: Option<NewNotice>,
-    ) -> Result<(), StoreError> {
-        let session = writer.session().await;
+    ) -> Result<(), CommitError> {
         let released = session
             .finish()
             .map_err(|error| StoreError::new("release a task session", &error.to_string()))?;
+
         let mut batch = Batch::new();
         batch.write(Write::ChangedSession(released));
         if let Some(task) = task {
@@ -362,31 +338,9 @@ impl<'a> TakeTaskTurn<'a> {
         if let Some(notice) = notice {
             batch.write(Write::Notice(notice));
         }
-        match self.batches.commit(&batch).await {
-            Ok(()) => Ok(()),
-            Err(error) => Err(StoreError::new(
-                "release a task session",
-                &error.to_string(),
-            )),
-        }
+
+        self.batches.commit(&batch).await
     }
-}
-
-fn text_blocks(text: &str) -> String {
-    serde_json::json!([{ "type": "text", "text": text }]).to_string()
-}
-
-fn standing_text(now: OffsetDateTime) -> String {
-    let offset = UtcOffset::from_hms(4, 0, 0).unwrap_or(UtcOffset::UTC);
-    let dubai = now.to_offset(offset);
-    format!(
-        "It is {:04}-{:02}-{:02} {:02}:{:02} in Dubai (UTC+4).",
-        dubai.year(),
-        u8::from(dubai.month()),
-        dubai.day(),
-        dubai.hour(),
-        dubai.minute()
-    )
 }
 
 #[cfg(test)]
@@ -396,21 +350,21 @@ mod tests {
     use async_trait::async_trait;
     use llm::conversation::Journal;
     use shopper_domain::batch::{Batch, Write};
+    use shopper_domain::entry::Entry;
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::notice::NoticeKind;
     use shopper_domain::people::{Person, TelegramId};
     use shopper_domain::session::{SessionId, SessionState};
     use shopper_domain::task::{Task, TaskState};
-    use shopper_domain::task_report::TaskReport;
-    use shopper_domain::task_search::TaskSearch;
     use time::macros::datetime;
+    use uuid::Uuid;
 
     use super::*;
     use crate::agent::Said;
     use crate::repositories::{Batches, SessionRepository, TaskReportRepository, TaskRepository};
     use crate::sessions::SessionTables;
     use crate::tasks::TaskTables;
-    use crate::tasks::task_agent::TurnFailure;
+    use crate::tasks::read_task::TaskReading;
     use crate::testing::FakeErrands;
 
     struct ScriptedTask {
@@ -424,14 +378,7 @@ mod tests {
             "task-edition"
         }
 
-        fn recap(
-            &self,
-            _: &Person,
-            _: &Task,
-            _: &[TaskSearch],
-            _: &[TaskReport],
-            _: &[Entry],
-        ) -> String {
+        fn recap(&self, _: &Person, _: &TaskReading, _: &[Entry]) -> String {
             "recap".to_owned()
         }
 

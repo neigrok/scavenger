@@ -55,6 +55,15 @@ impl WatchCadence {
         }
     }
 
+    pub fn words(self) -> &'static str {
+        match self {
+            WatchCadence::Hourly => "every hour",
+            WatchCadence::Every6Hours => "every 6 hours",
+            WatchCadence::Every12Hours => "every 12 hours",
+            WatchCadence::Daily => "every day",
+        }
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         Self::all().into_iter().find(|cadence| cadence.name() == text)
     }
@@ -192,28 +201,22 @@ impl WatchSchedule {
         self.version
     }
 
-    pub fn running(self, order: OrderId) -> Self {
+    // the broker runs it: its newest look, and why the last one failed to open, if it did
+    pub fn running(self, order: Option<OrderId>, last_error: Option<String>) -> Self {
         Self {
             state: WatchState::Running,
-            current_order: Some(order),
-            last_error: None,
+            current_order: order,
+            last_error,
             version: self.version + 1,
             ..self
         }
     }
 
+    // the broker is still to hear of the new cadence
     pub fn with_cadence(self, cadence: WatchCadence) -> Self {
         Self {
             cadence,
-            version: self.version + 1,
-            ..self
-        }
-    }
-
-    pub fn with_broker(self, order: Option<OrderId>, last_error: Option<String>) -> Self {
-        Self {
-            current_order: order,
-            last_error,
+            state: WatchState::Pending,
             version: self.version + 1,
             ..self
         }
@@ -246,17 +249,17 @@ mod tests {
         let mut cadences = Vec::new();
         for cadence in WatchCadence::all() {
             assert_eq!(WatchCadence::parse(cadence.name()), Some(cadence));
-            cadences.push((cadence.name(), cadence.cron()));
+            cadences.push((cadence.name(), cadence.words(), cadence.cron()));
         }
 
         assert_eq!(WatchCadence::default_cadence(), WatchCadence::Every6Hours);
         assert_eq!(
             cadences,
             vec![
-                ("hourly", "0 * * * *"),
-                ("every_6_hours", "0 */6 * * *"),
-                ("every_12_hours", "0 */12 * * *"),
-                ("daily", "0 6 * * *"),
+                ("hourly", "every hour", "0 * * * *"),
+                ("every_6_hours", "every 6 hours", "0 */6 * * *"),
+                ("every_12_hours", "every 12 hours", "0 */12 * * *"),
+                ("daily", "every day", "0 6 * * *"),
             ]
         );
     }

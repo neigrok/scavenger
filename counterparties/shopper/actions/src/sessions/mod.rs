@@ -1,3 +1,4 @@
+pub mod chapter;
 pub mod chat_agent;
 pub mod journal;
 pub mod release_sessions;

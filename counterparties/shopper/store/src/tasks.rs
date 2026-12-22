@@ -80,6 +80,7 @@ struct TaskRow {
     asked_person: i64,
     asked_number: i64,
     tries: u32,
+    report_by: Option<i64>,
     watch_until: Option<i64>,
     watch_cadence: Option<String>,
     watch_wakes_at: Option<i64>,
@@ -103,6 +104,7 @@ impl TaskRow {
             asked_person: asked.person().value(),
             asked_number: asked.number().value(),
             tries: task.tries(),
+            report_by: task.report_by().map(milliseconds),
             watch_until: task.watch_until().map(milliseconds),
             watch_cadence: task.watch_cadence().map(|cadence| cadence.name().to_owned()),
             watch_wakes_at: task.watch_wakes_at().map(milliseconds),
@@ -141,6 +143,7 @@ impl TaskRow {
             plan,
             asked,
             self.tries,
+            self.report_by.map(time).transpose()?,
             self.watch_until.map(time).transpose()?,
             watch_cadence,
             self.watch_wakes_at.map(time).transpose()?,
@@ -155,8 +158,8 @@ impl TaskStore {
         let row = TaskRow::new(task)?;
         sqlx::query(
             "INSERT INTO tasks (id, person, title, brief, state, plan, asked_bot, asked_person, \
-             asked_number, tries, watch_until, watch_cadence, watch_wakes_at, watch_from, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+             asked_number, tries, report_by, watch_until, watch_cadence, watch_wakes_at, watch_from, version) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
         )
         .bind(row.id)
         .bind(row.person)
@@ -168,6 +171,7 @@ impl TaskStore {
         .bind(row.asked_person)
         .bind(row.asked_number)
         .bind(row.tries)
+        .bind(row.report_by)
         .bind(row.watch_until)
         .bind(row.watch_cadence)
         .bind(row.watch_wakes_at)
@@ -185,7 +189,7 @@ impl TaskStore {
     ) -> Result<(), CommitError> {
         let row = TaskRow::new(task)?;
         let updated = sqlx::query(
-            "UPDATE tasks SET title = ?, brief = ?, state = ?, plan = ?, tries = ?, watch_until = ?, \
+            "UPDATE tasks SET title = ?, brief = ?, state = ?, plan = ?, tries = ?, report_by = ?, watch_until = ?, \
              watch_cadence = ?, watch_wakes_at = ?, watch_from = ?, version = ? WHERE id = ? AND version = ?",
         )
         .bind(row.title)
@@ -193,6 +197,7 @@ impl TaskStore {
         .bind(row.state)
         .bind(row.plan)
         .bind(row.tries)
+        .bind(row.report_by)
         .bind(row.watch_until)
         .bind(row.watch_cadence)
         .bind(row.watch_wakes_at)
@@ -254,12 +259,17 @@ impl TaskRepository for TaskStore {
         rows.into_iter().map(TaskRow::task).collect()
     }
 
-    async fn working(&self) -> Result<Vec<Task>, StoreError> {
-        let rows =
-            sqlx::query_as::<_, TaskRow>("SELECT * FROM tasks WHERE state = 'working' ORDER BY id")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(|error| StoreError::new("read the working tasks", &error.to_string()))?;
+    async fn due(&self) -> Result<Vec<Task>, StoreError> {
+        let rows = sqlx::query_as::<_, TaskRow>(
+            "SELECT * FROM tasks WHERE state NOT IN ('stopped', 'failed') AND ( \
+                 EXISTS (SELECT 1 FROM notices WHERE session = 'task:' || tasks.id AND turn IS NULL AND wakes = 1 \
+                     AND (kind != 'progress' OR tasks.state != 'reported')) \
+                 OR EXISTS (SELECT 1 FROM sessions WHERE id = 'task:' || tasks.id AND state = 'working') \
+             ) ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("read the due tasks", &error.to_string()))?;
         rows.into_iter().map(TaskRow::task).collect()
     }
 

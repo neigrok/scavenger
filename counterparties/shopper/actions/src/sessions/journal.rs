@@ -1,5 +1,10 @@
 use async_trait::async_trait;
-use llm::conversation::{Block, Journal, JournalError, Message, Reply, ToolOutcome};
+use llm::LlmError;
+use llm::conversation::{
+    Block, Journal, JournalError, Message, Reply, ToolAnswer, ToolCall, ToolOutcome,
+};
+use serde_json::Value;
+use serde_json::value::RawValue;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::entry::{ClearAt, Entry, EntryNumber, EntryRole};
 use shopper_domain::session::Session;
@@ -83,6 +88,80 @@ fn reply_blocks(reply: &Reply) -> Result<String, serde_json::Error> {
     Ok(format!("[{blocks}]"))
 }
 
+// turns a session's stored entries back into the conversation the model saw, block for block
+pub fn restored(entries: &[Entry]) -> Result<Vec<Message>, LlmError> {
+    entries.iter().map(restored_message).collect()
+}
+
+fn restored_message(entry: &Entry) -> Result<Message, LlmError> {
+    let unreadable = |reason: String| LlmError::Unusable { reason };
+
+    if entry.role() == EntryRole::Model {
+        let raw = serde_json::from_str::<Vec<Box<RawValue>>>(entry.blocks())
+            .map_err(|error| unreadable(format!("a model entry's blocks don't read: {error}")))?;
+        return Ok(Message::Model(Reply::restored(raw)?));
+    }
+
+    let blocks: Vec<Value> = serde_json::from_str(entry.blocks())
+        .map_err(|error| unreadable(format!("an entry's blocks don't read: {error}")))?;
+
+    match entry.role() {
+        EntryRole::Model => unreachable!("a model entry was read above"),
+        EntryRole::System => {
+            let text = joined_text(&blocks);
+            match entry.clear_at() {
+                Some(ClearAt::NextUserMessage) => Ok(Message::TurnSystem(text)),
+                None => Ok(Message::System(text)),
+            }
+        }
+        EntryRole::User => {
+            if blocks
+                .iter()
+                .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
+            {
+                let answers = blocks
+                    .iter()
+                    .map(|block| {
+                        let call_id = block
+                            .get("tool_use_id")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| unreadable("a tool result names no call".to_owned()))?;
+                        let content = block
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let is_error =
+                            block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                        let input = RawValue::from_string("{}".to_owned())
+                            .map_err(|error| unreadable(error.to_string()))?;
+                        let call = ToolCall::new(call_id, "", input);
+                        let outcome = match is_error {
+                            true => ToolOutcome::Failed(content),
+                            false => ToolOutcome::Done(content),
+                        };
+                        Ok(ToolAnswer::new(&call, outcome))
+                    })
+                    .collect::<Result<Vec<_>, LlmError>>()?;
+                Ok(Message::Answers(answers))
+            } else {
+                Ok(Message::User(joined_text(&blocks)))
+            }
+        }
+    }
+}
+
+// the words of an entry's text blocks, leaving out calls, thinking and tools' answers
+pub fn joined_text(blocks: &[Value]) -> String {
+    blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+// keeps each step of a session's turn as it is taken
 pub struct SessionWriter<'a> {
     batches: &'a dyn Batches,
     state: Mutex<WriterState>,

@@ -1,4 +1,6 @@
+use crate::listing::ListingNumber;
 use crate::message::MessageId;
+use crate::task::TaskId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnswerId(i64);
@@ -79,6 +81,14 @@ pub enum Delivery {
     Refused,
 }
 
+// one listing of a task shown as a message of its own, after an answer's words: as a pick with how it was judged, or as
+// it was found
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Showing {
+    Pick(TaskId, ListingNumber),
+    Listing(TaskId, ListingNumber),
+}
+
 // what the shopper answered a person, to everything they wrote up to the message it names: words, a reaction on that
 // message, or both
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +98,8 @@ pub struct Answer {
     text: String,
     reaction: Option<Reaction>,
     delivery: Delivery,
+    // those still to be shown, in order
+    showings: Vec<Showing>,
 }
 
 impl Answer {
@@ -98,6 +110,7 @@ impl Answer {
             text: text.to_owned(),
             reaction: None,
             delivery: Delivery::Unsent,
+            showings: Vec::new(),
         }
     }
 
@@ -107,6 +120,7 @@ impl Answer {
         text: &str,
         reaction: Option<Reaction>,
         delivery: Delivery,
+        showings: Vec<Showing>,
     ) -> Self {
         Self {
             id: Some(id),
@@ -114,6 +128,7 @@ impl Answer {
             text: text.to_owned(),
             reaction,
             delivery,
+            showings,
         }
     }
 
@@ -134,8 +149,27 @@ impl Answer {
         self.with_delivery(Delivery::Sent(message))
     }
 
+    // nothing is shown after words the chat won't take
     pub fn refused(self) -> Self {
-        self.with_delivery(Delivery::Refused)
+        self.with_showings(Vec::new()).with_delivery(Delivery::Refused)
+    }
+
+    pub fn with_showings(self, showings: Vec<Showing>) -> Self {
+        Self { showings, ..self }
+    }
+
+    pub fn shown(self, showing: Showing) -> Self {
+        let left = self.showings.iter().copied().filter(|left| *left != showing).collect();
+
+        self.with_showings(left)
+    }
+
+    pub fn showings(&self) -> &[Showing] {
+        &self.showings
+    }
+
+    pub fn is_delivered(&self) -> bool {
+        self.delivery != Delivery::Unsent && self.showings.is_empty()
     }
 
     pub fn answering(&self) -> MessageId {

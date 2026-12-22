@@ -1,23 +1,23 @@
 use counterparty::placing::port::Broker;
-use shopper_domain::candidate::Mark;
-use shopper_domain::listing::ListingNumber as Number;
+use shopper_domain::listing::{ListingNumber, Mark};
 use shopper_domain::message::MessageId;
-use shopper_domain::task::{TaskId, TaskState};
+use shopper_domain::task::{Task, TaskId, TaskState};
 use time::OffsetDateTime;
+use tracing::warn;
 
 use crate::chat::{Button, Chat, PressId};
 use crate::repositories::{
     Batches, SessionRepository, StoreError, TaskLiveMessageRepository, TaskShowingRepository,
 };
 use crate::tasks::TaskTables;
-use crate::tasks::stop_task::StopTask;
-use crate::tasks::watch_task::WatchTask;
+use crate::tasks::stop_task::{StopTask, StopTaskError};
+use crate::tasks::watch_task::{WatchTask, WatchTaskError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pressed {
     Stopped(TaskId),
     AlreadyStopped(TaskId),
-    Marked(TaskId, Number, Mark),
+    Marked(TaskId, ListingNumber, Mark),
     Unwatched(TaskId),
     Watched(TaskId),
     Unknown,
@@ -61,121 +61,106 @@ impl<'a> PressButton<'a> {
         button: Button,
         now: OffsetDateTime,
     ) -> Result<Pressed, PressError> {
-        match button {
-            Button::Stop => self.stop(press, message).await,
-            Button::Mark { candidate, mark } => {
-                self.mark(press, message, candidate.value(), mark).await
+        let pressed = match button {
+            Button::Stop => self.stop(message).await,
+            Button::Mark { listing, mark } => self.mark(message, listing, mark).await,
+            Button::Unwatch => self.watch(message, false, now).await,
+            Button::Watch => self.watch(message, true, now).await,
+        };
+
+        let notice = match &pressed {
+            Ok(Pressed::Stopped(_)) => "Stopped",
+            Ok(Pressed::AlreadyStopped(_)) => "Already stopped",
+            Ok(Pressed::Marked(_, _, Mark::Liked)) => "Liked",
+            Ok(Pressed::Marked(_, _, Mark::Disliked)) => "Disliked",
+            Ok(Pressed::Watched(_)) => "Watching for new ones",
+            Ok(Pressed::Unwatched(_)) => "Stopped watching",
+            Ok(Pressed::Unknown) => "This button does nothing any more",
+            Err(PressError::Watch(WatchTaskError::NothingToWatch(_))) => {
+                "There is nothing to watch here yet"
             }
-            Button::Unwatch => self.unwatch(press, message).await,
-            Button::Watch => self.watch(press, message, now).await,
+            Err(PressError::Watch(WatchTaskError::Over(_))) => "This is over, ask me to start anew",
+            Err(PressError::Watch(
+                WatchTaskError::Unknown(_) | WatchTaskError::Days(_) | WatchTaskError::Store(_),
+            ))
+            | Err(PressError::Stop(_) | PressError::Store(_)) => {
+                "That didn't work, please try again in a little while"
+            }
+        };
+        if let Err(error) = self.chat.answer_press(press, notice).await {
+            warn!(%error, "a press is done, though the person isn't told");
         }
+
+        pressed
     }
 
-    async fn stop(&self, press: &PressId, message: MessageId) -> Result<Pressed, PressError> {
-        let Some(live) = self.live_messages.find_by_message(message).await? else {
+    async fn stop(&self, message: MessageId) -> Result<Pressed, PressError> {
+        let Some(task) = self.pressed_task(message).await? else {
             return Ok(Pressed::Unknown);
         };
-        let Some(task) = self.tables.tasks.find(live.task()).await? else {
-            return Ok(Pressed::Unknown);
-        };
-        if task.person() != message.person() {
-            return Ok(Pressed::Unknown);
-        }
         if task.state() == TaskState::Stopped {
-            let _ = self.chat.answer_press(press, "Already stopped").await;
             return Ok(Pressed::AlreadyStopped(task.id()));
         }
-        let stopped = StopTask::new(
+
+        let stop = StopTask::new(
             self.tables.tasks,
             self.sessions,
             self.tables.schedules,
             self.batches,
-        )
-        .run(task.person(), task.id())
-        .await?;
-        let _ = self.chat.answer_press(press, "Stopped").await;
+        );
+        let stopped = stop.run(task.person(), task.id()).await?;
+
         Ok(Pressed::Stopped(stopped.id()))
     }
 
     async fn mark(
         &self,
-        press: &PressId,
         message: MessageId,
-        number: u32,
+        listing: ListingNumber,
         mark: Mark,
     ) -> Result<Pressed, PressError> {
-        let Some(showing) = self.showings.find(message).await? else {
+        let showing = self.showings.find(message).await?;
+        let shows = showing.is_some_and(|showing| showing.listings().contains(&listing));
+        let Some(task) = self.pressed_task(message).await?.filter(|_| shows) else {
             return Ok(Pressed::Unknown);
         };
-        let Some(task) = self.tables.tasks.find(showing.task()).await? else {
-            return Ok(Pressed::Unknown);
-        };
-        if task.person() != message.person() {
-            return Ok(Pressed::Unknown);
-        }
-        let listing = Number::new(number);
-        self.tables.listings.set_mark(task.id(), listing, Some(mark)).await?;
-        let notice = match mark {
-            Mark::Liked => "Liked",
-            Mark::Disliked => "Disliked",
-        };
-        let _ = self.chat.answer_press(press, notice).await;
-        Ok(Pressed::Marked(task.id(), listing, mark))
-    }
 
-    async fn unwatch(&self, press: &PressId, message: MessageId) -> Result<Pressed, PressError> {
-        let Some(live) = self.live_messages.find_by_message(message).await? else {
-            return Ok(Pressed::Unknown);
-        };
-        let Some(task) = self.tables.tasks.find(live.task()).await? else {
-            return Ok(Pressed::Unknown);
-        };
-        if task.person() != message.person() {
-            return Ok(Pressed::Unknown);
-        }
-        if task.state() != TaskState::Watching {
-            return Ok(Pressed::Unknown);
-        }
-        let stopped = WatchTask::new(self.tables, self.batches, self.broker)
-            .run(
-                task.person(),
-                task.id(),
-                false,
-                None,
-                None,
-                OffsetDateTime::now_utc(),
-            )
-            .await
-            .map_err(|e| PressError::Task(e.to_string()))?;
-        let _ = self.chat.answer_press(press, "Stopped watching").await;
-        Ok(Pressed::Unwatched(stopped.id()))
+        self.tables.listings.set_mark(task.id(), listing, Some(mark)).await?;
+
+        Ok(Pressed::Marked(task.id(), listing, mark))
     }
 
     async fn watch(
         &self,
-        press: &PressId,
         message: MessageId,
+        watch: bool,
         now: OffsetDateTime,
     ) -> Result<Pressed, PressError> {
-        let task = match self.showings.find(message).await? {
-            Some(showing) => self.tables.tasks.find(showing.task()).await?,
-            None => match self.live_messages.find_by_message(message).await? {
-                Some(live) => self.tables.tasks.find(live.task()).await?,
-                None => None,
-            },
-        };
-        let Some(task) = task else {
+        let Some(task) = self.pressed_task(message).await? else {
             return Ok(Pressed::Unknown);
         };
-        if task.person() != message.person() {
-            return Ok(Pressed::Unknown);
-        }
-        let watched = WatchTask::new(self.tables, self.batches, self.broker)
-            .run(task.person(), task.id(), true, None, None, now)
-            .await
-            .map_err(|e| PressError::Task(e.to_string()))?;
-        let _ = self.chat.answer_press(press, "Watching for new ones").await;
-        Ok(Pressed::Watched(watched.id()))
+
+        let changed = WatchTask::new(self.tables, self.batches, self.broker)
+            .run(task.person(), task.id(), watch, None, None, now)
+            .await?;
+
+        Ok(match watch {
+            true => Pressed::Watched(changed.id()),
+            false => Pressed::Unwatched(changed.id()),
+        })
+    }
+
+    // the task whose listing or live message the button is under, if it is the presser's own
+    async fn pressed_task(&self, message: MessageId) -> Result<Option<Task>, StoreError> {
+        let showing = self.showings.find(message).await?;
+        let live = self.live_messages.find_by_message(message).await?;
+        let shown = showing.map(|showing| showing.task());
+        let Some(id) = shown.or(live.map(|live| live.task())) else {
+            return Ok(None);
+        };
+
+        let task = self.tables.tasks.find(id).await?;
+        Ok(task.filter(|task| task.person() == message.person()))
     }
 }
 
@@ -183,8 +168,8 @@ impl<'a> PressButton<'a> {
 pub enum PressError {
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error("{0}")]
-    Task(String),
-    #[error("{0}")]
-    Stop(#[from] crate::tasks::stop_task::StopTaskError),
+    #[error(transparent)]
+    Watch(#[from] WatchTaskError),
+    #[error(transparent)]
+    Stop(#[from] StopTaskError),
 }

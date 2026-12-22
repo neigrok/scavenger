@@ -2,7 +2,7 @@ use counterparty::placing::findings::Finding;
 use counterparty::placing::ids::OrderId;
 use counterparty::placing::port::{Broker, BrokerError};
 use serde::Deserialize;
-use shopper_domain::candidate::FindingPlace;
+use shopper_domain::listing::FindingPlace;
 use shopper_domain::market::{Market, MarketText};
 use shopper_domain::report::{Answered, Claim, Report};
 use tracing::warn;

@@ -1,6 +1,6 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::people::TelegramId;
-use shopper_domain::session::{SessionId, SessionState};
+use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId, TaskState};
 
 use crate::repositories::{
@@ -38,44 +38,35 @@ impl<'a> StopTask<'a> {
     }
 
     pub async fn run(&self, person: TelegramId, id: TaskId) -> Result<Task, StopTaskError> {
-        let Some(task) = self.tasks.find(id).await? else {
-            return Err(StopTaskError::Unknown(id));
-        };
-        if task.person() != person {
-            return Err(StopTaskError::Unknown(id));
-        }
-        if task.state() == TaskState::Stopped {
-            return Ok(task);
-        }
-
-        let stopped = task.with_state(TaskState::Stopped);
-        let watches = self.watches.by_task(id).await?;
-        let ending = watches
-            .into_iter()
-            .filter(|watch| watch.state().is_active())
-            .map(|watch| watch.ending())
-            .collect::<Vec<_>>();
-        let mut batch = Batch::new();
-        batch.write(Write::ChangedTask(stopped.clone()));
-        for watch in &ending {
-            batch.write(Write::ChangedWatch(watch.clone()));
-        }
-
-        let session_id = SessionId::task(id.uuid());
-        if let Some(session) = self.sessions.find(session_id).await? {
-            let released = match session.state() {
-                SessionState::Working { .. } => session.finish().ok(),
-                SessionState::Idle => None,
+        loop {
+            let task = self.tasks.find(id).await?.filter(|task| task.person() == person);
+            let Some(task) = task else {
+                return Err(StopTaskError::Unknown(id));
             };
-            if let Some(released) = released {
+            if task.state() == TaskState::Stopped {
+                return Ok(task);
+            }
+            let watches = self.watches.by_task(id).await?;
+            let session = self.sessions.find(SessionId::task(id.uuid())).await?;
+
+            let stopped = task.stopped();
+            let mut batch = Batch::new();
+            batch.write(Write::ChangedTask(stopped.clone()));
+            for watch in watches.into_iter().filter(|watch| watch.state().is_active()) {
+                batch.write(Write::ChangedWatch(watch.ending()));
+            }
+            // a turn under way can keep no more steps, and ends
+            if let Some(Ok(released)) = session.map(Session::finish) {
                 batch.write(Write::ChangedSession(released));
             }
-        }
 
-        self.batches
-            .commit(&batch)
-            .await
-            .map_err(|error| StoreError::new("stop a task", &error.to_string()))?;
-        Ok(stopped)
+            match self.batches.commit(&batch).await {
+                Ok(()) => return Ok(stopped),
+                Err(error) if error.is_outdated() => continue,
+                Err(error) => {
+                    return Err(StoreError::new("stop a task", &error.to_string()).into());
+                }
+            }
+        }
     }
 }

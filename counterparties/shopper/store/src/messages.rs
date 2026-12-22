@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use shopper_actions::repositories::{MessageRepository, StoreError};
+use shopper_actions::repositories::{CommitError, MessageRepository, StoreError};
 use shopper_domain::message::{Message, MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 pub struct MessageStore {
     pool: SqlitePool,
@@ -11,6 +11,33 @@ pub struct MessageStore {
 impl MessageStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    pub async fn insert(
+        connection: &mut SqliteConnection,
+        message: &Message,
+    ) -> Result<(), CommitError> {
+        let id = message.id();
+        let replying_to = message.replying_to().map(|replied| replied.number().value());
+
+        let inserted = sqlx::query(
+            "INSERT INTO messages (bot, person, number, text, replying_to) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(id.bot().value())
+        .bind(id.person().value())
+        .bind(id.number().value())
+        .bind(message.text())
+        .bind(replying_to)
+        .execute(connection)
+        .await;
+
+        match inserted {
+            Ok(_) => Ok(()),
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                Err(CommitError::KeptMessage(id))
+            }
+            Err(error) => Err(StoreError::new("keep a message", &error.to_string()).into()),
+        }
     }
 }
 
@@ -39,26 +66,6 @@ impl From<MessageRow> for Message {
 
 #[async_trait]
 impl MessageRepository for MessageStore {
-    async fn add(&self, message: &Message) -> Result<(), StoreError> {
-        let id = message.id();
-        let replying_to = message.replying_to().map(|replied| replied.number().value());
-
-        sqlx::query(
-            "INSERT INTO messages (bot, person, number, text, replying_to) VALUES (?, ?, ?, ?, ?) \
-             ON CONFLICT (bot, person, number) DO NOTHING",
-        )
-        .bind(id.bot().value())
-        .bind(id.person().value())
-        .bind(id.number().value())
-        .bind(message.text())
-        .bind(replying_to)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("keep a message", &error.to_string()))?;
-
-        Ok(())
-    }
-
     async fn recent(&self, person: TelegramId, most: usize) -> Result<Vec<Message>, StoreError> {
         let rows = sqlx::query_as::<_, MessageRow>(
             "SELECT * FROM (SELECT * FROM messages WHERE person = ? ORDER BY kept DESC LIMIT ?) \
@@ -76,6 +83,9 @@ impl MessageRepository for MessageStore {
 
 #[cfg(test)]
 mod tests {
+    use shopper_actions::repositories::Batches;
+    use shopper_domain::batch::{Batch, Write};
+
     use super::*;
     use crate::Database;
 
@@ -90,18 +100,26 @@ mod tests {
         };
 
         let database = Database::open(&path).await.unwrap();
-        let messages = database.messages();
+        let batches = database.batches();
 
-        messages.add(&Message::new(message(111, john, 1), "A grey sofa")).await.unwrap();
-        messages.add(&Message::new(message(111, john, 1), "Sent again")).await.unwrap();
-        messages.add(&Message::new(message(111, john, 3), "Under 500 AED")).await.unwrap();
-        messages.add(&Message::new(message(111, jane, 1), "A bike")).await.unwrap();
-
-        // the shopper changed bots, and the new one numbers John's chat from 1 again
-        messages.add(&Message::new(message(222, john, 1), "Grey")).await.unwrap();
         let bed = Message::new(message(222, john, 2), "Or a bed")
             .with_replying_to(Some(message(222, john, 1)));
-        messages.add(&bed).await.unwrap();
+        let written = [
+            Message::new(message(111, john, 1), "A grey sofa"),
+            Message::new(message(111, john, 1), "Sent again"),
+            Message::new(message(111, john, 3), "Under 500 AED"),
+            Message::new(message(111, jane, 1), "A bike"),
+            // the shopper changed bots, and the new one numbers John's chat from 1 again
+            Message::new(message(222, john, 1), "Grey"),
+            bed,
+        ];
+        let mut refused = Vec::new();
+        for message in written {
+            let mut batch = Batch::new();
+            batch.write(Write::Message(message));
+            refused.extend(batches.commit(&batch).await.err());
+        }
+        assert_eq!(refused, [CommitError::KeptMessage(message(111, john, 1))]);
 
         // opened again, as after a restart
         let reopened = Database::open(&path).await.unwrap();

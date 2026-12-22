@@ -64,7 +64,7 @@ impl<'a> StartTask<'a> {
             return Ok(Started::Before(before));
         }
 
-        let task = Task::new(id, person.telegram(), title, brief, asked);
+        let task = Task::new(id, person.telegram(), title, brief, asked).asked_at(now);
         let session =
             Session::new_task(SessionId::task(id.uuid()), person.telegram(), &self.edition);
         let notice = NewNotice::new(session.id(), brief, true, now);

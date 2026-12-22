@@ -8,7 +8,6 @@ use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use crate::alarm::Alarm;
-use crate::error::Error;
 use crate::timing::Bell;
 
 // how long an answer the bot couldn't send waits before it is tried again
@@ -39,7 +38,7 @@ impl<'a> Answering<'a> {
         }
     }
 
-    pub async fn run(&self, person: &Person, wake: &Notify) -> Result<(), Error> {
+    pub async fn run(&self, person: &Person, wake: &Notify) {
         let alarm = Alarm::new(self.operator);
 
         loop {
@@ -50,15 +49,25 @@ impl<'a> Answering<'a> {
                 Err(SendAnswersError::Chat(error)) => {
                     warn!(person = person.name(), %error, "a person's answer waits for the next try");
                 }
-                Err(SendAnswersError::Store(error)) => return Err(error.into()),
+                Err(SendAnswersError::Store(error)) => {
+                    warn!(person = person.name(), %error, "a person's answers can't be read or kept yet");
+                }
             }
 
             // a stop lets the turn under way finish and its answer go out, and starts no other
             if self.bell.is_stopping() {
-                return Ok(());
+                return;
             }
 
-            match self.take_turn.run(person, self.bell.now()).await? {
+            let turn = match self.take_turn.run(person, self.bell.now()).await {
+                Ok(turn) => turn,
+                Err(error) => {
+                    warn!(person = person.name(), %error, "a person's turn can't be taken yet");
+                    self.bell.pause(RETRYING).await;
+                    continue;
+                }
+            };
+            match turn {
                 Turn::Idle => {
                     tokio::select! {
                         _ = wake.notified() => {

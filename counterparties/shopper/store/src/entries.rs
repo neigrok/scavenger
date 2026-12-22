@@ -87,6 +87,19 @@ impl EntryRepository for EntryStore {
         rows.into_iter().map(EntryRow::entry).collect()
     }
 
+    async fn by_session(&self, session: SessionId) -> Result<Vec<Entry>, StoreError> {
+        let rows = sqlx::query_as::<_, EntryRow>(
+            "SELECT session, chapter, number, role, blocks, clear_at FROM entries \
+             WHERE session = ? ORDER BY number",
+        )
+        .bind(session.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("read a session's entries", &error.to_string()))?;
+
+        rows.into_iter().map(EntryRow::entry).collect()
+    }
+
     async fn next_number(&self, session: SessionId) -> Result<EntryNumber, StoreError> {
         let number: Option<u32> =
             sqlx::query_scalar("SELECT MAX(number) FROM entries WHERE session = ?")

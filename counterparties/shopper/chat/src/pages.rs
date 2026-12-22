@@ -1,8 +1,5 @@
-use std::collections::HashMap;
-
 use shopper_actions::chat::{Button, Photo, TaskLive};
-use shopper_domain::candidate::{CandidateNumber, Mark};
-use shopper_domain::listing::Listing;
+use shopper_domain::listing::{Listing, ListingNumber, Mark};
 use shopper_domain::needs::Meets;
 use shopper_domain::report::Claim;
 use shopper_domain::search::SourceState;
@@ -25,12 +22,12 @@ pub fn button_data(button: Button) -> String {
         Button::Stop => STOP.to_owned(),
         Button::Watch => WATCH.to_owned(),
         Button::Unwatch => UNWATCH.to_owned(),
-        Button::Mark { candidate, mark } => {
+        Button::Mark { listing, mark } => {
             let mark = match mark {
                 Mark::Liked => LIKED,
                 Mark::Disliked => DISLIKED,
             };
-            format!("{mark}/{}", candidate.value())
+            format!("{mark}/{}", listing.value())
         }
     }
 }
@@ -41,14 +38,14 @@ pub fn pressed_button(data: &str) -> Option<Button> {
         WATCH => Some(Button::Watch),
         UNWATCH => Some(Button::Unwatch),
         marked => {
-            let (mark, candidate) = marked.split_once('/')?;
+            let (mark, listing) = marked.split_once('/')?;
             let mark = match mark {
                 LIKED => Mark::Liked,
                 DISLIKED => Mark::Disliked,
                 _ => return None,
             };
             Some(Button::Mark {
-                candidate: CandidateNumber::new(candidate.parse().ok()?),
+                listing: ListingNumber::new(listing.parse().ok()?),
                 mark,
             })
         }
@@ -95,7 +92,7 @@ pub fn task_page(live: &TaskLive) -> Page {
             let until = task.watch_until().map(day).unwrap_or_else(|| "a day".to_owned());
             let cadence = task
                 .watch_cadence()
-                .map(|cadence| format!(" · every {}", cadence.name().replace('_', " ")))
+                .map(|cadence| format!(" · {}", cadence.words()))
                 .unwrap_or_default();
             let stop = BotButton::press("Stop watching", &button_data(Button::Unwatch));
             return Page::new()
@@ -214,7 +211,7 @@ fn segment_words(json: &str) -> String {
 pub fn task_pick_page(
     number: usize,
     pick: &ListingPick,
-    listing: Option<&Listing>,
+    listing: &Listing,
     photo: Option<&Photo>,
     with_watch: bool,
 ) -> Page {
@@ -249,28 +246,24 @@ pub fn task_pick_page(
     });
     let speaks_for = Block::plain(&format!("+ {}", pick.speaks_for()));
     let speaks_against = pick.speaks_against().map(|a| Block::plain(&format!("− {a}")));
-    let candidate = CandidateNumber::new(pick.listing().value());
-    let buttons = listing.map(|listing| {
-        let mut buttons = Vec::new();
-        if let Some(url) = listing.url() {
-            buttons.push(BotButton::open("Open", url));
-        }
-        buttons.push(BotButton::press(
-            "✅",
-            &button_data(Button::Mark {
-                candidate,
-                mark: Mark::Liked,
-            }),
-        ));
-        buttons.push(BotButton::press(
-            "❌",
-            &button_data(Button::Mark {
-                candidate,
-                mark: Mark::Disliked,
-            }),
-        ));
-        Block::Buttons(buttons)
-    });
+    let mut buttons = Vec::new();
+    if let Some(url) = listing.url() {
+        buttons.push(BotButton::open("Open", url));
+    }
+    buttons.push(BotButton::press(
+        "✅",
+        &button_data(Button::Mark {
+            listing: listing.number(),
+            mark: Mark::Liked,
+        }),
+    ));
+    buttons.push(BotButton::press(
+        "❌",
+        &button_data(Button::Mark {
+            listing: listing.number(),
+            mark: Mark::Disliked,
+        }),
+    ));
     let watch = with_watch.then(|| {
         Block::Buttons(vec![BotButton::press(
             "🔔 Watch for new ones",
@@ -285,7 +278,7 @@ pub fn task_pick_page(
         .chain(judged)
         .chain([speaks_for])
         .chain(speaks_against)
-        .chain(buttons)
+        .chain([Block::Buttons(buttons)])
         .chain(watch)
         .fold(Page::new(), Page::with_block)
 }
@@ -297,7 +290,6 @@ pub fn task_listing_page(listing: &Listing, photo: Option<&Photo>) -> Page {
         listing.title(),
         listing.counterparty().as_str()
     );
-    let candidate = CandidateNumber::new(listing.number().value());
     let mut buttons = Vec::new();
     if let Some(url) = listing.url() {
         buttons.push(BotButton::open("Open", url));
@@ -305,14 +297,14 @@ pub fn task_listing_page(listing: &Listing, photo: Option<&Photo>) -> Page {
     buttons.push(BotButton::press(
         "✅",
         &button_data(Button::Mark {
-            candidate,
+            listing: listing.number(),
             mark: Mark::Liked,
         }),
     ));
     buttons.push(BotButton::press(
         "❌",
         &button_data(Button::Mark {
-            candidate,
+            listing: listing.number(),
             mark: Mark::Disliked,
         }),
     ));
@@ -322,6 +314,3 @@ pub fn task_listing_page(listing: &Listing, photo: Option<&Photo>) -> Page {
         .chain([Block::plain(&title), Block::Buttons(buttons)])
         .fold(Page::new(), Page::with_block)
 }
-
-#[allow(dead_code)]
-fn _buttons(_: &HashMap<(), ()>) {}

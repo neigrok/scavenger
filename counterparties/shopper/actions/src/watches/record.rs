@@ -3,15 +3,17 @@ use counterparty::placing::port::Broker;
 use counterparty::placing::schedules::{Schedule, ScheduleState};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::notice::NewNotice;
+use shopper_domain::search::OrderId;
 use shopper_domain::session::SessionId;
-use shopper_domain::task::{Task, TaskState};
+use shopper_domain::task::Task;
 use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::{WatchId, WatchSchedule, WatchState};
 use time::OffsetDateTime;
 
 use crate::repositories::{
-    Batches, CommitError, StoreError, TaskRepository, TaskSearchRepository, WatchScheduleRepository,
+    Batches, StoreError, TaskRepository, TaskSearchRepository, WatchScheduleRepository,
 };
+use crate::watches::first_order_id;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordScheduleError {
@@ -69,94 +71,86 @@ impl<'a> RecordSchedule<'a> {
         now: OffsetDateTime,
     ) -> Result<Option<WatchSchedule>, RecordScheduleError> {
         let id = WatchId::new(remote.id().uuid());
-        for _ in 0..4 {
+        let order = remote.current_order().map(|order| OrderId::new(order.uuid()));
+        let error = remote.last_error();
+
+        loop {
             let Some(local) = self.watches.find(id).await? else {
                 return Ok(None);
             };
+            let task = self.tasks.find(local.task()).await?.filter(Task::wants_watch);
+            let first_look = self.searches.find(first_order_id(id)).await?;
+            let has_looked = order.is_some() || first_look.is_some();
+            let knows_cadence = remote.terms().cron() == local.cadence().cron();
 
-            let ending = match remote.state() {
-                ScheduleState::Ended => true,
-                ScheduleState::Running | ScheduleState::Paused => false,
-            };
-            let order = remote
-                .current_order()
-                .map(|order| shopper_domain::search::OrderId::new(order.uuid()));
-            let error = remote.last_error().map(str::to_owned);
-            let changed = local.state() != WatchState::Ended
-                && (ending
-                    || local.current_order() != order
-                    || local.last_error() != error.as_deref());
-            let mut next = local.clone();
-            if ending {
-                if local.state() != WatchState::Ended {
-                    next = local.clone().ended();
+            let next = match (remote.state(), local.state()) {
+                (_, WatchState::Ended) => local.clone(),
+                (
+                    ScheduleState::Ended,
+                    WatchState::Pending | WatchState::Running | WatchState::Ending,
+                ) => local.clone().ended(),
+                (ScheduleState::Running | ScheduleState::Paused, WatchState::Ending) => {
+                    local.clone()
                 }
-            } else if let Some(order) = order
-                && local.state() == WatchState::Pending
-            {
-                next = local.clone().running(order);
-            } else if changed {
-                next = local.clone().with_broker(order, error.clone());
-            }
+                // the broker is still to hear of the watch as it is wanted now
+                (ScheduleState::Running | ScheduleState::Paused, WatchState::Pending)
+                    if !(has_looked && knows_cadence) =>
+                {
+                    local.clone()
+                }
+                (ScheduleState::Running | ScheduleState::Paused, WatchState::Running)
+                    if local.current_order() == order && local.last_error() == error =>
+                {
+                    local.clone()
+                }
+                (
+                    ScheduleState::Running | ScheduleState::Paused,
+                    WatchState::Pending | WatchState::Running,
+                ) => local.clone().running(order, error.map(str::to_owned)),
+            };
 
-            let task = self.tasks.find(local.task()).await?;
             let mut batch = Batch::new();
             if next != local {
                 batch.write(Write::ChangedWatch(next.clone()));
             }
-            if let Some(error) = &error
-                && local.last_error() != Some(error.as_str())
-                && let Some(task) = &task
-                && task.watch_cadence().is_some()
+            if let Some(task) = &task
+                && let Some(error) = next.last_error()
+                && local.last_error() != Some(error)
             {
-                let text = format!(
-                    "(Automatic notice: the watched search \"{}\" for task \"{}\" failed to run: {error}. Tell them briefly.)",
+                let told = format!(
+                    "(Automatic notice: the watched search \"{}\" for task \"{}\" failed to run: {error}. Tell them \
+                     briefly.)",
                     local.name(),
                     task.title()
                 );
-                batch.write(Write::Notice(NewNotice::new(
-                    SessionId::chat(task.person()),
-                    &text,
-                    true,
-                    now,
-                )));
+                let chat = SessionId::chat(task.person());
+                batch.write(Write::Notice(NewNotice::new(chat, &told, true, now)));
             }
-            if let Some(order) = order
-                && matches!(local.state(), WatchState::Pending | WatchState::Running)
+            if let Some(task) = &task
+                && let Some(order) = order
+                && local.state().is_active()
                 && self.searches.find(order).await?.is_none()
-                && let Some(task) = &task
-                && wants_watch(task)
             {
-                let search = TaskSearch::scheduled(
+                batch.write(Write::NewSearch(TaskSearch::scheduled(
                     order,
                     task.id(),
                     local.name(),
                     local.terms(),
-                    local.id(),
+                    id,
                     now,
-                );
-                batch.write(Write::NewSearch(search));
+                )));
             }
+
             if batch.writes().is_empty() {
                 return Ok(Some(next));
             }
             match self.batches.commit(&batch).await {
                 Ok(()) => return Ok(Some(next)),
-                Err(CommitError::OutdatedWatch(_) | CommitError::OutdatedSearch(_)) => continue,
-                Err(CommitError::OutdatedTask(_)) => continue,
+                Err(error) if error.is_outdated() => continue,
                 Err(error) => {
                     return Err(StoreError::new("record a watch run", &error.to_string()).into());
                 }
             }
         }
-        Ok(self.watches.find(id).await?)
     }
-}
-
-fn wants_watch(task: &Task) -> bool {
-    task.watch_cadence().is_some()
-        && !matches!(
-            task.state(),
-            TaskState::Reported | TaskState::Stopped | TaskState::Failed
-        )
 }

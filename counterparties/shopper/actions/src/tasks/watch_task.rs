@@ -1,36 +1,33 @@
-use counterparty::placing::ids::ScheduleId;
-use counterparty::placing::orders::Content;
 use counterparty::placing::port::Broker;
-use counterparty::placing::schedules::ScheduleTerms;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::people::TelegramId;
-use shopper_domain::task::{Task, TaskId, TaskState};
+use shopper_domain::task::{Task, TaskId, TaskOver, TaskState};
 use shopper_domain::task_search::Sought;
 use shopper_domain::watch::{WatchCadence, WatchSchedule};
 use time::{Duration, OffsetDateTime};
 use tracing::warn;
 
-use crate::repositories::{Batches, CommitError, StoreError};
+use crate::repositories::{Batches, StoreError};
 use crate::tasks::TaskTables;
 use crate::watches::settle::SettleWatches;
-use crate::watches::{ACTIVE_FOR, watch_id};
+use crate::watches::watch_id;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WatchTaskError {
     #[error("this person has no task {0}")]
     Unknown(TaskId),
-    #[error("task {id} is {state}, so it can't be watched")]
-    Ended { id: TaskId, state: &'static str },
+    #[error(transparent)]
+    Over(#[from] TaskOver),
     #[error("task {0} has no listings to watch")]
     NothingToWatch(TaskId),
     #[error("a watch lasts 1 to 90 days, not {0}")]
     Days(i64),
-    #[error("{0}")]
-    Place(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
+// starts, changes or ends the watch of a task's listing searches. What was decided is kept first, and the broker is told
+// next: a watch it can't hear of now is settled later
 pub struct WatchTask<'a> {
     tables: TaskTables<'a>,
     batches: &'a dyn Batches,
@@ -56,118 +53,31 @@ impl<'a> WatchTask<'a> {
         cadence: Option<WatchCadence>,
         now: OffsetDateTime,
     ) -> Result<Task, WatchTaskError> {
-        let Some(task) = self.tables.tasks.find(id).await? else {
-            return Err(WatchTaskError::Unknown(id));
-        };
-        if task.person() != person {
-            return Err(WatchTaskError::Unknown(id));
-        }
-        if !watch {
-            return self.stop(task, now).await;
-        }
-
         let days = days.unwrap_or(30);
-        if !(1..=90).contains(&days) {
+        if watch && !(1..=90).contains(&days) {
             return Err(WatchTaskError::Days(days));
         }
-        match task.state() {
-            TaskState::Stopped => {
-                return Err(WatchTaskError::Ended {
-                    id,
-                    state: "stopped",
-                });
-            }
-            TaskState::Failed => {
-                return Err(WatchTaskError::Ended {
-                    id,
-                    state: "failed",
-                });
-            }
-            TaskState::Working | TaskState::Waiting | TaskState::Reported | TaskState::Watching => {
-            }
-        }
 
-        let cadence =
-            cadence.or_else(|| task.watch_cadence()).unwrap_or_else(WatchCadence::default_cadence);
-        let until = now + Duration::days(days);
-        let searches = self.tables.searches.by_task(id).await?;
-        let originals = searches
-            .iter()
-            .filter(|search| {
-                !search.is_watch() && matches!(search.sought(), Sought::Listings { .. })
-            })
-            .collect::<Vec<_>>();
-        let existing = self.tables.schedules.by_task(id).await?;
-        let active =
-            existing.iter().filter(|watch| watch.state().is_active()).cloned().collect::<Vec<_>>();
-
-        if matches!(task.state(), TaskState::Reported | TaskState::Watching)
-            && originals.is_empty()
-            && active.is_empty()
-        {
-            return Err(WatchTaskError::NothingToWatch(id));
-        }
-
-        let mut batch = Batch::new();
-        let next = if task.state() == TaskState::Reported {
-            let listings = self.tables.listings.by_task(id).await?;
-            let from = listings.iter().map(|l| l.number().value()).max().unwrap_or(0);
-            task.clone().watching_on(cadence, until, from)
-        } else if task.watch_cadence() == Some(cadence) && task.watch_until() == Some(until) {
-            task.clone()
-        } else {
-            task.clone().with_watch_request(cadence, until)
-        };
-        if next != task {
-            batch.write(Write::ChangedTask(next.clone()));
-        }
-
-        for existing in &active {
-            if existing.cadence() == cadence {
-                continue;
-            }
-            let updated = existing.clone().with_cadence(cadence);
-            if existing.state() == shopper_domain::watch::WatchState::Running {
-                self.save_remote_cadence(&updated).await?;
-            }
-            batch.write(Write::ChangedWatch(updated));
-        }
-
-        for search in &originals {
-            let Sought::Listings { name, terms } = search.sought() else {
-                continue;
+        let changed = loop {
+            let task = self.tables.tasks.find(id).await?.filter(|task| task.person() == person);
+            let Some(task) = task else {
+                return Err(WatchTaskError::Unknown(id));
             };
-            let covered = active.iter().any(|watch| watch.name() == name && watch.terms() == terms);
-            if covered {
-                continue;
-            }
-            let schedule_id = watch_id(
-                id,
-                &format!(
-                    "{}:{}:{name}:{}",
-                    existing.len(),
-                    search.order().uuid(),
-                    until.unix_timestamp()
-                ),
-            );
-            if existing.iter().any(|watch| watch.id() == schedule_id && watch.state().is_active()) {
-                continue;
-            }
-            let watch = WatchSchedule::new(schedule_id, id, name, terms, cadence);
-            batch.write(Write::NewWatch(watch));
-        }
 
-        if !batch.writes().is_empty() {
+            let (changed, batch) = if watch {
+                self.started(task, cadence, now + Duration::days(days)).await?
+            } else {
+                self.ended(task).await?
+            };
+
             match self.batches.commit(&batch).await {
-                Ok(()) => {}
-                Err(CommitError::OutdatedTask(_) | CommitError::OutdatedWatch(_)) => {
-                    return Err(StoreError::new("watch a task", "it changed meanwhile").into());
-                }
+                Ok(()) => break changed,
+                Err(error) if error.is_outdated() => continue,
                 Err(error) => {
                     return Err(StoreError::new("watch a task", &error.to_string()).into());
                 }
             }
-        }
+        };
 
         let settle = SettleWatches::new(
             self.broker,
@@ -177,60 +87,77 @@ impl<'a> WatchTask<'a> {
             self.batches,
         );
         if let Err(error) = settle.run(now).await {
-            warn!(%error, "a watch waits to start");
+            warn!(%error, "the broker is to hear of a watch later");
         }
 
-        Ok(next)
+        Ok(changed)
     }
 
-    async fn stop(&self, task: Task, now: OffsetDateTime) -> Result<Task, WatchTaskError> {
-        let watches = self.tables.schedules.by_task(task.id()).await?;
-        let ending = watches
-            .into_iter()
-            .filter(|watch| watch.state().is_active())
-            .map(|watch| watch.ending())
-            .collect::<Vec<_>>();
-        if task.watch_cadence().is_none()
-            && task.state() != TaskState::Watching
-            && ending.is_empty()
-        {
-            return Ok(task);
+    async fn started(
+        &self,
+        task: Task,
+        cadence: Option<WatchCadence>,
+        until: OffsetDateTime,
+    ) -> Result<(Task, Batch), WatchTaskError> {
+        let id = task.id();
+        let searches = self.tables.searches.by_task(id).await?;
+        let listings = self.tables.listings.by_task(id).await?;
+        let kept = self.tables.schedules.by_task(id).await?;
+
+        let mut watched_terms = Vec::new();
+        for watch in kept.iter().filter(|watch| watch.state().is_active()) {
+            watched_terms.push((watch.name(), watch.terms()));
         }
-        let stopped = task.stop_watching();
+        let mut unwatched = Vec::new();
+        for search in searches.iter().filter(|search| !search.is_scheduled()) {
+            if let Sought::Listings { name, terms } = search.sought()
+                && !watched_terms.contains(&(name.as_str(), terms.as_str()))
+            {
+                watched_terms.push((name, terms));
+                unwatched.push((search.order(), name, terms));
+            }
+        }
+
+        let cadence =
+            cadence.or(task.watch_cadence()).unwrap_or_else(WatchCadence::default_cadence);
+        let seen = listings.iter().map(|listing| listing.number().value()).max().unwrap_or(0);
+        let changed = task.watched(cadence, until, seen)?;
+        if changed.state() == TaskState::Watching && watched_terms.is_empty() {
+            return Err(WatchTaskError::NothingToWatch(id));
+        }
+
         let mut batch = Batch::new();
-        batch.write(Write::ChangedTask(stopped.clone()));
-        for watch in &ending {
-            batch.write(Write::ChangedWatch(watch.clone()));
+        batch.write(Write::ChangedTask(changed.clone()));
+        for watch in &kept {
+            if watch.state().is_active() && watch.cadence() != cadence {
+                batch.write(Write::ChangedWatch(watch.clone().with_cadence(cadence)));
+            }
         }
-        self.batches
-            .commit(&batch)
-            .await
-            .map_err(|error| StoreError::new("stop watching a task", &error.to_string()))?;
-        let settle = SettleWatches::new(
-            self.broker,
-            self.tables.tasks,
-            self.tables.schedules,
-            self.tables.searches,
-            self.batches,
-        );
-        let _ = settle.run(now).await;
-        Ok(stopped)
+        for (order, name, terms) in unwatched {
+            // a search watched again after its watch ended is scheduled anew, as an ended schedule never runs again
+            let key = format!("{}:{}", kept.len(), order.uuid());
+            let watch = WatchSchedule::new(watch_id(id, &key), id, name, terms, cadence);
+            batch.write(Write::NewWatch(watch));
+        }
+
+        Ok((changed, batch))
     }
 
-    async fn save_remote_cadence(&self, watch: &WatchSchedule) -> Result<(), WatchTaskError> {
-        let content = Content::typed(watch.terms().to_owned())
-            .map_err(|error| WatchTaskError::Place(error.to_string()))?;
-        let terms = ScheduleTerms::new(
-            content,
-            watch.cadence().cron().to_owned(),
-            ACTIVE_FOR.to_owned(),
-        );
-        let id = ScheduleId::new(watch.id().uuid());
-        self.broker
-            .save_schedule(id, &terms)
-            .await
-            .map_err(|error| WatchTaskError::Place(error.to_string()))?;
-        Ok(())
+    async fn ended(&self, task: Task) -> Result<(Task, Batch), StoreError> {
+        let kept = self.tables.schedules.by_task(task.id()).await?;
+        let active = kept.into_iter().filter(|watch| watch.state().is_active()).collect::<Vec<_>>();
+        if task.watch_cadence().is_none() && active.is_empty() {
+            return Ok((task, Batch::new()));
+        }
+
+        let changed = task.unwatched();
+        let mut batch = Batch::new();
+        batch.write(Write::ChangedTask(changed.clone()));
+        for watch in active {
+            batch.write(Write::ChangedWatch(watch.ending()));
+        }
+
+        Ok((changed, batch))
     }
 }
 
@@ -243,6 +170,7 @@ mod tests {
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::Person;
     use shopper_domain::search::OrderId;
+    use shopper_domain::task_report::ReportBody;
     use shopper_domain::task_search::TaskSearch;
     use time::macros::datetime;
     use uuid::Uuid;
@@ -295,7 +223,8 @@ mod tests {
             "27 inch OLED",
             asked,
         )
-        .with_state(TaskState::Reported);
+        .reported(false, 0)
+        .unwrap();
         let now = datetime!(2026-12-22 10:00 UTC);
         let original_order = OrderId::new(Uuid::from_u128(2));
         let original = display_search(task.id(), original_order, now);
@@ -353,7 +282,8 @@ mod tests {
             "27 inch OLED",
             asked,
         )
-        .with_state(TaskState::Reported);
+        .reported(false, 0)
+        .unwrap();
         let now = datetime!(2026-12-22 10:00 UTC);
         let original = display_search(task.id(), OrderId::new(Uuid::from_u128(2)), now);
         let mut batch = Batch::new();
@@ -376,7 +306,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let follow = FollowTasks::new(&broker, &store, &store, &store, &store, &store, &store);
+        let follow = FollowTasks::new(&broker, &store, tables(&store), &store, &store);
         let later = now + Duration::hours(6);
         follow.run(later).await.unwrap();
 
@@ -438,7 +368,8 @@ mod tests {
             "27 inch OLED",
             asked,
         )
-        .with_state(TaskState::Reported);
+        .reported(false, 0)
+        .unwrap();
         let now = datetime!(2026-12-22 10:00 UTC);
         let original = display_search(task.id(), OrderId::new(Uuid::from_u128(2)), now);
         let mut batch = Batch::new();
@@ -497,7 +428,8 @@ mod tests {
             "27 inch OLED",
             asked,
         )
-        .with_state(TaskState::Reported);
+        .reported(false, 0)
+        .unwrap();
         let now = datetime!(2026-12-22 10:00 UTC);
         let original = display_search(task.id(), OrderId::new(Uuid::from_u128(2)), now);
         let mut batch = Batch::new();
@@ -558,67 +490,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_watch_left_open_by_the_previous_release_becomes_a_schedule_and_its_old_order_is_canceled()
-     {
-        let store = FakeErrands::new();
-        let broker = broker();
-        let john = Person::new("John Doe", TelegramId::new(100));
-        let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
-        let now = datetime!(2026-12-22 10:00 UTC);
-        let until = now + Duration::days(30);
-        let task = Task::restored(
-            TaskId::new(Uuid::from_u128(1)),
-            john.telegram(),
-            "A display",
-            "27 inch OLED",
-            TaskState::Watching,
-            shopper_domain::task::Plan::default(),
-            asked,
-            0,
-            Some(until),
-            None,
-            None,
-            3,
-            2,
-        );
-        let original = display_search(task.id(), OrderId::new(Uuid::from_u128(2)), now);
-        let old_watch = display_search(task.id(), OrderId::new(Uuid::from_u128(3)), now)
-            .with_watch_until(until)
-            .asked(&[(
-                shopper_domain::search::CounterpartyId::new("dubizzle"),
-                "Dubizzle".to_owned(),
-            )]);
-        let mut batch = Batch::new();
-        batch.write(Write::NewTask(task.clone()));
-        batch.write(Write::NewSearch(original));
-        batch.write(Write::NewSearch(old_watch.clone()));
-        store.commit(&batch).await.unwrap();
-
-        SettleWatches::new(&broker, &store, &store, &store, &store)
-            .run(now + Duration::minutes(1))
-            .await
-            .unwrap();
-
-        let kept = TaskRepository::find(&store, task.id()).await.unwrap().unwrap();
-        assert_eq!(kept.state(), TaskState::Watching);
-        assert_eq!(kept.watch_cadence(), Some(WatchCadence::Every6Hours));
-        assert_eq!(store.watches().await.len(), 1);
-        assert_eq!(
-            store.watches().await[0].state(),
-            shopper_domain::watch::WatchState::Running
-        );
-
-        crate::searches::cancel_orders::CancelOrders::new(&store, &store, &store, &broker)
-            .run(now + Duration::minutes(2))
-            .await
-            .unwrap();
-
-        let kept_old =
-            TaskSearchRepository::find(&store, old_watch.order()).await.unwrap().unwrap();
-        assert!(!kept_old.is_open());
-    }
-
-    #[tokio::test]
     async fn a_watch_requested_at_once_searches_on_schedule_and_becomes_watching_at_its_first_report()
      {
         let store = FakeErrands::new();
@@ -667,7 +538,11 @@ mod tests {
         );
 
         ReportTask::new(tables(&store), &store)
-            .run(task.id(), "Watching for 27 inch displays.", now)
+            .run(
+                task.id(),
+                ReportBody::Words("Watching for 27 inch displays.".to_owned()),
+                now,
+            )
             .await
             .unwrap();
         let kept = TaskRepository::find(&store, task.id()).await.unwrap().unwrap();
