@@ -117,7 +117,7 @@ pub struct FakeBroker {
     log_id: Mutex<LogId>,
     log: Mutex<Vec<EventKind>>,
     findings: Mutex<Vec<FakeFinding>>,
-    lost: Mutex<Vec<String>>,
+    failures: Mutex<Vec<(String, BrokerError)>>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -134,14 +134,27 @@ impl FakeBroker {
             log_id: Mutex::new(LogId::new("big-log".to_owned())),
             log: Mutex::new(Vec::new()),
             findings: Mutex::new(Vec::new()),
-            lost: Mutex::new(Vec::new()),
+            failures: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
         }
     }
 
     // the next call by this name takes effect, and its answer never reaches the owner
     pub async fn lose_answer_to(&self, call: &str) {
-        self.lost.lock().await.push(call.to_owned());
+        let lost = BrokerError::Unreachable {
+            broker: self.connection.broker().clone(),
+            reason: format!("the answer to {call} was lost"),
+        };
+
+        self.failures.lock().await.push((call.to_owned(), lost));
+    }
+
+    // the next call by this name is one the broker itself fails at
+    pub async fn break_down_at(&self, call: &str) {
+        let message = format!("the broker broke down at {call}");
+        let broken = refused(StatusCode::INTERNAL_SERVER_ERROR, "internal", message);
+
+        self.failures.lock().await.push((call.to_owned(), broken));
     }
 
     pub async fn post(&self, finding: &FakeFinding) {
@@ -185,16 +198,13 @@ impl FakeBroker {
     }
 
     async fn answer<T>(&self, call: &str, answer: T) -> Result<T, BrokerError> {
-        let mut lost = self.lost.lock().await;
-        let Some(at) = lost.iter().position(|lost| lost == call) else {
+        let mut failures = self.failures.lock().await;
+        let Some(at) = failures.iter().position(|(failing, _)| failing == call) else {
             return Ok(answer);
         };
-        lost.remove(at);
+        let (_, failure) = failures.remove(at);
 
-        Err(BrokerError::Unreachable {
-            broker: self.connection.broker().clone(),
-            reason: format!("the answer to {call} was lost"),
-        })
+        Err(failure)
     }
 }
 
@@ -679,10 +689,12 @@ impl Broker for FakeBroker {
         let bytes = Bytes::from(text.clone());
         let size = bytes.len() as u64;
 
-        Ok(FileDownload::new(
+        let download = FileDownload::new(
             HeaderValue::from_static("text/plain"),
             Some(size),
             stream::iter([Ok(bytes)]).boxed(),
-        ))
+        );
+
+        self.answer("file", download).await
     }
 }

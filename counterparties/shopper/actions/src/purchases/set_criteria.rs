@@ -1,5 +1,6 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::criteria::Criteria;
+use shopper_domain::buying::omission::Stage;
 use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::buying::vocabulary::Vocabulary;
 use shopper_domain::task::TaskId;
@@ -36,38 +37,30 @@ impl<'a> SetCriteria<'a> {
     }
 
     pub async fn run(&self, task: TaskId, criteria: Criteria) -> Result<String, ReadCriteriaError> {
-        let reading = ReadPurchase::new(self.tables).run(task).await?;
-        let judged = Purchase::new(task).decided_by(criteria.clone(), Vec::new());
-        let dossiers = reading.dossiers_of(&judged);
-        let omissions =
-            ReadCriteria::new(self.sessions, self.critic).run(task, &criteria, &dossiers).await?;
-
-        let kept = loop {
-            let kept = self.tables.bought.purchases.find(task).await?;
-            let (purchase, write) = match kept {
-                Some(purchase) => {
-                    let decided = purchase.decided_by(criteria.clone(), omissions.clone());
-                    (decided.clone(), Write::ChangedPurchase(decided))
-                }
-                None => {
-                    let decided =
-                        Purchase::new(task).decided_by(criteria.clone(), omissions.clone());
-                    (decided.clone(), Write::NewPurchase(decided))
-                }
+        loop {
+            let write = match self.tables.bought.purchases.find(task).await? {
+                Some(purchase) => Write::ChangedPurchase(purchase.decided_by(criteria.clone())),
+                None => Write::NewPurchase(Purchase::new(task).decided_by(criteria.clone())),
             };
             let mut batch = Batch::new();
             batch.write(write);
 
             match self.batches.commit(&batch).await {
-                Ok(()) => break purchase,
+                Ok(()) => break,
                 Err(error) if error.is_outdated() => continue,
                 Err(error) => {
                     return Err(StoreError::new("keep a purchase", &error.to_string()).into());
                 }
             }
-        };
-        let left_out = ReadCriteria::words(&kept);
+        }
 
+        let purchase = ReadCriteria::new(self.tables, self.sessions, self.critic, self.batches)
+            .run(task, Stage::Written)
+            .await?;
+        let left_out = ReadCriteria::words(&purchase);
+
+        let reading = ReadPurchase::new(self.tables).run(task).await?;
+        let dossiers = reading.dossiers();
         let offers = dossiers.len();
         if offers == 0 {
             return Ok(format!(
@@ -75,7 +68,7 @@ impl<'a> SetCriteria<'a> {
             ));
         }
 
-        let vocabulary = Vocabulary::new(&dossiers);
+        let vocabulary = Vocabulary::new(dossiers);
         let said = criteria.variables().into_iter().map(|variable| {
             let saying = vocabulary.offers_saying(variable);
 

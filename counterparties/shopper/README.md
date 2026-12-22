@@ -35,8 +35,9 @@ every offer found and again whenever either changes.
   well which offers' prices are read against each other, what moves a price among those, how long the thing is kept, and
   from what score an offer is good enough: the bar.
 - **Omissions** are what the person's words ask for that the criteria don't weigh. A sceptic who sees only those words,
-  the criteria and what leads by them names each with a quote of theirs, whenever criteria are set and again once the
-  finalists are read. Each is weighed, or set aside for a reason the person is told.
+  the criteria and what leads by them names each with a quote of theirs: once as the criteria are written, once more
+  beside the finalists, and again only when the person has told more. Each stays open until it is weighed, or set aside
+  for a reason the person is told.
 - **Kinds** hold what is true of every offer of a model, trim or generation, each fact with the page that says so, which
   the task must have read, and what was looked for and nobody says. They belong to nobody's purchase and are used in the
   next ones.

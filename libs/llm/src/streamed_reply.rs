@@ -146,8 +146,18 @@ impl StreamedReply {
         Ok(Taken::More)
     }
 
+    // a reply cut at its limit ends in the middle of its last block: a call there keeps the empty input it began with
     fn message(self) -> Result<String, StreamError> {
-        let content = self.blocks.iter().map(WrittenBlock::out).collect::<Result<Vec<_>, _>>()?;
+        let stop = self.message.get("stop_reason").and_then(Value::as_str);
+        let is_cut = matches!(stop, Some("max_tokens" | "model_context_window_exceeded"));
+        let last = self.blocks.len().saturating_sub(1);
+        let blocks = self.blocks.iter().enumerate();
+        let content = blocks
+            .map(|(index, block)| match is_cut && index == last {
+                true => Ok(block.begun()),
+                false => block.out(),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut fields = self.message;
         fields.remove("content");
 
@@ -225,8 +235,8 @@ impl WrittenBlock {
         Ok(())
     }
 
-    // a call that took no input keeps the empty one it began with
-    fn out(&self) -> Result<BlockOut<'_>, StreamError> {
+    // all of it but a call's input
+    fn begun(&self) -> BlockOut<'_> {
         let mut fields = self.start.clone();
         for (field, text) in &self.texts {
             fields.insert((*field).to_owned(), Value::from(text.as_str()));
@@ -234,11 +244,18 @@ impl WrittenBlock {
         if !self.citations.is_empty() {
             fields.insert("citations".to_owned(), Value::from(self.citations.clone()));
         }
+
+        BlockOut {
+            fields,
+            input: None,
+        }
+    }
+
+    // a call that took no input keeps the empty one it began with
+    fn out(&self) -> Result<BlockOut<'_>, StreamError> {
+        let begun = self.begun();
         if self.input.is_empty() {
-            return Ok(BlockOut {
-                fields,
-                input: None,
-            });
+            return Ok(begun);
         }
 
         let input = serde_json::from_str::<&RawValue>(&self.input).map_err(|error| {
@@ -246,6 +263,7 @@ impl WrittenBlock {
                 reason: format!("a call's input does not read: {error}"),
             }
         })?;
+        let mut fields = begun.fields;
         fields.remove("input");
 
         Ok(BlockOut {
@@ -378,6 +396,23 @@ mod tests {
         assert_eq!(
             message.unwrap(),
             r#"{"id":"m1","model":"claude-opus-5","role":"assistant","stop_reason":"tool_use","stop_sequence":null,"type":"message","usage":{"input_tokens":100,"output_tokens":50},"content":[{"signature":"s1","thinking":"","type":"thinking"},{"citations":[{"cited_text":"Blue sofa","type":"char_location"}],"text":"The blue sofa.","type":"text"},{"from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"},"type":"fallback"},{"id":"c1","name":"price","type":"tool_use","input":{"item": "Blue sofa", "colour": "blue"}},{"id":"c2","input":{},"name":"basket","type":"tool_use"}]}"#
+        );
+    }
+
+    #[test]
+    fn a_reply_cut_in_the_middle_of_a_call_is_put_together_with_that_call_as_it_began() {
+        let message = read(&[
+            r#"{"type":"message_start","message":{"model":"claude-opus-5-5","content":[]}}"#,
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"price","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"item\": \"Blue"}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ]);
+
+        assert_eq!(
+            message.unwrap(),
+            r#"{"model":"claude-opus-5-5","stop_reason":"max_tokens","usage":{},"content":[{"id":"c1","input":{},"name":"price","type":"tool_use"}]}"#
         );
     }
 

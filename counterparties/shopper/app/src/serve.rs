@@ -53,6 +53,9 @@ const TASK_WORKERS: usize = 4;
 const CHECK_EFFORT: &str = "low";
 // a need left out costs the whole purchase, and takes more thought to see than what an ad says
 const CRITIC_EFFORT: &str = "medium";
+// the most a reply may come to, thinking included: a task writes whole criteria and dozens of facts in one
+const TOKENS: u32 = 8000;
+const TASK_TOKENS: u32 = 20_000;
 
 pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<(), Error> {
     let listed = settings.people()?;
@@ -122,7 +125,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         &task_model,
         FALLBACK,
         CHECK_EFFORT,
-        8000,
+        TOKENS,
     ));
     let checker = LlmChecker::new(&checking_model);
     let criticising_model = Claude::new(Config::new(
@@ -130,7 +133,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         &task_model,
         FALLBACK,
         CRITIC_EFFORT,
-        8000,
+        TASK_TOKENS,
     ));
     let critic = LlmCritic::new(&criticising_model);
     let task_talk = Talk::new(
@@ -139,7 +142,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
             &task_model,
             FALLBACK,
             &task_effort,
-            8000,
+            TASK_TOKENS,
         ))),
         TASK_MOST_CALLS,
     );
@@ -161,7 +164,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
             &chat_model,
             FALLBACK,
             &chat_effort,
-            8000,
+            TOKENS,
         ))),
         MOST_CALLS,
     );

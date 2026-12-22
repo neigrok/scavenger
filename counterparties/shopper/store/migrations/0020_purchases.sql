@@ -1,9 +1,12 @@
 -- what decides a purchase, kept for the task that buys: none until its agent says it. Its omissions are what a sceptic
--- found the person's words to ask for beside it
+-- found the person's words to ask for beside it, and heard_* how much they had told when it was read against that, as
+-- written and beside the finalists
 CREATE TABLE purchases (
     task TEXT PRIMARY KEY REFERENCES tasks (id),
     criteria TEXT,
     omissions TEXT NOT NULL,
+    heard_written INTEGER NOT NULL,
+    heard_finalists INTEGER NOT NULL,
     version INTEGER NOT NULL
 );
 

@@ -14,7 +14,7 @@ use shopper_domain::buying::criteria::{
 };
 use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
-use shopper_domain::buying::omission::Omission;
+use shopper_domain::buying::omission::{Omission, Stage};
 use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber, Mark};
@@ -118,9 +118,11 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         Variable::new("tears_easily"),
         "it would be torn",
     );
-    let purchase = Purchase::new(task).decided_by(criteria(), vec![omission]);
+    let decided = Purchase::new(task).decided_by(criteria());
+    let purchase = decided.clone().read_by_sceptic(Stage::Finalists, 1, vec![omission]);
 
     seeded.write(Write::NewPurchase(Purchase::new(task))).await;
+    seeded.write(Write::ChangedPurchase(decided)).await;
     seeded.write(Write::ChangedPurchase(purchase.clone())).await;
     seeded.write(Write::Listing(found.clone())).await;
     stores.listings.set_mark(task, found.number(), Some(Mark::Liked)).await.unwrap();

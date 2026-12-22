@@ -34,8 +34,8 @@ pub enum TaskFollowed {
     AnotherLog,
 }
 
-// takes what the broker's log tells of the tasks' searches and watches, a page at a time. The page is passed only once
-// each of its events is kept, so an outage loses none
+// takes what the broker's log tells of the tasks' searches and watches, a page at a time. An event is passed only once it is
+// kept, so an outage loses none, and what came before it isn't taken again
 pub struct FollowTasks<'a> {
     broker: &'a dyn Broker,
     cursor: &'a dyn CursorRepository,
@@ -78,7 +78,8 @@ impl<'a> FollowTasks<'a> {
             }
             Err(error) => return Err(error.into()),
         };
-        let (events, cursor) = page.into_parts();
+        let (events, page_end) = page.into_parts();
+        let mut followed = cursor;
         let mut read = 0;
         for event in &events {
             let kind = match event.kind() {
@@ -102,14 +103,18 @@ impl<'a> FollowTasks<'a> {
                         warn!(seq = event.seq().value(), %error, "the shopper passed over an event it can't follow");
                         break false;
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        self.cursor.put(&followed).await?;
+                        return Err(error);
+                    }
                 }
             };
             if is_read {
                 read += 1;
             }
+            followed = Cursor::new(event.seq(), page_end.log_id().clone());
         }
-        self.cursor.put(&cursor).await?;
+        self.cursor.put(&page_end).await?;
         Ok(TaskFollowed::Read { events: read })
     }
 
@@ -327,7 +332,8 @@ mod tests {
     use crate::testing::FakeErrands;
 
     #[tokio::test]
-    async fn an_offer_found_again_is_kept_as_it_is_told_now_and_wakes_its_watch() {
+    async fn an_offer_found_again_is_kept_as_it_is_told_now_past_a_broken_broker_and_wakes_its_watch()
+     {
         let store = FakeErrands::new();
         let john = Person::new("John Doe", TelegramId::new(100));
         let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(1));
@@ -368,7 +374,12 @@ mod tests {
         follow.run(now).await.unwrap();
         broker.post(&sofa(2, dear)).await;
         broker.post(&sofa(3, cheaper)).await;
-        follow.run(now + Duration::hours(1)).await.unwrap();
+        broker.break_down_at("file").await;
+        let broken = follow.run(now).await.unwrap_err().to_string();
+        let followed = follow.run(now + Duration::hours(1)).await.unwrap();
+
+        assert_eq!(broken, "internal: the broker broke down at file");
+        assert_eq!(followed, TaskFollowed::Read { events: 2 });
 
         let listings = store.tables().listings.by_task(id).await.unwrap();
         let kept = listings.iter().map(|listing| {

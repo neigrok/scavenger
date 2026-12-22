@@ -375,6 +375,16 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
         }
         // how far its answer got tells thinking that ran on from an answer that did
         Some(cut @ ("max_tokens" | "model_context_window_exceeded")) => {
+            let last = replied.content.last();
+            let last = last.and_then(|block| serde_json::from_str::<CallIn>(block.get()).ok());
+            if let Some(CallIn::ToolUse { name } | CallIn::ServerToolUse { name }) = last {
+                return Err(LlmError::Unusable {
+                    reason: format!(
+                        "the reply was cut short at {cut} in the middle of a call to {name}"
+                    ),
+                });
+            }
+
             let answer = replied
                 .content
                 .iter()
@@ -447,6 +457,13 @@ struct KindIn {
 #[derive(Deserialize)]
 struct TextIn {
     text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum CallIn {
+    ToolUse { name: String },
+    ServerToolUse { name: String },
 }
 
 #[derive(Deserialize)]
@@ -929,6 +946,7 @@ mod tests {
             r#"{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber"},"content":[]}"#,
             r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"}]}"#,
             r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"{\"notes\": \"Big   \n\n"}]}"#,
+            r#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"Looking."},{"type":"tool_use","id":"c1","name":"price","input":{}}]}"#,
             r#"{"stop_reason":"model_context_window_exceeded","content":[]}"#,
         ];
 
@@ -941,6 +959,7 @@ mod tests {
                 r#"the model declined: {"type":"refusal","category":"cyber"}"#,
                 "the model's answer is unusable: the reply was cut short at max_tokens while thinking, before its answer began",
                 "the model's answer is unusable: the reply was cut short at max_tokens with 19 characters of its answer written, 6 of them blank",
+                "the model's answer is unusable: the reply was cut short at max_tokens in the middle of a call to price",
                 "the model's answer is unusable: the reply was cut short at model_context_window_exceeded while thinking, before its answer began",
             ]
         );

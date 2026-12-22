@@ -323,7 +323,7 @@ impl Advice {
         prospects: &Prospects,
         is_due: bool,
     ) -> Result<Vec<String>, AdviceError> {
-        let omissions = purchase.omissions().into_iter().map(|omission| {
+        let omissions = purchase.open_omissions().into_iter().map(|omission| {
             format!(
                 "\"{}\" asks for {}: {}",
                 omission.words(),
@@ -507,7 +507,7 @@ mod tests {
             Score::new(70),
         );
 
-        Purchase::new(TaskId::new(Uuid::from_u128(2))).decided_by(criteria.unwrap(), Vec::new())
+        Purchase::new(TaskId::new(Uuid::from_u128(2))).decided_by(criteria.unwrap())
     }
 
     fn named(listing: u32) -> Option<AdvisedDraft> {

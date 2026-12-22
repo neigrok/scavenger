@@ -3,7 +3,8 @@ use futures_util::{FutureExt, StreamExt, stream};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::check::Check;
 use shopper_domain::buying::criteria::Criteria;
-use shopper_domain::buying::purchase::{Purchase, Undecided};
+use shopper_domain::buying::omission::Stage;
+use shopper_domain::buying::purchase::Undecided;
 use shopper_domain::buying::ranking::Place;
 use shopper_domain::listing::{Listing, ListingNumber};
 use shopper_domain::task::TaskId;
@@ -119,7 +120,9 @@ impl<'a> CheckFinalists<'a> {
                 .map_err(|error| StoreError::new("keep the checks", &error.to_string()))?;
         }
 
-        let purchase = self.read_criteria(task).await?;
+        let purchase = ReadCriteria::new(self.tables, self.sessions, self.critic, self.batches)
+            .run(task, Stage::Finalists)
+            .await?;
         let reading = ReadPurchase::new(self.tables).run(task).await?;
         let ranking = reading.ranking()?;
         let told = match told.as_slice() {
@@ -135,27 +138,6 @@ impl<'a> CheckFinalists<'a> {
             ReadCriteria::words(&purchase),
             RankOffers::words(&reading, &ranking, &[])?
         ))
-    }
-
-    async fn read_criteria(&self, task: TaskId) -> Result<Purchase, CheckFinalistsError> {
-        loop {
-            let reading = ReadPurchase::new(self.tables).run(task).await?;
-            let criteria = reading.purchase().criteria().ok_or(Undecided)?;
-            let omissions = ReadCriteria::new(self.sessions, self.critic)
-                .run(task, criteria, reading.dossiers())
-                .await?;
-            let read = reading.purchase().clone().decided_by(criteria.clone(), omissions);
-
-            let mut batch = Batch::new();
-            batch.write(Write::ChangedPurchase(read.clone()));
-            match self.batches.commit(&batch).await {
-                Ok(()) => return Ok(read),
-                Err(error) if error.is_outdated() => continue,
-                Err(error) => {
-                    return Err(StoreError::new("keep a purchase", &error.to_string()).into());
-                }
-            }
-        }
     }
 
     // one that can't be read holds up no other; when none can be, that is the answer
@@ -238,6 +220,7 @@ mod tests {
     use shopper_domain::buying::criteria::{Comparison, Limit, Scale, Score, Wish};
     use shopper_domain::buying::offer::{Currency, Offer};
     use shopper_domain::buying::omission::Omission;
+    use shopper_domain::buying::purchase::Purchase;
     use shopper_domain::buying::value::{Number, Value, Variable};
     use shopper_domain::listing::{FindingPlace, ItemId};
     use shopper_domain::notice::NewNotice;
@@ -308,7 +291,7 @@ mod tests {
         let brief = "A soft sofa that my cat can't tear";
         batch.write(Write::Notice(NewNotice::new(session, brief, true, now)));
         batch.write(Write::NewPurchase(
-            Purchase::new(task).decided_by(criteria.unwrap(), Vec::new()),
+            Purchase::new(task).decided_by(criteria.unwrap()),
         ));
 
         // the ten softest are torn, and the three after them are not
@@ -362,7 +345,7 @@ mod tests {
             [(11, true), (12, true), (13, true)]
         );
 
-        let omissions = reading.purchase().omissions();
+        let omissions = reading.purchase().open_omissions();
         let omissions = omissions.iter().map(|omission| omission.variable().as_str());
         assert_eq!(omissions.collect::<Vec<_>>(), ["tears_easily"]);
     }

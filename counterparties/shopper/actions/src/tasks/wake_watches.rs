@@ -160,7 +160,7 @@ mod tests {
         let first = sofa(1, 80.0);
         let read = Checked::new(Vec::new(), Vec::new());
         let task = Task::new(id, john.telegram(), "A sofa", "Soft", asked);
-        let purchase = Purchase::new(id).decided_by(criteria.unwrap(), Vec::new());
+        let purchase = Purchase::new(id).decided_by(criteria.unwrap());
         let mut batch = Batch::new();
         batch.write(Write::NewPerson(john));
         batch.write(Write::NewTask(task));

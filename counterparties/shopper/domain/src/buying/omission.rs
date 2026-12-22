@@ -1,5 +1,46 @@
 use crate::buying::value::Variable;
 
+// when a sceptic reads what decides a purchase: as it is written, and once more beside the finalists, of which all is known
+// by then
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Written,
+    Finalists,
+}
+
+// at each stage, how many of the things their person told had been said when the criteria were read against them
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    written: usize,
+    finalists: usize,
+}
+
+impl Heard {
+    pub fn new(written: usize, finalists: usize) -> Self {
+        Self { written, finalists }
+    }
+
+    pub fn at(&self, stage: Stage) -> usize {
+        match stage {
+            Stage::Written => self.written,
+            Stage::Finalists => self.finalists,
+        }
+    }
+
+    pub fn with(self, stage: Stage, told: usize) -> Self {
+        match stage {
+            Stage::Written => Self {
+                written: told,
+                ..self
+            },
+            Stage::Finalists => Self {
+                finalists: told,
+                ..self
+            },
+        }
+    }
+}
+
 // something a person's words ask for that nothing decides their purchase by: those words, what would measure it, and what
 // it could cost them
 #[derive(Clone, Debug, PartialEq, Eq)]

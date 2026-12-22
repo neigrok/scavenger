@@ -344,8 +344,7 @@ mod tests {
             Number::new(1.0),
             Score::new(70),
         );
-        let purchase = Purchase::new(TaskId::new(Uuid::from_u128(1)))
-            .decided_by(criteria.unwrap(), Vec::new());
+        let purchase = Purchase::new(TaskId::new(Uuid::from_u128(1))).decided_by(criteria.unwrap());
 
         let sofas = [("Alpha", 80.0), ("Beta", 70.0), ("Gamma", 10.0)];
         let listings = (1..).zip(sofas).map(|(number, (kind, softness))| {

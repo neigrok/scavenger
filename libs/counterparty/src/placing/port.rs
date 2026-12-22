@@ -212,13 +212,12 @@ impl BrokerError {
         matches!(self, BrokerError::Refused { code, .. } if code == refused_code)
     }
 
-    // every call fails with it, not this one alone: it is tried again once the broker is back
+    // the broker fails, not what it was asked: it is tried again once the broker is back
     pub fn is_outage(&self) -> bool {
         match self {
             BrokerError::Unreachable { .. } | BrokerError::TokenRefused { .. } => true,
-            BrokerError::Refused { .. }
-            | BrokerError::CursorUnknown { .. }
-            | BrokerError::Unreadable { .. } => false,
+            BrokerError::Refused { status, .. } => status.is_server_error(),
+            BrokerError::CursorUnknown { .. } | BrokerError::Unreadable { .. } => false,
         }
     }
 }
