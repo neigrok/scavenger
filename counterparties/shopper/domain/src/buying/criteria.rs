@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::buying::condition::Condition;
 use crate::buying::offer::Currency;
+use crate::buying::omission::Omission;
 use crate::buying::value::{Number, Value, Variable};
 
 // from 0 to 100
@@ -127,6 +128,30 @@ impl Wish {
     }
 }
 
+// something they asked for that the purchase isn't decided by, and why not: they are told so with the advice
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    variable: Variable,
+    why: String,
+}
+
+impl SetAside {
+    pub fn new(variable: Variable, why: &str) -> Self {
+        Self {
+            variable,
+            why: why.trim().to_owned(),
+        }
+    }
+
+    pub fn variable(&self) -> &Variable {
+        &self.variable
+    }
+
+    pub fn why(&self) -> &str {
+        &self.why
+    }
+}
+
 // something that moves the price among offers of a kind, and how much of it a year of use adds: a model year is a year
 // further behind, -1, and the kilometres are those driven
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +228,7 @@ pub struct Criteria {
     yearly_costs: Vec<Variable>,
     held_years: Number,
     bar: Score,
+    set_aside: Vec<SetAside>,
 }
 
 impl Criteria {
@@ -261,7 +287,22 @@ impl Criteria {
             yearly_costs,
             held_years,
             bar,
+            set_aside: Vec::new(),
         })
+    }
+
+    pub fn with_set_aside(self, set_aside: Vec<SetAside>) -> Self {
+        Self { set_aside, ..self }
+    }
+
+    // whether what was left out is weighed now, or set aside for a reason
+    pub fn settles(&self, omission: &Omission) -> bool {
+        let set_aside = self.set_aside.iter().map(SetAside::variable);
+
+        self.variables()
+            .into_iter()
+            .chain(set_aside)
+            .any(|variable| variable == omission.variable())
     }
 
     // as they are read back to whoever sets or changes them
@@ -278,11 +319,19 @@ impl Criteria {
             lines => lines.join("\n- "),
         };
 
+        let costs = ["what it loses".to_owned()].into_iter();
+        let costs = costs.chain(self.yearly_costs.iter().map(ToString::to_string));
+        let set_aside = self.set_aside.iter();
+        let set_aside = set_aside.map(|aside| format!("{} ({})", aside.variable, aside.why));
+
         format!(
-            "Limits, in {}:\n- {}\nWishes:\n- {}\nIt is good enough from {} of 100, and is kept for {} years.",
+            "Limits, in {}:\n- {}\nWishes:\n- {}\nA year with it costs: {}.\nSet aside:\n- {}\n\
+             It is good enough from {} of 100, and is kept for {} years.",
             self.currency.as_str(),
             listed(limits.collect()),
             listed(wishes.collect()),
+            costs.collect::<Vec<_>>().join(" + "),
+            listed(set_aside.collect()),
             self.bar.value(),
             self.held_years
         )
@@ -335,6 +384,10 @@ impl Criteria {
 
     pub fn bar(&self) -> Score {
         self.bar
+    }
+
+    pub fn set_aside(&self) -> &[SetAside] {
+        &self.set_aside
     }
 }
 

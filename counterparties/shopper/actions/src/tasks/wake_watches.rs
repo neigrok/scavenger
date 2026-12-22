@@ -160,7 +160,7 @@ mod tests {
         let first = sofa(1, 80.0);
         let read = Checked::new(Vec::new(), Vec::new());
         let task = Task::new(id, john.telegram(), "A sofa", "Soft", asked);
-        let purchase = Purchase::new(id).decided_by(criteria.unwrap());
+        let purchase = Purchase::new(id).decided_by(criteria.unwrap(), Vec::new());
         let mut batch = Batch::new();
         batch.write(Write::NewPerson(john));
         batch.write(Write::NewTask(task));
@@ -186,7 +186,7 @@ mod tests {
             runner_up: None,
             nearest: None,
         };
-        Advise::new(store.tables(), &store).run(id, &draft, now).await.unwrap();
+        Advise::new(store.tables(), &store).run(id, &draft, false, now).await.unwrap();
         let told = store.notices().await.len();
 
         let reported = store.tasks().await.remove(0);

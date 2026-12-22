@@ -253,6 +253,11 @@ pub fn advised_page(
         ));
     }
 
+    let left_open = (is_last && !advice.left_open().is_empty()).then(|| {
+        let left_open = advice.left_open().join("; ").replace('_', " ");
+        Block::plain(&format!("Not taken into account: {left_open}"))
+    });
+
     let buttons = listing_buttons(listing);
     let watch = is_last.then(|| {
         Block::Buttons(vec![BotButton::press(
@@ -271,6 +276,7 @@ pub fn advised_page(
         .chain([speaks_for])
         .chain(speaks_against)
         .chain(to_ask)
+        .chain(left_open)
         .chain(is_last.then(|| Block::plain(&seen)))
         .chain([Block::Buttons(buttons)])
         .chain(watch)

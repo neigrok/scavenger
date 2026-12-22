@@ -83,6 +83,12 @@ impl Budget {
         Ok(())
     }
 
+    pub fn is_nearly_over(&self, now: OffsetDateTime) -> bool {
+        let is_late = self.report_by.is_some_and(|report_by| report_by - now <= Self::LITTLE_TIME);
+
+        is_late || self.calls_left <= Self::FEW_CALLS
+    }
+
     // told beside an answer once the end is near
     pub fn warning(&self, now: OffsetDateTime) -> Option<String> {
         let time_left = self.report_by.map(|report_by| report_by - now);

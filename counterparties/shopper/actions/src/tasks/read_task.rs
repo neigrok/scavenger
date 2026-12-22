@@ -110,6 +110,10 @@ impl TaskReading {
                         reasons => reasons,
                     }
                 ));
+                if !advice.left_open().is_empty() {
+                    let left_open = advice.left_open().join("; ");
+                    out.push_str(&format!("\nNot taken into account: {left_open}."));
+                }
                 if !advice.unfinished().is_empty() {
                     let unfinished = advice.unfinished().join(", ");
                     out.push_str(&format!(

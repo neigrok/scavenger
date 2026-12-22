@@ -2,6 +2,7 @@ pub mod budget;
 pub mod chat_agent;
 pub mod chat_tools;
 pub mod llm_checker;
+pub mod llm_critic;
 pub mod purchase_wire;
 pub mod recap;
 pub mod session_talk;

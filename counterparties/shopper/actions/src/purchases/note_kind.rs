@@ -81,9 +81,10 @@ impl<'a> NoteKind<'a> {
             kept.covers().iter().map(ToString::to_string).collect::<Vec<_>>().join(" and ");
 
         Ok(format!(
-            "Kept: {} ({covers}) with {} facts. It covers {} of the {} offers found.",
+            "Kept: {} ({covers}) with {} facts and {} things nobody says. It covers {} of the {} offers found.",
             kept.name().as_str(),
             kept.facts().len(),
+            kept.unfound().len(),
             covered.count(),
             listings.len()
         ))

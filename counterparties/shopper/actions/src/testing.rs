@@ -14,7 +14,7 @@ use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId, MessageNumber};
-use shopper_domain::notice::{Notice, NoticeId};
+use shopper_domain::notice::{Notice, NoticeId, NoticeKind};
 use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId, SessionState};
@@ -431,6 +431,16 @@ impl NoticeRepository for FakeErrands {
             .notices
             .iter()
             .filter(|n| n.session() == session && n.turn().is_none())
+            .cloned()
+            .collect())
+    }
+
+    async fn told(&self, session: SessionId) -> Result<Vec<Notice>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        let told = kept.notices.iter();
+
+        Ok(told
+            .filter(|n| n.session() == session && n.kind() == NoticeKind::Words)
             .cloned()
             .collect())
     }

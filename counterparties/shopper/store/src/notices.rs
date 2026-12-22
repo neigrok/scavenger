@@ -119,6 +119,20 @@ impl NoticeRepository for NoticeStore {
 
         rows.into_iter().map(NoticeRow::notice).collect()
     }
+
+    async fn told(&self, session: SessionId) -> Result<Vec<Notice>, StoreError> {
+        let rows = sqlx::query_as::<_, NoticeRow>(
+            "SELECT id, session, text, kind, task, wakes, turn, kept_at FROM notices \
+             WHERE session = ? AND kind = ? ORDER BY kept_at, id",
+        )
+        .bind(session.to_string())
+        .bind(NoticeKind::Words.as_str())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| StoreError::new("read what a session was told", &error.to_string()))?;
+
+        rows.into_iter().map(NoticeRow::notice).collect()
+    }
 }
 
 #[cfg(test)]

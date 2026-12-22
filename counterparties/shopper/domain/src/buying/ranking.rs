@@ -102,7 +102,25 @@ impl Place {
         }
     }
 
-    fn points(&self, without: Option<&Variable>) -> f64 {
+    // the same offer, were each of these wishes worth that to it, or not known
+    pub fn supposing(&self, worths: &BTreeMap<Variable, Option<Score>>) -> Self {
+        let parts = self.parts.iter().cloned().map(|part| {
+            let worth = worths.get(&part.variable).copied().unwrap_or(part.worth);
+
+            Part { worth, ..part }
+        });
+
+        Self {
+            parts: parts.collect(),
+            ..self.clone()
+        }
+    }
+
+    pub fn points(&self) -> f64 {
+        self.points_without(None)
+    }
+
+    fn points_without(&self, without: Option<&Variable>) -> f64 {
         let parts = self.parts.iter().filter(|part| Some(part.variable()) != without);
         let (earned, weight) = parts.fold((0.0, 0.0), |(earned, weight), part| {
             (earned + part.earned(), weight + f64::from(part.weight()))
@@ -117,7 +135,7 @@ impl Place {
     }
 
     pub fn score(&self) -> Score {
-        Score::new(self.points(None).round() as u32)
+        Score::new(self.points().round() as u32)
     }
 
     pub fn listing(&self) -> ListingNumber {
@@ -271,10 +289,7 @@ impl Ranking {
         }
 
         places.sort_by(|one, another| {
-            another
-                .points(None)
-                .total_cmp(&one.points(None))
-                .then(one.listing.cmp(&another.listing))
+            another.points().total_cmp(&one.points()).then(one.listing.cmp(&another.listing))
         });
         let gaps = Self::gaps_of(&places, dossiers);
 
@@ -360,8 +375,8 @@ impl Ranking {
         let wishes = lead.parts.iter().map(Part::variable);
         let hinges = wishes.filter_map(|variable| {
             let leads = self.places.iter().max_by(|one, another| {
-                one.points(Some(variable))
-                    .total_cmp(&another.points(Some(variable)))
+                one.points_without(Some(variable))
+                    .total_cmp(&another.points_without(Some(variable)))
                     .then(another.listing.cmp(&one.listing))
             })?;
 

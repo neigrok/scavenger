@@ -1,6 +1,8 @@
 use crate::buying::criteria::{Criteria, Score};
 use crate::buying::dossier::Dossier;
 use crate::buying::offer::Money;
+use crate::buying::prospects::{Contender, Prospects};
+use crate::buying::purchase::{Purchase, Undecided};
 use crate::buying::ranking::{Place, Ranking};
 use crate::buying::value::{Value, Variable};
 use crate::coverage::Coverage;
@@ -144,6 +146,22 @@ pub enum Verdict {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AdviceError {
+    #[error(transparent)]
+    Undecided(#[from] Undecided),
+    #[error(
+        "their words ask for more than the criteria weigh: {0}. Weigh each, or set it aside and say why: they are told"
+    )]
+    LeftOut(String),
+    #[error(
+        "{0}, which the criteria weigh, is said of no offer: look it up for the kinds in front, or set it aside and say \
+         why: they are told"
+    )]
+    Unheard(String),
+    #[error(
+        "the lead may not be the best: {0}. Look these up and keep them with note_kind, as not_found where nobody says, \
+         and rank again"
+    )]
+    MayLead(String),
     #[error(
         "#{} hasn't been read whole against its ad since it was found: check the finalists first",
         .0.value()
@@ -201,16 +219,27 @@ pub struct Advice {
     kept_out: Vec<(String, usize)>,
     // the sources that may have more
     unfinished: Vec<String>,
+    // what it doesn't take into account, and why
+    left_open: Vec<String>,
 }
 
 impl Advice {
+    // an advice is held up by no more of the kinds that may lead yet than are told at once
+    const MOST_TOLD: usize = 8;
+
     pub fn new(
         draft: &AdviceDraft,
-        ranking: &Ranking,
+        purchase: &Purchase,
         dossiers: &[Dossier],
-        criteria: &Criteria,
         coverage: &Coverage,
+        // whether there is no time left to settle what is open: then it is told with the advice
+        is_due: bool,
     ) -> Result<Self, AdviceError> {
+        let criteria = purchase.criteria().ok_or(Undecided)?;
+        let ranking = purchase.ranking(dossiers)?;
+        let prospects = purchase.prospects(&ranking, dossiers)?;
+        let left_open = Self::find_open(purchase, criteria, &prospects, is_due)?;
+
         let bar = criteria.bar();
         let ranked = ranking.places().iter().take(2).collect::<Vec<_>>();
         if let Some(place) = ranked.iter().find(|place| !place.is_checked()) {
@@ -283,7 +312,46 @@ impl Advice {
             seen: ranking.places().len() + ranking.excluded().len(),
             kept_out,
             unfinished: coverage.unfinished(),
+            left_open,
         })
+    }
+
+    // what is open and may be told with an advice, or the first thing that holds it up
+    fn find_open(
+        purchase: &Purchase,
+        criteria: &Criteria,
+        prospects: &Prospects,
+        is_due: bool,
+    ) -> Result<Vec<String>, AdviceError> {
+        let omissions = purchase.omissions().into_iter().map(|omission| {
+            format!(
+                "\"{}\" asks for {}: {}",
+                omission.words(),
+                omission.variable(),
+                omission.why()
+            )
+        });
+        let omissions = omissions.collect::<Vec<_>>();
+        if !omissions.is_empty() && !is_due {
+            return Err(AdviceError::LeftOut(omissions.join("; ")));
+        }
+
+        let unheard = prospects.unheard().iter().map(ToString::to_string).collect::<Vec<_>>();
+        if !unheard.is_empty() && !is_due {
+            return Err(AdviceError::Unheard(unheard.join(", ")));
+        }
+
+        let contenders = prospects.contenders().iter().take(Self::MOST_TOLD);
+        let contenders = contenders.map(Contender::words).collect::<Vec<_>>();
+        if !contenders.is_empty() && !is_due {
+            return Err(AdviceError::MayLead(contenders.join("; ")));
+        }
+
+        let set_aside = criteria.set_aside().iter();
+        let set_aside = set_aside.map(|aside| format!("{}: {}", aside.variable(), aside.why()));
+        let unheard = unheard.iter().map(|variable| format!("nobody says {variable} of any"));
+
+        Ok(set_aside.chain(omissions).chain(unheard).chain(contenders).collect())
     }
 
     pub fn restored(
@@ -293,6 +361,7 @@ impl Advice {
         seen: usize,
         kept_out: Vec<(String, usize)>,
         unfinished: Vec<String>,
+        left_open: Vec<String>,
     ) -> Self {
         Self {
             words: words.to_owned(),
@@ -301,6 +370,7 @@ impl Advice {
             seen,
             kept_out,
             unfinished,
+            left_open,
         }
     }
 
@@ -356,6 +426,10 @@ impl Advice {
 
     pub fn unfinished(&self) -> &[String] {
         &self.unfinished
+    }
+
+    pub fn left_open(&self) -> &[String] {
+        &self.left_open
     }
 
     pub fn offer(&self, listing: ListingNumber) -> Option<&Advised> {
@@ -433,7 +507,7 @@ mod tests {
             Score::new(70),
         );
 
-        Purchase::new(TaskId::new(Uuid::from_u128(2))).decided_by(criteria.unwrap())
+        Purchase::new(TaskId::new(Uuid::from_u128(2))).decided_by(criteria.unwrap(), Vec::new())
     }
 
     fn named(listing: u32) -> Option<AdvisedDraft> {
@@ -448,16 +522,15 @@ mod tests {
     #[test]
     fn advice_names_the_offers_the_ranking_leads_with_or_is_told_where_it_differs() {
         let purchase = sofas_by_softness();
-        let criteria = purchase.criteria().unwrap();
         let advise = |sofas: &[(u32, f64, bool)], lead, runner_up, nearest| {
-            let (dossiers, ranking) = ranked(&purchase, sofas);
+            let (dossiers, _) = ranked(&purchase, sofas);
             let draft = AdviceDraft {
                 words: "Take it".to_owned(),
                 lead,
                 runner_up,
                 nearest,
             };
-            let advice = Advice::new(&draft, &ranking, &dossiers, criteria, &Coverage::default());
+            let advice = Advice::new(&draft, &purchase, &dossiers, &Coverage::default(), false);
 
             advice.map(|advice| {
                 advice.offers().iter().map(|offer| offer.listing().value()).collect::<Vec<_>>()
@@ -495,21 +568,15 @@ mod tests {
     #[test]
     fn advice_is_beaten_only_by_an_offer_past_the_bar_that_leads_over_the_one_it_named() {
         let purchase = sofas_by_softness();
-        let (dossiers, ranking) = ranked(&purchase, &[(1, 80.0, true)]);
+        let (dossiers, _) = ranked(&purchase, &[(1, 80.0, true)]);
         let draft = AdviceDraft {
             words: "Take it".to_owned(),
             lead: named(1),
             runner_up: None,
             nearest: None,
         };
-        let advice = Advice::new(
-            &draft,
-            &ranking,
-            &dossiers,
-            purchase.criteria().unwrap(),
-            &Coverage::default(),
-        )
-        .unwrap();
+        let advice =
+            Advice::new(&draft, &purchase, &dossiers, &Coverage::default(), false).unwrap();
 
         let beaten = [
             vec![(1, 80.0, true)],

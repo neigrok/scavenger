@@ -1,5 +1,4 @@
 use shopper_domain::buying::advice::{Advice, AdviceDraft, AdviceError};
-use shopper_domain::buying::purchase::Undecided;
 use shopper_domain::task::TaskId;
 use shopper_domain::task_report::{ReportBody, TaskReport};
 use time::OffsetDateTime;
@@ -11,8 +10,6 @@ use crate::tasks::report::{ReportError, ReportTask};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdviseError {
-    #[error(transparent)]
-    Undecided(#[from] Undecided),
     #[error("{0}")]
     Advice(#[from] AdviceError),
     #[error(transparent)]
@@ -36,18 +33,16 @@ impl<'a> Advise<'a> {
         &self,
         task: TaskId,
         draft: &AdviceDraft,
+        is_due: bool,
         now: OffsetDateTime,
     ) -> Result<TaskReport, AdviseError> {
         let reading = ReadPurchase::new(self.tables).run(task).await?;
-        let ranking = reading.ranking()?;
-        let criteria = reading.purchase().criteria().ok_or(Undecided)?;
-
         let advice = Advice::new(
             draft,
-            &ranking,
+            reading.purchase(),
             reading.dossiers(),
-            criteria,
             reading.coverage(),
+            is_due,
         )?;
 
         let report = ReportTask::new(self.tables, self.batches)

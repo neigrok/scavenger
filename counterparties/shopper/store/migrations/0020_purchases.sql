@@ -1,17 +1,20 @@
--- what decides a purchase, kept for the task that buys: none until its agent says it
+-- what decides a purchase, kept for the task that buys: none until its agent says it. Its omissions are what a sceptic
+-- found the person's words to ask for beside it
 CREATE TABLE purchases (
     task TEXT PRIMARY KEY REFERENCES tasks (id),
     criteria TEXT,
+    omissions TEXT NOT NULL,
     version INTEGER NOT NULL
 );
 
 -- what is known of a model, a trim or a generation, looked up once for every purchase: which offers it covers, and facts
--- with who says them
+-- with who says them, and what was looked for and nobody says
 CREATE TABLE kinds (
     key TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     covers TEXT NOT NULL,
     facts TEXT NOT NULL,
+    unfound TEXT NOT NULL,
     version INTEGER NOT NULL
 );
 

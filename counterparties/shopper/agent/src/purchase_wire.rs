@@ -4,11 +4,12 @@ use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
 use shopper_domain::buying::check::{Checked, Correction};
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, Wish,
+    Comparison, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
 };
 use shopper_domain::buying::kind::{Kind, KindError, KindFact, KindName, Source};
 use shopper_domain::buying::offer::Currency;
 use shopper_domain::buying::offer_table::OfferQuery;
+use shopper_domain::buying::omission::Omission;
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::ListingNumber;
 
@@ -161,6 +162,13 @@ struct PriceDriverIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SetAsideIn {
+    variable: String,
+    why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetCriteriaIn {
     currency: String,
     limits: Vec<LimitIn>,
@@ -170,6 +178,8 @@ pub struct SetCriteriaIn {
     yearly_costs: Vec<String>,
     held_years: f64,
     bar: Option<u32>,
+    #[serde(default)]
+    set_aside: Vec<SetAsideIn>,
 }
 
 impl SetCriteriaIn {
@@ -232,7 +242,20 @@ impl SetCriteriaIn {
                 },
                 "yearly_costs": { "type": "array", "items": { "type": "string" }, "description": "The variables that say what having it costs in a year beside what it loses, in the same currency: \"fuel_a_year\". cost_a_year adds them up, for an offer that has all of them." },
                 "held_years": { "type": "number", "description": "How long they will keep it before they sell it on or replace it." },
-                "bar": { "type": "integer", "description": "The score from which an offer is good enough to advise, 70 unless there is a reason." }
+                "bar": { "type": "integer", "description": "The score from which an offer is good enough to advise, 70 unless there is a reason." },
+                "set_aside": {
+                    "type": "array",
+                    "description": "What they asked for that you don't weigh, each with the reason: nobody publishes it, or it is the same of all in front. They read it with the advice, so weigh it if it can be.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "variable": { "type": "string" },
+                            "why": { "type": "string", "description": "Why, in their language." }
+                        },
+                        "required": ["variable", "why"],
+                        "additionalProperties": false
+                    }
+                }
             },
             "required": ["currency", "limits", "wishes", "alike", "price_drivers", "yearly_costs", "held_years"],
             "additionalProperties": false
@@ -258,7 +281,11 @@ impl SetCriteriaIn {
         });
         let comparison = Comparison::new(variables(&self.alike), drivers.collect());
 
-        Ok(Criteria::new(
+        let set_aside = self.set_aside.iter();
+        let set_aside =
+            set_aside.map(|aside| SetAside::new(Variable::new(&aside.variable), &aside.why));
+
+        let criteria = Criteria::new(
             Currency::new(&self.currency),
             limits,
             wishes,
@@ -266,7 +293,9 @@ impl SetCriteriaIn {
             variables(&self.yearly_costs),
             Number::new(self.held_years),
             Score::new(self.bar.unwrap_or(Self::BAR)),
-        )?)
+        )?;
+
+        Ok(criteria.with_set_aside(set_aside.collect()))
     }
 }
 
@@ -285,6 +314,8 @@ pub struct NoteKindIn {
     name: String,
     covers: Vec<ConditionIn>,
     facts: Vec<KindFactIn>,
+    #[serde(default)]
+    not_found: Vec<String>,
 }
 
 impl NoteKindIn {
@@ -308,7 +339,8 @@ impl NoteKindIn {
                         "required": ["variable", "value", "says", "url"],
                         "additionalProperties": false
                     }
-                }
+                },
+                "not_found": { "type": "array", "items": { "type": "string" }, "description": "What you looked for of it and no page says: it counts as unknown from then on, and they see that nobody says it." }
             },
             "required": ["name", "covers", "facts"],
             "additionalProperties": false
@@ -330,6 +362,7 @@ impl NoteKindIn {
             KindName::new(&self.name),
             covers.concat(),
             facts.collect(),
+            self.not_found.iter().map(|name| Variable::new(name)).collect(),
         )?)
     }
 }
@@ -530,6 +563,60 @@ impl CheckedIn {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OmissionIn {
+    words: String,
+    variable: String,
+    why: String,
+}
+
+// what the critic answers with
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OmissionsIn {
+    omissions: Vec<OmissionIn>,
+}
+
+impl OmissionsIn {
+    pub fn schema() -> Json {
+        json!({
+            "type": "object",
+            "properties": {
+                "omissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "words": { "type": "string", "description": "Their own words that ask for it, copied." },
+                            "variable": { "type": "string", "description": "What would measure it: \"noise_db\"." },
+                            "why": { "type": "string", "description": "What they could regret without it, in their language." }
+                        },
+                        "required": ["words", "variable", "why"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["omissions"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn omissions(&self) -> Vec<Omission> {
+        let omissions = self.omissions.iter();
+
+        omissions
+            .map(|omission| {
+                Omission::new(
+                    &omission.words,
+                    Variable::new(&omission.variable),
+                    &omission.why,
+                )
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,14 +636,17 @@ mod tests {
             "alike": ["kind"],
             "price_drivers": [{ "variable": "age", "in_a_year": 1 }],
             "yearly_costs": ["cleaning_a_year"],
-            "held_years": 2.5
+            "held_years": 2.5,
+            "set_aside": [{ "variable": "noise_db", "why": "nobody measures it" }]
         }"#;
         let criteria = serde_json::from_str::<SetCriteriaIn>(written).unwrap().criteria().unwrap();
         assert_eq!(
             criteria.words(),
             "Limits, in AED:\n- width_cm at least 180 (the wall)\n- width_cm at most 220.5 (the wall)\n- torn not yes \
              (to be sat on)\nWishes:\n- price weighs 40: nothing at 3000, all at 1000 (to spend less)\n- fabric \
-             weighs 20: linen 100, 2 10 (it breathes)\nIt is good enough from 70 of 100, and is kept for 2.5 years."
+             weighs 20: linen 100, 2 10 (it breathes)\nA year with it costs: what it \
+             loses + cleaning_a_year.\nSet aside:\n- noise_db (nobody measures it)\nIt is good enough from 70 of 100, \
+             and is kept for 2.5 years."
         );
 
         let unscaled = written.replace(r#""nothing": 3000, "#, "");

@@ -70,6 +70,8 @@ pub trait EntryRepository: Send + Sync {
 #[async_trait]
 pub trait NoticeRepository: Send + Sync {
     async fn untaken(&self, session: SessionId) -> Result<Vec<Notice>, StoreError>;
+    // what a session was told in words, the first first, whether a turn took it yet or not
+    async fn told(&self, session: SessionId) -> Result<Vec<Notice>, StoreError>;
 }
 
 #[async_trait]

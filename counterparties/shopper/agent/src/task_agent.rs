@@ -98,6 +98,7 @@ mod tests {
 
     use super::*;
     use crate::llm_checker::LlmChecker;
+    use crate::llm_critic::LlmCritic;
     use crate::skills::Skills;
     use crate::task_tools::{TaskBackend, TaskTools};
 
@@ -127,12 +128,12 @@ mod tests {
         }
     }
 
-    struct FindsNothing;
+    struct Answers(&'static str);
 
     #[async_trait]
-    impl Llm for FindsNothing {
+    impl Llm for Answers {
         async fn answer(&self, _: &Prompt) -> Result<String, LlmError> {
-            Ok(r#"{"corrections":[],"doubts":["Only one photo"]}"#.to_owned())
+            Ok(self.0.to_owned())
         }
     }
 
@@ -223,12 +224,16 @@ mod tests {
             }),
             20,
         );
-        let checker = LlmChecker::new(&FindsNothing);
+        let one_doubt = Answers(r#"{"corrections":[],"doubts":["Only one photo"]}"#);
+        let nothing_left_out = Answers(r#"{"omissions":[]}"#);
+        let checker = LlmChecker::new(&one_doubt);
+        let critic = LlmCritic::new(&nothing_left_out);
         let tools = TaskTools::new(TaskBackend {
             tables: store.tables(),
             batches: &store,
             broker: &broker,
             checker: &checker,
+            critic: &critic,
             skills,
             sessions: shopper_actions::sessions::SessionTables::new(&store, &store, &store, &store),
         });

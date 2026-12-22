@@ -24,6 +24,7 @@ use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_agent::chat_agent::LlmChat;
 use shopper_agent::chat_tools::ChatBackend;
 use shopper_agent::llm_checker::LlmChecker;
+use shopper_agent::llm_critic::LlmCritic;
 use shopper_agent::skills::Skills;
 use shopper_agent::task_agent::LlmTask;
 use shopper_agent::task_tools::{TaskBackend, TaskTools};
@@ -48,8 +49,10 @@ const FALLBACK: &str = "claude-sonnet-5-5";
 const MOST_CALLS: usize = 20;
 const TASK_MOST_CALLS: usize = 60;
 const TASK_WORKERS: usize = 4;
-// an ad is read against what is known of it: there is little to think over, and ten are read at a time
+// an ad is read against what is known of it: there is little to think over, and several are read at a time
 const CHECK_EFFORT: &str = "low";
+// a need left out costs the whole purchase, and takes more thought to see than what an ad says
+const CRITIC_EFFORT: &str = "medium";
 
 pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<(), Error> {
     let listed = settings.people()?;
@@ -122,6 +125,14 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         8000,
     ));
     let checker = LlmChecker::new(&checking_model);
+    let criticising_model = Claude::new(Config::new(
+        &llm_key,
+        &task_model,
+        FALLBACK,
+        CRITIC_EFFORT,
+        8000,
+    ));
+    let critic = LlmCritic::new(&criticising_model);
     let task_talk = Talk::new(
         Box::new(Claude::new(Config::new(
             &llm_key,
@@ -137,6 +148,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         batches: &batches,
         broker: &broker,
         checker: &checker,
+        critic: &critic,
         skills: Arc::clone(&skills),
         sessions: SessionTables::new(&sessions, &entries, &notices, &facts),
     });

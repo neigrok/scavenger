@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::buying::check::Check;
 use crate::buying::criteria::Criteria;
@@ -48,6 +48,8 @@ pub struct Dossier {
     listing: ListingNumber,
     mark: Option<Mark>,
     known: BTreeMap<Variable, Known>,
+    // what was looked for of its kind and nobody says
+    unfound: BTreeSet<Variable>,
     doubts: Vec<String>,
     is_checked: bool,
 }
@@ -91,6 +93,7 @@ impl Dossier {
             kinds.iter().filter(|kind| kind.covers_offer(offer.attributes())).collect::<Vec<_>>();
         covering.sort_by_key(|kind| (Reverse(kind.covers().len()), kind.name()));
 
+        let unfound = covering.iter().flat_map(|kind| kind.unfound()).cloned().collect();
         let mut told = BTreeMap::new();
         for (kind, fact) in
             covering.iter().flat_map(|kind| kind.facts().iter().map(move |fact| (*kind, fact)))
@@ -133,6 +136,7 @@ impl Dossier {
             listing: listing.number(),
             mark: listing.mark(),
             known,
+            unfound,
             doubts,
             is_checked: check.is_some(),
         }
@@ -198,6 +202,10 @@ impl Dossier {
 
     pub fn known(&self) -> &BTreeMap<Variable, Known> {
         &self.known
+    }
+
+    pub fn is_unfound(&self, variable: &Variable) -> bool {
+        self.unfound.contains(variable)
     }
 
     pub fn listing(&self) -> ListingNumber {

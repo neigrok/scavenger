@@ -10,10 +10,11 @@ use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
 use shopper_domain::buying::check::{Check, Checked, Correction};
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, Limit, PriceDriver, Scale, Score, Wish,
+    Comparison, Criteria, Limit, PriceDriver, Scale, Score, SetAside, Wish,
 };
 use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
+use shopper_domain::buying::omission::Omission;
 use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber, Mark};
@@ -55,6 +56,10 @@ fn criteria() -> Criteria {
         Score::new(60),
     )
     .unwrap()
+    .with_set_aside(vec![SetAside::new(
+        Variable::new("noise"),
+        "nobody measures it",
+    )])
 }
 
 #[tokio::test]
@@ -98,7 +103,8 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         Value::number(100.0),
         Source::new("Cleaning is 100 a year", "https://alpha.test"),
     );
-    let kind = Kind::new(KindName::new("Alpha"), vec![alpha], vec![fact]).unwrap();
+    let unfound = vec![Variable::new("lasts")];
+    let kind = Kind::new(KindName::new("Alpha"), vec![alpha], vec![fact], unfound).unwrap();
     let torn = Correction::new(Variable::new("torn"), Value::Flag(false), "not torn");
     let check = Check::new(
         task,
@@ -107,7 +113,12 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         Checked::new(vec![torn], vec!["Only one photo".to_owned()]),
         now,
     );
-    let purchase = Purchase::new(task).decided_by(criteria());
+    let omission = Omission::new(
+        "for my cat",
+        Variable::new("tears_easily"),
+        "it would be torn",
+    );
+    let purchase = Purchase::new(task).decided_by(criteria(), vec![omission]);
 
     seeded.write(Write::NewPurchase(Purchase::new(task))).await;
     seeded.write(Write::ChangedPurchase(purchase.clone())).await;
@@ -135,7 +146,7 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         nearest: None,
     };
     let advised = Advise::new(stores.tables(), &seeded.database.batches())
-        .run(task, &draft, now)
+        .run(task, &draft, true, now)
         .await
         .unwrap();
     assert!(matches!(advised.body(), ReportBody::Advice(_)));
@@ -155,7 +166,7 @@ async fn a_kind_two_purchases_look_up_at_once_is_outdated_for_the_later_one() {
         Value::number(80.0),
         Source::new("Softness: 80", "https://alpha.test"),
     );
-    let kind = Kind::new(KindName::new("Alpha"), vec![covers], vec![fact]).unwrap();
+    let kind = Kind::new(KindName::new("Alpha"), vec![covers], vec![fact], Vec::new()).unwrap();
 
     let mut errors = Vec::new();
     for write in [

@@ -83,7 +83,7 @@ fn a_fair_price_read_from_the_offers_alone_is_the_benchmarks_within_a_few_percen
 }
 
 fn ranked(cars: &Cars, criteria: Criteria) -> (Vec<Dossier>, Ranking) {
-    let purchase = Purchase::new(task()).decided_by(criteria);
+    let purchase = Purchase::new(task()).decided_by(criteria, Vec::new());
     let dossiers = purchase.dossiers(cars.listings(), cars.kinds(), &[]);
     let ranking = purchase.ranking(&dossiers).unwrap();
 

@@ -34,18 +34,26 @@ every offer found and again whenever either changes.
 - **Criteria** are limits, which rule an offer out, and wishes, each a variable with a weight and a scale. They say as
   well which offers' prices are read against each other, what moves a price among those, how long the thing is kept, and
   from what score an offer is good enough: the bar.
+- **Omissions** are what the person's words ask for that the criteria don't weigh. A sceptic who sees only those words,
+  the criteria and what leads by them names each with a quote of theirs, whenever criteria are set and again once the
+  finalists are read. Each is weighed, or set aside for a reason the person is told.
 - **Kinds** hold what is true of every offer of a model, trim or generation, each fact with the page that says so, which
-  the task must have read. They belong to nobody's purchase and are used in the next ones.
+  the task must have read, and what was looked for and nobody says. They belong to nobody's purchase and are used in the
+  next ones.
 - **Fair price** is worked out from the offers of a kind, by what moves the price among them, now and after the time it
   is kept; or it isn't, when they are too few to tell. What follows from it are `below_fair_percent`, `loss_a_year` and
   `cost_a_year`. An offer 25% below its fair price is taken for a doubt, not for a bargain.
-- **Ranking** holds every offer: a place with its score by part, or the limit that keeps it out. It names what nobody
-  says of the kinds in front, and which wishes the lead rests on, which is what is worth asking the person.
-- **Checks**: the leading ten are read whole by a model that sees one ad at a time and never the ranking. It corrects
+- **Ranking** holds every offer: a place with its score by part, or the limit that keeps it out. It names which wishes
+  the lead rests on, which is what is worth asking the person.
+- **Prospects** say how far a ranking can be trusted. A kind nobody looked up scores low only for that, so each that
+  would lead, were its open facts as good as the best of the others, is a contender to be looked up first. A fact that
+  alone carries the lead is named with its page.
+- **Checks**: the leading twenty are read whole by a model that sees one ad at a time and never the ranking. It corrects
   facts, each by a quote that must be in the ad, and raises doubts; the ranking follows. The first three must have been
   read before anything is advised.
 - **Advice** is one offer and at most one beside it, both past the bar, or that nothing is good enough yet with the one
-  that comes nearest. The agent's names for them are held to the ranking, and the figures are the shopper's own.
+  that comes nearest. It waits until no omission and no contender is open; near the end of the task's time it goes out
+  all the same, and says what was left open. The agent's names for them are held to the ranking, and the figures are the shopper's own.
 - **What they say against an offer** changes the criteria or a fact, and everything is ranked anew.
 
 ## How it works
@@ -82,7 +90,9 @@ every offer found and again whenever either changes.
 ## Rules held in code
 
 - **Advice.** `advise` takes only the offers the ranking leads with, in its order, once they were read whole; anything
-  else is refused with what the ranking says instead. To change the advice, a criterion or a fact has to change.
+  else is refused with what the ranking says instead. To change the advice, a criterion or a fact has to change. While
+  there is time, it is refused as well for what the criteria leave out of the person's words, for a wish nobody says
+  anything about, and for a kind that may lead yet.
 - **Sources.** `note_kind` takes a fact only from an address the task read: a web search result, a fetched page, a report
   claim, or a listing.
 - **One task for one purchase.** `start_task` for something to buy is refused while the person has another such task,
@@ -108,6 +118,8 @@ every offer found and again whenever either changes.
 - **Purchase**: what a task that buys decides by: its criteria.
 - **Variable**: what is measured or said of an offer, by one name wherever it comes from.
 - **Dossier**: all that is known of one offer, and whose word each thing is.
+- **Contender**: a kind that may lead yet, once what nobody has looked up of it is known.
+- **Omission**: something the person's words ask for that nothing weighs.
 - **Report**: what a task tells the chat agent: words or advice.
 - **Fact**: one thing the chat agent noted about its person.
 - **Skill**: a page of buyer's knowledge in `skills/`, read by name with `read_skill`.

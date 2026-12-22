@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
+use shopper_domain::buying::check::Check;
 use shopper_domain::buying::dossier::Dossier;
+use shopper_domain::buying::kind::Kind;
+use shopper_domain::buying::prospects::Prospects;
 use shopper_domain::buying::purchase::{Purchase, Undecided};
 use shopper_domain::buying::ranking::Ranking;
 use shopper_domain::coverage::Coverage;
@@ -15,6 +18,8 @@ use crate::tasks::TaskTables;
 pub struct PurchaseReading {
     purchase: Purchase,
     listings: Vec<Listing>,
+    kinds: Vec<Kind>,
+    checks: Vec<Check>,
     dossiers: Vec<Dossier>,
     coverage: Coverage,
 }
@@ -34,6 +39,15 @@ impl PurchaseReading {
 
     pub fn ranking(&self) -> Result<Ranking, Undecided> {
         self.purchase.ranking(&self.dossiers)
+    }
+
+    pub fn prospects(&self, ranking: &Ranking) -> Result<Prospects, Undecided> {
+        self.purchase.prospects(ranking, &self.dossiers)
+    }
+
+    // the same offers, were the purchase decided another way
+    pub fn dossiers_of(&self, purchase: &Purchase) -> Vec<Dossier> {
+        purchase.dossiers(&self.listings, &self.kinds, &self.checks)
     }
 
     pub fn listing(&self, number: ListingNumber) -> Option<&Listing> {
@@ -89,6 +103,8 @@ impl<'a> ReadPurchase<'a> {
         Ok(PurchaseReading {
             purchase,
             listings,
+            kinds,
+            checks,
             dossiers,
             coverage,
         })

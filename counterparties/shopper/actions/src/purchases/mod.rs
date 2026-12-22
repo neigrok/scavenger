@@ -1,8 +1,10 @@
 pub mod advise;
 pub mod check_finalists;
 pub mod checker;
+pub mod critic;
 pub mod note_kind;
 pub mod rank_offers;
+pub mod read_criteria;
 pub mod read_offer;
 pub mod read_offers;
 pub mod read_purchase;

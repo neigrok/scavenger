@@ -3,7 +3,7 @@ use futures_util::{FutureExt, StreamExt, stream};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::check::Check;
 use shopper_domain::buying::criteria::Criteria;
-use shopper_domain::buying::purchase::Undecided;
+use shopper_domain::buying::purchase::{Purchase, Undecided};
 use shopper_domain::buying::ranking::Place;
 use shopper_domain::listing::{Listing, ListingNumber};
 use shopper_domain::task::TaskId;
@@ -12,9 +12,12 @@ use tracing::warn;
 
 use crate::findings::Findings;
 use crate::purchases::checker::{Checker, CheckerError, Finalist};
+use crate::purchases::critic::Critic;
 use crate::purchases::rank_offers::RankOffers;
+use crate::purchases::read_criteria::{ReadCriteria, ReadCriteriaError};
 use crate::purchases::read_purchase::{PurchaseReading, ReadPurchase};
 use crate::repositories::{Batches, StoreError};
+use crate::sessions::SessionTables;
 use crate::tasks::TaskTables;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,38 +29,46 @@ pub enum CheckFinalistsError {
     #[error("none of the finalists could be read: {0}")]
     Unread(#[from] CheckerError),
     #[error(transparent)]
+    Criteria(#[from] ReadCriteriaError),
+    #[error(transparent)]
     Broker(#[from] BrokerError),
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 // has the leading offers read whole by someone who doesn't choose between them, and ranks them anew by what comes of it,
-// until the ones that lead have all been read
+// until the ones that lead have all been read. Then the criteria are read again beside the offers they come to
 pub struct CheckFinalists<'a> {
     tables: TaskTables<'a>,
+    sessions: SessionTables<'a>,
     broker: &'a dyn Broker,
     checker: &'a dyn Checker,
+    critic: &'a dyn Critic,
     batches: &'a dyn Batches,
 }
 
 impl<'a> CheckFinalists<'a> {
     // enough that a few of them may fall and one read still leads
-    const FINALISTS: usize = 10;
+    const FINALISTS: usize = 20;
     // those that must have been read, as an advice may name them
     const LEADING: usize = 3;
     const ROUNDS: usize = 4;
-    const AT_ONCE: usize = 5;
+    const AT_ONCE: usize = 8;
 
     pub fn new(
         tables: TaskTables<'a>,
+        sessions: SessionTables<'a>,
         broker: &'a dyn Broker,
         checker: &'a dyn Checker,
+        critic: &'a dyn Critic,
         batches: &'a dyn Batches,
     ) -> Self {
         Self {
             tables,
+            sessions,
             broker,
             checker,
+            critic,
             batches,
         }
     }
@@ -108,6 +119,7 @@ impl<'a> CheckFinalists<'a> {
                 .map_err(|error| StoreError::new("keep the checks", &error.to_string()))?;
         }
 
+        let purchase = self.read_criteria(task).await?;
         let reading = ReadPurchase::new(self.tables).run(task).await?;
         let ranking = reading.ranking()?;
         let told = match told.as_slice() {
@@ -119,9 +131,31 @@ impl<'a> CheckFinalists<'a> {
         };
 
         Ok(format!(
-            "{told}\n\nThe ranking now:\n{}",
-            RankOffers::words(&reading, &ranking, &[])
+            "{told}\n\nThe criteria: {}\n\nThe ranking now:\n{}",
+            ReadCriteria::words(&purchase),
+            RankOffers::words(&reading, &ranking, &[])?
         ))
+    }
+
+    async fn read_criteria(&self, task: TaskId) -> Result<Purchase, CheckFinalistsError> {
+        loop {
+            let reading = ReadPurchase::new(self.tables).run(task).await?;
+            let criteria = reading.purchase().criteria().ok_or(Undecided)?;
+            let omissions = ReadCriteria::new(self.sessions, self.critic)
+                .run(task, criteria, reading.dossiers())
+                .await?;
+            let read = reading.purchase().clone().decided_by(criteria.clone(), omissions);
+
+            let mut batch = Batch::new();
+            batch.write(Write::ChangedPurchase(read.clone()));
+            match self.batches.commit(&batch).await {
+                Ok(()) => return Ok(read),
+                Err(error) if error.is_outdated() => continue,
+                Err(error) => {
+                    return Err(StoreError::new("keep a purchase", &error.to_string()).into());
+                }
+            }
+        }
     }
 
     // one that can't be read holds up no other; when none can be, that is the answer
@@ -203,14 +237,17 @@ mod tests {
     use shopper_domain::buying::condition::{Condition, Test};
     use shopper_domain::buying::criteria::{Comparison, Limit, Scale, Score, Wish};
     use shopper_domain::buying::offer::{Currency, Offer};
-    use shopper_domain::buying::purchase::Purchase;
+    use shopper_domain::buying::omission::Omission;
     use shopper_domain::buying::value::{Number, Value, Variable};
     use shopper_domain::listing::{FindingPlace, ItemId};
+    use shopper_domain::notice::NewNotice;
     use shopper_domain::search::{CounterpartyId, OrderId};
+    use shopper_domain::session::SessionId;
     use time::macros::datetime;
     use uuid::Uuid;
 
     use super::*;
+    use crate::purchases::critic::{CriticError, Decision};
     use crate::testing::FakeErrands;
 
     // finds every sofa whose title says so torn
@@ -228,6 +265,19 @@ mod tests {
         }
     }
 
+    // asks after the cat, and after a dog nobody spoke of
+    #[async_trait]
+    impl Critic for Sceptic {
+        async fn read(&self, _decision: &Decision<'_>) -> Result<Vec<Omission>, CriticError> {
+            let tears = Variable::new("tears_easily");
+
+            Ok(vec![
+                Omission::new("my cat can’t tear", tears, "It would be torn in a week"),
+                Omission::new("the dog", Variable::new("washable"), "It would smell"),
+            ])
+        }
+    }
+
     #[tokio::test]
     async fn finalists_are_read_until_those_that_lead_have_been_and_what_is_wrong_puts_them_out() {
         let store = FakeErrands::new();
@@ -237,6 +287,7 @@ mod tests {
             ClientId::new("shopper".to_owned()),
         );
         let broker = FakeBroker::new(connection, Vec::new());
+        let now = datetime!(2026-01-01 10:00 UTC);
 
         let scale = Scale::Even {
             nothing: Number::new(0.0),
@@ -253,8 +304,11 @@ mod tests {
             Score::new(70),
         );
         let mut batch = Batch::new();
+        let session = SessionId::task(task.uuid());
+        let brief = "A soft sofa that my cat can't tear";
+        batch.write(Write::Notice(NewNotice::new(session, brief, true, now)));
         batch.write(Write::NewPurchase(
-            Purchase::new(task).decided_by(criteria.unwrap()),
+            Purchase::new(task).decided_by(criteria.unwrap(), Vec::new()),
         ));
 
         // the ten softest are torn, and the three after them are not
@@ -285,8 +339,15 @@ mod tests {
         let sceptic = Sceptic {
             read: Mutex::new(Vec::new()),
         };
-        let check = CheckFinalists::new(store.tables(), &broker, &sceptic, &store);
-        let now = datetime!(2026-01-01 10:00 UTC);
+        let sessions = SessionTables::new(&store, &store, &store, &store);
+        let check = CheckFinalists::new(
+            store.tables(),
+            sessions,
+            &broker,
+            &sceptic,
+            &sceptic,
+            &store,
+        );
         check.run(task, now).await.unwrap();
         check.run(task, now).await.unwrap();
 
@@ -300,5 +361,9 @@ mod tests {
             places.collect::<Vec<_>>(),
             [(11, true), (12, true), (13, true)]
         );
+
+        let omissions = reading.purchase().omissions();
+        let omissions = omissions.iter().map(|omission| omission.variable().as_str());
+        assert_eq!(omissions.collect::<Vec<_>>(), ["tears_easily"]);
     }
 }

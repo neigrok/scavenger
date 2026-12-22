@@ -93,6 +93,8 @@ pub struct Kind {
     name: KindName,
     covers: Vec<Condition>,
     facts: Vec<KindFact>,
+    // what was looked for and nobody says
+    unfound: Vec<Variable>,
     version: u32,
 }
 
@@ -101,6 +103,7 @@ impl Kind {
         name: KindName,
         covers: Vec<Condition>,
         facts: Vec<KindFact>,
+        unfound: Vec<Variable>,
     ) -> Result<Self, KindError> {
         if name.key().is_empty() {
             return Err(KindError::Nameless);
@@ -120,6 +123,7 @@ impl Kind {
             name,
             covers,
             facts,
+            unfound,
             version: 1,
         })
     }
@@ -128,28 +132,44 @@ impl Kind {
         name: KindName,
         covers: Vec<Condition>,
         facts: Vec<KindFact>,
+        unfound: Vec<Variable>,
         version: u32,
     ) -> Self {
         Self {
             name,
             covers,
             facts,
+            unfound,
             version,
         }
     }
 
     // the same kind looked up again: a variable learnt anew is told as it was learnt last
     pub fn learned(self, anew: Kind) -> Self {
-        let Kind { covers, facts, .. } = anew;
+        let Kind {
+            covers,
+            facts,
+            unfound,
+            ..
+        } = anew;
         let kept = self
             .facts
             .into_iter()
             .filter(|kept| facts.iter().all(|fact| fact.variable() != kept.variable()));
-        let facts = kept.chain(facts.iter().cloned()).collect();
+        let facts = kept.chain(facts.iter().cloned()).collect::<Vec<_>>();
+
+        let mut missing = Vec::new();
+        for variable in self.unfound.into_iter().chain(unfound) {
+            let is_told = facts.iter().any(|fact| *fact.variable() == variable);
+            if !is_told && !missing.contains(&variable) {
+                missing.push(variable);
+            }
+        }
 
         Self {
             covers,
             facts,
+            unfound: missing,
             version: self.version + 1,
             ..self
         }
@@ -173,6 +193,10 @@ impl Kind {
 
     pub fn facts(&self) -> &[KindFact] {
         &self.facts
+    }
+
+    pub fn unfound(&self) -> &[Variable] {
+        &self.unfound
     }
 
     pub fn version(&self) -> u32 {

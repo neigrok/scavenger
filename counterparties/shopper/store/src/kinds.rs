@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use shopper_actions::repositories::{CommitError, KindRepository, StoreError};
 use shopper_domain::buying::condition::Condition;
 use shopper_domain::buying::kind::{Kind, KindFact, KindName};
+use shopper_domain::buying::value::Variable;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::buying_documents::{ConditionDocument, KindFactDocument};
@@ -17,6 +18,7 @@ struct KindRow {
     name: String,
     covers: String,
     facts: String,
+    unfound: String,
     version: u32,
 }
 
@@ -24,12 +26,14 @@ impl KindRow {
     fn new(kind: &Kind) -> Result<Self, StoreError> {
         let covers = kind.covers().iter().map(ConditionDocument::from).collect::<Vec<_>>();
         let facts = kind.facts().iter().map(KindFactDocument::from).collect::<Vec<_>>();
+        let unfound = kind.unfound().iter().map(ToString::to_string).collect::<Vec<_>>();
 
         Ok(Self {
             key: kind.name().key(),
             name: kind.name().as_str().to_owned(),
             covers: written(&covers)?,
             facts: written(&facts)?,
+            unfound: written(&unfound)?,
             version: kind.version(),
         })
     }
@@ -37,11 +41,13 @@ impl KindRow {
     fn kind(self) -> Result<Kind, StoreError> {
         let covers = read::<Vec<ConditionDocument>>(&self.covers)?;
         let facts = read::<Vec<KindFactDocument>>(&self.facts)?;
+        let unfound = read::<Vec<String>>(&self.unfound)?;
 
         Ok(Kind::restored(
             KindName::new(&self.name),
             covers.into_iter().map(Condition::from).collect(),
             facts.into_iter().map(KindFact::from).collect(),
+            unfound.iter().map(|name| Variable::new(name)).collect(),
             self.version,
         ))
     }
@@ -56,13 +62,14 @@ impl KindStore {
     pub async fn insert(connection: &mut SqliteConnection, kind: &Kind) -> Result<(), CommitError> {
         let row = KindRow::new(kind)?;
         let inserted = sqlx::query(
-            "INSERT INTO kinds (key, name, covers, facts, version) VALUES (?, ?, ?, ?, ?) \
+            "INSERT INTO kinds (key, name, covers, facts, unfound, version) VALUES (?, ?, ?, ?, ?, ?) \
              ON CONFLICT (key) DO NOTHING",
         )
         .bind(row.key)
         .bind(row.name)
         .bind(row.covers)
         .bind(row.facts)
+        .bind(row.unfound)
         .bind(row.version)
         .execute(connection)
         .await
@@ -80,11 +87,12 @@ impl KindStore {
     ) -> Result<(), CommitError> {
         let row = KindRow::new(kind)?;
         let updated = sqlx::query(
-            "UPDATE kinds SET name = ?, covers = ?, facts = ?, version = ? WHERE key = ? AND version = ?",
+            "UPDATE kinds SET name = ?, covers = ?, facts = ?, unfound = ?, version = ? WHERE key = ? AND version = ?",
         )
         .bind(row.name)
         .bind(row.covers)
         .bind(row.facts)
+        .bind(row.unfound)
         .bind(row.version)
         .bind(row.key)
         .bind(row.version - 1)

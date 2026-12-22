@@ -5,11 +5,12 @@ use shopper_domain::buying::advice::{Advice, Advised, Verdict};
 use shopper_domain::buying::check::Correction;
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, Wish,
+    Comparison, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
 };
 use shopper_domain::buying::dossier::{Known, Origin};
 use shopper_domain::buying::kind::{KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
+use shopper_domain::buying::omission::Omission;
 use shopper_domain::buying::ranking::{Part, Place};
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::ListingNumber;
@@ -174,6 +175,8 @@ pub struct CriteriaDocument {
     yearly_costs: Vec<String>,
     held_years: f64,
     bar: u32,
+    // each variable, and why it isn't weighed
+    set_aside: Vec<(String, String)>,
 }
 
 impl From<&Criteria> for CriteriaDocument {
@@ -200,6 +203,9 @@ impl From<&Criteria> for CriteriaDocument {
             },
             why: wish.why().to_owned(),
         });
+        let set_aside = criteria.set_aside().iter();
+        let set_aside =
+            set_aside.map(|aside| (aside.variable().to_string(), aside.why().to_owned()));
         let comparison = criteria.comparison();
         let drivers = comparison.drivers().iter();
 
@@ -214,6 +220,7 @@ impl From<&Criteria> for CriteriaDocument {
             yearly_costs: criteria.yearly_costs().iter().map(ToString::to_string).collect(),
             held_years: criteria.held_years().value(),
             bar: criteria.bar().value(),
+            set_aside: set_aside.collect(),
         }
     }
 }
@@ -248,7 +255,10 @@ impl TryFrom<CriteriaDocument> for Criteria {
             PriceDriver::new(Variable::new(name), Number::new(*in_a_year))
         });
 
-        Criteria::new(
+        let set_aside = document.set_aside.iter();
+        let set_aside = set_aside.map(|(name, why)| SetAside::new(Variable::new(name), why));
+
+        let criteria = Criteria::new(
             Currency::new(&document.currency),
             limits.collect(),
             wishes.collect(),
@@ -256,6 +266,35 @@ impl TryFrom<CriteriaDocument> for Criteria {
             variables(document.yearly_costs),
             Number::new(document.held_years),
             Score::new(document.bar),
+        )?;
+
+        Ok(criteria.with_set_aside(set_aside.collect()))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct OmissionDocument {
+    words: String,
+    variable: String,
+    why: String,
+}
+
+impl From<&Omission> for OmissionDocument {
+    fn from(omission: &Omission) -> Self {
+        Self {
+            words: omission.words().to_owned(),
+            variable: omission.variable().to_string(),
+            why: omission.why().to_owned(),
+        }
+    }
+}
+
+impl From<OmissionDocument> for Omission {
+    fn from(document: OmissionDocument) -> Self {
+        Omission::new(
+            &document.words,
+            Variable::new(&document.variable),
+            &document.why,
         )
     }
 }
@@ -490,6 +529,7 @@ pub struct AdviceDocument {
     seen: usize,
     kept_out: Vec<(String, usize)>,
     unfinished: Vec<String>,
+    left_open: Vec<String>,
 }
 
 impl From<&Advice> for AdviceDocument {
@@ -511,6 +551,7 @@ impl From<&Advice> for AdviceDocument {
             seen: advice.seen(),
             kept_out: advice.kept_out().to_vec(),
             unfinished: advice.unfinished().to_vec(),
+            left_open: advice.left_open().to_vec(),
         }
     }
 }
@@ -534,6 +575,7 @@ impl From<AdviceDocument> for Advice {
             document.seen,
             document.kept_out,
             document.unfinished,
+            document.left_open,
         )
     }
 }

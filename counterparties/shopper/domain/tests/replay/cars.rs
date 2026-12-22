@@ -145,7 +145,7 @@ fn kind(row: &BTreeMap<&str, &str>) -> Kind {
         .collect::<Vec<_>>()
         .join(" ");
 
-    Kind::new(KindName::new(&name), covers, facts).unwrap()
+    Kind::new(KindName::new(&name), covers, facts, Vec::new()).unwrap()
 }
 
 // a car for a family of three in Dubai, up to 80,000 AED, cheap to own as a whole and sold on in a year at little loss;

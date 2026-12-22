@@ -1,11 +1,12 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{CommitError, PurchaseRepository, StoreError};
 use shopper_domain::buying::criteria::Criteria;
+use shopper_domain::buying::omission::Omission;
 use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::task::TaskId;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::buying_documents::CriteriaDocument;
+use crate::buying_documents::{CriteriaDocument, OmissionDocument};
 use crate::documents::{read, written};
 
 pub struct PurchaseStore {
@@ -23,12 +24,16 @@ impl PurchaseStore {
     ) -> Result<(), CommitError> {
         let criteria = purchase.criteria().map(CriteriaDocument::from);
         let criteria = criteria.map(|criteria| written(&criteria)).transpose()?;
+        let omissions = purchase.omissions().into_iter().map(OmissionDocument::from);
+        let omissions = written(&omissions.collect::<Vec<_>>())?;
 
         sqlx::query(
-            "INSERT INTO purchases (task, criteria, version) VALUES (?, ?, ?) ON CONFLICT (task) DO NOTHING",
+            "INSERT INTO purchases (task, criteria, omissions, version) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (task) DO NOTHING",
         )
         .bind(purchase.task().to_string())
         .bind(criteria)
+        .bind(omissions)
         .bind(purchase.version())
         .execute(connection)
         .await
@@ -43,11 +48,14 @@ impl PurchaseStore {
     ) -> Result<(), CommitError> {
         let criteria = purchase.criteria().map(CriteriaDocument::from);
         let criteria = criteria.map(|criteria| written(&criteria)).transpose()?;
+        let omissions = purchase.omissions().into_iter().map(OmissionDocument::from);
+        let omissions = written(&omissions.collect::<Vec<_>>())?;
 
         let updated = sqlx::query(
-            "UPDATE purchases SET criteria = ?, version = ? WHERE task = ? AND version = ?",
+            "UPDATE purchases SET criteria = ?, omissions = ?, version = ? WHERE task = ? AND version = ?",
         )
         .bind(criteria)
+        .bind(omissions)
         .bind(purchase.version())
         .bind(purchase.task().to_string())
         .bind(purchase.version() - 1)
@@ -65,6 +73,7 @@ impl PurchaseStore {
 #[derive(sqlx::FromRow)]
 struct PurchaseRow {
     criteria: Option<String>,
+    omissions: String,
     version: u32,
 }
 
@@ -72,7 +81,7 @@ struct PurchaseRow {
 impl PurchaseRepository for PurchaseStore {
     async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError> {
         let row = sqlx::query_as::<_, PurchaseRow>(
-            "SELECT criteria, version FROM purchases WHERE task = ?",
+            "SELECT criteria, omissions, version FROM purchases WHERE task = ?",
         )
         .bind(task.to_string())
         .fetch_optional(&self.pool)
@@ -88,6 +97,14 @@ impl PurchaseRepository for PurchaseStore {
             .transpose()
             .map_err(|error| StoreError::new("read a purchase's criteria", &error.to_string()))?;
 
-        Ok(Some(Purchase::restored(task, criteria, row.version)))
+        let omissions = read::<Vec<OmissionDocument>>(&row.omissions)?;
+        let omissions = omissions.into_iter().map(Omission::from).collect();
+
+        Ok(Some(Purchase::restored(
+            task,
+            criteria,
+            omissions,
+            row.version,
+        )))
     }
 }

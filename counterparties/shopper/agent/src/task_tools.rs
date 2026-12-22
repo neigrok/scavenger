@@ -6,8 +6,10 @@ use serde_json::json;
 use shopper_actions::purchases::advise::{Advise, AdviseError};
 use shopper_actions::purchases::check_finalists::{CheckFinalists, CheckFinalistsError};
 use shopper_actions::purchases::checker::Checker;
+use shopper_actions::purchases::critic::Critic;
 use shopper_actions::purchases::note_kind::{NoteKind, NoteKindError};
 use shopper_actions::purchases::rank_offers::{RankOffers, RankOffersError};
+use shopper_actions::purchases::read_criteria::ReadCriteriaError;
 use shopper_actions::purchases::read_offer::{ReadOffer, ReadOfferError};
 use shopper_actions::purchases::read_offers::ReadOffers;
 use shopper_actions::purchases::read_variables::ReadVariables;
@@ -43,6 +45,7 @@ pub struct TaskBackend<'a> {
     pub batches: &'a dyn Batches,
     pub broker: &'a dyn counterparty::placing::port::Broker,
     pub checker: &'a dyn Checker,
+    pub critic: &'a dyn Critic,
     pub skills: Arc<Skills>,
     pub sessions: SessionTables<'a>,
 }
@@ -52,6 +55,7 @@ pub struct TaskTools<'a> {
     batches: &'a dyn Batches,
     broker: &'a dyn counterparty::placing::port::Broker,
     checker: &'a dyn Checker,
+    critic: &'a dyn Critic,
     skills: Arc<Skills>,
     sessions: SessionTables<'a>,
     tools: Vec<Tool>,
@@ -65,6 +69,7 @@ impl<'a> TaskTools<'a> {
             batches,
             broker,
             checker,
+            critic,
             skills,
             sessions,
         } = backend;
@@ -95,7 +100,8 @@ impl<'a> TaskTools<'a> {
             Tool::new(
                 "set_criteria",
                 "Says what decides the purchase, in place of what did before: the limits, the wishes with their \
-                 weights and scales, how prices are read, and how good is good enough.",
+                 weights and scales, how prices are read, and how good is good enough. A sceptic reads it against \
+                 all they said, and you are told what it leaves out.",
                 SetCriteriaIn::schema(),
             ),
             Tool::new(
@@ -108,13 +114,14 @@ impl<'a> TaskTools<'a> {
             Tool::new(
                 "rank_offers",
                 "Judges every offer found by the criteria: the leading twelve with what each scores on, what keeps the \
-                 rest out, what nobody says of the kinds in front, and which wishes the lead rests on.",
+                 rest out, which kinds may lead yet once they are looked up, and what the lead rests on.",
                 RankOffersIn::schema(),
             ),
             Tool::new(
                 "check_finalists",
                 "Has the leading offers read whole by a sceptical reader, who corrects what is believed of them by \
-                 their own words, and ranks them anew. Those read before are not read again.",
+                 their own words, and ranks them anew. Those read before are not read again. The criteria are read \
+                 again as well, beside what leads by them.",
                 json!({ "type": "object", "properties": {}, "additionalProperties": false }),
             ),
             Tool::new(
@@ -152,13 +159,14 @@ impl<'a> TaskTools<'a> {
                 SkillIn::schema(),
             ),
         ];
-        let server_tools = vec![ServerTool::web_search(10), ServerTool::web_fetch(6)];
+        let server_tools = vec![ServerTool::web_search(20), ServerTool::web_fetch(12)];
 
         Self {
             tables,
             batches,
             broker,
             checker,
+            critic,
             skills,
             sessions,
             tools,
@@ -207,6 +215,8 @@ enum ToolError {
     Text(String),
     #[error("{0}")]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Criteria(#[from] ReadCriteriaError),
     #[error("{0}")]
     Plan(#[from] shopper_actions::tasks::plan::PlanError),
     #[error("{0}")]
@@ -234,7 +244,13 @@ enum ToolError {
 }
 
 impl TaskTurnTools<'_> {
-    async fn run(&self, call: &ToolCall, now: OffsetDateTime) -> Result<String, ToolError> {
+    // near the end of its budget what is still open is told with the advice rather than settled
+    async fn run(
+        &self,
+        call: &ToolCall,
+        is_due: bool,
+        now: OffsetDateTime,
+    ) -> Result<String, ToolError> {
         let input = call.input().get();
         let tables = self.tools.tables;
         let batches = self.tools.batches;
@@ -291,7 +307,11 @@ impl TaskTurnTools<'_> {
             }
             "set_criteria" => {
                 let set = serde_json::from_str::<SetCriteriaIn>(input)?;
-                Ok(SetCriteria::new(tables, batches).run(self.task, set.criteria()?).await?)
+                Ok(
+                    SetCriteria::new(tables, self.tools.sessions, self.tools.critic, batches)
+                        .run(self.task, set.criteria()?)
+                        .await?,
+                )
             }
             "note_kind" => {
                 let note = serde_json::from_str::<NoteKindIn>(input)?;
@@ -304,15 +324,19 @@ impl TaskTurnTools<'_> {
                 Ok(RankOffers::new(tables).run(self.task, &rank.explain()).await?)
             }
             "check_finalists" => {
-                Ok(
-                    CheckFinalists::new(tables, self.tools.broker, self.tools.checker, batches)
-                        .run(self.task, now)
-                        .await?,
-                )
+                let check = CheckFinalists::new(
+                    tables,
+                    self.tools.sessions,
+                    self.tools.broker,
+                    self.tools.checker,
+                    self.tools.critic,
+                    batches,
+                );
+                Ok(check.run(self.task, now).await?)
             }
             "advise" => {
                 let advise = serde_json::from_str::<AdviseIn>(input)?;
-                Advise::new(tables, batches).run(self.task, &advise.draft(), now).await?;
+                Advise::new(tables, batches).run(self.task, &advise.draft(), is_due, now).await?;
                 Ok("Advised: the chat agent is told.".to_owned())
             }
             "ask_around" => {
@@ -376,7 +400,8 @@ impl Toolbox for TaskTurnTools<'_> {
             return ToolOutcome::Failed(spent);
         }
 
-        match self.run(call, now).await {
+        let is_due = budget.is_nearly_over(now);
+        match self.run(call, is_due, now).await {
             Ok(answer) if Budget::is_report(call.name()) => {
                 budget.reported();
                 ToolOutcome::Done(answer)

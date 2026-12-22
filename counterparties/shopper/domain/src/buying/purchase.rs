@@ -4,6 +4,8 @@ use crate::buying::dossier::Dossier;
 use crate::buying::fair_price::FairPrices;
 use crate::buying::kind::Kind;
 use crate::buying::offer::Currency;
+use crate::buying::omission::Omission;
+use crate::buying::prospects::Prospects;
 use crate::buying::ranking::Ranking;
 use crate::listing::Listing;
 use crate::task::TaskId;
@@ -18,6 +20,8 @@ pub struct Undecided;
 pub struct Purchase {
     task: TaskId,
     criteria: Option<Criteria>,
+    // what a sceptical reader of the criteria found their person's words to ask for beside them
+    omissions: Vec<Omission>,
     version: u32,
 }
 
@@ -26,21 +30,29 @@ impl Purchase {
         Self {
             task,
             criteria: None,
+            omissions: Vec::new(),
             version: 1,
         }
     }
 
-    pub fn restored(task: TaskId, criteria: Option<Criteria>, version: u32) -> Self {
+    pub fn restored(
+        task: TaskId,
+        criteria: Option<Criteria>,
+        omissions: Vec<Omission>,
+        version: u32,
+    ) -> Self {
         Self {
             task,
             criteria,
+            omissions,
             version,
         }
     }
 
-    pub fn decided_by(self, criteria: Criteria) -> Self {
+    pub fn decided_by(self, criteria: Criteria, omissions: Vec<Omission>) -> Self {
         Self {
             criteria: Some(criteria),
+            omissions,
             version: self.version + 1,
             ..self
         }
@@ -83,12 +95,31 @@ impl Purchase {
         Ok(Ranking::new(dossiers, criteria))
     }
 
+    pub fn prospects(
+        &self,
+        ranking: &Ranking,
+        dossiers: &[Dossier],
+    ) -> Result<Prospects, Undecided> {
+        let criteria = self.criteria.as_ref().ok_or(Undecided)?;
+
+        Ok(Prospects::new(ranking, dossiers, criteria))
+    }
+
     pub fn task(&self) -> TaskId {
         self.task
     }
 
     pub fn criteria(&self) -> Option<&Criteria> {
         self.criteria.as_ref()
+    }
+
+    // those the criteria neither weigh nor set aside
+    pub fn omissions(&self) -> Vec<&Omission> {
+        let settles = |omission: &Omission| {
+            self.criteria.as_ref().is_some_and(|criteria| criteria.settles(omission))
+        };
+
+        self.omissions.iter().filter(|omission| !settles(omission)).collect()
     }
 
     pub fn version(&self) -> u32 {
