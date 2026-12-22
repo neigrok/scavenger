@@ -12,6 +12,7 @@ testing = ["counterparty/testing", "operator/testing"]
 async-trait.workspace = true
 counterparty.workspace = true
 counterparty-domain.workspace = true
+order-content.workspace = true
 operator.workspace = true
 telegram-domain.workspace = true
 thiserror.workspace = true

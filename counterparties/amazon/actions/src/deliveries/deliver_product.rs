@@ -4,6 +4,7 @@ use amazon_domain::told::Told;
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
 use counterparty::taking::courier::{self, Courier, Parcel};
 use futures_util::future::join_all;
+use order_content::offer::{OfferPrice, OfferSheet};
 use serde_json::json;
 use time::OffsetDateTime;
 use tracing::warn;
@@ -95,10 +96,25 @@ impl<'a> DeliverProduct<'a> {
             "application/json",
             record.to_string().into_bytes(),
         );
+
+        let said = |name: &str| page.details().get(name).map(String::as_str);
+        let price = OfferPrice::new(&shown.price().amount(), "AED");
+        let sheet = OfferSheet::new(Some(price))
+            .with_text("seller_type", Some("shop"))
+            .with_text("seller", said("Sold by"))
+            .with_rating(said("Rating"))
+            .with_details(page.details());
+        let offer = File::new(
+            OfferSheet::FILE,
+            "application/json",
+            sheet.json().into_bytes(),
+        );
+
         let envelope = Envelope::new(now, &shown.headline())
             .with_url(&shown.asin().url())
             .with_reference(shown.asin().as_str());
-        let mut parcel = Parcel::new(envelope).with_file(record, "record");
+        let mut parcel =
+            Parcel::new(envelope).with_file(record, "record").with_file(offer, OfferSheet::ROLE);
 
         let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
         let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
@@ -164,15 +180,17 @@ mod tests {
             .unwrap();
 
         let uploads = broker.uploads.lock().await;
-        let photos = uploads[1..]
+        let photos = uploads[2..]
             .iter()
             .map(|(_, _, file)| (file.name(), String::from_utf8_lossy(file.bytes())))
             .collect::<Vec<_>>();
         let record: Value = serde_json::from_slice(uploads[0].2.bytes()).unwrap();
+        let offer: Value = serde_json::from_slice(uploads[1].2.bytes()).unwrap();
         let envelope = Envelope::new(now, "Big white floor lamp, 149.95 AED")
             .with_url("https://www.amazon.ae/dp/B000000001")
             .with_reference("B000000001")
             .with_role("product.json", "record")
+            .with_role("offer.json", "offer")
             .with_role("photo-1.jpg", "photo")
             .with_role("photo-2.jpg", "photo")
             .with_role("photo-3.jpg", "photo");
@@ -208,6 +226,13 @@ mod tests {
                     "https://images.example.com/4.jpg",
                     "https://images.example.com/5.jpg"
                 ],
+            })
+        );
+        assert_eq!(
+            offer,
+            json!({
+                "price": { "amount": "149.95", "currency": "AED" },
+                "attributes": { "seller_type": "shop", "seller": "John Doe Lamps", "sold_by": "John Doe Lamps" }
             })
         );
         assert_eq!(

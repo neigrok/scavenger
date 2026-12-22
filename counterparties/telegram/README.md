@@ -146,6 +146,7 @@ delivered once, and again only when an edit changes its price. It carries:
 | file | role |
 |---|---|
 | `message.txt` | `message`: the post's text as written |
+| `offer.json` | `offer`: the price of the one thing it offers, and when it was posted ([offers.md](../../docs/offers.md)) |
 | `photo-1.jpg` … | `photo`: the photos of its album |
 
 and the envelope's title (`Grey corner sofa, 500 AED`), its link (`https://t.me/baraholkadubae/20`) and its

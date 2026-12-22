@@ -88,6 +88,8 @@ slot with:
 - `listing.json`, role `record`: its id, title, price (`price_aed`, and `rent_period`, "a month" or "a year",
   for a rent), url, location, when it was posted, its description, the details the page lists by name, and
   every photo's address;
+- `offer.json`, role `offer`: the same in typed values, by the names every owner knows ([offers.md](../../docs/offers.md)).
+  What the page lists a car has is a flag for each thing, and a business that sells is named, a person isn't;
 - the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
 
 Its envelope's title is the listing's title and price, with its period for a rent, its url the listing's page, its reference the

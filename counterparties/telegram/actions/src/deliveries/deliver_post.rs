@@ -1,5 +1,6 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
 use counterparty::taking::courier::{self, Courier, Parcel};
+use order_content::offer::{OfferPrice, OfferSheet};
 use telegram_domain::delivery::Delivery;
 
 use crate::repositories::{ChatRepository, PostRepository, StoreError};
@@ -24,7 +25,7 @@ pub enum Delivered {
     Moot,
 }
 
-// hands a post to an order as it was written: its text and its album's photos, fetched from Telegram
+// hands a post to an order as it was written: its text, the price it asks, and its album's photos, fetched from Telegram
 pub struct DeliverPost<'a> {
     telegram: &'a dyn Telegram,
     posts: &'a dyn PostRepository,
@@ -84,7 +85,19 @@ impl<'a> DeliverPost<'a> {
         let envelope = Envelope::new(delivery.observed_at(), delivery.title())
             .with_url(delivery.url())
             .with_reference(delivery.reference());
-        let mut parcel = Parcel::new(envelope).with_file(message, "message");
+
+        let price = delivery
+            .price()
+            .map(|price| OfferPrice::new(&price.amount().to_string(), price.currency().code()));
+        let sheet = OfferSheet::new(price)
+            .with_text("posted_on", Some(&delivery.posted_at().date().to_string()));
+        let offer = File::new(
+            OfferSheet::FILE,
+            "application/json",
+            sheet.json().into_bytes(),
+        );
+        let mut parcel =
+            Parcel::new(envelope).with_file(message, "message").with_file(offer, OfferSheet::ROLE);
 
         for photo in photos {
             parcel = parcel.with_photo("image/jpeg", photo.jpeg().to_vec());
@@ -149,7 +162,10 @@ mod tests {
 
         assert_eq!(first, Delivered::Sent(SlotNumber::new(1)));
         assert_eq!(again, Delivered::Held);
-        assert_eq!(uploaded, ["message.txt", "photo-1.jpg", "photo-2.jpg"]);
+        assert_eq!(
+            uploaded,
+            ["message.txt", "offer.json", "photo-1.jpg", "photo-2.jpg"]
+        );
         assert_eq!(envelope.title(), "Grey corner sofa, 500 AED");
         assert_eq!(envelope.url(), Some("https://t.me/fleamarket/20"));
         assert_eq!(envelope.reference(), Some("fleamarket/20"));

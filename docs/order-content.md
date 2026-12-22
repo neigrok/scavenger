@@ -38,4 +38,4 @@ rules an item out; a soft one is a preference.
 }
 ```
 
-A finding's structured description, when a counterparty has one, is a file of its own: see order-broker.md §4.4.1.
+A finding of a thing on offer tells it in typed values, in a file of its own: see [offers.md](offers.md).

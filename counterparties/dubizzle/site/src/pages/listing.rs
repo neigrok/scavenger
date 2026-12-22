@@ -55,14 +55,16 @@ pub fn read(
         Section::Motors | Section::Classifieds => {
             let detail = Detail::read(&value, asked)?;
             let price = detail.asking.dirhams();
+            let page = detail.page(price, Rates::default(), listing.url());
 
-            Ok(Some(detail.page(price, Rates::default(), listing.url())))
+            Ok(Some(page.with_seller(business(&value))))
         }
         Section::RentalCars => {
             let detail = Detail::read(&value, asked)?;
             let rates = detail.rates(asked)?;
+            let page = detail.page(rates.month(), rates, listing.url());
 
-            Ok(Some(detail.page(rates.month(), rates, listing.url())))
+            Ok(Some(page.with_seller(business(&value))))
         }
         Section::PropertyForRent | Section::PropertyForSale => {
             let results: Results = serde_path_to_error::deserialize(value)
@@ -75,6 +77,14 @@ pub fn read(
             Ok(Some(hit.page(listing.url())))
         }
     }
+}
+
+// the business that put the listing up; a person who sells their own thing isn't told by name
+fn business(value: &Value) -> Option<&str> {
+    let lister = &value["lister"];
+
+    lister["is_agent"].as_bool().filter(|is_agent| *is_agent)?;
+    lister["name"].as_str().map(str::trim).filter(|name| !name.is_empty())
 }
 
 #[derive(Deserialize)]
@@ -464,6 +474,30 @@ mod tests {
                 "https://dbz-images.dubizzle.com/images/2.jpg?impolicy=dpc"
             ]
         );
+    }
+
+    #[test]
+    fn a_business_that_sells_is_named_and_a_person_is_not() {
+        let sold_by = |lister: Value| {
+            let listing = json!({
+                "uuid": "101",
+                "name": "Toyota Corolla",
+                "price": {"raw": "19500.00", "formatted": "19,500", "currency": "AED"}
+            });
+            let answered = json!({"listing": listing, "lister": lister}).to_string();
+            let response = Response::new(200, "application/json", answered.into_bytes());
+            let page = read(Section::Motors, &car(), &response, "listing").unwrap().unwrap();
+
+            page.seller().map(str::to_owned)
+        };
+
+        let sellers = [
+            sold_by(json!({"name": "Big Cars", "is_agent": true})),
+            sold_by(json!({"name": "John Doe", "is_agent": false})),
+            sold_by(Value::Null),
+        ];
+
+        assert_eq!(sellers, [Some("Big Cars".to_owned()), None, None]);
     }
 
     #[test]

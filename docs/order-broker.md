@@ -320,6 +320,9 @@ clean fields) may upload it as one more file, with role `body`. The convention i
 never reads it. Counterparties don't map data they don't already have in structured form: the files as found are
 the source of truth.
 
+One more file is for owners that compare what they are brought: `offer.json`, role `offer`, which every counterparty of
+things on offer writes the same way ([offers.md](offers.md)).
+
 ### 4.5 Files are kept by the broker, forever
 
 Files are stored in the broker because source URLs expire or sit behind the source's own access rules, while

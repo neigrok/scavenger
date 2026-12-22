@@ -3,11 +3,13 @@ use counterparty::taking::courier::{self, Courier, Parcel};
 use dubizzle_domain::listing::{Aed, Listing};
 use dubizzle_domain::search::Search;
 use futures_util::future::join_all;
+use order_content::offer::OfferSheet;
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tracing::warn;
 
+use crate::deliveries::offer_sheet::offer_sheet;
 use crate::site::{Site, SiteError};
 
 // a delivery carries this many photos at most: the listing's page holds the rest
@@ -30,7 +32,7 @@ pub enum Delivered {
     Moot,
 }
 
-// hands a listing to an order as its page shows it now: its record, and its first photos
+// hands a listing to an order as its page shows it now: its record, the offer it makes, and its first photos
 pub struct DeliverListing<'a> {
     site: &'a dyn Site,
 }
@@ -88,9 +90,16 @@ impl<'a> DeliverListing<'a> {
             "application/json",
             record.to_string().into_bytes(),
         );
+        let sheet = offer_sheet(search.section(), &page, now);
+        let offer = File::new(
+            OfferSheet::FILE,
+            "application/json",
+            sheet.json().into_bytes(),
+        );
         let envelope =
             Envelope::new(now, &title).with_url(shown.url()).with_reference(shown.id().as_str());
-        let mut parcel = Parcel::new(envelope).with_file(record, "record");
+        let mut parcel =
+            Parcel::new(envelope).with_file(record, "record").with_file(offer, OfferSheet::ROLE);
 
         let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
         let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
@@ -165,7 +174,7 @@ mod tests {
             .lock()
             .await
             .iter()
-            .skip(1)
+            .skip(2)
             .map(|(_, _, file)| {
                 (
                     file.name().to_owned(),
@@ -177,6 +186,7 @@ mod tests {
             .with_url("https://uae.dubizzle.com/classified/101")
             .with_reference("101")
             .with_role("listing.json", "record")
+            .with_role("offer.json", "offer")
             .with_role("photo-1.jpg", "photo")
             .with_role("photo-2.jpg", "photo")
             .with_role("photo-3.jpg", "photo");
@@ -234,7 +244,8 @@ mod tests {
         let envelope = Envelope::new(now, "Toyota Corolla 2025 for rent, 2,000 AED a month")
             .with_url("https://uae.dubizzle.com/motors/rental-cars/303")
             .with_reference("303")
-            .with_role("listing.json", "record");
+            .with_role("listing.json", "record")
+            .with_role("offer.json", "offer");
 
         assert_eq!(
             record,

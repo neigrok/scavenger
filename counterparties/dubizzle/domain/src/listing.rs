@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use time::OffsetDateTime;
+use time::{Date, Month, OffsetDateTime};
 
 // Dubizzle's own id for a listing, as its pages show it
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -152,6 +152,21 @@ impl Listing {
         self.posted_at
     }
 
+    // the day it was first put up, which its address keeps when it is put up again: …/yaris/2026/11/18/…
+    pub fn first_posted_on(&self) -> Option<Date> {
+        let parts = self.url.split('/').collect::<Vec<_>>();
+
+        parts.windows(3).find_map(|parts| {
+            let [year, month, day] = parts else {
+                return None;
+            };
+            let year = year.parse().ok().filter(|year| (2000..2100).contains(year))?;
+            let month = Month::try_from(month.parse::<u8>().ok()?).ok()?;
+
+            Date::from_calendar_date(year, month, day.parse().ok()?).ok()
+        })
+    }
+
     pub fn particulars(&self) -> &[String] {
         &self.particulars
     }
@@ -173,6 +188,8 @@ pub struct ListingPage {
     description: String,
     details: BTreeMap<String, String>,
     photos: Vec<String>,
+    // the business that sells it; none for a person's own thing
+    seller: Option<String>,
 }
 
 impl ListingPage {
@@ -187,7 +204,19 @@ impl ListingPage {
             description: description.to_owned(),
             details,
             photos,
+            seller: None,
         }
+    }
+
+    pub fn with_seller(self, seller: Option<&str>) -> Self {
+        Self {
+            seller: seller.map(str::to_owned),
+            ..self
+        }
+    }
+
+    pub fn seller(&self) -> Option<&str> {
+        self.seller.as_deref()
     }
 
     pub fn listing(&self) -> &Listing {

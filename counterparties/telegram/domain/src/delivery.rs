@@ -2,6 +2,7 @@ use time::OffsetDateTime;
 
 use crate::ad::{Ad, Item};
 use crate::chat::Chat;
+use crate::money::Price;
 use crate::post::PostId;
 
 // one post handed to an order: delivered once for what it asks, again only when an edit changes a price
@@ -13,6 +14,9 @@ pub struct Delivery {
     url: String,
     reference: String,
     observed_at: OffsetDateTime,
+    posted_at: OffsetDateTime,
+    // of the one thing it brings; none for several, whose prices are each their own
+    price: Option<Price>,
 }
 
 impl Delivery {
@@ -41,6 +45,11 @@ impl Delivery {
             url: chat.post_url(number),
             reference: format!("{}/{number}", chat.username()),
             observed_at: ad.revision(),
+            posted_at: ad.posted_at(),
+            price: match items {
+                [only] => only.price().cloned(),
+                [] | [_, _, ..] => None,
+            },
         }
     }
 
@@ -67,6 +76,14 @@ impl Delivery {
 
     pub fn observed_at(&self) -> OffsetDateTime {
         self.observed_at
+    }
+
+    pub fn posted_at(&self) -> OffsetDateTime {
+        self.posted_at
+    }
+
+    pub fn price(&self) -> Option<&Price> {
+        self.price.as_ref()
     }
 }
 

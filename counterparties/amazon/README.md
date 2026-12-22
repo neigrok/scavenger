@@ -97,6 +97,8 @@ search, is let go. A delivery is a slot with:
 
 - `product.json`, role `record`: its `asin`, `title`, `price` (`amount` and `currency`), `url`, `description`, the
   `details` its page lists by name, and every photo's address;
+- `offer.json`, role `offer`: its price and what its page lists in typed values, by the names every owner knows
+  ([offers.md](../../docs/offers.md));
 - the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
 
 Its envelope's title is the product's title and price, the title cut to the broker's 300 bytes and the price never;

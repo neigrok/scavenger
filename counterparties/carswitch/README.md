@@ -292,11 +292,12 @@ Each ad that passes an order is delivered to it:
    reservations an order already has are its slots' `reservation`s
    (`GET /orders/{id}/slots?holder=carswitch`), read once per order and then kept in memory while it is active.
 3. **Reserve** one slot under that id.
-4. **Upload** two files into it, about 4 KB together:
+4. **Upload** three files into it, about 5 KB together:
    | File | Role | Holds |
    |---|---|---|
    | `car.jsonld` | `body` | the page's schema.org `Car`, exactly as embedded, its photos' addresses included |
    | `record.json` | `record` | the ad's record, below |
+   | `offer.json` | `offer` | what the record says in typed values, by the names every owner knows ([offers.md](../../docs/offers.md)) |
 5. **Ready**, with the envelope: `observed_at` when the page was read, `title` the listing's name and price
    ("Toyota Corolla 2020 1.6, 45,000 AED"), `url` its address, `ref` its listing number.
 
@@ -500,7 +501,7 @@ index/look_through_index.rs  an order against the whole index, and what passes h
 index/walk_site.rs           the daily walk, into a fresh index
 index/check_latest.rs        the latest listings against the index: new ads added
 index/refresh_hot_ads.rs     the hot ads that are due, read again
-deliveries/deliver_ad.rs     its page read, the index told, and its two files handed over if it still passes
+deliveries/deliver_ad.rs     its page read, the index told, and its three files handed over if it still passes
 catalogue/read_catalogue.rs  the landing sitemap and the search page's own body types, read into a catalogue
 ```
 

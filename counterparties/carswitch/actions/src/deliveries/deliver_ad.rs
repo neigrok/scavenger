@@ -4,8 +4,10 @@ use carswitch_domain::index::Refresh;
 use carswitch_domain::query::CarQuery;
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
 use counterparty::taking::courier::{self, Courier, Parcel};
+use order_content::offer::OfferSheet;
 use time::OffsetDateTime;
 
+use crate::deliveries::offer_sheet::offer_sheet;
 use crate::index::SharedIndex;
 use crate::site::{Site, SiteError};
 
@@ -81,7 +83,15 @@ impl<'a> DeliverAd<'a> {
             "application/json",
             page.record().as_bytes().to_vec(),
         );
-        let parcel = Parcel::new(envelope).with_file(car, "body").with_file(record, "record");
+        let offer = File::new(
+            OfferSheet::FILE,
+            "application/json",
+            offer_sheet(&page, now).json().into_bytes(),
+        );
+        let parcel = Parcel::new(envelope)
+            .with_file(car, "body")
+            .with_file(record, "record")
+            .with_file(offer, OfferSheet::ROLE);
 
         match courier.deliver(DeliveryKey::new(page.ad()).value(), &parcel).await? {
             courier::Delivered::Sent(slot) => {
@@ -149,8 +159,10 @@ mod tests {
             [
                 (1, "car.jsonld".to_owned()),
                 (1, "record.json".to_owned()),
+                (1, "offer.json".to_owned()),
                 (2, "car.jsonld".to_owned()),
                 (2, "record.json".to_owned()),
+                (2, "offer.json".to_owned()),
             ]
         );
 
@@ -160,6 +172,7 @@ mod tests {
                 .with_reference("1")
                 .with_role("car.jsonld", "body")
                 .with_role("record.json", "record")
+                .with_role("offer.json", "offer")
         };
 
         assert_eq!(
