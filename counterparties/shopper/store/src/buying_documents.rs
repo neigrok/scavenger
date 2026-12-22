@@ -5,7 +5,7 @@ use shopper_domain::buying::advice::{Advice, Advised, Verdict};
 use shopper_domain::buying::check::Correction;
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
+    Comparison, Concern, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
 };
 use shopper_domain::buying::dossier::{Known, Origin};
 use shopper_domain::buying::kind::{KindFact, KindName, Source};
@@ -158,6 +158,7 @@ enum ScaleDocument {
 
 #[derive(Serialize, Deserialize)]
 struct WishDocument {
+    concern: String,
     variable: String,
     weight: u32,
     scale: ScaleDocument,
@@ -186,6 +187,7 @@ impl From<&Criteria> for CriteriaDocument {
             why: limit.why().to_owned(),
         });
         let wishes = criteria.wishes().iter().map(|wish| WishDocument {
+            concern: wish.concern().name().to_owned(),
             variable: wish.variable().to_string(),
             weight: wish.weight(),
             scale: match wish.scale() {
@@ -235,6 +237,7 @@ impl TryFrom<CriteriaDocument> for Criteria {
         let limits = document.limits.into_iter();
         let limits = limits.map(|limit| Limit::new(Condition::from(limit.condition), &limit.why));
         let wishes = document.wishes.into_iter().map(|wish| {
+            let concern = Concern::named(&wish.concern)?;
             let scale = match wish.scale {
                 ScaleDocument::Even { nothing, full } => Scale::Even {
                     nothing: Number::new(nothing),
@@ -249,8 +252,16 @@ impl TryFrom<CriteriaDocument> for Criteria {
                 }
             };
 
-            Wish::new(Variable::new(&wish.variable), wish.weight, scale, &wish.why)
+            Ok(Wish::new(
+                concern,
+                Variable::new(&wish.variable),
+                wish.weight,
+                scale,
+                &wish.why,
+            ))
         });
+        let wishes = wishes.collect::<Result<Vec<_>, CriteriaError>>()?;
+
         let drivers = document.drivers.iter().map(|(name, in_a_year)| {
             PriceDriver::new(Variable::new(name), Number::new(*in_a_year))
         });
@@ -261,7 +272,7 @@ impl TryFrom<CriteriaDocument> for Criteria {
         let criteria = Criteria::new(
             Currency::new(&document.currency),
             limits.collect(),
-            wishes.collect(),
+            wishes,
             Comparison::new(variables(document.alike), drivers.collect()),
             variables(document.yearly_costs),
             Number::new(document.held_years),
@@ -449,6 +460,7 @@ struct AdvisedDocument {
     unsaid: Vec<ConditionDocument>,
     doubts: Vec<String>,
     is_checked: bool,
+    only_if: Vec<String>,
 }
 
 impl From<&Advised> for AdvisedDocument {
@@ -474,6 +486,7 @@ impl From<&Advised> for AdvisedDocument {
             unsaid: place.unsaid().iter().map(ConditionDocument::from).collect(),
             doubts: place.doubts().to_vec(),
             is_checked: place.is_checked(),
+            only_if: offer.only_if().iter().map(ToString::to_string).collect(),
         }
     }
 }
@@ -505,6 +518,7 @@ impl From<AdvisedDocument> for Advised {
             document.loss_a_year.map(Money::from),
             document.cost_a_year.map(Money::from),
             place,
+            document.only_if.iter().map(|variable| Variable::new(variable)).collect(),
         )
     }
 }
@@ -526,6 +540,8 @@ pub struct AdviceDocument {
     words: String,
     verdict: VerdictDocument,
     bar: u32,
+    // each concern, and its share of the decision
+    judged_by: Vec<(String, u32)>,
     seen: usize,
     kept_out: Vec<(String, usize)>,
     unfinished: Vec<String>,
@@ -535,6 +551,8 @@ pub struct AdviceDocument {
 impl From<&Advice> for AdviceDocument {
     fn from(advice: &Advice) -> Self {
         let boxed = |offer: &Advised| Box::new(AdvisedDocument::from(offer));
+        let judged_by = advice.judged_by().iter();
+        let judged_by = judged_by.map(|(concern, share)| (concern.name().to_owned(), *share));
 
         Self {
             words: advice.words().to_owned(),
@@ -548,6 +566,7 @@ impl From<&Advice> for AdviceDocument {
                 },
             },
             bar: advice.bar().value(),
+            judged_by: judged_by.collect(),
             seen: advice.seen(),
             kept_out: advice.kept_out().to_vec(),
             unfinished: advice.unfinished().to_vec(),
@@ -556,8 +575,12 @@ impl From<&Advice> for AdviceDocument {
     }
 }
 
-impl From<AdviceDocument> for Advice {
-    fn from(document: AdviceDocument) -> Self {
+impl TryFrom<AdviceDocument> for Advice {
+    type Error = CriteriaError;
+
+    fn try_from(document: AdviceDocument) -> Result<Self, CriteriaError> {
+        let judged_by = document.judged_by.iter();
+        let judged_by = judged_by.map(|(name, share)| Ok((Concern::named(name)?, *share)));
         let verdict = match document.verdict {
             VerdictDocument::Take { lead, runner_up } => Verdict::Take {
                 lead: Advised::from(*lead),
@@ -568,14 +591,15 @@ impl From<AdviceDocument> for Advice {
             },
         };
 
-        Advice::restored(
+        Ok(Advice::restored(
             &document.words,
             verdict,
             Score::new(document.bar),
+            judged_by.collect::<Result<Vec<_>, _>>()?,
             document.seen,
             document.kept_out,
             document.unfinished,
             document.left_open,
-        )
+        ))
     }
 }

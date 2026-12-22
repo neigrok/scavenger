@@ -34,6 +34,9 @@ every offer found and again whenever either changes.
 - **Criteria** are limits, which rule an offer out, and wishes, each a variable with a weight and a scale. They say as
   well which offers' prices are read against each other, what moves a price among those, how long the thing is kept, and
   from what score an offer is good enough: the bar.
+- **Concerns** are what can go wrong with anything bought, whatever it is: harm, failure, fit, cost, parting and past.
+  Every wish answers one of them, and criteria that leave one with neither a wish nor a reason are refused. What share
+  of the decision each was is told with the advice.
 - **Omissions** are what the person's words ask for that the criteria don't weigh. A sceptic who sees only those words,
   the criteria and what leads by them names each with a quote of theirs: once as the criteria are written, once more
   beside the finalists, and again only when the person has told more. Each stays open until it is weighed, or set aside
@@ -53,7 +56,7 @@ every offer found and again whenever either changes.
   facts, each by a quote that must be in the ad, and raises doubts; the ranking follows. The first three must have been
   read before anything is advised.
 - **Advice** is one offer and at most one beside it, both past the bar, or that nothing is good enough yet with the one
-  that comes nearest. It waits until no omission and no contender is open; near the end of the task's time it goes out
+  that comes nearest. An offer short of the bar only by one or two things its seller can say is advised on that condition. It waits until no omission and no contender is open; near the end of the task's time it goes out
   all the same, and says what was left open. The agent's names for them are held to the ranking, and the figures are the shopper's own.
 - **What they say against an offer** changes the criteria or a fact, and everything is ranked anew.
 
@@ -119,6 +122,7 @@ every offer found and again whenever either changes.
 - **Purchase**: what a task that buys decides by: its criteria.
 - **Variable**: what is measured or said of an offer, by one name wherever it comes from.
 - **Dossier**: all that is known of one offer, and whose word each thing is.
+- **Concern**: one of six questions every purchase has to answer.
 - **Contender**: a kind that may lead yet, once what nobody has looked up of it is known.
 - **Omission**: something the person's words ask for that nothing weighs.
 - **Report**: what a task tells the chat agent: words or advice.

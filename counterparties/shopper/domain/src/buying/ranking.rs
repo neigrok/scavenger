@@ -85,6 +85,8 @@ impl Place {
     // an offer that may yet turn out to be out is held back by this many points for each thing it has to be and doesn't
     // say it is
     const HELD_BACK: f64 = 5.0;
+    // an offer that needs more than this said well of it is a hope, not an advice
+    const MOST_ASKED: usize = 2;
 
     pub fn restored(
         listing: ListingNumber,
@@ -136,6 +138,30 @@ impl Place {
 
     pub fn score(&self) -> Score {
         Score::new(self.points().round() as u32)
+    }
+
+    // what its seller has still to say well of for it to clear the bar, the weightiest first: nothing when it clears it as
+    // it is, and none when what they can say wouldn't do
+    pub fn short_of(&self, bar: Score, sellers_say: &[Variable]) -> Option<Vec<Variable>> {
+        if self.score() >= bar {
+            return Some(Vec::new());
+        }
+
+        let is_open = |part: &&Part| part.known.is_none() && sellers_say.contains(&part.variable);
+        let mut open = self.parts.iter().filter(is_open).collect::<Vec<_>>();
+        open.sort_by_key(|part| Reverse(part.weight));
+
+        let mut asked = Vec::new();
+        let mut worths = BTreeMap::new();
+        for part in open.into_iter().take(Self::MOST_ASKED) {
+            asked.push(part.variable.clone());
+            worths.insert(part.variable.clone(), Some(Score::new(100)));
+            if self.supposing(&worths).score() >= bar {
+                return Some(asked);
+            }
+        }
+
+        None
     }
 
     pub fn listing(&self) -> ListingNumber {
@@ -398,7 +424,8 @@ mod tests {
 
     use super::*;
     use crate::buying::condition::Test;
-    use crate::buying::criteria::{Comparison, Limit, Scale};
+    use crate::buying::criteria::{Comparison, Concern, Limit, Scale};
+    use crate::buying::dossier::Origin;
     use crate::buying::offer::{Currency, Money, Offer};
     use crate::buying::value::Number;
     use crate::listing::{FindingPlace, ItemId, Listing};
@@ -424,6 +451,7 @@ mod tests {
             ],
             vec![
                 Wish::new(
+                    Concern::Fit,
                     Variable::new("price"),
                     1,
                     Scale::Even {
@@ -433,6 +461,7 @@ mod tests {
                     "",
                 ),
                 Wish::new(
+                    Concern::Fit,
                     Variable::new("width"),
                     3,
                     Scale::Even {
@@ -527,6 +556,45 @@ mod tests {
             [
                 ("washable", &[ListingNumber::new(4)][..]),
                 ("width", &[ListingNumber::new(5)][..]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_offer_is_short_of_the_bar_by_the_weightiest_things_its_seller_has_not_said() {
+        let part = |name: &str, weight: u32, worth: Option<u32>| {
+            let known = worth.map(|_| Known::new(Value::Flag(true), Origin::Offer));
+
+            Part::restored(Variable::new(name), weight, known, worth.map(Score::new))
+        };
+        let place = Place::restored(
+            ListingNumber::new(1),
+            vec![
+                part("softness", 60, Some(80)),
+                part("smells", 10, None),
+                part("washed", 20, None),
+                part("fire_safe", 10, None),
+            ],
+            Vec::new(),
+            Vec::new(),
+            true,
+        );
+        let sellers_say = ["smells", "washed"].map(Variable::new);
+
+        let short_of = [50, 70, 80, 90].map(|bar| {
+            let asked = place.short_of(Score::new(bar), &sellers_say)?;
+
+            Some(asked.iter().map(ToString::to_string).collect::<Vec<_>>())
+        });
+
+        let named = |names: &[&str]| Some(names.iter().map(ToString::to_string).collect());
+        assert_eq!(
+            short_of,
+            [
+                named(&[]),
+                named(&["washed"]),
+                named(&["washed", "smells"]),
+                None
             ]
         );
     }

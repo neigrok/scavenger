@@ -230,6 +230,14 @@ pub fn advised_page(
         }
     });
 
+    let only_if = offer.only_if().iter().map(plain_name).collect::<Vec<_>>();
+    let only_if = (!only_if.is_empty()).then(|| {
+        Block::plain(&format!(
+            "Only if the seller can show a good answer on: {}",
+            only_if.join(", ")
+        ))
+    });
+
     let speaks_for = Block::plain(&format!("+ {}", offer.speaks_for()));
     let speaks_against =
         offer.speaks_against().map(|against| Block::plain(&format!("− {against}")));
@@ -253,6 +261,11 @@ pub fn advised_page(
         ));
     }
 
+    let judged_by = advice.judged_by().iter();
+    let judged_by = judged_by.map(|(concern, share)| format!("{} {share}%", concern.name()));
+    let judged_by = judged_by.collect::<Vec<_>>().join(", ");
+    let judged_by = is_last.then(|| Block::plain(&format!("What counted: {judged_by}")));
+
     let left_open = (is_last && !advice.left_open().is_empty()).then(|| {
         let left_open = advice.left_open().join("; ").replace('_', " ");
         Block::plain(&format!("Not taken into account: {left_open}"))
@@ -272,10 +285,12 @@ pub fn advised_page(
         .chain([Block::plain(&format!("{role}: {} · {price}", offer.name()))])
         .chain(figures)
         .chain([Block::plain(&score)])
+        .chain(only_if)
         .chain(parts)
         .chain([speaks_for])
         .chain(speaks_against)
         .chain(to_ask)
+        .chain(judged_by)
         .chain(left_open)
         .chain(is_last.then(|| Block::plain(&seen)))
         .chain([Block::Buttons(buttons)])

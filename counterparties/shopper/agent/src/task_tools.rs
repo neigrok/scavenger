@@ -9,11 +9,10 @@ use shopper_actions::purchases::checker::Checker;
 use shopper_actions::purchases::critic::Critic;
 use shopper_actions::purchases::note_kind::{NoteKind, NoteKindError};
 use shopper_actions::purchases::rank_offers::{RankOffers, RankOffersError};
-use shopper_actions::purchases::read_criteria::ReadCriteriaError;
 use shopper_actions::purchases::read_offer::{ReadOffer, ReadOfferError};
 use shopper_actions::purchases::read_offers::ReadOffers;
 use shopper_actions::purchases::read_variables::ReadVariables;
-use shopper_actions::purchases::set_criteria::SetCriteria;
+use shopper_actions::purchases::set_criteria::{SetCriteria, SetCriteriaError};
 use shopper_actions::repositories::{Batches, StoreError};
 use shopper_actions::searches::place_search::PlaceSearch;
 use shopper_actions::searches::read_reports::ReadReports;
@@ -216,7 +215,7 @@ enum ToolError {
     #[error("{0}")]
     Store(#[from] StoreError),
     #[error(transparent)]
-    Criteria(#[from] ReadCriteriaError),
+    Criteria(#[from] SetCriteriaError),
     #[error("{0}")]
     Plan(#[from] shopper_actions::tasks::plan::PlanError),
     #[error("{0}")]

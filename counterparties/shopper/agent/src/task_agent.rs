@@ -202,7 +202,7 @@ mod tests {
                 "c2",
                 "set_criteria",
                 raw(
-                    r#"{"currency":"AED","limits":[],"wishes":[{"variable":"price","weight":10,"nothing":80000,"full":40000,"why":"to spend less"}],"alike":["kind"],"price_drivers":[],"yearly_costs":[],"held_years":1,"bar":50}"#,
+                    r#"{"currency":"AED","limits":[],"wishes":[{"concern":"cost","variable":"price","weight":10,"nothing":80000,"full":40000,"why":"to spend less"}],"alike":["kind"],"price_drivers":[],"yearly_costs":[],"held_years":1,"bar":50,"set_aside":[{"variable":"harm","why":"-"},{"variable":"failure","why":"-"},{"variable":"fit","why":"-"},{"variable":"parting","why":"-"},{"variable":"past","why":"-"}]}"#,
                 ),
             ),
             ToolCall::new("c3", "check_finalists", raw("{}")),

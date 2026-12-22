@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::{CommitError, StoreError, TaskReportRepository};
 use shopper_domain::buying::advice::Advice;
+use shopper_domain::buying::criteria::CriteriaError;
 use shopper_domain::task::TaskId;
 use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -56,12 +57,14 @@ impl From<&ReportBody> for ReportBodyDocument {
     }
 }
 
-impl From<ReportBodyDocument> for ReportBody {
-    fn from(document: ReportBodyDocument) -> Self {
+impl TryFrom<ReportBodyDocument> for ReportBody {
+    type Error = CriteriaError;
+
+    fn try_from(document: ReportBodyDocument) -> Result<Self, CriteriaError> {
         match document {
-            ReportBodyDocument::Words(text) => ReportBody::Words(text),
+            ReportBodyDocument::Words(text) => Ok(ReportBody::Words(text)),
             ReportBodyDocument::Advice(advice) => {
-                ReportBody::Advice(Box::new(Advice::from(*advice)))
+                Ok(ReportBody::Advice(Box::new(Advice::try_from(*advice)?)))
             }
         }
     }
@@ -82,11 +85,10 @@ fn report(row: ReportRow) -> Result<TaskReport, StoreError> {
         .map_err(|error| StoreError::new("read a report", &error.to_string()))?;
     let number = u32::try_from(row.number)
         .map_err(|error| StoreError::new("read a report", &error.to_string()))?;
-    Ok(TaskReport::new(
-        task,
-        ReportNumber::new(number),
-        ReportBody::from(body),
-    ))
+    let body = ReportBody::try_from(body)
+        .map_err(|error| StoreError::new("read a report", &error.to_string()))?;
+
+    Ok(TaskReport::new(task, ReportNumber::new(number), body))
 }
 
 #[async_trait]

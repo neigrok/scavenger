@@ -1,5 +1,5 @@
-use crate::buying::criteria::{Criteria, Score};
-use crate::buying::dossier::Dossier;
+use crate::buying::criteria::{Concern, Criteria, Score, Wish};
+use crate::buying::dossier::{Dossier, Known, Origin};
 use crate::buying::offer::Money;
 use crate::buying::prospects::{Contender, Prospects};
 use crate::buying::purchase::{Purchase, Undecided};
@@ -39,6 +39,8 @@ pub struct Advised {
     cost_a_year: Option<Money>,
     score: Score,
     place: Place,
+    // what its seller has to say well of first: without it, it isn't good enough
+    only_if: Vec<Variable>,
 }
 
 impl Advised {
@@ -47,6 +49,7 @@ impl Advised {
         place: &Place,
         dossier: &Dossier,
         criteria: &Criteria,
+        only_if: Vec<Variable>,
     ) -> Self {
         let money = |variable: &str| {
             let amount = dossier.value(&Variable::new(variable)).and_then(Value::as_number)?;
@@ -64,6 +67,7 @@ impl Advised {
             cost_a_year: money(Variable::COST_A_YEAR),
             score: place.score(),
             place: place.clone(),
+            only_if,
         }
     }
 
@@ -77,6 +81,7 @@ impl Advised {
         loss_a_year: Option<Money>,
         cost_a_year: Option<Money>,
         place: Place,
+        only_if: Vec<Variable>,
     ) -> Self {
         Self {
             name: name.to_owned(),
@@ -88,6 +93,7 @@ impl Advised {
             cost_a_year,
             score: place.score(),
             place,
+            only_if,
         }
     }
 
@@ -129,6 +135,10 @@ impl Advised {
 
     pub fn place(&self) -> &Place {
         &self.place
+    }
+
+    pub fn only_if(&self) -> &[Variable] {
+        &self.only_if
     }
 }
 
@@ -187,6 +197,17 @@ pub enum AdviceError {
         bar: Score,
     },
     #[error(
+        "#{} leads with {}, short of the bar of {} only by what its seller can say: {asked}. Advise it as the lead, and say \
+         first in speaks_against what to ask them",
+        .lead.value(), .score.value(), .bar.value()
+    )]
+    ClearsOnceSaid {
+        lead: ListingNumber,
+        score: Score,
+        bar: Score,
+        asked: String,
+    },
+    #[error(
         "nothing clears the bar of {}: #{} comes nearest with {}. Advise with no lead, and it as the nearest",
         .bar.value(), .nearest.value(), .score.value()
     )]
@@ -214,6 +235,8 @@ pub struct Advice {
     words: String,
     verdict: Verdict,
     bar: Score,
+    // how much of the decision each concern was, of 100
+    judged_by: Vec<(Concern, u32)>,
     // how many offers it was chosen from, and how many of them each limit keeps out
     seen: usize,
     kept_out: Vec<(String, usize)>,
@@ -246,27 +269,50 @@ impl Advice {
             return Err(AdviceError::Unchecked(place.listing()));
         }
 
-        let advised = |draft: &AdvisedDraft, place: &Place, role: &'static str| {
-            if draft.listing != place.listing() {
-                return Err(AdviceError::Another {
-                    role,
-                    given: draft.listing,
-                    ranked: place.listing(),
-                });
-            }
-            let dossier = dossiers.iter().find(|dossier| dossier.listing() == place.listing());
-            let dossier = dossier.ok_or(AdviceError::Unchecked(place.listing()))?;
+        // a wish some offer answers for itself and nobody says of a whole kind
+        let sellers_say = criteria.wishes().iter().map(Wish::variable).filter(|variable| {
+            let origins = dossiers
+                .iter()
+                .filter_map(|dossier| dossier.known().get(*variable).map(Known::origin));
+            let is_of_kinds = dossiers.iter().any(|dossier| dossier.is_unfound(variable))
+                || origins.clone().any(|origin| matches!(origin, Origin::Kind { .. }));
+            let is_of_offers = origins
+                .clone()
+                .any(|origin| matches!(origin, Origin::Offer | Origin::Check { .. }));
 
-            Ok(Advised::new(draft, place, dossier, criteria))
-        };
+            is_of_offers && !is_of_kinds
+        });
+        let sellers_say = sellers_say.cloned().collect::<Vec<_>>();
 
-        let clearing = ranked.iter().filter(|place| place.score() >= bar).collect::<Vec<_>>();
+        let advised =
+            |draft: &AdvisedDraft, place: &Place, only_if: Vec<Variable>, role: &'static str| {
+                if draft.listing != place.listing() {
+                    return Err(AdviceError::Another {
+                        role,
+                        given: draft.listing,
+                        ranked: place.listing(),
+                    });
+                }
+                let dossier = dossiers.iter().find(|dossier| dossier.listing() == place.listing());
+                let dossier = dossier.ok_or(AdviceError::Unchecked(place.listing()))?;
+
+                Ok(Advised::new(draft, place, dossier, criteria, only_if))
+            };
+
+        let clearing = ranked.iter().map_while(|place| {
+            let only_if = place.short_of(bar, &sellers_say)?;
+
+            Some((*place, only_if))
+        });
+        let clearing = clearing.collect::<Vec<_>>();
         let verdict = match (clearing.as_slice(), ranked.first(), &draft.lead) {
-            ([lead, others @ ..], _, Some(named)) => {
-                let lead = advised(named, lead, "in the lead")?;
+            ([(lead, only_if), others @ ..], _, Some(named)) => {
+                let lead = advised(named, lead, only_if.clone(), "in the lead")?;
                 let runner_up = match (others.first(), &draft.runner_up) {
-                    (Some(place), Some(named)) => Some(Box::new(advised(named, place, "next")?)),
-                    (Some(place), None) => {
+                    (Some((place, only_if)), Some(named)) => {
+                        Some(Box::new(advised(named, place, only_if.clone(), "next")?))
+                    }
+                    (Some((place, _)), None) => {
                         return Err(AdviceError::RunnerUpUnnamed(place.listing()));
                     }
                     (None, Some(_)) => return Err(AdviceError::NoRunnerUp),
@@ -275,7 +321,17 @@ impl Advice {
 
                 Verdict::Take { lead, runner_up }
             }
-            ([lead, ..], _, None) => {
+            ([(lead, only_if), ..], _, None) if !only_if.is_empty() => {
+                let asked = only_if.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+                return Err(AdviceError::ClearsOnceSaid {
+                    lead: lead.listing(),
+                    score: lead.score(),
+                    bar,
+                    asked: asked.join(", "),
+                });
+            }
+            ([(lead, _), ..], _, None) => {
                 return Err(AdviceError::Clears {
                     lead: lead.listing(),
                     score: lead.score(),
@@ -291,7 +347,7 @@ impl Advice {
             }
             ([], Some(place), None) => match &draft.nearest {
                 Some(named) => Verdict::NothingYet {
-                    nearest: Some(advised(named, place, "nearest")?),
+                    nearest: Some(advised(named, place, Vec::new(), "nearest")?),
                 },
                 None => return Err(AdviceError::NearestUnnamed(place.listing())),
             },
@@ -309,6 +365,7 @@ impl Advice {
             words: draft.words.trim().to_owned(),
             verdict,
             bar,
+            judged_by: criteria.shares(),
             seen: ranking.places().len() + ranking.excluded().len(),
             kept_out,
             unfinished: coverage.unfinished(),
@@ -354,10 +411,12 @@ impl Advice {
         Ok(set_aside.chain(omissions).chain(unheard).chain(contenders).collect())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn restored(
         words: &str,
         verdict: Verdict,
         bar: Score,
+        judged_by: Vec<(Concern, u32)>,
         seen: usize,
         kept_out: Vec<(String, usize)>,
         unfinished: Vec<String>,
@@ -367,6 +426,7 @@ impl Advice {
             words: words.to_owned(),
             verdict,
             bar,
+            judged_by,
             seen,
             kept_out,
             unfinished,
@@ -416,6 +476,10 @@ impl Advice {
         self.bar
     }
 
+    pub fn judged_by(&self) -> &[(Concern, u32)] {
+        &self.judged_by
+    }
+
     pub fn seen(&self) -> usize {
         self.seen
     }
@@ -446,7 +510,7 @@ mod tests {
 
     use super::*;
     use crate::buying::check::{Check, Checked};
-    use crate::buying::criteria::{Comparison, Scale, Wish};
+    use crate::buying::criteria::{Comparison, Concern, Scale, Wish};
     use crate::buying::offer::{Currency, Offer};
     use crate::buying::purchase::Purchase;
     use crate::buying::value::Number;
@@ -500,7 +564,13 @@ mod tests {
         let criteria = Criteria::new(
             Currency::new("AED"),
             Vec::new(),
-            vec![Wish::new(Variable::new("softness"), 10, scale, "to nap on")],
+            vec![Wish::new(
+                Concern::Fit,
+                Variable::new("softness"),
+                10,
+                scale,
+                "to nap on",
+            )],
             Comparison::default(),
             Vec::new(),
             Number::new(1.0),

@@ -102,7 +102,7 @@ mod tests {
 
     use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
     use shopper_domain::buying::check::{Check, Checked};
-    use shopper_domain::buying::criteria::{Comparison, Criteria, Scale, Score, Wish};
+    use shopper_domain::buying::criteria::{Comparison, Concern, Criteria, Scale, Score, Wish};
     use shopper_domain::buying::offer::{Currency, Offer};
     use shopper_domain::buying::purchase::Purchase;
     use shopper_domain::buying::value::{Number, Value, Variable};
@@ -150,7 +150,13 @@ mod tests {
         let criteria = Criteria::new(
             Currency::new("AED"),
             Vec::new(),
-            vec![Wish::new(Variable::new("softness"), 10, scale, "to nap on")],
+            vec![Wish::new(
+                Concern::Fit,
+                Variable::new("softness"),
+                10,
+                scale,
+                "to nap on",
+            )],
             Comparison::default(),
             Vec::new(),
             Number::new(1.0),

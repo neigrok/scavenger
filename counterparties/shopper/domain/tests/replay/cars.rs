@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, Limit, PriceDriver, Scale, Score, Wish,
+    Comparison, Concern, Criteria, Limit, PriceDriver, Scale, Score, Wish,
 };
 use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
@@ -220,7 +220,7 @@ fn criteria(wishes: Vec<Wish>) -> Criteria {
 }
 
 fn wish(name: &str, weight: u32, scale: Scale) -> Wish {
-    Wish::new(Variable::new(name), weight, scale, "")
+    Wish::new(Concern::Fit, Variable::new(name), weight, scale, "")
 }
 
 fn even(nothing: f64, full: f64) -> Scale {

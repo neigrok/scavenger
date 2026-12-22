@@ -4,7 +4,7 @@ use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
 use shopper_domain::buying::check::{Checked, Correction};
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
+    Comparison, Concern, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
 };
 use shopper_domain::buying::kind::{Kind, KindError, KindFact, KindName, Source};
 use shopper_domain::buying::offer::Currency;
@@ -120,6 +120,7 @@ struct GradeIn {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WishIn {
+    concern: String,
     variable: String,
     weight: u32,
     nothing: Option<f64>,
@@ -145,6 +146,7 @@ impl WishIn {
         };
 
         Ok(Wish::new(
+            Concern::named(&self.concern)?,
             Variable::new(&self.variable),
             self.weight,
             scale,
@@ -186,6 +188,13 @@ impl SetCriteriaIn {
     const BAR: u32 = 70;
 
     pub fn schema() -> Json {
+        let concerns =
+            Concern::ALL.map(|concern| format!("{}: {}?", concern.name(), concern.asks()));
+        let concerns = format!(
+            "The one it answers. Each concern takes a wish, or its own name in set_aside. {}",
+            concerns.join(" ")
+        );
+
         json!({
             "type": "object",
             "properties": {
@@ -209,8 +218,9 @@ impl SetCriteriaIn {
                     "items": {
                         "type": "object",
                         "properties": {
+                            "concern": { "type": "string", "enum": Concern::ALL.map(|concern| concern.name()), "description": concerns },
                             "variable": { "type": "string" },
-                            "weight": { "type": "integer", "description": "1 to 100, beside the other wishes." },
+                            "weight": { "type": "integer", "description": "1 to 100, beside the other wishes: by how much they would regret it, not by how often they named it." },
                             "nothing": { "type": "number", "description": "For a figure: where it is worth nothing. Which of the two is larger says which way is better." },
                             "full": { "type": "number", "description": "For a figure: where it is worth all, and more of it is worth no more." },
                             "grades": {
@@ -225,7 +235,7 @@ impl SetCriteriaIn {
                             },
                             "why": { "type": "string", "description": "What of theirs it stands for, in their language: they read it." }
                         },
-                        "required": ["variable", "weight", "why"],
+                        "required": ["concern", "variable", "weight", "why"],
                         "additionalProperties": false
                     }
                 },
@@ -245,7 +255,7 @@ impl SetCriteriaIn {
                 "bar": { "type": "integer", "description": "The score from which an offer is good enough to advise, 70 unless there is a reason." },
                 "set_aside": {
                     "type": "array",
-                    "description": "What they asked for that you don't weigh, each with the reason: nobody publishes it, or it is the same of all in front. They read it with the advice, so weigh it if it can be.",
+                    "description": "What they asked for that you don't weigh, or a whole concern by its name, each with the reason: nobody publishes it, or it is the same of all in front. They read it with the advice, so weigh it if it can be.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -630,8 +640,8 @@ mod tests {
                 { "condition": { "variable": "torn", "none_of": [true] }, "why": "to be sat on" }
             ],
             "wishes": [
-                { "variable": "price", "weight": 40, "nothing": 3000, "full": 1000, "why": "to spend less" },
-                { "variable": "fabric", "weight": 20, "grades": [{ "value": "linen", "score": 100 }, { "value": 2, "score": 10 }], "why": "it breathes" }
+                { "concern": "cost", "variable": "price", "weight": 40, "nothing": 3000, "full": 1000, "why": "to spend less" },
+                { "concern": "fit", "variable": "fabric", "weight": 20, "grades": [{ "value": "linen", "score": 100 }, { "value": 2, "score": 10 }], "why": "it breathes" }
             ],
             "alike": ["kind"],
             "price_drivers": [{ "variable": "age", "in_a_year": 1 }],
@@ -643,15 +653,17 @@ mod tests {
         assert_eq!(
             criteria.words(),
             "Limits, in AED:\n- width_cm at least 180 (the wall)\n- width_cm at most 220.5 (the wall)\n- torn not yes \
-             (to be sat on)\nWishes:\n- price weighs 40: nothing at 3000, all at 1000 (to spend less)\n- fabric \
-             weighs 20: linen 100, 2 10 (it breathes)\nA year with it costs: what it \
+             (to be sat on)\nWishes:\n- price weighs 40 for cost: nothing at 3000, all at 1000 (to spend \
+             less)\n- fabric weighs 20 for fit: linen 100, 2 10 (it breathes)\nTogether: harm 0%, failure 0%, fit 33%, \
+             cost 67%, parting 0%, past 0%.\nA year with it costs: what it \
              loses + cleaning_a_year.\nSet aside:\n- noise_db (nobody measures it)\nIt is good enough from 70 of 100, \
              and is kept for 2.5 years."
         );
 
         let unscaled = written.replace(r#""nothing": 3000, "#, "");
         let unasked = written.replace(r#", "none_of": [true]"#, "");
-        let refused = [unscaled, unasked].map(|written| {
+        let unconcerned = written.replace(r#""concern": "fit""#, r#""concern": "looks""#);
+        let refused = [unscaled, unasked, unconcerned].map(|written| {
             let read = serde_json::from_str::<SetCriteriaIn>(&written).unwrap().criteria();
             read.unwrap_err().to_string()
         });
@@ -661,7 +673,8 @@ mod tests {
                 "\"price\" has no scale: give nothing and full, the figures it is worth nothing and all at, or grades \
                  for its values",
                 "nothing is asked of \"torn\": give at_least, at_most, one_of or none_of, and more than one of them if \
-                 all must hold"
+                 all must hold",
+                "\"looks\" is no concern: they are harm, failure, fit, cost, parting and past"
             ]
         );
     }

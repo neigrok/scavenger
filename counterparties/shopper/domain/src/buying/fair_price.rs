@@ -299,7 +299,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::buying::criteria::{Comparison, PriceDriver, Scale, Score, Wish};
+    use crate::buying::criteria::{Comparison, Concern, PriceDriver, Scale, Score, Wish};
     use crate::buying::offer::{Currency, Money, Offer};
     use crate::listing::{FindingPlace, ItemId, Listing};
     use crate::search::{CounterpartyId, OrderId};
@@ -313,6 +313,7 @@ mod tests {
             Currency::new("AED"),
             Vec::new(),
             vec![Wish::new(
+                Concern::Fit,
                 km.clone(),
                 1,
                 Scale::Even {

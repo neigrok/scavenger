@@ -12,6 +12,19 @@ use crate::repositories::{Batches, StoreError};
 use crate::sessions::SessionTables;
 use crate::tasks::TaskTables;
 
+#[derive(Debug, thiserror::Error)]
+pub enum SetCriteriaError {
+    #[error(
+        "nothing here answers {0}. Give each a wish on something that can be measured or looked up, or set it aside by its \
+         name with the reason, which they are told"
+    )]
+    Unanswered(String),
+    #[error(transparent)]
+    Reading(#[from] ReadCriteriaError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
 // keeps what decides a purchase, in place of what did before, with what a sceptic finds it to leave out of their words, and
 // says how far the offers found can be judged by it
 pub struct SetCriteria<'a> {
@@ -36,7 +49,15 @@ impl<'a> SetCriteria<'a> {
         }
     }
 
-    pub async fn run(&self, task: TaskId, criteria: Criteria) -> Result<String, ReadCriteriaError> {
+    pub async fn run(&self, task: TaskId, criteria: Criteria) -> Result<String, SetCriteriaError> {
+        let unanswered = criteria.unanswered().into_iter();
+        let unanswered =
+            unanswered.map(|concern| format!("{} ({})", concern.name(), concern.asks()));
+        let unanswered = unanswered.collect::<Vec<_>>();
+        if !unanswered.is_empty() {
+            return Err(SetCriteriaError::Unanswered(unanswered.join(", ")));
+        }
+
         loop {
             let write = match self.tables.bought.purchases.find(task).await? {
                 Some(purchase) => Write::ChangedPurchase(purchase.decided_by(criteria.clone())),

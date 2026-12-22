@@ -217,7 +217,7 @@ mod tests {
     use counterparty::placing::testing::FakeBroker;
     use shopper_domain::buying::check::{Checked, Correction};
     use shopper_domain::buying::condition::{Condition, Test};
-    use shopper_domain::buying::criteria::{Comparison, Limit, Scale, Score, Wish};
+    use shopper_domain::buying::criteria::{Comparison, Concern, Limit, Scale, Score, Wish};
     use shopper_domain::buying::offer::{Currency, Offer};
     use shopper_domain::buying::omission::Omission;
     use shopper_domain::buying::purchase::Purchase;
@@ -280,7 +280,13 @@ mod tests {
         let criteria = Criteria::new(
             Currency::new("AED"),
             vec![Limit::new(not_torn, "to be sat on")],
-            vec![Wish::new(Variable::new("softness"), 10, scale, "to nap on")],
+            vec![Wish::new(
+                Concern::Fit,
+                Variable::new("softness"),
+                10,
+                scale,
+                "to nap on",
+            )],
             Comparison::default(),
             Vec::new(),
             Number::new(1.0),

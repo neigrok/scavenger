@@ -10,7 +10,7 @@ use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
 use shopper_domain::buying::check::{Check, Checked, Correction};
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Criteria, Limit, PriceDriver, Scale, Score, SetAside, Wish,
+    Comparison, Concern, Criteria, Limit, PriceDriver, Scale, Score, SetAside, Wish,
 };
 use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
@@ -44,8 +44,20 @@ fn criteria() -> Criteria {
             "to be sat on",
         )],
         vec![
-            Wish::new(model.clone(), 30, Scale::Graded(grades), "it is softer"),
-            Wish::new(Variable::new("price"), 20, even, "to spend less"),
+            Wish::new(
+                Concern::Fit,
+                model.clone(),
+                30,
+                Scale::Graded(grades),
+                "it is softer",
+            ),
+            Wish::new(
+                Concern::Cost,
+                Variable::new("price"),
+                20,
+                even,
+                "to spend less",
+            ),
         ],
         Comparison::new(
             vec![model],

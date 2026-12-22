@@ -110,6 +110,13 @@ impl TaskReading {
                         reasons => reasons,
                     }
                 ));
+                let judged_by = advice.judged_by().iter();
+                let judged_by =
+                    judged_by.map(|(concern, share)| format!("{} {share}%", concern.name()));
+                out.push_str(&format!(
+                    "\nWhat counted: {}.",
+                    judged_by.collect::<Vec<_>>().join(", ")
+                ));
                 if !advice.left_open().is_empty() {
                     let left_open = advice.left_open().join("; ");
                     out.push_str(&format!("\nNot taken into account: {left_open}."));
@@ -158,10 +165,18 @@ fn advised_words(offer: &Advised) -> String {
         [] => String::new(),
         open => format!(" Still to find out: {}.", open.join("; ")),
     };
+    let only_if = offer.only_if().iter().map(ToString::to_string).collect::<Vec<_>>();
+    let only_if = match only_if.as_slice() {
+        [] => String::new(),
+        only_if => format!(
+            " Only if its seller can show a good answer on: {}.",
+            only_if.join(", ")
+        ),
+    };
     let against = offer.speaks_against().map(|against| format!(" Against it: {against}."));
 
     format!(
-        "#{} \"{}\", {}/100: {figures}. For it: {}.{} It has: {}.{to_find_out}",
+        "#{} \"{}\", {}/100: {figures}.{only_if} For it: {}.{} It has: {}.{to_find_out}",
         offer.listing().value(),
         offer.name(),
         offer.score().value(),

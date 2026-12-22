@@ -92,9 +92,62 @@ impl fmt::Display for Scale {
     }
 }
 
-// what makes one offer better than another, and how much it matters beside the rest
+// what can go wrong with anything that is bought, whatever it is. A purchase is decided once it has an answer to each
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Concern {
+    Harm,
+    Failure,
+    Fit,
+    Cost,
+    Parting,
+    Past,
+}
+
+impl Concern {
+    pub const ALL: [Concern; 6] = [
+        Concern::Harm,
+        Concern::Failure,
+        Concern::Fit,
+        Concern::Cost,
+        Concern::Parting,
+        Concern::Past,
+    ];
+
+    pub fn named(name: &str) -> Result<Self, CriteriaError> {
+        let named = Self::ALL.into_iter().find(|concern| concern.name() == name);
+
+        named.ok_or_else(|| CriteriaError::NoSuchConcern(name.to_owned()))
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Concern::Harm => "harm",
+            Concern::Failure => "failure",
+            Concern::Fit => "fit",
+            Concern::Cost => "cost",
+            Concern::Parting => "parting",
+            Concern::Past => "past",
+        }
+    }
+
+    pub fn asks(&self) -> &'static str {
+        match self {
+            Concern::Harm => "how badly could it hurt those who use it, when the worst happens",
+            Concern::Failure => {
+                "how often does such a thing break, how early and how badly, whatever the repair costs"
+            }
+            Concern::Fit => "does it do what they need every day: room, comfort, strength, ease",
+            Concern::Cost => "what does it take to buy, run and keep",
+            Concern::Parting => "how soon and for how much does it go when they are done with it",
+            Concern::Past => "what has this very one been through, and who vouches for it",
+        }
+    }
+}
+
+// what makes one offer better than another, which concern it answers, and how much it matters beside the rest
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wish {
+    concern: Concern,
     variable: Variable,
     weight: u32,
     scale: Scale,
@@ -102,8 +155,9 @@ pub struct Wish {
 }
 
 impl Wish {
-    pub fn new(variable: Variable, weight: u32, scale: Scale, why: &str) -> Self {
+    pub fn new(concern: Concern, variable: Variable, weight: u32, scale: Scale, why: &str) -> Self {
         Self {
+            concern,
             variable,
             weight,
             scale,
@@ -113,6 +167,10 @@ impl Wish {
 
     pub fn variable(&self) -> &Variable {
         &self.variable
+    }
+
+    pub fn concern(&self) -> Concern {
+        self.concern
     }
 
     pub fn weight(&self) -> u32 {
@@ -128,7 +186,8 @@ impl Wish {
     }
 }
 
-// something they asked for that the purchase isn't decided by, and why not: they are told so with the advice
+// something they asked for, or a whole concern by its name, that the purchase isn't decided by, and why not: they are told so
+// with the advice
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetAside {
     variable: Variable,
@@ -210,6 +269,8 @@ pub enum CriteriaError {
     FlatScale { variable: Variable, figure: Number },
     #[error("\"{0}\" is graded with no values")]
     NoGrades(Variable),
+    #[error("\"{0}\" is no concern: they are harm, failure, fit, cost, parting and past")]
+    NoSuchConcern(String),
     #[error(
         "the offers are held for {0} years: say how long they are kept before they are sold on, more than none"
     )]
@@ -295,6 +356,31 @@ impl Criteria {
         Self { set_aside, ..self }
     }
 
+    // the concerns no wish answers and nobody gave a reason to leave
+    pub fn unanswered(&self) -> Vec<Concern> {
+        let is_answered = |concern: &Concern| {
+            let is_wished = self.wishes.iter().any(|wish| wish.concern == *concern);
+            let mut set_aside = self.set_aside.iter().map(SetAside::variable);
+
+            is_wished || set_aside.any(|variable| variable.as_str() == concern.name())
+        };
+
+        Concern::ALL.into_iter().filter(|concern| !is_answered(concern)).collect()
+    }
+
+    // how much of the decision each concern is, of 100
+    pub fn shares(&self) -> Vec<(Concern, u32)> {
+        let whole = self.wishes.iter().map(Wish::weight).sum::<u32>();
+        let shares = Concern::ALL.into_iter().map(|concern| {
+            let wishes = self.wishes.iter().filter(|wish| wish.concern == concern);
+            let weight = wishes.map(Wish::weight).sum::<u32>();
+
+            (concern, (weight * 100 + whole / 2) / whole)
+        });
+
+        shares.collect()
+    }
+
     // whether what was left out is weighed now, or set aside for a reason
     pub fn settles(&self, omission: &Omission) -> bool {
         let set_aside = self.set_aside.iter().map(SetAside::variable);
@@ -310,8 +396,12 @@ impl Criteria {
         let limits = self.limits.iter().map(|limit| format!("{} ({})", limit.condition, limit.why));
         let wishes = self.wishes.iter().map(|wish| {
             format!(
-                "{} weighs {}: {} ({})",
-                wish.variable, wish.weight, wish.scale, wish.why
+                "{} weighs {} for {}: {} ({})",
+                wish.variable,
+                wish.weight,
+                wish.concern.name(),
+                wish.scale,
+                wish.why
             )
         });
         let listed = |lines: Vec<String>| match lines.as_slice() {
@@ -319,17 +409,21 @@ impl Criteria {
             lines => lines.join("\n- "),
         };
 
+        let shares = self.shares().into_iter();
+        let shares = shares.map(|(concern, share)| format!("{} {share}%", concern.name()));
+
         let costs = ["what it loses".to_owned()].into_iter();
         let costs = costs.chain(self.yearly_costs.iter().map(ToString::to_string));
         let set_aside = self.set_aside.iter();
         let set_aside = set_aside.map(|aside| format!("{} ({})", aside.variable, aside.why));
 
         format!(
-            "Limits, in {}:\n- {}\nWishes:\n- {}\nA year with it costs: {}.\nSet aside:\n- {}\n\
+            "Limits, in {}:\n- {}\nWishes:\n- {}\nTogether: {}.\nA year with it costs: {}.\nSet aside:\n- {}\n\
              It is good enough from {} of 100, and is kept for {} years.",
             self.currency.as_str(),
             listed(limits.collect()),
             listed(wishes.collect()),
+            shares.collect::<Vec<_>>().join(", "),
             costs.collect::<Vec<_>>().join(" + "),
             listed(set_aside.collect()),
             self.bar.value(),
@@ -428,7 +522,7 @@ mod tests {
             full: Number::new(full),
         };
         let wish = |name: &str, weight: u32, scale: Scale| {
-            Wish::new(Variable::new(name), weight, scale, "")
+            Wish::new(Concern::Fit, Variable::new(name), weight, scale, "")
         };
         let criteria = |wishes: Vec<Wish>| {
             Criteria::new(
@@ -463,6 +557,38 @@ mod tests {
                 "\"km\" is worth nothing and all at the same figure, 9",
                 "\"colour\" is graded with no values",
             ]
+        );
+    }
+
+    #[test]
+    fn a_concern_is_answered_by_a_wish_or_by_a_reason_to_leave_it_and_takes_its_share_of_the_whole()
+    {
+        let wish = |concern: Concern, name: &str, weight: u32| {
+            let scale = Scale::Graded(vec![(Value::Flag(true), Score::new(100))]);
+
+            Wish::new(concern, Variable::new(name), weight, scale, "")
+        };
+        let criteria = Criteria::new(
+            Currency::new("AED"),
+            Vec::new(),
+            vec![
+                wish(Concern::Harm, "fire_safe", 30),
+                wish(Concern::Fit, "seats_three", 20),
+                wish(Concern::Fit, "washable", 10),
+                wish(Concern::Cost, "price", 40),
+            ],
+            Comparison::default(),
+            Vec::new(),
+            Number::new(1.0),
+            Score::new(70),
+        );
+        let new_sofa = SetAside::new(Variable::new("past"), "it is new");
+        let criteria = criteria.unwrap().with_set_aside(vec![new_sofa]);
+
+        assert_eq!(criteria.unanswered(), [Concern::Failure, Concern::Parting]);
+        assert_eq!(
+            criteria.shares().into_iter().map(|(_, share)| share).collect::<Vec<_>>(),
+            [30, 0, 30, 40, 0, 0]
         );
     }
 }

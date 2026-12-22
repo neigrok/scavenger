@@ -166,7 +166,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::buying::criteria::{Comparison, Scale, Score, SetAside, Wish};
+    use crate::buying::criteria::{Comparison, Concern, Scale, Score, SetAside, Wish};
     use crate::buying::value::{Number, Variable};
 
     #[test]
@@ -179,7 +179,13 @@ mod tests {
             Criteria::new(
                 Currency::new("AED"),
                 Vec::new(),
-                vec![Wish::new(Variable::new(variable), 10, scale, "to nap on")],
+                vec![Wish::new(
+                    Concern::Fit,
+                    Variable::new(variable),
+                    10,
+                    scale,
+                    "to nap on",
+                )],
                 Comparison::default(),
                 Vec::new(),
                 Number::new(1.0),

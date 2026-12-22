@@ -317,7 +317,7 @@ mod tests {
 
     use super::*;
     use crate::buying::condition::{Condition, Test};
-    use crate::buying::criteria::{Comparison, Scale};
+    use crate::buying::criteria::{Comparison, Concern, Scale};
     use crate::buying::kind::{Kind, KindFact, KindName, Source};
     use crate::buying::offer::{Currency, Offer};
     use crate::buying::purchase::Purchase;
@@ -333,7 +333,7 @@ mod tests {
                 full: Number::new(100.0),
             };
 
-            Wish::new(Variable::new(name), weight, scale, "")
+            Wish::new(Concern::Fit, Variable::new(name), weight, scale, "")
         };
         let criteria = Criteria::new(
             Currency::new("AED"),
