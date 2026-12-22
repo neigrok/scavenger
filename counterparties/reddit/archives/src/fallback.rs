@@ -4,7 +4,7 @@ use reddit_domain::search::Query;
 use reddit_domain::thread::{Post, Reply};
 use tracing::info;
 
-// one archive, and another when it fails: neither promises to be up, and each can do what the other can't
+// one archive, and another when it fails: neither promises to be up
 pub struct Fallback<'a> {
     first: &'a dyn Reddit,
     then: &'a dyn Reddit,
@@ -118,7 +118,7 @@ mod tests {
     #[tokio::test]
     async fn the_other_archive_is_asked_when_the_first_fails_and_both_refusals_are_told_when_it_fails_too()
      {
-        let query = Query::new("big stroller");
+        let query = Query::new("strollers", "big stroller").unwrap();
         let first_down = Down("Arctic Shift answered 422: Timeout. Maybe slow down a bit");
         let then_down = Down("PullPush answered 503");
 

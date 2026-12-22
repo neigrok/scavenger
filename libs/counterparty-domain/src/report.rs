@@ -80,25 +80,8 @@ impl Searches {
     pub fn new(inquiry: &Inquiry, written: &[String]) -> Self {
         let queries = [inquiry.about().to_owned()].into_iter().chain(written.iter().cloned());
 
-        Self::distinct(queries.collect())
-    }
-
-    // what the model wrote, and the thing as the order names it only when it wrote nothing: for a source that finds
-    // what holds every word, where an order's long name finds nothing
-    pub fn written(inquiry: &Inquiry, written: &[String]) -> Self {
-        let queries = match written.iter().any(|query| !query.trim().is_empty()) {
-            true => written.to_vec(),
-            false => vec![inquiry.about().to_owned()],
-        };
-
-        Self::distinct(queries)
-    }
-
-    // the queries given, whitespace collapsed, in order
-    pub fn distinct(queries: Vec<String>) -> Self {
         let mut seen = BTreeSet::new();
         let queries = queries
-            .into_iter()
             .map(|query| query.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|query| !query.is_empty() && seen.insert(query.to_lowercase()))
             .take(Self::MOST);
@@ -337,25 +320,6 @@ mod tests {
             searches.queries(),
             ["Big stroller", "big stroller recall", "big stroller fold"]
         );
-    }
-
-    #[test]
-    fn written_searches_stand_alone_and_the_thing_is_searched_only_when_none_was_written() {
-        let inquiry = Inquiry::new(
-            "Big stroller (used, in Dubai)",
-            &["Was it recalled?".to_owned()],
-        );
-        let written =
-            ["big stroller recall", "  ", "subreddit:dubai big stroller"].map(str::to_owned);
-
-        let searches = Searches::written(&inquiry, &written);
-        let unwritten = Searches::written(&inquiry, &["".to_owned()]);
-
-        assert_eq!(
-            searches.queries(),
-            ["big stroller recall", "subreddit:dubai big stroller"]
-        );
-        assert_eq!(unwritten.queries(), ["Big stroller (used, in Dubai)"]);
     }
 
     #[test]

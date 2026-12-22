@@ -11,7 +11,7 @@ use crate::wire::{CountIn, DataIn, PostIn, ThingIn};
 
 // Arctic Shift, arctic-shift.photon-reddit.com: Reddit kept as it is posted, its scores and replies counted again
 // within two days. It reads a thread's comments as a tree in a second or two and counts a hundred posts' replies at
-// once, but searches words only within a subreddit, where a busy one times out. It asks to be asked gently
+// once, but searches words only within a subreddit, where a busy one may time out. It asks to be asked gently
 pub struct ArcticShift {
     archive: Archive,
 }
@@ -39,19 +39,12 @@ impl ArcticShift {
 #[async_trait]
 impl Reddit for ArcticShift {
     async fn search(&self, query: &Query) -> Result<Vec<Post>, RedditError> {
-        let Some(subreddit) = query.subreddit() else {
-            return Err(RedditError::new(&format!(
-                "Arctic Shift searches only within a subreddit, and {:?} names none",
-                query.words()
-            )));
-        };
-
         let body = self
             .archive
             .get(
                 "/api/posts/search",
                 &[
-                    ("subreddit", subreddit),
+                    ("subreddit", query.subreddit()),
                     ("query", query.words()),
                     ("limit", Self::RESULTS),
                 ],
@@ -105,5 +98,26 @@ impl Reddit for ArcticShift {
         })?;
 
         Ok(ThingIn::replies(&tree.items::<ThingIn>(), post))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "reads Arctic Shift"]
+    async fn the_live_archive_finds_posts_in_a_community_counts_them_again_and_reads_their_replies()
+    {
+        let archive = ArcticShift::new("https://arctic-shift.photon-reddit.com");
+        let query = Query::new("COROLLA", "cvt").unwrap();
+
+        let posts = archive.search(&query).await.unwrap();
+        let recounted = archive.recount(&posts).await.unwrap();
+        let busiest = recounted.iter().max_by_key(|post| post.replies()).unwrap();
+        let replies = archive.replies(busiest).await.unwrap();
+
+        assert!(posts.iter().all(|post| post.subreddit().eq_ignore_ascii_case("COROLLA")));
+        assert!(!replies.is_empty());
     }
 }

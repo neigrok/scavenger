@@ -3,6 +3,7 @@ use counterparty_domain::report::{Inquiry, Report};
 use llm::{Llm, Prompt};
 use reddit_actions::reader::{ReadError, Reader};
 use reddit_domain::read::ThreadsRead;
+use reddit_domain::search::Query;
 
 use crate::answers::{AnsweredIn, SearchesIn};
 
@@ -64,7 +65,7 @@ impl<'a> LlmReader<'a> {
 
 #[async_trait]
 impl Reader for LlmReader<'_> {
-    async fn searches(&self, inquiry: &Inquiry) -> Result<Vec<String>, ReadError> {
+    async fn searches(&self, inquiry: &Inquiry) -> Result<Vec<Query>, ReadError> {
         let prompt = Prompt::new(
             SEARCHING.to_owned(),
             String::new(),
@@ -78,7 +79,7 @@ impl Reader for LlmReader<'_> {
             ReadError::new(&format!("the model's searches are not the schema: {error}"))
         })?;
 
-        Ok(searches.searches().to_vec())
+        Ok(searches.queries())
     }
 
     async fn report(&self, inquiry: &Inquiry, read: &ThreadsRead) -> Result<Report, ReadError> {
@@ -118,9 +119,18 @@ mod tests {
 
     use super::*;
 
-    #[derive(Default)]
     struct ScriptedModel {
+        answer: &'static str,
         asked: Mutex<Vec<String>>,
+    }
+
+    impl ScriptedModel {
+        fn new(answer: &'static str) -> Self {
+            Self {
+                answer,
+                asked: Mutex::default(),
+            }
+        }
     }
 
     #[async_trait]
@@ -128,18 +138,45 @@ mod tests {
         async fn answer(&self, prompt: &Prompt) -> Result<String, LlmError> {
             self.asked.lock().unwrap().push(prompt.input().to_owned());
 
-            Ok(r#"{"1":{"claims":[],"in_short":""},"2":{"claims":[
-                {"thread":1,"message":3,"says":"The wheel squeaks.","who":"an owner of a year, r/strollers"},
-                {"thread":2,"message":1,"says":"The brake fails.","who":"an owner"}
-            ],"in_short":"The wheel."}}"#
-                .to_owned())
+            Ok(self.answer.to_owned())
         }
+    }
+
+    #[tokio::test]
+    async fn the_model_names_a_community_for_each_search_and_one_without_is_passed_over() {
+        let model = ScriptedModel::new(
+            r#"{"searches":[
+                {"subreddit":"r/strollers","words":"recall"},
+                {"subreddit":"","words":"big stroller"},
+                {"subreddit":"dubai","words":"stroller repair"}
+            ]}"#,
+        );
+        let inquiry = Inquiry::new("Big stroller", &["Was it recalled?".to_owned()]);
+
+        let queries = LlmReader::new(&model).searches(&inquiry).await.unwrap();
+
+        assert_eq!(
+            queries,
+            [
+                Query::new("strollers", "recall").unwrap(),
+                Query::new("dubai", "stroller repair").unwrap(),
+            ]
+        );
+        assert_eq!(
+            *model.asked.lock().unwrap(),
+            ["The thing: Big stroller\n\nQuestions:\n1. Was it recalled?"]
+        );
     }
 
     #[tokio::test]
     async fn the_model_reads_the_questions_by_number_and_the_threads_by_their_messages_and_claims_come_back_to_them()
      {
-        let model = ScriptedModel::default();
+        let model = ScriptedModel::new(
+            r#"{"1":{"claims":[],"in_short":""},"2":{"claims":[
+                {"thread":1,"message":3,"says":"The wheel squeaks.","who":"an owner of a year, r/strollers"},
+                {"thread":2,"message":1,"says":"The brake fails.","who":"an owner"}
+            ],"in_short":"The wheel."}}"#,
+        );
         let questions = ["Was it recalled?", "What breaks?"].map(str::to_owned);
         let inquiry = Inquiry::new("Big stroller", &questions);
 

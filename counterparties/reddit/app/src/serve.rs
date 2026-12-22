@@ -40,7 +40,7 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
     let reader = LlmReader::new(&claude);
 
     // Reddit itself answers nothing without an app of one's own: its archives are read instead, Arctic Shift first,
-    // which is quicker and more up to date, and PullPush when it fails or can't, as for a search in no subreddit
+    // which is quicker and more up to date, and PullPush when it fails
     let arctic_shift = ArcticShift::new(&settings.arctic_shift());
     let pull_push = PullPush::new(&settings.pull_push());
     let reddit = Fallback::new(&arctic_shift, &pull_push);

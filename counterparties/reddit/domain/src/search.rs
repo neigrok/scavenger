@@ -3,39 +3,52 @@ use std::collections::BTreeSet;
 
 use crate::thread::Post;
 
-// a search as it is written, in Reddit's own way: words, and the community to keep to, as in
-// "subreddit:dubai stroller service"
+// words to find in one community: the archives search quickly within one, and Arctic Shift in no other way
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
+    subreddit: String,
     words: String,
-    subreddit: Option<String>,
 }
 
 impl Query {
-    pub fn new(written: &str) -> Self {
-        let mut subreddit = None;
-        let mut words = Vec::new();
-        for word in written.split_whitespace() {
-            match word.strip_prefix("subreddit:").filter(|name| !name.is_empty()) {
-                Some(name) if subreddit.is_none() => {
-                    subreddit = Some(name.trim_start_matches("r/").to_owned())
-                }
-                Some(_) | None => words.push(word),
-            }
+    // each one is waited for, and what it brings is read
+    const MOST: usize = 3;
+
+    // none without words, or in what is no community's name: 2 to 21 letters, digits and underscores, after an r/ or not
+    pub fn new(subreddit: &str, words: &str) -> Option<Self> {
+        let subreddit = subreddit.trim().trim_start_matches('/').trim_start_matches("r/");
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        let is_name = (2..=21).contains(&subreddit.len())
+            && subreddit
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_');
+        if !is_name || words.is_empty() {
+            return None;
         }
 
-        Self {
-            words: words.join(" "),
-            subreddit,
-        }
+        Some(Self {
+            subreddit: subreddit.to_owned(),
+            words,
+        })
+    }
+
+    // the first few of those written, none twice
+    pub fn distinct(written: Vec<Self>) -> Vec<Self> {
+        let mut seen = BTreeSet::new();
+        let distinct = written.into_iter().filter(|query| {
+            seen.insert((query.subreddit.to_lowercase(), query.words.to_lowercase()))
+        });
+
+        distinct.take(Self::MOST).collect()
+    }
+
+    pub fn subreddit(&self) -> &str {
+        &self.subreddit
     }
 
     pub fn words(&self) -> &str {
         &self.words
-    }
-
-    pub fn subreddit(&self) -> Option<&str> {
-        self.subreddit.as_deref()
     }
 
     // how many of its words a title holds, whatever their case and the marks around them
@@ -139,32 +152,53 @@ mod tests {
     use crate::thread::{Message, RedditId};
 
     #[test]
-    fn a_query_keeps_to_the_first_subreddit_it_names() {
+    fn a_query_keeps_to_one_community_by_its_name_and_is_none_without_it_or_without_words() {
         let queries = [
-            "subreddit:dubai stroller  service",
-            "stroller subreddit:r/dubai subreddit:uae",
-            "stroller subreddit:",
-            "big stroller",
+            ("dubai", " stroller  service"),
+            ("r/dubai", "stroller"),
+            ("/r/baby_bumps", "stroller"),
+            ("", "big stroller"),
+            ("all of reddit", "big stroller"),
+            ("strollers", "  "),
         ]
-        .map(|written| {
-            let query = Query::new(written);
-            (
-                query.subreddit().map(str::to_owned),
-                query.words().to_owned(),
-            )
+        .map(|(subreddit, words)| {
+            Query::new(subreddit, words)
+                .map(|query| format!("{}: {}", query.subreddit(), query.words()))
         });
 
         assert_eq!(
             queries,
             [
-                (Some("dubai".to_owned()), "stroller service".to_owned()),
-                (
-                    Some("dubai".to_owned()),
-                    "stroller subreddit:uae".to_owned()
-                ),
-                (None, "stroller subreddit:".to_owned()),
-                (None, "big stroller".to_owned()),
+                Some("dubai: stroller service".to_owned()),
+                Some("dubai: stroller".to_owned()),
+                Some("baby_bumps: stroller".to_owned()),
+                None,
+                None,
+                None,
             ]
+        );
+    }
+
+    #[test]
+    fn the_first_few_queries_are_searched_and_none_twice() {
+        let written = [
+            ("strollers", "recall"),
+            ("Strollers", "Recall"),
+            ("dubai", "recall"),
+            ("strollers", "wheel"),
+            ("strollers", "fold"),
+        ]
+        .map(|(subreddit, words)| Query::new(subreddit, words).unwrap());
+
+        let distinct = Query::distinct(written.to_vec());
+        let distinct = distinct
+            .iter()
+            .map(|query| format!("{}: {}", query.subreddit(), query.words()))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            distinct,
+            ["strollers: recall", "dubai: recall", "strollers: wheel"]
         );
     }
 
@@ -198,7 +232,8 @@ mod tests {
         ];
         let recounted = [post("named", "", false, 12), post("newest", "", false, 8)];
 
-        let searched = Searched::new(Query::new("big stroller"), found).recounted(&recounted);
+        let searched = Searched::new(Query::new("strollers", "big stroller").unwrap(), found)
+            .recounted(&recounted);
         let ranked = searched.ranked().iter().map(|post| post.id().as_str()).collect::<Vec<_>>();
 
         assert_eq!(ranked, ["named", "fold", "busy", "newest"]);
@@ -232,8 +267,14 @@ mod tests {
         .chain((2..=6).map(|number| post(&format!("recall{number}"), "Big stroller recall")));
 
         let shortlist = Shortlist::new(&[
-            Searched::new(Query::new("big stroller review"), reviews.collect()),
-            Searched::new(Query::new("big stroller recall"), recalls.collect()),
+            Searched::new(
+                Query::new("strollers", "big stroller review").unwrap(),
+                reviews.collect(),
+            ),
+            Searched::new(
+                Query::new("strollers", "big stroller recall").unwrap(),
+                recalls.collect(),
+            ),
         ]);
         let ids = shortlist.posts().iter().map(|post| post.id().as_str());
 

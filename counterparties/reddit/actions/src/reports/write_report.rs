@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use counterparty::taking::courier::{Courier, Parcel};
 use counterparty::taking::look::{Again, Look, LookError};
 use counterparty::taking::open_orders::OpenOrder;
-use counterparty_domain::report::{Inquiry, Report, Searches};
+use counterparty_domain::report::{Inquiry, Report};
 use futures_util::future::join_all;
 use reddit_domain::read::ThreadsRead;
 use reddit_domain::search::{Query, Searched, Shortlist};
@@ -41,10 +41,11 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
         }
 
         let inquiry = order.query();
-        let written = self.reader.searches(inquiry).await?;
-        let searches = Searches::written(inquiry, &written);
-        let queries =
-            searches.queries().iter().map(|written| Query::new(written)).collect::<Vec<_>>();
+        let queries = Query::distinct(self.reader.searches(inquiry).await?);
+        if queries.is_empty() {
+            return Err(ReadError::new("the model named no community to search").into());
+        }
+        let searches = queries.len();
 
         // a search or a thread that fails is passed over, unless all do: then Reddit turns the counterparty away, and
         // the look is tried again
@@ -109,7 +110,7 @@ impl Look<Inquiry, ()> for WriteReport<'_> {
 
         info!(
             order = %order.id(),
-            searches = searches.queries().len(),
+            searches,
             shortlisted = shortlist.posts().len(),
             read = read.threads().len(),
             claims = report.claims(),
@@ -150,7 +151,10 @@ mod tests {
 
         assert_eq!(*reader.reported.lock().await, 1);
         assert_eq!(uploads.len(), 1);
-        assert_eq!(*reddit.searched.lock().await, ["Big stroller recall"]);
+        assert_eq!(
+            *reddit.searched.lock().await,
+            ["strollers: Big stroller recall"]
+        );
         assert_eq!(
             report["answers"][0]["claims"][0],
             serde_json::json!({

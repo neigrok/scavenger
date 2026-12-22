@@ -16,7 +16,7 @@ can't answer. Reddit's own API answers nothing without an app it approved.
                                                                           │
  the model ◄── the thing and its questions ◄──────────────────────────────┘
      │
-     └──► up to three short searches ──► Arctic Shift, or PullPush ──► every post with the words, newest first
+     └──► up to three searches, each in a community ──► Arctic Shift, or PullPush ──► its posts with the words
                                                                             │
        replies counted again on Arctic Shift ◄──────────────────────────────┘
                     │
@@ -43,11 +43,11 @@ a second is never posted.
 
 ## 2. The report
 
-1. **The searches.** The archives find only posts that hold every word, so the model writes up to three searches of two
-   or three words, as people title a post: the thing's plainest name, then what the questions call for, such as a
-   fault, a cost, or a place, as `corolla dubai` or `subreddit:dubai corolla`. The order's own name is searched only
-   when the model writes nothing: "Toyota Corolla 2016 (used, in the UAE)" is in no title
-   (`counterparty_domain::report::Searches::written`, `reddit_domain::search::Query`).
+1. **The searches.** The model writes up to three, each a community and one to three words to find in it: `cvt` in
+   r/COROLLA, `corolla` in r/dubai. Every search keeps to a community, since Arctic Shift searches in no other way, and
+   a search of all of Reddit would hang on PullPush alone. The archives find only posts that hold every word, so the
+   words are few, as people title a post. One in no community's name is passed over, and when none is left the look is
+   tried again (`reddit_domain::search::Query`).
 2. **The threads.** Each search brings up to a hundred posts, newest first. The archives count a post's replies when
    they keep it, mostly before anybody replied, so all of them are counted again on Arctic Shift in one request. A post
    is worth reading when its title holds a word of the search and it has three replies or more; those go best first,
@@ -81,11 +81,10 @@ app/       the binary: config, wiring
 
 **Arctic Shift** searches words only within a subreddit, reads a thread's comments as a tree in a second or two, and
 counts the replies of up to five hundred posts in one request. Under load it answers `422 Timeout. Maybe slow down a
-bit`. **PullPush** searches words across all of Reddit in fifteen to thirty seconds, keeps counts as they were when it
-archived a post, and its comment reads time out often. So a search without a subreddit goes to PullPush, everything
-else to Arctic Shift first, and each archive is asked at its own pace for all orders together: Arctic Shift one request
-at a time, PullPush two, half a second apart, and slower while either pushes back (`web::limiter`). An order takes about
-a minute.
+bit`. **PullPush** searches in fifteen to thirty seconds when it answers, keeps counts as they were when it archived a
+post, and times out often. So everything goes to Arctic Shift first, and each archive is asked at its own pace for all
+orders together: Arctic Shift one request at a time, PullPush two, half a second apart, and slower while either pushes
+back (`web::limiter`). An order takes about a minute.
 
 ## 4. Running it
 

@@ -43,7 +43,8 @@ impl FakeReddit {
 #[async_trait]
 impl Reddit for FakeReddit {
     async fn search(&self, query: &Query) -> Result<Vec<Post>, RedditError> {
-        self.searched.lock().await.push(query.words().to_owned());
+        let searched = format!("{}: {}", query.subreddit(), query.words());
+        self.searched.lock().await.push(searched);
 
         if self.turns_away {
             return Err(RedditError::new(
@@ -109,8 +110,10 @@ impl FakeReader {
 
 #[async_trait]
 impl Reader for FakeReader {
-    async fn searches(&self, inquiry: &Inquiry) -> Result<Vec<String>, ReadError> {
-        Ok(vec![format!("{} recall", inquiry.about())])
+    async fn searches(&self, inquiry: &Inquiry) -> Result<Vec<Query>, ReadError> {
+        let recalls = Query::new("strollers", &format!("{} recall", inquiry.about()));
+
+        Ok(recalls.into_iter().collect())
     }
 
     async fn report(&self, inquiry: &Inquiry, read: &ThreadsRead) -> Result<Report, ReadError> {

@@ -9,8 +9,8 @@ use serde_json::Value;
 use crate::archive::Archive;
 use crate::wire::{CommentIn, DataIn, PostIn};
 
-// PullPush, api.pullpush.io, which carries on Pushshift's archive: it searches words across all of Reddit, newest
-// first, in fifteen to thirty seconds, and keeps a post's score and replies counted as they were when it was archived.
+// PullPush, api.pullpush.io, which carries on Pushshift's archive: it searches words newest first, in fifteen to thirty
+// seconds, and keeps a post's score and replies counted as they were when it was archived.
 // Its comments are a flat list, each naming what it answers
 pub struct PullPush {
     archive: Archive,
@@ -37,10 +37,17 @@ impl PullPush {
 #[async_trait]
 impl Reddit for PullPush {
     async fn search(&self, query: &Query) -> Result<Vec<Post>, RedditError> {
-        let mut asked = vec![("q", query.words()), ("size", Self::RESULTS)];
-        asked.extend(query.subreddit().map(|subreddit| ("subreddit", subreddit)));
-
-        let body = self.archive.get("/reddit/search/submission/", &asked).await?;
+        let body = self
+            .archive
+            .get(
+                "/reddit/search/submission/",
+                &[
+                    ("subreddit", query.subreddit()),
+                    ("q", query.words()),
+                    ("size", Self::RESULTS),
+                ],
+            )
+            .await?;
 
         let posts = serde_json::from_slice::<DataIn<Vec<Value>>>(&body)
             .map_err(|error| RedditError::new(&format!("PullPush's posts don't read: {error}")))?;

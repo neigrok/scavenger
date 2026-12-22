@@ -2,13 +2,20 @@ use std::collections::BTreeMap;
 
 use counterparty_domain::report::Proposed;
 use reddit_domain::read::Quoted;
+use reddit_domain::search::Query;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-// what the model would search Reddit for, beside the thing itself
+// what the model would search Reddit for, and in which community
 #[derive(Deserialize)]
 pub struct SearchesIn {
-    searches: Vec<String>,
+    searches: Vec<SearchIn>,
+}
+
+#[derive(Deserialize)]
+struct SearchIn {
+    subreddit: String,
+    words: String,
 }
 
 impl SearchesIn {
@@ -18,13 +25,28 @@ impl SearchesIn {
             "additionalProperties": false,
             "required": ["searches"],
             "properties": {
-                "searches": { "type": "array", "items": { "type": "string" } },
+                "searches": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["subreddit", "words"],
+                        "properties": {
+                            "subreddit": { "type": "string" },
+                            "words": { "type": "string" },
+                        },
+                    },
+                },
             },
         })
     }
 
-    pub fn searches(&self) -> &[String] {
-        &self.searches
+    // one in no community's name, or without words, is passed over
+    pub fn queries(&self) -> Vec<Query> {
+        let queries =
+            self.searches.iter().filter_map(|search| Query::new(&search.subreddit, &search.words));
+
+        queries.collect()
     }
 }
 
