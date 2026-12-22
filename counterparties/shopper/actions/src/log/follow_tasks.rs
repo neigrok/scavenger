@@ -308,3 +308,84 @@ impl<'a> FollowTasks<'a> {
         self.batches.commit(&batch).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use counterparty::placing::ids::{ClientId, OrderId as BrokerOrder};
+    use counterparty::placing::port::Connection;
+    use counterparty::placing::testing::{FakeBroker, FakeFinding};
+    use shopper_domain::buying::value::{Value, Variable};
+    use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::people::{Person, TelegramId};
+    use shopper_domain::task::{Task, TaskId};
+    use shopper_domain::watch::{WatchCadence, WatchId};
+    use time::Duration;
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::testing::FakeErrands;
+
+    #[tokio::test]
+    async fn an_offer_found_again_is_kept_as_it_is_told_now_and_wakes_its_watch() {
+        let store = FakeErrands::new();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(1));
+        let now = datetime!(2026-01-01 10:00 UTC);
+
+        let id = TaskId::new(Uuid::from_u128(5));
+        let watching = Task::new(id, john.telegram(), "A sofa", "Grey", asked)
+            .reported(false, 0)
+            .unwrap()
+            .watched(WatchCadence::Daily, now + Duration::days(30), 0)
+            .unwrap();
+        let watch = WatchId::new(Uuid::from_u128(7));
+        let order = Uuid::from_u128(6);
+        let search = TaskSearch::scheduled(OrderId::new(order), id, "Grey sofa", "{}", watch, now);
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(watching));
+        batch.write(Write::NewSearch(search));
+        store.commit(&batch).await.unwrap();
+
+        let connection = Connection::new(
+            "http://broker.test/".parse().unwrap(),
+            ClientId::new("shopper".to_owned()),
+        );
+        let broker = FakeBroker::new(connection, Vec::new());
+        store.put(&broker.log_end().await.unwrap()).await.unwrap();
+        let sofa = |n: u64, sheet: &str| {
+            FakeFinding::new("big-shop", BrokerOrder::new(order), n, "Grey sofa")
+                .with_reference("sofa")
+                .with_file("offer.json", "offer", sheet)
+        };
+        let dear =
+            r#"{"price":{"amount":"1000","currency":"AED"},"attributes":{"width_cm":200.5}}"#;
+        let cheaper =
+            r#"{"price":{"amount":"800","currency":"AED"},"attributes":{"washable":true}}"#;
+
+        let follow = FollowTasks::new(&broker, &store, store.tables(), &store, &store);
+        broker.post(&sofa(1, dear)).await;
+        follow.run(now).await.unwrap();
+        broker.post(&sofa(2, dear)).await;
+        broker.post(&sofa(3, cheaper)).await;
+        follow.run(now + Duration::hours(1)).await.unwrap();
+
+        let listings = store.tables().listings.by_task(id).await.unwrap();
+        let kept = listings.iter().map(|listing| {
+            let price = listing.offer().price().map(ToString::to_string);
+            (listing.number().value(), listing.place().slot(), price)
+        });
+        assert_eq!(
+            kept.collect::<Vec<_>>(),
+            [(1, 3, Some("800 AED".to_owned()))]
+        );
+        assert_eq!(
+            listings[0].offer().attributes().iter().collect::<Vec<_>>(),
+            [(&Variable::new("washable"), &Value::Flag(true))]
+        );
+        assert_eq!(
+            store.tasks().await[0].watch_wakes_at(),
+            Some(now + Duration::minutes(5))
+        );
+    }
+}
