@@ -53,6 +53,15 @@ pub async fn listen(
                 Ok(Hearing::Pressed(Pressed::AlreadyStopped(task))) => {
                     info!(%task, "a person stopped a task that was stopped already")
                 }
+                Ok(Hearing::Pressed(Pressed::Marked(task, number, mark))) => {
+                    info!(%task, number = number.value(), ?mark, "a person marked a listing")
+                }
+                Ok(Hearing::Pressed(Pressed::Unwatched(task))) => {
+                    info!(%task, "a person stopped watching a task")
+                }
+                Ok(Hearing::Pressed(Pressed::Watched(task))) => {
+                    info!(%task, "a person started watching a task")
+                }
                 Ok(Hearing::Pressed(Pressed::Unknown)) => {
                     warn!("a person pressed a button of a message that isn't kept")
                 }
@@ -69,7 +78,7 @@ pub async fn listen(
                 Err(HearError::Chat(error)) => {
                     warn!(%error, "the bot couldn't answer what it heard")
                 }
-                Err(HearError::Press(error @ PressError::Stop(_))) => {
+                Err(HearError::Press(error @ (PressError::Stop(_) | PressError::Task(_)))) => {
                     warn!(%error, "a person's press couldn't be done")
                 }
                 Err(HearError::Store(error) | HearError::Press(PressError::Store(error))) => {

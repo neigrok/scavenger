@@ -60,7 +60,8 @@ impl<'a> TellTask<'a> {
         match task.state() {
             TaskState::Stopped => return Err(TellTaskError::Stopped(id)),
             TaskState::Failed => return Err(TellTaskError::Failed(id)),
-            TaskState::Working | TaskState::Waiting | TaskState::Reported => {}
+            TaskState::Working | TaskState::Waiting | TaskState::Reported | TaskState::Watching => {
+            }
         }
 
         let session_id = SessionId::task(id.uuid());
@@ -68,7 +69,9 @@ impl<'a> TellTask<'a> {
         let changed = matches!(task.state(), TaskState::Waiting | TaskState::Reported);
         let task = match task.state() {
             TaskState::Waiting | TaskState::Reported => task.with_state(TaskState::Working),
-            TaskState::Working | TaskState::Stopped | TaskState::Failed => task,
+            TaskState::Working | TaskState::Watching | TaskState::Stopped | TaskState::Failed => {
+                task
+            }
         };
         let mut batch = Batch::new();
         if changed {

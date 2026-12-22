@@ -48,6 +48,7 @@ pub struct TaskSearch {
     sources: Vec<Source>,
     placed_at: OffsetDateTime,
     over_at: Option<OffsetDateTime>,
+    watch_until: Option<OffsetDateTime>,
     version: u32,
 }
 
@@ -61,7 +62,16 @@ impl TaskSearch {
             sources: Vec::new(),
             placed_at,
             over_at: None,
+            watch_until: None,
             version: 1,
+        }
+    }
+
+    pub fn with_watch_until(self, until: OffsetDateTime) -> Self {
+        Self {
+            watch_until: Some(until),
+            version: self.version + 1,
+            ..self
         }
     }
 
@@ -74,6 +84,7 @@ impl TaskSearch {
         sources: Vec<Source>,
         placed_at: OffsetDateTime,
         over_at: Option<OffsetDateTime>,
+        watch_until: Option<OffsetDateTime>,
         version: u32,
     ) -> Self {
         Self {
@@ -84,6 +95,7 @@ impl TaskSearch {
             sources,
             placed_at,
             over_at,
+            watch_until,
             version,
         }
     }
@@ -118,6 +130,14 @@ impl TaskSearch {
 
     pub fn version(&self) -> u32 {
         self.version
+    }
+
+    pub fn watch_until(&self) -> Option<OffsetDateTime> {
+        self.watch_until
+    }
+
+    pub fn is_watch(&self) -> bool {
+        self.watch_until.is_some()
     }
 
     pub fn asked(self, counterparties: &[(CounterpartyId, String)]) -> Self {

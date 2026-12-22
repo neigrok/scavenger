@@ -1,7 +1,9 @@
 use std::fmt;
 
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::listing::ListingNumber;
 use crate::message::MessageId;
 use crate::people::TelegramId;
 
@@ -29,6 +31,7 @@ pub enum TaskState {
     Working,
     Waiting,
     Reported,
+    Watching,
     Stopped,
     Failed,
 }
@@ -39,6 +42,7 @@ impl TaskState {
             TaskState::Working => "working",
             TaskState::Waiting => "waiting",
             TaskState::Reported => "reported",
+            TaskState::Watching => "watching",
             TaskState::Stopped => "stopped",
             TaskState::Failed => "failed",
         }
@@ -49,6 +53,7 @@ impl TaskState {
             "working" => Some(TaskState::Working),
             "waiting" => Some(TaskState::Waiting),
             "reported" => Some(TaskState::Reported),
+            "watching" => Some(TaskState::Watching),
             "stopped" => Some(TaskState::Stopped),
             "failed" => Some(TaskState::Failed),
             _ => None,
@@ -138,6 +143,9 @@ pub struct Task {
     plan: Plan,
     asked: MessageId,
     tries: u32,
+    watch_until: Option<OffsetDateTime>,
+    watch_wakes_at: Option<OffsetDateTime>,
+    watch_from: u32,
     version: u32,
 }
 
@@ -152,6 +160,9 @@ impl Task {
             plan: Plan::default(),
             asked,
             tries: 0,
+            watch_until: None,
+            watch_wakes_at: None,
+            watch_from: 0,
             version: 1,
         }
     }
@@ -166,6 +177,9 @@ impl Task {
         plan: Plan,
         asked: MessageId,
         tries: u32,
+        watch_until: Option<OffsetDateTime>,
+        watch_wakes_at: Option<OffsetDateTime>,
+        watch_from: u32,
         version: u32,
     ) -> Self {
         Self {
@@ -177,6 +191,9 @@ impl Task {
             plan,
             asked,
             tries,
+            watch_until,
+            watch_wakes_at,
+            watch_from,
             version,
         }
     }
@@ -215,6 +232,66 @@ impl Task {
 
     pub fn version(&self) -> u32 {
         self.version
+    }
+
+    pub fn watch_until(&self) -> Option<OffsetDateTime> {
+        self.watch_until
+    }
+
+    pub fn watch_wakes_at(&self) -> Option<OffsetDateTime> {
+        self.watch_wakes_at
+    }
+
+    pub fn watch_from(&self) -> u32 {
+        self.watch_from
+    }
+
+    pub fn watching(self, until: OffsetDateTime, from: u32) -> Self {
+        Self {
+            state: TaskState::Watching,
+            watch_until: Some(until),
+            watch_wakes_at: None,
+            watch_from: from,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    pub fn unwatched(self) -> Self {
+        Self {
+            state: TaskState::Reported,
+            watch_until: None,
+            watch_wakes_at: None,
+            watch_from: 0,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    pub fn with_watch_wake(self, at: Option<OffsetDateTime>) -> Self {
+        Self {
+            watch_wakes_at: at,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    pub fn with_watch_round(self, from: u32) -> Self {
+        Self {
+            watch_from: from,
+            watch_wakes_at: None,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn with_watch_from(self, from: u32) -> Self {
+        Self {
+            watch_from: from,
+            version: self.version + 1,
+            ..self
+        }
     }
 
     pub fn with_plan(self, plan: Plan) -> Self {
@@ -268,5 +345,31 @@ impl TaskLiveMessage {
 
     pub fn message(self) -> MessageId {
         self.message
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskShowing {
+    task: TaskId,
+    message: MessageId,
+    listings: Vec<ListingNumber>,
+}
+
+impl TaskShowing {
+    pub fn new(task: TaskId, message: MessageId, listings: Vec<ListingNumber>) -> Self {
+        Self {
+            task,
+            message,
+            listings,
+        }
+    }
+    pub fn task(&self) -> TaskId {
+        self.task
+    }
+    pub fn message(&self) -> MessageId {
+        self.message
+    }
+    pub fn listings(&self) -> &[ListingNumber] {
+        &self.listings
     }
 }

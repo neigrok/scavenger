@@ -167,9 +167,17 @@ impl LlmTask<'_> {
         turn: &TaskTurn<'_>,
         journal: &dyn Journal,
     ) -> Result<Said, TurnFailure> {
-        let toolbox = self.tools.for_turn(turn.task().id(), turn.now());
         let mut messages = text::messages(turn.entries())
             .map_err(|error| TurnFailure::Model(AgentError::new(&error.to_string())))?;
+        let used = messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Model(reply) => Some(reply.calls().len()),
+                Message::User(_) | Message::System(_) | Message::TurnSystem(_) | Message::Answers(_) => None,
+            })
+            .sum::<usize>();
+        let toolbox =
+            self.tools.for_turn(turn.task().id(), 150usize.saturating_sub(used), turn.now());
 
         let mut reply = match messages.last().cloned() {
             Some(Message::Model(reply)) if !reply.is_paused() && reply.calls().is_empty() => {

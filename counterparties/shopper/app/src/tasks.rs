@@ -11,8 +11,10 @@ use shopper_actions::searches::cancel_orders::CancelOrders;
 use shopper_actions::searches::close_searches::CloseSearches;
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::due::DueTasks;
+use shopper_actions::tasks::end_watches::EndWatches;
 use shopper_actions::tasks::take_turn::TakeTaskTurn;
 use shopper_actions::tasks::task_agent::TaskAgent;
+use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_domain::task::TaskId;
 use tracing::{info, warn};
 
@@ -42,6 +44,7 @@ impl<'a> TaskScheduler<'a> {
             self.cursor,
             self.tables.searches,
             self.tables.listings,
+            self.tables.tasks,
             self.batches,
         );
         while !bell.is_stopping() {
@@ -65,9 +68,17 @@ impl<'a> TaskScheduler<'a> {
             self.people,
             self.batches,
         );
+        let wake = WakeWatches::new(self.tables, self.people, self.batches);
+        let end = EndWatches::new(self.tables, self.batches);
         while !bell.is_stopping() {
             if let Err(error) = close.run(bell.now()).await {
                 warn!(%error, "the searches can't be closed yet");
+            }
+            if let Err(error) = wake.run(bell.now()).await {
+                warn!(%error, "a watch can't be woken yet");
+            }
+            if let Err(error) = end.run(bell.now()).await {
+                warn!(%error, "a watch can't be ended yet");
             }
             pause(bell, Duration::from_secs(1)).await;
         }

@@ -77,7 +77,10 @@ impl<'a> ReportPicks<'a> {
                         state: "failed",
                     });
                 }
-                TaskState::Working | TaskState::Waiting | TaskState::Reported => {}
+                TaskState::Working
+                | TaskState::Waiting
+                | TaskState::Reported
+                | TaskState::Watching => {}
             }
             let listings = self.tables.listings.by_task(id).await?;
             let searches = self.tables.searches.by_task(id).await?;
@@ -165,7 +168,12 @@ impl<'a> ReportPicks<'a> {
             };
             let notice =
                 NewNotice::task_report(SessionId::chat(task.person()), id, &reading.words(), now);
-            let reported = task.clone().with_state(TaskState::Reported);
+            let next = if task.state() == TaskState::Watching {
+                TaskState::Watching
+            } else {
+                TaskState::Reported
+            };
+            let reported = task.clone().with_state(next);
             let mut batch = Batch::new();
             batch.write(Write::TaskReport(report.clone()));
             batch.write(Write::ChangedTask(reported));

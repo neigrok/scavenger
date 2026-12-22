@@ -55,7 +55,11 @@ impl<'a> SendAnswers<'a> {
                 continue;
             }
 
-            let message = match self.chat.say(person.telegram(), answer.text()).await {
+            let message = match self
+                .chat
+                .reply(person.telegram(), answer.text(), answer.answering())
+                .await
+            {
                 Ok(message) => message,
                 Err(error @ ChatError::Refused { .. }) => {
                     warn!(person = person.name(), %error, "an answer is given up, and the next one is sent");
@@ -138,10 +142,10 @@ mod tests {
         assert_eq!(
             chat.done().await,
             [
-                "to 100: Which colour?",
+                "to 100 (reply to 2): Which colour?",
                 "❤ on 3 of 100",
                 "👌 on 4 of 100",
-                "to 100: Grey it is"
+                "to 100 (reply to 4): Grey it is"
             ]
         );
     }

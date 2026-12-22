@@ -200,6 +200,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
+    use counterparty::placing::ids::ClientId;
+    use counterparty::placing::port::Connection;
+    use counterparty::placing::testing::FakeBroker;
     use llm::LlmError;
     use llm::conversation::{
         Block, Calls, Conversation, JournalError, Reply, ServerTool, Talker, Tool, ToolCall,
@@ -314,6 +317,13 @@ mod tests {
         let skills = Arc::new(Skills::load(folder).unwrap());
         let talk = Talk::new(Box::new(ScriptedTalker(Arc::clone(&scripted))), 20);
         let chat = Box::leak(Box::new(FakeChat::new()));
+        let broker = Box::leak(Box::new(FakeBroker::new(
+            Connection::new(
+                "http://broker.test/".parse().unwrap(),
+                ClientId::new("shopper".to_owned()),
+            ),
+            Vec::new(),
+        )));
         let backend = ChatBackend {
             batches: store,
             sessions: store,
@@ -321,6 +331,8 @@ mod tests {
             skills,
             task_edition: "task-edition".to_owned(),
             chat,
+            showings: store,
+            broker,
         };
         let agent = LlmChat::new(talk, backend, "claude-opus-5-5", "low");
         (agent, scripted)
@@ -539,6 +551,13 @@ mod tests {
         let (agent, _) = chat_agent(vec![], &store, folder.path());
         let skills = Arc::new(Skills::load(folder.path()).unwrap());
         let chat = Box::leak(Box::new(FakeChat::new()));
+        let broker = Box::leak(Box::new(FakeBroker::new(
+            Connection::new(
+                "http://broker.test/".parse().unwrap(),
+                ClientId::new("shopper".to_owned()),
+            ),
+            Vec::new(),
+        )));
         let backend = ChatBackend {
             batches: &store,
             sessions: &store,
@@ -546,6 +565,8 @@ mod tests {
             skills,
             task_edition: "task-edition".to_owned(),
             chat,
+            showings: &store,
+            broker,
         };
         let other = LlmChat::new(
             Talk::new(

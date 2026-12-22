@@ -1,12 +1,9 @@
 pub mod chat_agent;
 pub mod chat_tools;
-pub mod errand_text;
-pub mod llm_agent;
 pub mod recap;
 pub mod skills;
 pub mod stop_checks;
 pub mod task_agent;
 pub mod task_tools;
 pub mod text;
-pub mod tools;
 pub mod wire;

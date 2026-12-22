@@ -130,6 +130,26 @@ impl ListingRepository for ListingStore {
         ))
     }
 
+    async fn set_mark(
+        &self,
+        task: TaskId,
+        number: ListingNumber,
+        mark: Option<Mark>,
+    ) -> Result<(), StoreError> {
+        let mark = mark.map(|m| match m {
+            Mark::Liked => "liked",
+            Mark::Disliked => "disliked",
+        });
+        sqlx::query("UPDATE listings SET mark = ? WHERE task = ? AND number = ?")
+            .bind(mark)
+            .bind(task.to_string())
+            .bind(i64::from(number.value()))
+            .execute(&self.pool)
+            .await
+            .map_err(|e| StoreError::new("mark a listing", &e.to_string()))?;
+        Ok(())
+    }
+
     async fn count_by_order(
         &self,
         order: OrderId,

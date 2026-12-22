@@ -52,6 +52,16 @@ impl Call {
         Self::new("sendMessage", parameters).with_markup(text.markup())
     }
 
+    pub fn send_message_reply(chat: ChatId, text: &Text, reply_to: MessageId) -> Self {
+        let call = Self::send_message(chat, text);
+        let mut parameters = call.parameters;
+        parameters.insert(
+            "reply_parameters".to_owned(),
+            json!({"message_id": reply_to.value()}),
+        );
+        Self { parameters, ..call }
+    }
+
     pub fn send_photo(chat: ChatId, photo: &Photo) -> Self {
         let parameters = json!({"chat_id": chat.value(), "caption": photo.caption()});
 

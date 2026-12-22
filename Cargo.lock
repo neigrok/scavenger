@@ -3555,67 +3555,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "researcher"
-version = "0.1.0"
-dependencies = [
- "clap",
- "clients",
- "counterparty",
- "llm",
- "reqwest",
- "researcher-actions",
- "researcher-model",
- "serde",
- "thiserror",
- "tokio",
- "toml",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
-name = "researcher-actions"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "counterparty",
- "counterparty-domain",
- "order-content",
- "researcher-domain",
- "serde",
- "serde_json",
- "thiserror",
- "time",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "researcher-domain"
-version = "0.1.0"
-dependencies = [
- "counterparty-domain",
- "thiserror",
- "time",
- "uuid",
-]
-
-[[package]]
-name = "researcher-model"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "llm",
- "order-content",
- "researcher-actions",
- "researcher-domain",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3996,7 +3935,6 @@ dependencies = [
  "counterparty",
  "futures-util",
  "llm",
- "order-content",
  "serde",
  "serde_json",
  "shopper-domain",
@@ -4047,21 +3985,6 @@ version = "0.1.0"
 dependencies = [
  "thiserror",
  "time",
- "uuid",
-]
-
-[[package]]
-name = "shopper-models"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "llm",
- "serde",
- "serde_json",
- "shopper-actions",
- "shopper-domain",
- "tokio",
  "uuid",
 ]
 

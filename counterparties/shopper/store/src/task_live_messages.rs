@@ -73,7 +73,7 @@ impl TaskLiveMessageRepository for TaskLiveMessageStore {
         sqlx::query(
             "INSERT INTO live_messages (errand, bot, person, message, is_settled) \
              VALUES (?, ?, ?, ?, 0) ON CONFLICT (errand) DO UPDATE SET \
-             bot = excluded.bot, person = excluded.person, message = excluded.message",
+             bot = excluded.bot, person = excluded.person, message = excluded.message, is_settled = 0",
         )
         .bind(live.task().to_string())
         .bind(message.bot().value())

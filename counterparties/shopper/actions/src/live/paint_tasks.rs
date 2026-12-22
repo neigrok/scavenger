@@ -45,6 +45,9 @@ impl<'a> PaintTasks<'a> {
             match self.live_messages.by_task(task.id()).await? {
                 Some(message) => {
                     self.chat.redraw_task_live(&message, &live).await?;
+                    if task.state() == TaskState::Watching {
+                        self.live_messages.put(&message).await?;
+                    }
                 }
                 None => {
                     let said = self.chat.show_task_live(task.person(), task.asked(), &live).await?;

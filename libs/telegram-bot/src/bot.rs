@@ -121,6 +121,16 @@ impl Bot {
         Ok(sent.message_id)
     }
 
+    pub async fn send_text_reply(
+        &self,
+        chat: ChatId,
+        text: &Text,
+        reply_to: MessageId,
+    ) -> Result<MessageId, BotError> {
+        let sent: SentIn = self.call(Call::send_message_reply(chat, text, reply_to)).await?;
+        Ok(sent.message_id)
+    }
+
     pub async fn send_photo(&self, chat: ChatId, photo: &Photo) -> Result<MessageId, BotError> {
         let sent: SentIn = self.call(Call::send_photo(chat, photo)).await?;
 

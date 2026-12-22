@@ -59,7 +59,10 @@ impl<'a> ReportTask<'a> {
                         state: "failed",
                     });
                 }
-                TaskState::Working | TaskState::Waiting | TaskState::Reported => {}
+                TaskState::Working
+                | TaskState::Waiting
+                | TaskState::Reported
+                | TaskState::Watching => {}
             }
             let number = self.tables.reports.next_number(id).await?;
             let report = TaskReport::new(id, number, ReportBody::Words(words.to_owned()));
@@ -67,7 +70,12 @@ impl<'a> ReportTask<'a> {
             reports.push(report.clone());
             let searches = self.tables.searches.by_task(id).await?;
             let listings = self.tables.listings.by_task(id).await?;
-            let reported = task.clone().with_state(TaskState::Reported);
+            let next = if task.state() == TaskState::Watching {
+                TaskState::Watching
+            } else {
+                TaskState::Reported
+            };
+            let reported = task.clone().with_state(next);
             let reading = TaskReading {
                 task: reported.clone(),
                 searches,

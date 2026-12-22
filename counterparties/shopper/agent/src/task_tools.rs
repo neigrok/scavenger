@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
@@ -130,10 +131,16 @@ impl<'a> TaskTools<'a> {
         self.skills.index()
     }
 
-    pub fn for_turn(&self, task: TaskId, now: OffsetDateTime) -> TaskTurnTools<'_> {
+    pub fn for_turn(
+        &self,
+        task: TaskId,
+        remaining_calls: usize,
+        now: OffsetDateTime,
+    ) -> TaskTurnTools<'_> {
         TaskTurnTools {
             task,
             now,
+            budget: AtomicUsize::new(remaining_calls),
             tools: self,
         }
     }
@@ -142,6 +149,7 @@ impl<'a> TaskTools<'a> {
 pub struct TaskTurnTools<'a> {
     task: TaskId,
     now: OffsetDateTime,
+    budget: AtomicUsize,
     tools: &'a TaskTools<'a>,
 }
 
@@ -300,6 +308,12 @@ impl Toolbox for TaskTurnTools<'_> {
     }
 
     async fn answer(&self, call: &ToolCall) -> ToolOutcome {
+        if self.budget.load(Ordering::Relaxed) == 0 {
+            return ToolOutcome::Failed(
+                "the task's budget of 150 tool calls is spent: report what you have now".to_owned(),
+            );
+        }
+        self.budget.fetch_sub(1, Ordering::Relaxed);
         match self.run(call).await {
             Ok(answer) => ToolOutcome::Done(answer),
             Err(

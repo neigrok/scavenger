@@ -1,17 +1,20 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use counterparty::placing::port::Broker;
 use llm::conversation::{ServerTool, Tool, ToolCall, ToolOutcome, Toolbox};
 use shopper_actions::chat::Chat;
 use shopper_actions::memory::forget::Forget;
 use shopper_actions::memory::remember::Remember;
-use shopper_actions::repositories::{Batches, SessionRepository};
+use shopper_actions::repositories::{Batches, SessionRepository, TaskShowingRepository};
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::list_tasks::ListTasks;
 use shopper_actions::tasks::read_task::ReadTask;
+use shopper_actions::tasks::show_picks::{ShowError, ShowListings, ShowPicks};
 use shopper_actions::tasks::start_task::{StartTask, Started};
 use shopper_actions::tasks::stop_task::StopTask;
 use shopper_actions::tasks::tell_task::TellTask;
+use shopper_actions::tasks::watch_task::WatchTask;
 use shopper_domain::answer::Reaction;
 use shopper_domain::message::MessageId;
 use shopper_domain::people::Person;
@@ -23,6 +26,7 @@ use tracing::warn;
 use crate::skills::Skills;
 use crate::wire::{
     ForgetIn, ListTasksIn, ReactIn, RememberIn, SkillIn, StartTaskIn, TaskIn, TellTaskIn,
+    WatchTaskIn,
 };
 
 #[derive(Clone)]
@@ -33,6 +37,8 @@ pub struct ChatBackend<'a> {
     pub skills: Arc<Skills>,
     pub task_edition: String,
     pub chat: &'a dyn Chat,
+    pub showings: &'a dyn TaskShowingRepository,
+    pub broker: &'a dyn Broker,
 }
 
 pub struct ChatTools<'a> {
@@ -42,6 +48,8 @@ pub struct ChatTools<'a> {
     task_edition: String,
     skills: Arc<Skills>,
     chat: &'a dyn Chat,
+    showings: &'a dyn TaskShowingRepository,
+    broker: &'a dyn Broker,
     tools: Vec<Tool>,
     server_tools: Vec<ServerTool>,
 }
@@ -55,6 +63,8 @@ impl<'a> ChatTools<'a> {
             skills,
             task_edition,
             chat,
+            showings,
+            broker,
         } = backend;
         let tools = vec![
             Tool::new(
@@ -106,6 +116,11 @@ impl<'a> ChatTools<'a> {
                 TaskIn::schema(),
             ),
             Tool::new(
+                "watch_task",
+                "Has a task that reported go on looking for so many days, and wakes it when new listings come; or stops watching it.",
+                WatchTaskIn::schema(),
+            ),
+            Tool::new(
                 "show_picks",
                 "Shows this person a task's picks, each as a message of its own after your words.",
                 TaskIn::schema(),
@@ -125,6 +140,8 @@ impl<'a> ChatTools<'a> {
             task_edition,
             skills,
             chat,
+            showings,
+            broker,
             tools,
             server_tools,
         }
@@ -191,7 +208,7 @@ enum ToolError {
     #[error("{0}")]
     Task(String),
     #[error("{0}")]
-    Chat(String),
+    Show(#[from] ShowError),
 }
 
 impl ToolError {
@@ -321,6 +338,25 @@ impl ChatTurnTools<'_> {
                     .ok_or(ToolError::UnknownTask(read.task()))?;
                 Ok(reading.words())
             }
+            "watch_task" => {
+                let watch = serde_json::from_str::<WatchTaskIn>(input)?;
+                let task = WatchTask::new(self.chat.tasks, self.chat.batches, self.chat.broker)
+                    .run(
+                        self.person.telegram(),
+                        watch.task(),
+                        watch.watch(),
+                        watch.days(),
+                        self.now,
+                    )
+                    .await
+                    .map_err(|e| ToolError::Task(e.to_string()))?;
+                Ok(format!(
+                    "Task {} \"{}\" is {}.",
+                    task.id(),
+                    task.title(),
+                    task.state().name()
+                ))
+            }
             "show_picks" => {
                 let read = serde_json::from_str::<TaskIn>(input)?;
                 let reading = ReadTask::new(self.chat.tasks)
@@ -328,38 +364,14 @@ impl ChatTurnTools<'_> {
                     .await?
                     .filter(|reading| reading.task.person() == self.person.telegram())
                     .ok_or(ToolError::UnknownTask(read.task()))?;
-                let picks = reading
-                    .reports
-                    .iter()
-                    .rev()
-                    .find_map(|report| report.body().picks())
-                    .ok_or_else(|| {
-                    ToolError::Task(format!("task {} has reported no picks", read.task()))
-                })?;
-                let mut count = 0;
-                for pick in picks.picks() {
-                    let score = pick
-                        .score()
-                        .map_or("no score".to_owned(), |s| format!("{}/100", s.value()));
-                    let price = pick.price().unwrap_or("price not said");
-                    let mut text = format!("{} — {price}. Meets your needs: {score}", pick.name());
-                    for judged in pick.judged() {
-                        text.push_str(&format!(
-                            "\n{}: {}",
-                            judged.need().what(),
-                            judged.meets().name()
-                        ));
-                    }
-                    if let Some(against) = pick.speaks_against() {
-                        text.push_str(&format!("\nAgainst: {against}"));
-                    }
-                    self.chat
-                        .chat
-                        .say(self.person.telegram(), &text)
-                        .await
-                        .map_err(|e| ToolError::Chat(e.to_string()))?;
-                    count += 1;
-                }
+                let count = ShowPicks::new(
+                    self.chat.tasks,
+                    self.chat.showings,
+                    self.chat.broker,
+                    self.chat.chat,
+                )
+                .run(reading.task.id())
+                .await?;
                 Ok(format!("Showed {count} picks."))
             }
             "show_listings" => {
@@ -369,32 +381,15 @@ impl ChatTurnTools<'_> {
                     .await?
                     .filter(|reading| reading.task.person() == self.person.telegram())
                     .ok_or(ToolError::UnknownTask(show.task()))?;
-                let shown = show.numbers();
-                if shown.is_empty() || shown.len() > 5 {
-                    return Err(ToolError::Task("show 1 to 5 listings".to_owned()));
-                }
-                let mut lines = Vec::new();
-                for number in &shown {
-                    let listing = reading
-                        .listings
-                        .iter()
-                        .find(|l| l.number() == *number)
-                        .ok_or_else(|| {
-                            ToolError::Task(format!("this task has no listing #{}", number.value()))
-                        })?;
-                    let link = listing.url().map(|u| format!("\n{u}")).unwrap_or_default();
-                    lines.push(format!(
-                        "#\"{}\" from {}{link}",
-                        listing.title(),
-                        listing.counterparty().as_str()
-                    ));
-                }
-                self.chat
-                    .chat
-                    .say(self.person.telegram(), &lines.join("\n\n"))
-                    .await
-                    .map_err(|e| ToolError::Chat(e.to_string()))?;
-                Ok(format!("Showed {} listings.", shown.len()))
+                let count = ShowListings::new(
+                    self.chat.tasks,
+                    self.chat.showings,
+                    self.chat.broker,
+                    self.chat.chat,
+                )
+                .run(reading.task.id(), &show.numbers())
+                .await?;
+                Ok(format!("Showed {count} listings."))
             }
             unknown => Err(ToolError::Unknown(unknown.to_owned())),
         }

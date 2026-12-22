@@ -2,20 +2,12 @@ mod alarm;
 mod answer;
 mod config;
 mod error;
-#[allow(dead_code)]
-mod follow;
 mod listen;
 mod owner;
-#[allow(dead_code)]
-mod paint;
 mod people;
 mod serve;
 mod tasks;
 mod timing;
-#[allow(dead_code)]
-mod wake;
-#[allow(dead_code)]
-mod work;
 
 use clap::Parser;
 use operator::maintenance::MaintenanceOperator;

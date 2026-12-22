@@ -1,14 +1,18 @@
 pub mod due;
+pub mod end_watches;
 pub mod list_tasks;
 pub mod plan;
 pub mod read_task;
 pub mod report;
 pub mod report_picks;
+pub mod show_picks;
 pub mod start_task;
 pub mod stop_task;
 pub mod take_turn;
 pub mod task_agent;
 pub mod tell_task;
+pub mod wake_watches;
+pub mod watch_task;
 
 use crate::repositories::{
     ListingRepository, TaskReportRepository, TaskRepository, TaskSearchRepository,

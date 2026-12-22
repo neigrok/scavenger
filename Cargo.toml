@@ -41,10 +41,6 @@ members = [
     "counterparties/telegram/reader",
     "counterparties/telegram/account",
     "counterparties/telegram/app",
-    "counterparties/researcher/domain",
-    "counterparties/researcher/actions",
-    "counterparties/researcher/model",
-    "counterparties/researcher/app",
     "counterparties/reddit/domain",
     "counterparties/reddit/actions",
     "counterparties/reddit/archives",
@@ -63,7 +59,6 @@ members = [
     "maintenance/api",
     "maintenance/app",
     "counterparties/shopper/domain",
-    "counterparties/shopper/models",
     "counterparties/shopper/actions",
     "counterparties/shopper/agent",
     "counterparties/shopper/store",
@@ -128,9 +123,6 @@ maintenance-store = { path = "maintenance/store" }
 maintenance-chat = { path = "maintenance/chat" }
 maintenance-docker = { path = "maintenance/docker" }
 maintenance-api = { path = "maintenance/api" }
-researcher-actions = { path = "counterparties/researcher/actions" }
-researcher-domain = { path = "counterparties/researcher/domain" }
-researcher-model = { path = "counterparties/researcher/model" }
 shopper-actions = { path = "counterparties/shopper/actions" }
 shopper-agent = { path = "counterparties/shopper/agent" }
 shopper-store = { path = "counterparties/shopper/store" }

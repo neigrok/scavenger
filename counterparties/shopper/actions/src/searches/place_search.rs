@@ -52,13 +52,45 @@ impl<'a> PlaceSearch<'a> {
         terms: &str,
         now: OffsetDateTime,
     ) -> Result<TaskSearch, PlaceError> {
+        self.listings_until(
+            task,
+            call_id,
+            name,
+            terms,
+            now + time::Duration::minutes(15),
+            None,
+            now,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn listings_until(
+        &self,
+        task: TaskId,
+        call_id: &str,
+        name: &str,
+        terms: &str,
+        active_until: OffsetDateTime,
+        watch_until: Option<OffsetDateTime>,
+        now: OffsetDateTime,
+    ) -> Result<TaskSearch, PlaceError> {
         let content = Content::typed(terms.to_owned())
             .map_err(|error| PlaceError::Content(error.to_string()))?;
         let sought = Sought::Listings {
             name: name.trim().to_owned(),
             terms: terms.to_owned(),
         };
-        self.place(task, call_id, sought, content, now).await
+        self.place(
+            task,
+            call_id,
+            sought,
+            content,
+            active_until,
+            watch_until,
+            now,
+        )
+        .await
     }
 
     pub async fn market(
@@ -76,7 +108,16 @@ impl<'a> PlaceSearch<'a> {
         let sought = Sought::Market {
             segment: Segment::new(segment_json),
         };
-        self.place(task, call_id, sought, content, now).await
+        self.place(
+            task,
+            call_id,
+            sought,
+            content,
+            now + time::Duration::minutes(15),
+            None,
+            now,
+        )
+        .await
     }
 
     pub async fn report(
@@ -100,15 +141,27 @@ impl<'a> PlaceSearch<'a> {
             questions: questions.to_vec(),
             reports: Vec::new(),
         };
-        self.place(task, call_id, sought, content, now).await
+        self.place(
+            task,
+            call_id,
+            sought,
+            content,
+            now + time::Duration::minutes(15),
+            None,
+            now,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn place(
         &self,
         task: TaskId,
         call_id: &str,
         sought: Sought,
         content: Content,
+        active_until: OffsetDateTime,
+        watch_until: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<TaskSearch, PlaceError> {
         let order = order_id(task, call_id);
@@ -120,7 +173,10 @@ impl<'a> PlaceSearch<'a> {
                 existing
             }
             None => {
-                let search = TaskSearch::new(order, task, sought, now);
+                let mut search = TaskSearch::new(order, task, sought, now);
+                if let Some(until) = watch_until {
+                    search = search.with_watch_until(until);
+                }
                 let mut batch = Batch::new();
                 batch.write(Write::NewSearch(search.clone()));
                 self.batches
@@ -135,7 +191,7 @@ impl<'a> PlaceSearch<'a> {
             .broker
             .publish(&NewOrder::new(
                 BrokerOrderId::new(search.order().uuid()),
-                now + time::Duration::minutes(15),
+                active_until,
                 content,
             ))
             .await

@@ -291,30 +291,6 @@ services:
         target: /etc/reddit/clients.toml
         read_only: true
 
-  # finds out what would do for a research order, in rounds, by report and market orders of its own: it keeps nothing,
-  # so it has no volume
-  researcher:
-    build:
-      context: ..
-      dockerfile: counterparties/researcher/Dockerfile
-    image: scavenger/researcher
-    restart: unless-stopped
-    depends_on:
-      broker:
-        condition: service_healthy
-    environment:
-      BROKER_URL: http://broker:7700
-      BROKER_CLIENTS: /etc/researcher/clients.toml
-    volumes:
-      - type: bind
-        source: ../counterparties/researcher/researcher.toml
-        target: /etc/researcher/researcher.toml
-        read_only: true
-      - type: bind
-        source: ./clients.toml
-        target: /etc/researcher/clients.toml
-        read_only: true
-
   # places orders for a few people over Telegram (counterparties/shopper/README.md)
   shopper:
     build:

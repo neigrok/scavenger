@@ -5,9 +5,10 @@ use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Plan, PlanMark, PlanStep, Task, TaskId, TaskState};
 use sqlx::{SqliteConnection, SqlitePool};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::documents::read;
+use crate::documents::{milliseconds, read, time};
 
 pub struct TaskStore {
     pool: SqlitePool,
@@ -78,6 +79,9 @@ struct TaskRow {
     asked_person: i64,
     asked_number: i64,
     tries: u32,
+    watch_until: Option<i64>,
+    watch_wakes_at: Option<i64>,
+    watch_from: u32,
     version: u32,
 }
 
@@ -97,6 +101,9 @@ impl TaskRow {
             asked_person: asked.person().value(),
             asked_number: asked.number().value(),
             tries: task.tries(),
+            watch_until: task.watch_until().map(milliseconds),
+            watch_wakes_at: task.watch_wakes_at().map(milliseconds),
+            watch_from: task.watch_from(),
             version: task.version(),
         })
     }
@@ -123,6 +130,9 @@ impl TaskRow {
             plan,
             asked,
             self.tries,
+            self.watch_until.map(time).transpose()?,
+            self.watch_wakes_at.map(time).transpose()?,
+            self.watch_from,
             self.version,
         ))
     }
@@ -133,8 +143,8 @@ impl TaskStore {
         let row = TaskRow::new(task)?;
         sqlx::query(
             "INSERT INTO tasks (id, person, title, brief, state, plan, asked_bot, asked_person, \
-             asked_number, tries, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
-             ON CONFLICT (id) DO NOTHING",
+             asked_number, tries, watch_until, watch_wakes_at, watch_from, version) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
         )
         .bind(row.id)
         .bind(row.person)
@@ -146,6 +156,9 @@ impl TaskStore {
         .bind(row.asked_person)
         .bind(row.asked_number)
         .bind(row.tries)
+        .bind(row.watch_until)
+        .bind(row.watch_wakes_at)
+        .bind(row.watch_from)
         .bind(row.version)
         .execute(connection)
         .await
@@ -159,14 +172,17 @@ impl TaskStore {
     ) -> Result<(), CommitError> {
         let row = TaskRow::new(task)?;
         let updated = sqlx::query(
-            "UPDATE tasks SET title = ?, brief = ?, state = ?, plan = ?, tries = ?, version = ? \
-             WHERE id = ? AND version = ?",
+            "UPDATE tasks SET title = ?, brief = ?, state = ?, plan = ?, tries = ?, watch_until = ?, \
+             watch_wakes_at = ?, watch_from = ?, version = ? WHERE id = ? AND version = ?",
         )
         .bind(row.title)
         .bind(row.brief)
         .bind(row.state)
         .bind(row.plan)
         .bind(row.tries)
+        .bind(row.watch_until)
+        .bind(row.watch_wakes_at)
+        .bind(row.watch_from)
         .bind(row.version)
         .bind(&row.id)
         .bind(i64::from(task.version() - 1))
@@ -193,7 +209,7 @@ impl TaskRepository for TaskStore {
 
     async fn open(&self, person: TelegramId) -> Result<Vec<Task>, StoreError> {
         let rows = sqlx::query_as::<_, TaskRow>(
-            "SELECT * FROM tasks WHERE person = ? AND state IN ('working', 'waiting') ORDER BY id",
+            "SELECT * FROM tasks WHERE person = ? AND state IN ('working', 'waiting', 'watching') ORDER BY id",
         )
         .bind(person.value())
         .fetch_all(&self.pool)
@@ -214,7 +230,7 @@ impl TaskRepository for TaskStore {
                 .await
         } else {
             sqlx::query_as::<_, TaskRow>(
-                "SELECT * FROM tasks WHERE person = ? AND state IN ('working', 'waiting') ORDER BY id",
+                "SELECT * FROM tasks WHERE person = ? AND state IN ('working', 'waiting', 'watching') ORDER BY id",
             )
             .bind(person.value())
             .fetch_all(&self.pool)
@@ -235,7 +251,7 @@ impl TaskRepository for TaskStore {
 
     async fn open_all(&self) -> Result<Vec<Task>, StoreError> {
         let rows = sqlx::query_as::<_, TaskRow>(
-            "SELECT * FROM tasks WHERE state IN ('working', 'waiting') ORDER BY id",
+            "SELECT * FROM tasks WHERE state IN ('working', 'waiting', 'watching') ORDER BY id",
         )
         .fetch_all(&self.pool)
         .await
@@ -243,9 +259,31 @@ impl TaskRepository for TaskStore {
         rows.into_iter().map(TaskRow::task).collect()
     }
 
+    async fn waking_watch(&self, now: OffsetDateTime) -> Result<Vec<Task>, StoreError> {
+        let rows = sqlx::query_as::<_, TaskRow>(
+            "SELECT * FROM tasks WHERE state = 'watching' AND watch_wakes_at IS NOT NULL AND watch_wakes_at <= ?",
+        )
+        .bind(milliseconds(now))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| StoreError::new("read waking watches", &e.to_string()))?;
+        rows.into_iter().map(TaskRow::task).collect()
+    }
+
+    async fn ended_watch(&self, now: OffsetDateTime) -> Result<Vec<Task>, StoreError> {
+        let rows = sqlx::query_as::<_, TaskRow>(
+            "SELECT * FROM tasks WHERE state = 'watching' AND watch_until IS NOT NULL AND watch_until <= ?",
+        )
+        .bind(milliseconds(now))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| StoreError::new("read ended watches", &e.to_string()))?;
+        rows.into_iter().map(TaskRow::task).collect()
+    }
+
     async fn open_count(&self, person: TelegramId) -> Result<usize, StoreError> {
         let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM tasks WHERE person = ? AND state IN ('working', 'waiting')",
+            "SELECT COUNT(*) FROM tasks WHERE person = ? AND state IN ('working', 'waiting', 'watching')",
         )
         .bind(person.value())
         .fetch_one(&self.pool)

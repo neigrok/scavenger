@@ -7,13 +7,15 @@ use shopper_domain::candidate::{FindingPlace, ItemId};
 use shopper_domain::listing::Listing;
 use shopper_domain::market::Market;
 use shopper_domain::search::{CounterpartyId, OrderId, SourceState};
+use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::findings::Findings;
 use crate::repositories::{
-    Batches, CommitError, CursorRepository, ListingRepository, StoreError, TaskSearchRepository,
+    Batches, CommitError, CursorRepository, ListingRepository, StoreError, TaskRepository,
+    TaskSearchRepository,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +37,7 @@ pub struct FollowTasks<'a> {
     cursor: &'a dyn CursorRepository,
     searches: &'a dyn TaskSearchRepository,
     listings: &'a dyn ListingRepository,
+    tasks: &'a dyn TaskRepository,
     batches: &'a dyn Batches,
 }
 
@@ -46,6 +49,7 @@ impl<'a> FollowTasks<'a> {
         cursor: &'a dyn CursorRepository,
         searches: &'a dyn TaskSearchRepository,
         listings: &'a dyn ListingRepository,
+        tasks: &'a dyn TaskRepository,
         batches: &'a dyn Batches,
     ) -> Self {
         Self {
@@ -53,6 +57,7 @@ impl<'a> FollowTasks<'a> {
             cursor,
             searches,
             listings,
+            tasks,
             batches,
         }
     }
@@ -210,10 +215,28 @@ impl<'a> FollowTasks<'a> {
                             finding.envelope().title(),
                             finding.envelope().web_url(),
                         );
+                        let is_new = self
+                            .listings
+                            .by_task(search.task())
+                            .await?
+                            .iter()
+                            .all(|kept| kept.item() != item);
                         let mut batch = Batch::new();
                         batch.write(Write::Listing(listing));
                         if let Some(updated) = self.brought(search.clone(), &counterparty) {
                             batch.write(Write::ChangedSearch(updated));
+                        }
+                        if is_new
+                            && search.is_watch()
+                            && let Some(task) = self.tasks.find(search.task()).await?
+                            && task.state() == TaskState::Watching
+                            && task
+                                .watch_wakes_at()
+                                .is_none_or(|at| at > now + time::Duration::minutes(5))
+                        {
+                            let waking =
+                                task.with_watch_wake(Some(now + time::Duration::minutes(5)));
+                            batch.write(Write::ChangedTask(waking));
                         }
                         self.batches.commit(&batch).await.map_err(|error| {
                             StoreError::new("keep a listing", &error.to_string())

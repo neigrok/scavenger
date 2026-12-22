@@ -74,6 +74,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let listings = database.listings();
     let task_reports = database.task_reports();
     let task_live_messages = database.task_live_messages();
+    let task_showings = database.task_showings();
     let markets = database.markets();
     let cursor = database.cursor();
 
@@ -136,6 +137,8 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         skills: Arc::clone(&skills),
         task_edition,
         chat: &chat,
+        showings: &task_showings,
+        broker: &broker,
     };
     let chat_agent = LlmChat::new(chat_talk, chat_backend, &chat_model, &chat_effort);
     let edition = chat_agent.edition().to_owned();
@@ -145,7 +148,15 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
 
     let owner = OperatorOwner::new(operator);
     let turns = Turns::new();
-    let press_button = PressButton::new(&tasks, &sessions, &task_live_messages, &batches, &chat);
+    let press_button = PressButton::new(
+        tables,
+        &sessions,
+        &task_live_messages,
+        &task_showings,
+        &batches,
+        &chat,
+        &broker,
+    );
     let hear = Hear::new(
         &people,
         &messages,

@@ -88,7 +88,7 @@ impl<'a> Hear<'a> {
                 message,
                 button,
             } => {
-                let pressed = self.press_button.run(id, *message, *button).await?;
+                let pressed = self.press_button.run(id, *message, *button, now).await?;
                 return Ok(Hearing::Pressed(pressed));
             }
             Heard::Group(group) => {
@@ -109,8 +109,6 @@ impl<'a> Hear<'a> {
                     Err(CommitError::Store(error)) => return Err(error.into()),
                     Err(
                         CommitError::OutdatedPerson(_)
-                        | CommitError::OutdatedErrand(_)
-                        | CommitError::OutdatedStep(_)
                         | CommitError::OutdatedSession(_)
                         | CommitError::OutdatedTask(_)
                         | CommitError::OutdatedSearch(_),
@@ -183,17 +181,11 @@ impl<'a> Hear<'a> {
             Err(CommitError::Store(error)) => Err(error.into()),
             Err(
                 CommitError::OutdatedPerson(_)
-                | CommitError::OutdatedErrand(_)
-                | CommitError::OutdatedStep(_),
-            ) => {
-                unreachable!("a batch of a new notice touches no person, errand or step")
-            }
-            Err(
-                CommitError::OutdatedSession(_)
+                | CommitError::OutdatedSession(_)
                 | CommitError::OutdatedTask(_)
                 | CommitError::OutdatedSearch(_),
             ) => {
-                unreachable!("a new session is kept, or left as it was")
+                unreachable!("a batch of a new notice touches no changed row")
             }
         }
     }
@@ -227,7 +219,20 @@ mod tests {
         ));
         store.commit(&kept).await.unwrap();
 
-        let press_button = PressButton::new(&store, &store, &store, &store, &chat);
+        let connection = counterparty::placing::port::Connection::new(
+            "http://broker.test/".parse().unwrap(),
+            counterparty::placing::ids::ClientId::new("shopper".to_owned()),
+        );
+        let broker = counterparty::placing::testing::FakeBroker::new(connection, Vec::new());
+        let press_button = PressButton::new(
+            crate::tasks::TaskTables::new(&store, &store, &store, &store),
+            &store,
+            &store,
+            &store,
+            &store,
+            &chat,
+            &broker,
+        );
         let hear = Hear::new(
             &store,
             &messages,

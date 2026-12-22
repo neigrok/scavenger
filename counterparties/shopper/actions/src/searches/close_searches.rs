@@ -41,6 +41,9 @@ impl<'a> CloseSearches<'a> {
         let open = self.searches.open().await?;
         let mut closed = 0;
         for search in open {
+            if search.is_watch() {
+                continue;
+            }
             if self.is_over(&search, now).await? {
                 self.close(search, now).await?;
                 closed += 1;

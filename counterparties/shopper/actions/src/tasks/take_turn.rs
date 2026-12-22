@@ -27,6 +27,7 @@ pub enum TaskTurnOutcome {
     Stopped,
     Failed,
     Retrying,
+    Watched,
     Unkept(String),
 }
 
@@ -121,6 +122,20 @@ impl<'a> TakeTaskTurn<'a> {
                         TaskState::Failed => {
                             self.release(&writer, None).await?;
                             return Ok(TaskTurnOutcome::Failed);
+                        }
+                        TaskState::Watching => {
+                            let newest = self
+                                .tables
+                                .listings
+                                .by_task(id)
+                                .await?
+                                .iter()
+                                .map(|l| l.number().value())
+                                .max()
+                                .unwrap_or(0);
+                            let watched = fresh.clone().with_watch_round(newest);
+                            self.release(&writer, Some(watched)).await?;
+                            return Ok(TaskTurnOutcome::Watched);
                         }
                         TaskState::Working | TaskState::Waiting => {}
                     }

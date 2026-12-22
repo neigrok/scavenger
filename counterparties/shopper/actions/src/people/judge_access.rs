@@ -53,13 +53,11 @@ impl<'a> JudgeAccess<'a> {
                 Ok(()) => break judged,
                 Err(CommitError::OutdatedPerson(_)) => continue,
                 Err(
-                    CommitError::OutdatedErrand(_)
-                    | CommitError::OutdatedStep(_)
-                    | CommitError::OutdatedSession(_)
+                    CommitError::OutdatedSession(_)
                     | CommitError::OutdatedTask(_)
                     | CommitError::OutdatedSearch(_),
                 ) => {
-                    unreachable!("a batch of a person holds no errand, step or session")
+                    unreachable!("a batch of a person holds no other entity")
                 }
                 Err(CommitError::Store(error)) => return Err(error),
             }

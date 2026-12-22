@@ -16,7 +16,6 @@ cp counterparties/dubizzle/dubizzle.example.toml counterparties/dubizzle/dubizzl
 cp counterparties/amazon/amazon.example.toml counterparties/amazon/amazon.toml
 cp counterparties/noon/noon.example.toml counterparties/noon/noon.toml
 cp counterparties/openweb/openweb.example.toml counterparties/openweb/openweb.toml
-cp counterparties/researcher/researcher.example.toml counterparties/researcher/researcher.toml
 cp counterparties/youtube/youtube.example.toml counterparties/youtube/youtube.toml
 cp counterparties/reddit/reddit.example.toml counterparties/reddit/reddit.toml
 cp counterparties/shopper/shopper.example.toml counterparties/shopper/shopper.toml
@@ -44,9 +43,9 @@ every connection without a password.
 The counterparties start after the broker is healthy, and each joins the same way:
 
 - **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`,
-  `openweb`, `youtube`, `reddit`, `researcher`), mounted read-only; it reads its own token from there;
+  `openweb`, `youtube`, `reddit`), mounted read-only; it reads its own token from there;
 - **how it runs**: its own `counterparties/<counterparty>/<counterparty>.toml`, mounted read-only, the only place its keys are;
-- **what it keeps**: its own volume (see Data); `openweb`, `youtube`, `reddit` and `researcher` keep nothing.
+- **what it keeps**: its own volume (see Data); `openweb`, `youtube`, `reddit` keep nothing.
 
 Their environment says only where things are: `BROKER_URL` and `BROKER_CLIENTS`, as the UI's does. Compose
 won't start a counterparty whose settings file is missing. On its first start, the Telegram counterparty asks for the
@@ -73,10 +72,6 @@ searches start failing, a rebuild is the first thing to try
 The Reddit counterparty brings reports from threads, read in two public archives of Reddit, Arctic Shift and then
 PullPush, which need no account. Both are kept by volunteers: when both fail, its log says what each answered, and the
 look is tried again ([counterparties/reddit/README.md](../counterparties/reddit/README.md) §3, §4).
-
-The researcher brings research: which things would do, for someone who named none. It asks the other counterparties
-what it needs to know, by orders of its own, so it too needs no more than a Claude key
-([counterparties/researcher/README.md](../counterparties/researcher/README.md) §4).
 
 Maintenance keeps the operator's chat with the maintenance bot, and every service reaches the operator through it,
 showing it the token it shows the broker: a service tells, shows a code to scan or asks, and the operator's answers
@@ -114,7 +109,7 @@ The broker refuses to start on an id listed twice, a token shared by two clients
 and says which client is wrong. It never logs a token.
 
 Every other app reads its own entry from the same file at start: the UI `ui`, the shopper `shopper`, and
-`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit` and `researcher`. Each refuses to start if its entry is missing,
+`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit`. Each refuses to start if its entry is missing,
 and says which. After changing an entry, restart the broker and that app:
 
 ```
@@ -149,7 +144,7 @@ docker compose -f infra/compose.yaml exec postgres psql --username broker
 
 ```
 docker compose -f infra/compose.yaml logs -f broker
-docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon openweb youtube reddit researcher
+docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon openweb youtube reddit
 ```
 
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a
