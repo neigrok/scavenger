@@ -36,10 +36,13 @@ impl<'a> CancelOrders<'a> {
             let Some(task) = self.tasks.find(search.task()).await? else {
                 continue;
             };
-            if !matches!(
+            let task_ended = matches!(
                 task.state(),
                 TaskState::Stopped | TaskState::Reported | TaskState::Failed
-            ) {
+            );
+            let replaced_legacy_watch =
+                search.is_watch() && !search.is_scheduled() && task.watch_cadence().is_some();
+            if !task_ended && !replaced_legacy_watch {
                 continue;
             }
             let confirmed =

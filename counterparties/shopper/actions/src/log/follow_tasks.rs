@@ -9,14 +9,16 @@ use shopper_domain::market::Market;
 use shopper_domain::search::{CounterpartyId, OrderId, SourceState};
 use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
+use shopper_domain::watch::WatchId;
 use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::findings::Findings;
 use crate::repositories::{
     Batches, CommitError, CursorRepository, ListingRepository, StoreError, TaskRepository,
-    TaskSearchRepository,
+    TaskSearchRepository, WatchScheduleRepository,
 };
+use crate::watches::record::{RecordSchedule, RecordScheduleError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FollowTasksError {
@@ -38,6 +40,7 @@ pub struct FollowTasks<'a> {
     searches: &'a dyn TaskSearchRepository,
     listings: &'a dyn ListingRepository,
     tasks: &'a dyn TaskRepository,
+    watches: &'a dyn WatchScheduleRepository,
     batches: &'a dyn Batches,
 }
 
@@ -50,6 +53,7 @@ impl<'a> FollowTasks<'a> {
         searches: &'a dyn TaskSearchRepository,
         listings: &'a dyn ListingRepository,
         tasks: &'a dyn TaskRepository,
+        watches: &'a dyn WatchScheduleRepository,
         batches: &'a dyn Batches,
     ) -> Self {
         Self {
@@ -58,6 +62,7 @@ impl<'a> FollowTasks<'a> {
             searches,
             listings,
             tasks,
+            watches,
             batches,
         }
     }
@@ -203,8 +208,13 @@ impl<'a> FollowTasks<'a> {
                         }
                         let counterparty = CounterpartyId::new(finding.holder().as_str());
                         let place = FindingPlace::new(order, finding.n());
-                        let item =
-                            ItemId::found(&counterparty, finding.envelope().reference(), place);
+                        let item = ItemId::recognized(
+                            &counterparty,
+                            finding.envelope().reference(),
+                            finding.envelope().web_url(),
+                            finding.envelope().title(),
+                            place,
+                        );
                         let number = self.listings.next_number(search.task()).await?;
                         let listing = Listing::new(
                             search.task(),
@@ -280,11 +290,30 @@ impl<'a> FollowTasks<'a> {
                 }
                 Ok(false)
             }
+            EventKind::ScheduleChanged { schedule, .. } => {
+                let id = WatchId::new(schedule.uuid());
+                if self.watches.find(id).await?.is_none() {
+                    return Ok(false);
+                }
+                let record = RecordSchedule::new(
+                    self.broker,
+                    self.watches,
+                    self.searches,
+                    self.tasks,
+                    self.batches,
+                );
+                match record.from_broker(id, now).await {
+                    Ok(_) => Ok(true),
+                    Err(RecordScheduleError::Store(error)) => Err(error),
+                    Err(RecordScheduleError::Broker(error)) => {
+                        Err(StoreError::new("record a watch run", &error.to_string()))
+                    }
+                }
+            }
             EventKind::CounterpartyRegistered(_)
             | EventKind::OrderPublished { .. }
             | EventKind::SlotsReserved { .. }
-            | EventKind::SlotReleased { .. }
-            | EventKind::ScheduleChanged { .. } => Ok(false),
+            | EventKind::SlotReleased { .. } => Ok(false),
         }
     }
 

@@ -117,7 +117,7 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "watch_task",
-                "Has a task that reported go on looking for so many days, and wakes it when new listings come; or stops watching it.",
+                "Watches a task on a schedule: its listing searches run now and again at the cadence, and for the days asked, waking it when new listings come. Works on a reported task or one just started; false stops watching it.",
                 WatchTaskIn::schema(),
             ),
             Tool::new(
@@ -301,11 +301,15 @@ impl ChatTurnTools<'_> {
             }
             "stop_task" => {
                 let stop = serde_json::from_str::<TaskIn>(input)?;
-                let task =
-                    StopTask::new(self.chat.tasks.tasks, self.chat.sessions, self.chat.batches)
-                        .run(self.person.telegram(), stop.task())
-                        .await
-                        .map_err(|error| ToolError::Task(error.to_string()))?;
+                let task = StopTask::new(
+                    self.chat.tasks.tasks,
+                    self.chat.sessions,
+                    self.chat.tasks.schedules,
+                    self.chat.batches,
+                )
+                .run(self.person.telegram(), stop.task())
+                .await
+                .map_err(|error| ToolError::Task(error.to_string()))?;
                 Ok(format!("Stopped task {} \"{}\".", task.id(), task.title()))
             }
             "list_tasks" => {
@@ -340,12 +344,14 @@ impl ChatTurnTools<'_> {
             }
             "watch_task" => {
                 let watch = serde_json::from_str::<WatchTaskIn>(input)?;
+                let cadence = watch.cadence().map_err(ToolError::Task)?;
                 let task = WatchTask::new(self.chat.tasks, self.chat.batches, self.chat.broker)
                     .run(
                         self.person.telegram(),
                         watch.task(),
                         watch.watch(),
                         watch.days(),
+                        cadence,
                         self.now,
                     )
                     .await

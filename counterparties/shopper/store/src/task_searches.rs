@@ -6,6 +6,7 @@ use shopper_domain::report::Report;
 use shopper_domain::search::{CounterpartyId, OrderId, SearchState, Source, SourceState};
 use shopper_domain::task::TaskId;
 use shopper_domain::task_search::{Sought, TaskSearch};
+use shopper_domain::watch::WatchId;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -146,6 +147,7 @@ struct SearchRow {
     placed_at: i64,
     over_at: Option<i64>,
     watch_until: Option<i64>,
+    schedule_id: Option<String>,
     version: u32,
 }
 
@@ -172,6 +174,7 @@ impl SearchRow {
             placed_at: milliseconds(search.placed_at()),
             over_at: search.over_at().map(milliseconds),
             watch_until: search.watch_until().map(milliseconds),
+            schedule_id: search.schedule().map(|watch| watch.uuid().to_string()),
             version: search.version(),
         })
     }
@@ -197,6 +200,14 @@ impl SearchRow {
         let placed_at = time(self.placed_at)?;
         let over_at = self.over_at.map(time).transpose()?;
         let watch_until = self.watch_until.map(time).transpose()?;
+        let schedule = self
+            .schedule_id
+            .map(|watch| {
+                Uuid::parse_str(&watch)
+                    .map(WatchId::new)
+                    .map_err(|error| unreadable(format!("its watch doesn't read: {error}")))
+            })
+            .transpose()?;
         Ok(TaskSearch::restored(
             order,
             task,
@@ -206,6 +217,7 @@ impl SearchRow {
             placed_at,
             over_at,
             watch_until,
+            schedule,
             self.version,
         ))
     }
@@ -218,8 +230,8 @@ impl TaskSearchStore {
     ) -> Result<(), CommitError> {
         let row = SearchRow::new(search)?;
         sqlx::query(
-            "INSERT INTO searches (order_id, task, sought, sources, state, placed_at, over_at, watch_until, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING",
+            "INSERT INTO searches (order_id, task, sought, sources, state, placed_at, over_at, watch_until, schedule_id, version) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO NOTHING",
         )
         .bind(row.order_id)
         .bind(row.task)
@@ -229,6 +241,7 @@ impl TaskSearchStore {
         .bind(row.placed_at)
         .bind(row.over_at)
         .bind(row.watch_until)
+        .bind(row.schedule_id)
         .bind(row.version)
         .execute(connection)
         .await
@@ -242,7 +255,7 @@ impl TaskSearchStore {
     ) -> Result<(), CommitError> {
         let row = SearchRow::new(search)?;
         let updated = sqlx::query(
-            "UPDATE searches SET sought = ?, sources = ?, state = ?, over_at = ?, watch_until = ?, version = ? \
+            "UPDATE searches SET sought = ?, sources = ?, state = ?, over_at = ?, watch_until = ?, schedule_id = ?, version = ? \
              WHERE order_id = ? AND version = ?",
         )
         .bind(row.sought)
@@ -250,6 +263,7 @@ impl TaskSearchStore {
         .bind(row.state)
         .bind(row.over_at)
         .bind(row.watch_until)
+        .bind(row.schedule_id)
         .bind(row.version)
         .bind(&row.order_id)
         .bind(i64::from(search.version() - 1))

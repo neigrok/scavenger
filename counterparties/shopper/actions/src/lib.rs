@@ -15,3 +15,4 @@ pub mod sessions;
 pub mod tasks;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod watches;

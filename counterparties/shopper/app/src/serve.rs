@@ -75,6 +75,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let task_reports = database.task_reports();
     let task_live_messages = database.task_live_messages();
     let task_showings = database.task_showings();
+    let schedules = database.watch_schedules();
     let markets = database.markets();
     let cursor = database.cursor();
 
@@ -98,7 +99,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let inbox = TelegramInbox::new(Bot::new(&token), account);
     let chat = TelegramChat::new(Bot::new(&token), account);
 
-    let tables = TaskTables::new(&tasks, &searches, &listings, &task_reports);
+    let tables = TaskTables::new(&tasks, &searches, &listings, &task_reports, &schedules);
     let task_talk = Talk::new(
         Box::new(Claude::new(Config::new(
             &llm_key,
@@ -213,6 +214,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         scheduler.follow(&bell).boxed(),
         scheduler.close(&bell).boxed(),
         scheduler.cancel(&bell).boxed(),
+        scheduler.watches(&bell).boxed(),
         scheduler.paint(&bell).boxed(),
     ];
     for _ in 0..TASK_WORKERS {

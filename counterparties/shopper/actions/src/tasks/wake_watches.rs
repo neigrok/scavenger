@@ -45,7 +45,7 @@ impl<'a> WakeWatches<'a> {
                 format!("(Not from {owner}: a look while watching found nothing new.)")
             } else {
                 format!(
-                    "(Not from {owner}: new while watching: {}. Read them beside your picks and report picks again only if something beats one of them.)",
+                    "(Not from {owner}: new while watching: {}. Read them beside your picks: report picks again only if something beats one of them, or report the new ones that would do if you have no picks yet.)",
                     new.join(", ")
                 )
             };

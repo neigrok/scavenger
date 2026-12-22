@@ -4,8 +4,8 @@ use shopper_domain::task::{PlanMark, Task, TaskId};
 use crate::repositories::StoreError;
 use crate::tasks::TaskTables;
 use shopper_domain::task_report::TaskReport;
-use shopper_domain::task_search::Sought;
-use shopper_domain::task_search::TaskSearch;
+use shopper_domain::task_search::{Sought, TaskSearch};
+use shopper_domain::watch::{WatchSchedule, WatchState};
 
 #[derive(Clone, Debug)]
 pub struct TaskReading {
@@ -13,6 +13,7 @@ pub struct TaskReading {
     pub searches: Vec<TaskSearch>,
     pub reports: Vec<TaskReport>,
     pub listings: Vec<Listing>,
+    pub watches: Vec<WatchSchedule>,
 }
 
 impl TaskReading {
@@ -57,6 +58,22 @@ impl TaskReading {
             }
         }
         out.push_str(&format!("\nListings found: {}", self.listings.len()));
+        if let Some(cadence) = task.watch_cadence() {
+            let until = task
+                .watch_until()
+                .map(|until| format!(", until {}", until.date()))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "\nWatch: every {}{until}",
+                cadence.name().replace('_', " ")
+            ));
+            for watch in self.watches.iter().filter(|watch| watch.state() != WatchState::Ended) {
+                out.push_str(&format!("\n- {}: {}", watch.name(), watch.state().name()));
+                if let Some(error) = watch.last_error() {
+                    out.push_str(&format!(" ({error})"));
+                }
+            }
+        }
         if !self.reports.is_empty() {
             out.push_str("\nReports:");
             for report in &self.reports {
@@ -124,11 +141,13 @@ impl<'a> ReadTask<'a> {
         let searches = self.tables.searches.by_task(id).await?;
         let reports = self.tables.reports.by_task(id).await?;
         let listings = self.tables.listings.by_task(id).await?;
+        let watches = self.tables.schedules.by_task(id).await?;
         Ok(Some(TaskReading {
             task,
             searches,
             reports,
             listings,
+            watches,
         }))
     }
 }

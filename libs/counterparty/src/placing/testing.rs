@@ -18,7 +18,9 @@ use crate::placing::orders::{
     Summary, Thread,
 };
 use crate::placing::port::{AsOf, Broker, BrokerError, Connection, Listed, Window};
-use crate::placing::schedules::{Schedule, ScheduleFilter, ScheduleTerms};
+use crate::placing::schedules::{
+    Schedule, ScheduleFilter, SchedulePhase, ScheduleState, ScheduleTerms,
+};
 use crate::placing::slots::{Slot, SlotEnd};
 
 const NOW: OffsetDateTime = datetime!(2026-01-01 10:00 UTC);
@@ -98,12 +100,20 @@ impl FakeFinding {
     }
 }
 
+struct FakeSchedule {
+    id: ScheduleId,
+    terms: ScheduleTerms,
+    state: ScheduleState,
+    current_order: Option<OrderId>,
+}
+
 // a broker in memory: each order is offered to its counterparties by the same answers, and its log holds what was published,
-// cancelled, posted and said, in turn; it keeps every order an owner publishes or cancels, and runs no schedules
+// cancelled, posted and said, in turn; it keeps every order an owner publishes or cancels, and runs a schedule only when asked
 pub struct FakeBroker {
     connection: Connection,
     counterparties: Vec<(Counterparty, Option<Answered>)>,
     orders: Mutex<Vec<Order>>,
+    schedules: Mutex<Vec<FakeSchedule>>,
     log_id: Mutex<LogId>,
     log: Mutex<Vec<EventKind>>,
     findings: Mutex<Vec<FakeFinding>>,
@@ -120,6 +130,7 @@ impl FakeBroker {
             connection,
             counterparties,
             orders: Mutex::new(Vec::new()),
+            schedules: Mutex::new(Vec::new()),
             log_id: Mutex::new(LogId::new("big-log".to_owned())),
             log: Mutex::new(Vec::new()),
             findings: Mutex::new(Vec::new()),
@@ -147,11 +158,30 @@ impl FakeBroker {
         *self.log_id.lock().await = LogId::new("small-log".to_owned());
         self.log.lock().await.clear();
         self.orders.lock().await.clear();
+        self.schedules.lock().await.clear();
         self.findings.lock().await.clear();
     }
 
     pub async fn asked(&self) -> Vec<String> {
         self.asked.lock().await.clone()
+    }
+
+    fn schedule_view(&self, stored: &FakeSchedule) -> Schedule {
+        let phase = match stored.state {
+            ScheduleState::Running => SchedulePhase::Running {
+                next_fire_at: NOW + Duration::hours(6),
+            },
+            ScheduleState::Paused => SchedulePhase::Paused,
+            ScheduleState::Ended => SchedulePhase::Ended,
+        };
+        Schedule::new(
+            stored.id,
+            self.connection.client().clone(),
+            stored.terms.clone(),
+            phase,
+            stored.current_order,
+            None,
+        )
     }
 
     async fn answer<T>(&self, call: &str, answer: T) -> Result<T, BrokerError> {
@@ -357,38 +387,199 @@ impl Broker for FakeBroker {
 
     async fn schedules(
         &self,
-        _: &ScheduleFilter,
-        _: Window,
+        filter: &ScheduleFilter,
+        window: Window,
     ) -> Result<Listed<Schedule>, BrokerError> {
-        unreachable!("this broker runs no schedules")
+        let pairs = filter.pairs();
+        let state = pairs
+            .iter()
+            .find(|(name, _)| *name == "state")
+            .and_then(|(_, value)| ScheduleState::parsed(value));
+        let owner = pairs
+            .iter()
+            .find(|(name, _)| *name == "owner")
+            .map(|(_, value)| ClientId::new(value.clone()));
+        let schedules = self.schedules.lock().await;
+        let listed = schedules
+            .iter()
+            .filter(|stored| state.is_none_or(|state| stored.state == state))
+            .filter(|_| owner.as_ref().is_none_or(|owner| owner == self.connection.client()))
+            .map(|stored| self.schedule_view(stored))
+            .collect::<Vec<_>>();
+        let page = listed
+            .iter()
+            .skip(window.offset() as usize)
+            .take(window.limit() as usize)
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(Listed::new(page, listed.len() as u64, Seq::new(500)))
     }
 
-    async fn schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
-        unreachable!("this broker runs no schedules")
+    async fn schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        let schedules = self.schedules.lock().await;
+        let Some(stored) = schedules.iter().find(|stored| stored.id == schedule) else {
+            let message = format!("schedule {}", schedule.uuid());
+            return Err(refused(StatusCode::NOT_FOUND, "not_found", message));
+        };
+        Ok(AsOf::new(self.schedule_view(stored), Seq::new(500)))
     }
 
     async fn save_schedule(
         &self,
-        _: ScheduleId,
-        _: &ScheduleTerms,
+        schedule: ScheduleId,
+        terms: &ScheduleTerms,
     ) -> Result<AsOf<Schedule>, BrokerError> {
-        unreachable!("this broker runs no schedules")
+        let mut schedules = self.schedules.lock().await;
+        let stored = match schedules.iter().position(|stored| stored.id == schedule) {
+            Some(at) => {
+                let stored = &schedules[at];
+                let same = stored.terms.cron() == terms.cron()
+                    && stored.terms.active_for() == terms.active_for()
+                    && stored.terms.template().same_as(terms.template());
+                if !same && stored.state == ScheduleState::Ended {
+                    let message = format!("schedule {} has ended", schedule.uuid());
+                    return Err(refused(StatusCode::CONFLICT, "schedule_ended", message));
+                }
+                if !same {
+                    schedules[at].terms = terms.clone();
+                }
+                &schedules[at]
+            }
+            None => {
+                schedules.push(FakeSchedule {
+                    id: schedule,
+                    terms: terms.clone(),
+                    state: ScheduleState::Running,
+                    current_order: None,
+                });
+                let at = schedules.len() - 1;
+                &schedules[at]
+            }
+        };
+        let answer = AsOf::new(self.schedule_view(stored), Seq::new(500));
+        let state = stored.state;
+        drop(schedules);
+        self.happen(EventKind::ScheduleChanged { schedule, state }).await;
+        Ok(answer)
     }
 
-    async fn pause_schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
-        unreachable!("this broker runs no schedules")
+    async fn pause_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        let mut schedules = self.schedules.lock().await;
+        let Some(stored) = schedules.iter_mut().find(|stored| stored.id == schedule) else {
+            let message = format!("schedule {}", schedule.uuid());
+            return Err(refused(StatusCode::NOT_FOUND, "not_found", message));
+        };
+        if stored.state == ScheduleState::Ended {
+            let message = format!("schedule {} has ended", schedule.uuid());
+            return Err(refused(StatusCode::CONFLICT, "schedule_ended", message));
+        }
+        stored.state = ScheduleState::Paused;
+        let answer = self.schedule_view(stored);
+        drop(schedules);
+        self.happen(EventKind::ScheduleChanged {
+            schedule,
+            state: ScheduleState::Paused,
+        })
+        .await;
+        Ok(AsOf::new(answer, Seq::new(500)))
     }
 
-    async fn resume_schedule(&self, _: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
-        unreachable!("this broker runs no schedules")
+    async fn resume_schedule(&self, schedule: ScheduleId) -> Result<AsOf<Schedule>, BrokerError> {
+        let mut schedules = self.schedules.lock().await;
+        let Some(stored) = schedules.iter_mut().find(|stored| stored.id == schedule) else {
+            let message = format!("schedule {}", schedule.uuid());
+            return Err(refused(StatusCode::NOT_FOUND, "not_found", message));
+        };
+        if stored.state == ScheduleState::Ended {
+            let message = format!("schedule {} has ended", schedule.uuid());
+            return Err(refused(StatusCode::CONFLICT, "schedule_ended", message));
+        }
+        stored.state = ScheduleState::Running;
+        let answer = self.schedule_view(stored);
+        drop(schedules);
+        self.happen(EventKind::ScheduleChanged {
+            schedule,
+            state: ScheduleState::Running,
+        })
+        .await;
+        Ok(AsOf::new(answer, Seq::new(500)))
     }
 
-    async fn run_schedule(&self, _: ScheduleId, _: OrderId) -> Result<AsOf<Schedule>, BrokerError> {
-        unreachable!("this broker runs no schedules")
+    async fn run_schedule(
+        &self,
+        schedule: ScheduleId,
+        order: OrderId,
+    ) -> Result<AsOf<Schedule>, BrokerError> {
+        let mut orders = self.orders.lock().await;
+        let mut schedules = self.schedules.lock().await;
+        let Some(stored) = schedules.iter_mut().find(|stored| stored.id == schedule) else {
+            let message = format!("schedule {}", schedule.uuid());
+            return Err(refused(StatusCode::NOT_FOUND, "not_found", message));
+        };
+        match stored.state {
+            ScheduleState::Paused => {
+                let message = format!("schedule {} is paused", schedule.uuid());
+                return Err(refused(StatusCode::CONFLICT, "schedule_paused", message));
+            }
+            ScheduleState::Ended => {
+                let message = format!("schedule {} has ended", schedule.uuid());
+                return Err(refused(StatusCode::CONFLICT, "schedule_ended", message));
+            }
+            ScheduleState::Running => {}
+        }
+        if let Some(present) = orders.iter().find(|present| present.id() == order) {
+            if present.series() == Some(schedule) {
+                let answer = self.schedule_view(stored);
+                return Ok(AsOf::new(answer, Seq::new(500)));
+            }
+            let message = format!("order {} is another", order.uuid());
+            return Err(refused(StatusCode::CONFLICT, "id_conflict", message));
+        }
+        let published = Order::new(
+            order,
+            self.connection.client().clone(),
+            Some(schedule),
+            NOW,
+            NOW + Duration::minutes(15),
+            stored.terms.template().clone(),
+            None,
+        );
+        orders.push(published);
+        stored.current_order = Some(order);
+        let answer = self.schedule_view(stored);
+        drop(schedules);
+        drop(orders);
+        self.happen(EventKind::OrderPublished {
+            order,
+            owner: self.connection.client().clone(),
+            audience: self.counterparties.len(),
+        })
+        .await;
+        self.happen(EventKind::ScheduleChanged {
+            schedule,
+            state: ScheduleState::Running,
+        })
+        .await;
+        Ok(AsOf::new(answer, Seq::new(500)))
     }
 
-    async fn end_schedule(&self, _: ScheduleId) -> Result<(), BrokerError> {
-        unreachable!("this broker runs no schedules")
+    async fn end_schedule(&self, schedule: ScheduleId) -> Result<(), BrokerError> {
+        let mut schedules = self.schedules.lock().await;
+        let Some(stored) = schedules.iter_mut().find(|stored| stored.id == schedule) else {
+            let message = format!("schedule {}", schedule.uuid());
+            return Err(refused(StatusCode::NOT_FOUND, "not_found", message));
+        };
+        let was_ended = stored.state == ScheduleState::Ended;
+        stored.state = ScheduleState::Ended;
+        drop(schedules);
+        if !was_ended {
+            self.happen(EventKind::ScheduleChanged {
+                schedule,
+                state: ScheduleState::Ended,
+            })
+            .await;
+        }
+        Ok(())
     }
 
     // one published before is published still, when it is the same to the last word

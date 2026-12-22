@@ -3,7 +3,9 @@ use shopper_domain::people::TelegramId;
 use shopper_domain::session::{SessionId, SessionState};
 use shopper_domain::task::{Task, TaskId, TaskState};
 
-use crate::repositories::{Batches, SessionRepository, StoreError, TaskRepository};
+use crate::repositories::{
+    Batches, SessionRepository, StoreError, TaskRepository, WatchScheduleRepository,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StopTaskError {
@@ -16,6 +18,7 @@ pub enum StopTaskError {
 pub struct StopTask<'a> {
     tasks: &'a dyn TaskRepository,
     sessions: &'a dyn SessionRepository,
+    watches: &'a dyn WatchScheduleRepository,
     batches: &'a dyn Batches,
 }
 
@@ -23,11 +26,13 @@ impl<'a> StopTask<'a> {
     pub fn new(
         tasks: &'a dyn TaskRepository,
         sessions: &'a dyn SessionRepository,
+        watches: &'a dyn WatchScheduleRepository,
         batches: &'a dyn Batches,
     ) -> Self {
         Self {
             tasks,
             sessions,
+            watches,
             batches,
         }
     }
@@ -44,8 +49,17 @@ impl<'a> StopTask<'a> {
         }
 
         let stopped = task.with_state(TaskState::Stopped);
+        let watches = self.watches.by_task(id).await?;
+        let ending = watches
+            .into_iter()
+            .filter(|watch| watch.state().is_active())
+            .map(|watch| watch.ending())
+            .collect::<Vec<_>>();
         let mut batch = Batch::new();
         batch.write(Write::ChangedTask(stopped.clone()));
+        for watch in &ending {
+            batch.write(Write::ChangedWatch(watch.clone()));
+        }
 
         let session_id = SessionId::task(id.uuid());
         if let Some(session) = self.sessions.find(session_id).await? {

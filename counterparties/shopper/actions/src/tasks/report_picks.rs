@@ -160,20 +160,38 @@ impl<'a> ReportPicks<'a> {
             let report = TaskReport::new(id, number, ReportBody::Picks(picks));
             let mut reports = self.tables.reports.by_task(id).await?;
             reports.push(report.clone());
+            let watches = self.tables.schedules.by_task(id).await?;
+            let watching = task.watch_cadence().is_some()
+                && watches.iter().any(|watch| watch.state().is_active());
+            let reported = match task.state() {
+                TaskState::Watching => task.clone().with_state(TaskState::Watching),
+                TaskState::Working | TaskState::Waiting | TaskState::Reported if watching => {
+                    let from = listings.iter().map(|l| l.number().value()).max().unwrap_or(0);
+                    task.clone().watching(from)
+                }
+                TaskState::Working | TaskState::Waiting | TaskState::Reported => {
+                    if task.watch_cadence().is_some() {
+                        task.clone().reported_without_watch()
+                    } else {
+                        task.clone().with_state(TaskState::Reported)
+                    }
+                }
+                TaskState::Stopped | TaskState::Failed => {
+                    return Err(ReportPicksError::Ended {
+                        id,
+                        state: task.state().name(),
+                    });
+                }
+            };
             let reading = TaskReading {
-                task: task.clone().with_state(TaskState::Reported),
+                task: reported.clone(),
                 searches: searches.clone(),
                 reports,
                 listings,
+                watches: watches.clone(),
             };
             let notice =
                 NewNotice::task_report(SessionId::chat(task.person()), id, &reading.words(), now);
-            let next = if task.state() == TaskState::Watching {
-                TaskState::Watching
-            } else {
-                TaskState::Reported
-            };
-            let reported = task.clone().with_state(next);
             let mut batch = Batch::new();
             batch.write(Write::TaskReport(report.clone()));
             batch.write(Write::ChangedTask(reported));

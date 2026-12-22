@@ -41,7 +41,14 @@ impl<'a> CloseSearches<'a> {
         let open = self.searches.open().await?;
         let mut closed = 0;
         for search in open {
-            if search.is_watch() {
+            if search.is_scheduled() {
+                let Some(task) = self.tasks.find(search.task()).await? else {
+                    continue;
+                };
+                if task.state() == TaskState::Watching {
+                    continue;
+                }
+            } else if search.is_watch() {
                 continue;
             }
             if self.is_over(&search, now).await? {
@@ -56,7 +63,7 @@ impl<'a> CloseSearches<'a> {
         if search.state() == shopper_domain::search::SearchState::Due {
             return Ok(false);
         }
-        if search.is_done() {
+        if search.is_done() && !search.is_scheduled() {
             return Ok(true);
         }
         let age = now - search.placed_at();

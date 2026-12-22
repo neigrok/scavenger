@@ -2,6 +2,7 @@ use order_content::terms::{SegmentIn, TermsIn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use shopper_domain::answer::Reaction;
+use shopper_domain::watch::WatchCadence;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0} is no reaction of yours: react with one of {emoji}", emoji = ReactIn::emoji().join(" "))]
@@ -627,6 +628,7 @@ pub struct WatchTaskIn {
     task: uuid::Uuid,
     watch: bool,
     days: Option<i64>,
+    cadence: Option<String>,
 }
 
 impl WatchTaskIn {
@@ -635,8 +637,13 @@ impl WatchTaskIn {
             "type": "object",
             "properties": {
                 "task": {"type": "string", "description": "The task's id."},
-                "watch": {"type": "boolean", "description": "True to keep looking after its answer and tell them of new ones, false to stop."},
-                "days": {"type": "integer", "description": "Days to watch, 30 unless said, 90 at most."}
+                "watch": {"type": "boolean", "description": "True to watch it on a schedule and tell them of new ones that beat its picks, false to stop."},
+                "days": {"type": "integer", "description": "Days to watch, 30 unless said, 90 at most."},
+                "cadence": {
+                    "type": "string",
+                    "enum": ["hourly", "every_6_hours", "every_12_hours", "daily"],
+                    "description": "How often to look: every_6_hours unless said. daily looks at 06:00 UTC."
+                }
             },
             "required": ["task", "watch"],
             "additionalProperties": false
@@ -650,5 +657,13 @@ impl WatchTaskIn {
     }
     pub fn days(&self) -> Option<i64> {
         self.days
+    }
+    pub fn cadence(&self) -> Result<Option<WatchCadence>, String> {
+        let Some(cadence) = &self.cadence else {
+            return Ok(None);
+        };
+        WatchCadence::parse(cadence)
+            .map(Some)
+            .ok_or_else(|| format!("there is no cadence called {cadence:?}"))
     }
 }

@@ -93,10 +93,14 @@ pub fn task_page(live: &TaskLive) -> Page {
         }
         TaskState::Watching => {
             let until = task.watch_until().map(day).unwrap_or_else(|| "a day".to_owned());
+            let cadence = task
+                .watch_cadence()
+                .map(|cadence| format!(" · every {}", cadence.name().replace('_', " ")))
+                .unwrap_or_default();
             let stop = BotButton::press("Stop watching", &button_data(Button::Unwatch));
             return Page::new()
                 .with_block(Block::plain(&format!(
-                    "{}: 🔔 watching new listings · until {until}",
+                    "{}: 🔔 watching new listings{cadence} · until {until}",
                     task.title()
                 )))
                 .with_block(Block::Buttons(vec![stop]));

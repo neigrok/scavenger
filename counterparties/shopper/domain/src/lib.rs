@@ -18,3 +18,4 @@ pub mod task_picks;
 pub mod task_report;
 pub mod task_search;
 pub mod transcript;
+pub mod watch;

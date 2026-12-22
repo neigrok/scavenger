@@ -9,6 +9,7 @@ use crate::session::Session;
 use crate::task::Task;
 use crate::task_report::TaskReport;
 use crate::task_search::TaskSearch;
+use crate::watch::WatchSchedule;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
@@ -27,6 +28,8 @@ pub enum Write {
     ChangedTask(Task),
     NewSearch(TaskSearch),
     ChangedSearch(TaskSearch),
+    NewWatch(WatchSchedule),
+    ChangedWatch(WatchSchedule),
     Listing(Listing),
     TaskReport(TaskReport),
 }

@@ -16,6 +16,7 @@ pub mod watch_task;
 
 use crate::repositories::{
     ListingRepository, TaskReportRepository, TaskRepository, TaskSearchRepository,
+    WatchScheduleRepository,
 };
 
 #[derive(Clone, Copy)]
@@ -24,6 +25,7 @@ pub struct TaskTables<'a> {
     pub searches: &'a dyn TaskSearchRepository,
     pub listings: &'a dyn ListingRepository,
     pub reports: &'a dyn TaskReportRepository,
+    pub schedules: &'a dyn WatchScheduleRepository,
 }
 
 impl<'a> TaskTables<'a> {
@@ -32,12 +34,14 @@ impl<'a> TaskTables<'a> {
         searches: &'a dyn TaskSearchRepository,
         listings: &'a dyn ListingRepository,
         reports: &'a dyn TaskReportRepository,
+        schedules: &'a dyn WatchScheduleRepository,
     ) -> Self {
         Self {
             tasks,
             searches,
             listings,
             reports,
+            schedules,
         }
     }
 }

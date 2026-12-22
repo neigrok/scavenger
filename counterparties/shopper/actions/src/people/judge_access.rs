@@ -55,7 +55,8 @@ impl<'a> JudgeAccess<'a> {
                 Err(
                     CommitError::OutdatedSession(_)
                     | CommitError::OutdatedTask(_)
-                    | CommitError::OutdatedSearch(_),
+                    | CommitError::OutdatedSearch(_)
+                    | CommitError::OutdatedWatch(_),
                 ) => {
                     unreachable!("a batch of a person holds no other entity")
                 }

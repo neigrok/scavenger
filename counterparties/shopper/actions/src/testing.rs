@@ -19,6 +19,7 @@ use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing, TaskState};
 use shopper_domain::task_report::{ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
+use shopper_domain::watch::{WatchId, WatchSchedule, WatchState};
 use time::OffsetDateTime;
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -117,6 +118,7 @@ struct Kept {
     reports: Vec<TaskReport>,
     task_live_messages: Vec<TaskLiveMessage>,
     task_showings: Vec<TaskShowing>,
+    watches: Vec<WatchSchedule>,
     cursor: Option<Cursor>,
     ahead: Option<Batch>,
 }
@@ -166,6 +168,10 @@ impl FakeErrands {
     pub async fn task_live_messages(&self) -> Vec<TaskLiveMessage> {
         self.kept.lock().unwrap().task_live_messages.clone()
     }
+
+    pub async fn watches(&self) -> Vec<WatchSchedule> {
+        self.kept.lock().unwrap().watches.clone()
+    }
 }
 
 #[async_trait]
@@ -207,6 +213,12 @@ impl Kept {
                         return Err(CommitError::OutdatedSearch(search.order()));
                     }
                 }
+                Write::ChangedWatch(watch) => {
+                    let kept = self.watches.iter().find(|w| w.id() == watch.id());
+                    if kept.is_none_or(|k| k.version() + 1 != watch.version()) {
+                        return Err(CommitError::OutdatedWatch(watch.id()));
+                    }
+                }
                 Write::Market(_)
                 | Write::NewPerson(_)
                 | Write::NewSession(_)
@@ -218,6 +230,7 @@ impl Kept {
                 | Write::ForgottenFact { .. }
                 | Write::NewTask(_)
                 | Write::NewSearch(_)
+                | Write::NewWatch(_)
                 | Write::Listing(_)
                 | Write::TaskReport(_) => {}
             }
@@ -321,6 +334,17 @@ impl Kept {
                     {
                         self.reports.push(report.clone());
                     }
+                }
+                Write::NewWatch(watch) => {
+                    if self.watches.iter().all(|w| w.id() != watch.id()) {
+                        self.watches.push(watch.clone());
+                    }
+                }
+                Write::ChangedWatch(watch) => {
+                    self.watches
+                        .iter_mut()
+                        .filter(|w| w.id() == watch.id())
+                        .for_each(|w| *w = watch.clone());
                 }
             }
         }
@@ -582,7 +606,10 @@ impl TaskRepository for FakeErrands {
             .tasks
             .iter()
             .filter(|t| {
-                t.state() == TaskState::Watching && t.watch_until().is_some_and(|a| a <= now)
+                matches!(
+                    t.state(),
+                    TaskState::Working | TaskState::Waiting | TaskState::Watching
+                ) && t.watch_until().is_some_and(|a| a <= now)
             })
             .cloned()
             .collect())
@@ -733,6 +760,47 @@ impl TaskLiveMessageRepository for FakeErrands {
     async fn settle(&self, task: TaskId) -> Result<(), StoreError> {
         self.kept.lock().unwrap().task_live_messages.retain(|l| l.task() != task);
         Ok(())
+    }
+}
+
+#[async_trait]
+impl WatchScheduleRepository for FakeErrands {
+    async fn find(&self, id: WatchId) -> Result<Option<WatchSchedule>, StoreError> {
+        Ok(self.kept.lock().unwrap().watches.iter().find(|w| w.id() == id).cloned())
+    }
+    async fn by_task(&self, task: TaskId) -> Result<Vec<WatchSchedule>, StoreError> {
+        Ok(
+            self.kept
+                .lock()
+                .unwrap()
+                .watches
+                .iter()
+                .filter(|w| w.task() == task)
+                .cloned()
+                .collect(),
+        )
+    }
+    async fn unsettled(&self) -> Result<Vec<WatchSchedule>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .unwrap()
+            .watches
+            .iter()
+            .filter(|w| matches!(w.state(), WatchState::Pending | WatchState::Ending))
+            .cloned()
+            .collect())
+    }
+    async fn running(&self) -> Result<Vec<WatchSchedule>, StoreError> {
+        Ok(self
+            .kept
+            .lock()
+            .unwrap()
+            .watches
+            .iter()
+            .filter(|w| w.state() == WatchState::Running)
+            .cloned()
+            .collect())
     }
 }
 

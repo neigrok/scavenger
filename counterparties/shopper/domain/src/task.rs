@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::listing::ListingNumber;
 use crate::message::MessageId;
 use crate::people::TelegramId;
+use crate::watch::WatchCadence;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(Uuid);
@@ -144,6 +145,7 @@ pub struct Task {
     asked: MessageId,
     tries: u32,
     watch_until: Option<OffsetDateTime>,
+    watch_cadence: Option<WatchCadence>,
     watch_wakes_at: Option<OffsetDateTime>,
     watch_from: u32,
     version: u32,
@@ -161,6 +163,7 @@ impl Task {
             asked,
             tries: 0,
             watch_until: None,
+            watch_cadence: None,
             watch_wakes_at: None,
             watch_from: 0,
             version: 1,
@@ -178,6 +181,7 @@ impl Task {
         asked: MessageId,
         tries: u32,
         watch_until: Option<OffsetDateTime>,
+        watch_cadence: Option<WatchCadence>,
         watch_wakes_at: Option<OffsetDateTime>,
         watch_from: u32,
         version: u32,
@@ -192,6 +196,7 @@ impl Task {
             asked,
             tries,
             watch_until,
+            watch_cadence,
             watch_wakes_at,
             watch_from,
             version,
@@ -238,6 +243,10 @@ impl Task {
         self.watch_until
     }
 
+    pub fn watch_cadence(&self) -> Option<WatchCadence> {
+        self.watch_cadence
+    }
+
     pub fn watch_wakes_at(&self) -> Option<OffsetDateTime> {
         self.watch_wakes_at
     }
@@ -246,10 +255,19 @@ impl Task {
         self.watch_from
     }
 
-    pub fn watching(self, until: OffsetDateTime, from: u32) -> Self {
+    pub fn with_watch_request(self, cadence: WatchCadence, until: OffsetDateTime) -> Self {
+        Self {
+            watch_until: Some(until),
+            watch_cadence: Some(cadence),
+            watch_wakes_at: None,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    pub fn watching(self, from: u32) -> Self {
         Self {
             state: TaskState::Watching,
-            watch_until: Some(until),
             watch_wakes_at: None,
             watch_from: from,
             version: self.version + 1,
@@ -257,10 +275,43 @@ impl Task {
         }
     }
 
-    pub fn unwatched(self) -> Self {
+    pub fn watching_on(self, cadence: WatchCadence, until: OffsetDateTime, from: u32) -> Self {
+        Self {
+            state: TaskState::Watching,
+            watch_until: Some(until),
+            watch_cadence: Some(cadence),
+            watch_wakes_at: None,
+            watch_from: from,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    pub fn reported_without_watch(self) -> Self {
         Self {
             state: TaskState::Reported,
             watch_until: None,
+            watch_cadence: None,
+            watch_wakes_at: None,
+            watch_from: 0,
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    pub fn stop_watching(self) -> Self {
+        let state = match self.state {
+            TaskState::Watching => TaskState::Reported,
+            TaskState::Working
+            | TaskState::Waiting
+            | TaskState::Reported
+            | TaskState::Stopped
+            | TaskState::Failed => self.state,
+        };
+        Self {
+            state,
+            watch_until: None,
+            watch_cadence: None,
             watch_wakes_at: None,
             watch_from: 0,
             version: self.version + 1,

@@ -4,6 +4,7 @@ use crate::market::Segment;
 use crate::report::Report;
 use crate::search::{CounterpartyId, OrderId, SearchState, Source, SourceState};
 use crate::task::TaskId;
+use crate::watch::WatchId;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sought {
@@ -49,6 +50,7 @@ pub struct TaskSearch {
     placed_at: OffsetDateTime,
     over_at: Option<OffsetDateTime>,
     watch_until: Option<OffsetDateTime>,
+    schedule: Option<WatchId>,
     version: u32,
 }
 
@@ -63,6 +65,32 @@ impl TaskSearch {
             placed_at,
             over_at: None,
             watch_until: None,
+            schedule: None,
+            version: 1,
+        }
+    }
+
+    pub fn scheduled(
+        order: OrderId,
+        task: TaskId,
+        name: &str,
+        terms: &str,
+        schedule: WatchId,
+        placed_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            order,
+            task,
+            sought: Sought::Listings {
+                name: name.trim().to_owned(),
+                terms: terms.to_owned(),
+            },
+            state: SearchState::Open,
+            sources: Vec::new(),
+            placed_at,
+            over_at: None,
+            watch_until: None,
+            schedule: Some(schedule),
             version: 1,
         }
     }
@@ -85,6 +113,7 @@ impl TaskSearch {
         placed_at: OffsetDateTime,
         over_at: Option<OffsetDateTime>,
         watch_until: Option<OffsetDateTime>,
+        schedule: Option<WatchId>,
         version: u32,
     ) -> Self {
         Self {
@@ -96,6 +125,7 @@ impl TaskSearch {
             placed_at,
             over_at,
             watch_until,
+            schedule,
             version,
         }
     }
@@ -136,8 +166,16 @@ impl TaskSearch {
         self.watch_until
     }
 
+    pub fn schedule(&self) -> Option<WatchId> {
+        self.schedule
+    }
+
+    pub fn is_scheduled(&self) -> bool {
+        self.schedule.is_some()
+    }
+
     pub fn is_watch(&self) -> bool {
-        self.watch_until.is_some()
+        self.schedule.is_some() || self.watch_until.is_some()
     }
 
     pub fn asked(self, counterparties: &[(CounterpartyId, String)]) -> Self {

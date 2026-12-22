@@ -111,7 +111,8 @@ impl<'a> Hear<'a> {
                         CommitError::OutdatedPerson(_)
                         | CommitError::OutdatedSession(_)
                         | CommitError::OutdatedTask(_)
-                        | CommitError::OutdatedSearch(_),
+                        | CommitError::OutdatedSearch(_)
+                        | CommitError::OutdatedWatch(_),
                     ) => {
                         unreachable!("someone new is kept, or left as they were")
                     }
@@ -183,7 +184,8 @@ impl<'a> Hear<'a> {
                 CommitError::OutdatedPerson(_)
                 | CommitError::OutdatedSession(_)
                 | CommitError::OutdatedTask(_)
-                | CommitError::OutdatedSearch(_),
+                | CommitError::OutdatedSearch(_)
+                | CommitError::OutdatedWatch(_),
             ) => {
                 unreachable!("a batch of a new notice touches no changed row")
             }
@@ -225,7 +227,7 @@ mod tests {
         );
         let broker = counterparty::placing::testing::FakeBroker::new(connection, Vec::new());
         let press_button = PressButton::new(
-            crate::tasks::TaskTables::new(&store, &store, &store, &store),
+            crate::tasks::TaskTables::new(&store, &store, &store, &store, &store),
             &store,
             &store,
             &store,

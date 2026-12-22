@@ -4,6 +4,7 @@ use shopper_actions::repositories::{CommitError, StoreError, TaskRepository};
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Plan, PlanMark, PlanStep, Task, TaskId, TaskState};
+use shopper_domain::watch::WatchCadence;
 use sqlx::{SqliteConnection, SqlitePool};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -80,6 +81,7 @@ struct TaskRow {
     asked_number: i64,
     tries: u32,
     watch_until: Option<i64>,
+    watch_cadence: Option<String>,
     watch_wakes_at: Option<i64>,
     watch_from: u32,
     version: u32,
@@ -102,6 +104,7 @@ impl TaskRow {
             asked_number: asked.number().value(),
             tries: task.tries(),
             watch_until: task.watch_until().map(milliseconds),
+            watch_cadence: task.watch_cadence().map(|cadence| cadence.name().to_owned()),
             watch_wakes_at: task.watch_wakes_at().map(milliseconds),
             watch_from: task.watch_from(),
             version: task.version(),
@@ -116,6 +119,14 @@ impl TaskRow {
         let state = TaskState::parse(&self.state)
             .ok_or_else(|| unreadable(format!("its state {:?} is none known", self.state)))?;
         let plan = Plan::try_from(read::<PlanDocument>(&self.plan)?)?;
+        let watch_cadence = self
+            .watch_cadence
+            .map(|cadence| {
+                WatchCadence::parse(&cadence).ok_or_else(|| {
+                    unreadable(format!("its watch cadence {cadence:?} is none known"))
+                })
+            })
+            .transpose()?;
         let asked = MessageId::new(
             TelegramId::new(self.asked_bot),
             TelegramId::new(self.asked_person),
@@ -131,6 +142,7 @@ impl TaskRow {
             asked,
             self.tries,
             self.watch_until.map(time).transpose()?,
+            watch_cadence,
             self.watch_wakes_at.map(time).transpose()?,
             self.watch_from,
             self.version,
@@ -143,8 +155,8 @@ impl TaskStore {
         let row = TaskRow::new(task)?;
         sqlx::query(
             "INSERT INTO tasks (id, person, title, brief, state, plan, asked_bot, asked_person, \
-             asked_number, tries, watch_until, watch_wakes_at, watch_from, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+             asked_number, tries, watch_until, watch_cadence, watch_wakes_at, watch_from, version) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
         )
         .bind(row.id)
         .bind(row.person)
@@ -157,6 +169,7 @@ impl TaskStore {
         .bind(row.asked_number)
         .bind(row.tries)
         .bind(row.watch_until)
+        .bind(row.watch_cadence)
         .bind(row.watch_wakes_at)
         .bind(row.watch_from)
         .bind(row.version)
@@ -173,7 +186,7 @@ impl TaskStore {
         let row = TaskRow::new(task)?;
         let updated = sqlx::query(
             "UPDATE tasks SET title = ?, brief = ?, state = ?, plan = ?, tries = ?, watch_until = ?, \
-             watch_wakes_at = ?, watch_from = ?, version = ? WHERE id = ? AND version = ?",
+             watch_cadence = ?, watch_wakes_at = ?, watch_from = ?, version = ? WHERE id = ? AND version = ?",
         )
         .bind(row.title)
         .bind(row.brief)
@@ -181,6 +194,7 @@ impl TaskStore {
         .bind(row.plan)
         .bind(row.tries)
         .bind(row.watch_until)
+        .bind(row.watch_cadence)
         .bind(row.watch_wakes_at)
         .bind(row.watch_from)
         .bind(row.version)
@@ -272,7 +286,7 @@ impl TaskRepository for TaskStore {
 
     async fn ended_watch(&self, now: OffsetDateTime) -> Result<Vec<Task>, StoreError> {
         let rows = sqlx::query_as::<_, TaskRow>(
-            "SELECT * FROM tasks WHERE state = 'watching' AND watch_until IS NOT NULL AND watch_until <= ?",
+            "SELECT * FROM tasks WHERE state IN ('working', 'waiting', 'watching') AND watch_until IS NOT NULL AND watch_until <= ?",
         )
         .bind(milliseconds(now))
         .fetch_all(&self.pool)

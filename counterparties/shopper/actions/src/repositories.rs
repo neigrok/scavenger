@@ -15,6 +15,7 @@ use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing};
 use shopper_domain::task_report::{ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
+use shopper_domain::watch::{WatchId, WatchSchedule};
 use time::OffsetDateTime;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -109,6 +110,14 @@ pub trait TaskSearchRepository: Send + Sync {
 }
 
 #[async_trait]
+pub trait WatchScheduleRepository: Send + Sync {
+    async fn find(&self, id: WatchId) -> Result<Option<WatchSchedule>, StoreError>;
+    async fn by_task(&self, task: TaskId) -> Result<Vec<WatchSchedule>, StoreError>;
+    async fn unsettled(&self) -> Result<Vec<WatchSchedule>, StoreError>;
+    async fn running(&self) -> Result<Vec<WatchSchedule>, StoreError>;
+}
+
+#[async_trait]
 pub trait ListingRepository: Send + Sync {
     async fn by_task(&self, task: TaskId) -> Result<Vec<Listing>, StoreError>;
     async fn find(
@@ -163,6 +172,8 @@ pub enum CommitError {
     OutdatedTask(TaskId),
     #[error("order {} was changed by someone else since it was read", .0.uuid())]
     OutdatedSearch(OrderId),
+    #[error("watch {0} was changed by someone else since it was read")]
+    OutdatedWatch(WatchId),
     #[error(transparent)]
     Store(#[from] StoreError),
 }

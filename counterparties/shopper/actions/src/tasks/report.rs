@@ -70,17 +70,35 @@ impl<'a> ReportTask<'a> {
             reports.push(report.clone());
             let searches = self.tables.searches.by_task(id).await?;
             let listings = self.tables.listings.by_task(id).await?;
-            let next = if task.state() == TaskState::Watching {
-                TaskState::Watching
-            } else {
-                TaskState::Reported
+            let watches = self.tables.schedules.by_task(id).await?;
+            let watching = task.watch_cadence().is_some()
+                && watches.iter().any(|watch| watch.state().is_active());
+            let reported = match task.state() {
+                TaskState::Watching => task.clone().with_state(TaskState::Watching),
+                TaskState::Working | TaskState::Waiting | TaskState::Reported if watching => {
+                    let from = listings.iter().map(|l| l.number().value()).max().unwrap_or(0);
+                    task.clone().watching(from)
+                }
+                TaskState::Working | TaskState::Waiting | TaskState::Reported => {
+                    if task.watch_cadence().is_some() {
+                        task.clone().reported_without_watch()
+                    } else {
+                        task.clone().with_state(TaskState::Reported)
+                    }
+                }
+                TaskState::Stopped | TaskState::Failed => {
+                    return Err(ReportError::Ended {
+                        id,
+                        state: task.state().name(),
+                    });
+                }
             };
-            let reported = task.clone().with_state(next);
             let reading = TaskReading {
                 task: reported.clone(),
                 searches,
                 reports,
                 listings,
+                watches: watches.clone(),
             };
             let notice =
                 NewNotice::task_report(SessionId::chat(task.person()), id, &reading.words(), now);
@@ -130,7 +148,7 @@ mod tests {
         let mut batch = Batch::new();
         batch.write(Write::NewTask(task.clone()));
         store.commit(&batch).await.unwrap();
-        let tables = TaskTables::new(&store, &store, &store, &store);
+        let tables = TaskTables::new(&store, &store, &store, &store, &store);
         let now = datetime!(2026-12-22 10:00 UTC);
 
         ReportTask::new(tables, &store).run(task.id(), "A 2019 Camry for 60k.", now).await.unwrap();

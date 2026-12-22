@@ -15,6 +15,7 @@ use shopper_actions::tasks::end_watches::EndWatches;
 use shopper_actions::tasks::take_turn::TakeTaskTurn;
 use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_actions::tasks::wake_watches::WakeWatches;
+use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
 use tracing::{info, warn};
 
@@ -45,6 +46,7 @@ impl<'a> TaskScheduler<'a> {
             self.tables.searches,
             self.tables.listings,
             self.tables.tasks,
+            self.tables.schedules,
             self.batches,
         );
         while !bell.is_stopping() {
@@ -81,6 +83,30 @@ impl<'a> TaskScheduler<'a> {
                 warn!(%error, "a watch can't be ended yet");
             }
             pause(bell, Duration::from_secs(1)).await;
+        }
+        Ok(())
+    }
+
+    pub async fn watches(&self, bell: &Bell<'_>) -> Result<(), Error> {
+        let settle = SettleWatches::new(
+            self.broker,
+            self.tables.tasks,
+            self.tables.schedules,
+            self.tables.searches,
+            self.batches,
+        );
+        let mut turns = 0_u32;
+        while !bell.is_stopping() {
+            if let Err(error) = settle.run(bell.now()).await {
+                warn!(%error, "the watch schedules can't be settled yet");
+            }
+            if turns.is_multiple_of(30)
+                && let Err(error) = settle.reconcile(bell.now()).await
+            {
+                warn!(%error, "the running watches can't be checked yet");
+            }
+            turns = turns.wrapping_add(1);
+            pause(bell, Duration::from_secs(2)).await;
         }
         Ok(())
     }

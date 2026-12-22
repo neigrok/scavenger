@@ -15,6 +15,7 @@ pub mod task_reports;
 pub mod task_searches;
 pub mod task_showings;
 pub mod tasks;
+pub mod watch_schedules;
 
 use std::path::Path;
 
@@ -41,6 +42,7 @@ use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
 use crate::task_showings::TaskShowingStore;
 use crate::tasks::TaskStore;
+use crate::watch_schedules::WatchScheduleStore;
 
 // the shopper's own SQLite file, with the chats of every bot it talked through
 pub struct Database {
@@ -138,5 +140,9 @@ impl Database {
 
     pub fn task_showings(&self) -> TaskShowingStore {
         TaskShowingStore::new(self.pool.clone())
+    }
+
+    pub fn watch_schedules(&self) -> WatchScheduleStore {
+        WatchScheduleStore::new(self.pool.clone())
     }
 }

@@ -12,6 +12,8 @@ use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::plan::PlanTask;
 use shopper_actions::tasks::report::ReportTask;
 use shopper_actions::tasks::report_picks::ReportPicks;
+use shopper_actions::watches::place::PlaceWatch;
+use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
 use time::OffsetDateTime;
 use tracing::warn;
@@ -172,6 +174,8 @@ enum ToolError {
     #[error("{0}")]
     Place(#[from] shopper_actions::searches::place_search::PlaceError),
     #[error("{0}")]
+    Watch(String),
+    #[error("{0}")]
     Read(#[from] shopper_actions::searches::read_listings::ReadError),
     #[error("{0}")]
     Market(#[from] shopper_actions::searches::read_market::ReadMarketError),
@@ -189,13 +193,43 @@ impl TaskTurnTools<'_> {
             "search_listings" => {
                 let ask = serde_json::from_str::<SearchListingsIn>(input)?;
                 let terms = ask.terms_json().map_err(|error| ToolError::Text(error.to_string()))?;
-                let placed = PlaceSearch::new(tables.searches, batches, self.tools.broker)
-                    .listings(self.task, call.id(), ask.name(), &terms, self.now)
-                    .await?;
-                let mut answer = format!(
-                    "Started a search for \"{}\"; you will be woken when it is over.",
-                    ask.name()
-                );
+                let task = tables.tasks.find(self.task).await?;
+                let watched = task
+                    .as_ref()
+                    .is_some_and(|task| task.watch_cadence().is_some() && !task.state().is_ended());
+                if watched {
+                    PlaceWatch::new(tables.tasks, tables.schedules, batches)
+                        .run(self.task, call.id(), ask.name(), &terms)
+                        .await
+                        .map_err(|error| ToolError::Watch(error.to_string()))?;
+                    if let Err(error) = SettleWatches::new(
+                        self.tools.broker,
+                        tables.tasks,
+                        tables.schedules,
+                        tables.searches,
+                        batches,
+                    )
+                    .run(self.now)
+                    .await
+                    {
+                        warn!(%error, "a watched search waits to start");
+                    }
+                } else {
+                    PlaceSearch::new(tables.searches, batches, self.tools.broker)
+                        .listings(self.task, call.id(), ask.name(), &terms, self.now)
+                        .await?;
+                }
+                let mut answer = if watched {
+                    format!(
+                        "Started a watched search for \"{}\"; it looks now and again on its schedule, and wakes you with what is new.",
+                        ask.name()
+                    )
+                } else {
+                    format!(
+                        "Started a search for \"{}\"; you will be woken when it is over.",
+                        ask.name()
+                    )
+                };
                 if let Some(segment) =
                     ask.segment_json().map_err(|error| ToolError::Text(error.to_string()))?
                 {
@@ -217,7 +251,6 @@ impl TaskTurnTools<'_> {
                         }
                     }
                 }
-                let _ = placed;
                 Ok(answer)
             }
             "read_listings" => {

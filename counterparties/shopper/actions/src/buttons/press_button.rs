@@ -85,9 +85,14 @@ impl<'a> PressButton<'a> {
             let _ = self.chat.answer_press(press, "Already stopped").await;
             return Ok(Pressed::AlreadyStopped(task.id()));
         }
-        let stopped = StopTask::new(self.tables.tasks, self.sessions, self.batches)
-            .run(task.person(), task.id())
-            .await?;
+        let stopped = StopTask::new(
+            self.tables.tasks,
+            self.sessions,
+            self.tables.schedules,
+            self.batches,
+        )
+        .run(task.person(), task.id())
+        .await?;
         let _ = self.chat.answer_press(press, "Stopped").await;
         Ok(Pressed::Stopped(stopped.id()))
     }
@@ -137,6 +142,7 @@ impl<'a> PressButton<'a> {
                 task.id(),
                 false,
                 None,
+                None,
                 OffsetDateTime::now_utc(),
             )
             .await
@@ -165,7 +171,7 @@ impl<'a> PressButton<'a> {
             return Ok(Pressed::Unknown);
         }
         let watched = WatchTask::new(self.tables, self.batches, self.broker)
-            .run(task.person(), task.id(), true, None, now)
+            .run(task.person(), task.id(), true, None, None, now)
             .await
             .map_err(|e| PressError::Task(e.to_string()))?;
         let _ = self.chat.answer_press(press, "Watching for new ones").await;

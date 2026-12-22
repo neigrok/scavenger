@@ -479,7 +479,7 @@ mod tests {
             ]),
             seen: Mutex::new(Vec::new()),
         };
-        let tables = TaskTables::new(&store, &store, &store, &store);
+        let tables = TaskTables::new(&store, &store, &store, &store, &store);
         let sessions = SessionTables::new(&store, &store, &store, &store);
         let outcome = TakeTaskTurn::new(sessions, tables, &store, &store, &agent)
             .run(task.id(), datetime!(2026-12-22 10:00 UTC))

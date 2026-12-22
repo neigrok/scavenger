@@ -327,7 +327,7 @@ mod tests {
         let backend = ChatBackend {
             batches: store,
             sessions: store,
-            tasks: TaskTables::new(store, store, store, store),
+            tasks: TaskTables::new(store, store, store, store, store),
             skills,
             task_edition: "task-edition".to_owned(),
             chat,
@@ -561,7 +561,7 @@ mod tests {
         let backend = ChatBackend {
             batches: &store,
             sessions: &store,
-            tasks: TaskTables::new(&store, &store, &store, &store),
+            tasks: TaskTables::new(&store, &store, &store, &store, &store),
             skills,
             task_edition: "task-edition".to_owned(),
             chat,

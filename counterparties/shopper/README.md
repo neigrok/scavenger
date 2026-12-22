@@ -3,7 +3,7 @@
 A Telegram bot for a few people: one chat agent answers questions and starts background tasks for things to buy or find
 out. The chat agent talks to the person; each task has its own transcript and brief, searches listings, markets and the
 open web, waits for results, and reports back to the chat agent. Picks are judged on the brief's needs and scored by the
-domain, and can be watched for new listings.
+domain, and a task can be watched for new listings on a schedule.
 
 It reaches the broker only through its API ([order-broker.md](../../docs/order-broker.md)), as the client `shopper`.
 It places orders and never takes them, so it never registers.
@@ -31,8 +31,11 @@ It places orders and never takes them, so it never registers.
   listings; searches close when every source is done, 40 s after the last order when something was found, 3 min after it
   when nothing was, or 90 s for a market. Closing a search wakes its task with a notice. A stopped or reported task's
   open orders are canceled, retried until the broker confirms.
-- **Watching** leaves the task's listing searches open until a day. New listings found set a wake five minutes on, so
-  one look is read together; the task reads the news beside its picks and reports again only when something beats one.
+- **Watching** turns each of a task's listing searches into a broker schedule: it looks now and again every cadence
+  (hourly, every 6 or 12 hours, or daily) for 30 days by default, 1 to 90 when asked. A watch can be set on a reported
+  task or one just started. New listings from a scheduled run wake the task after five minutes, so one look is read
+  together; it reads them beside its picks and reports again only when something beats one. Stopping, expiring or
+  failing a task ends its schedules and cancels their open runs.
 - **Chapters** are append-only transcripts. A new chapter starts, with a recap from the store, when the model,
   instructions or tools change, or when a chapter passes 100K tokens. Turn-scoped system messages use the API's
   `clear_at` beta; server web search and fetch blocks are kept byte for byte.
@@ -81,7 +84,8 @@ Its own SQLite file, `data/shopper.db`:
 | `entries` | a session's transcript, append-only by number, blocks as the API had them |
 | `notices` | what waits for a session, whether it wakes it, and the turn that took it |
 | `tasks` | title, brief, state, plan, watch, the message that asked, tries, version |
-| `searches` | a task's orders: what was sought, sources, when placed, when over, watch end |
+| `searches` | a task's orders: what was sought, sources, when placed, when over, the watch it belongs to |
+| `watch_schedules` | a watched listing search: its cadence, broker schedule state and current run |
 | `listings` | a task's things found, numbered within the task, with the person's mark |
 | `reports` | a task's reports, words or picks as JSON |
 | `facts` | each person's noted facts |
@@ -108,7 +112,7 @@ tables were dropped.
 it to `/etc/shopper/skills`.
 
 Each agent runs every turn through `libs/llm` with a journal and server web tools. The app runs the listener, per-person
-chat loops, the task worker pool, log follower, search closing, cancellation, watch wakes/ends and live-message painter.
+chat loops, the task worker pool, log follower, search closing, cancellation, watch schedules/wakes/ends and live-message painter.
 
 ## Layout
 
@@ -116,7 +120,7 @@ chat loops, the task worker pool, log follower, search closing, cancellation, wa
 counterparties/shopper/
   domain/    messages, answers, people; sessions, entries, notices; tasks and plans; searches, sources,
              listings, markets, reports; needs, picks and score; facts; pure
-  actions/   one file per action: messages/hear; sessions/take_turn; tasks/*; searches/*; memory/*;
+  actions/   one file per action: messages/hear; sessions/take_turn; tasks/*; searches/*; watches/*; memory/*;
              log/follow_tasks; answers/send_answers; buttons/press_button; live/paint_tasks; people/*
   agent/     chat.md and task.md; chat_tools, task_tools; wire; text; recap; stop_checks; skills
   skills/    one page per skill  (cars-in-the-uae, choosing-what-to-buy, judging-a-listing,

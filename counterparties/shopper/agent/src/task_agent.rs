@@ -345,7 +345,7 @@ mod tests {
             }),
             20,
         );
-        let tables = TaskTables::new(&store, &store, &store, &store);
+        let tables = TaskTables::new(&store, &store, &store, &store, &store);
         let tools = TaskTools::new(TaskBackend {
             tables,
             batches: &store,

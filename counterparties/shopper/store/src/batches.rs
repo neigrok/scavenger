@@ -14,6 +14,7 @@ use crate::sessions::SessionStore;
 use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
 use crate::tasks::TaskStore;
+use crate::watch_schedules::WatchScheduleStore;
 
 pub struct BatchStore {
     pool: SqlitePool,
@@ -65,6 +66,12 @@ impl Batches for BatchStore {
                 Write::Listing(listing) => ListingStore::insert(&mut transaction, listing).await?,
                 Write::TaskReport(report) => {
                     TaskReportStore::insert(&mut transaction, report).await?
+                }
+                Write::NewWatch(watch) => {
+                    WatchScheduleStore::insert(&mut transaction, watch).await?
+                }
+                Write::ChangedWatch(watch) => {
+                    WatchScheduleStore::replace(&mut transaction, watch).await?
                 }
             }
         }

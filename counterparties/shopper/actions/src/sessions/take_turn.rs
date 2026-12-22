@@ -402,7 +402,7 @@ mod tests {
         let now = datetime!(2026-12-22 10:00 UTC);
 
         let tables = SessionTables::new(&store, &store, &store, &store);
-        let task_tables = crate::tasks::TaskTables::new(&store, &store, &store, &store);
+        let task_tables = crate::tasks::TaskTables::new(&store, &store, &store, &store, &store);
         let turn = TakeTurn::new(tables, task_tables, &messages, &store, &store, &agent)
             .run(&john, now)
             .await
@@ -482,7 +482,7 @@ mod tests {
         };
 
         let tables = SessionTables::new(&store, &store, &store, &store);
-        let tasks = TaskTables::new(&store, &store, &store, &store);
+        let tasks = TaskTables::new(&store, &store, &store, &store, &store);
         let turn = TakeTurn::new(tables, tasks, &messages, &store, &store, &agent)
             .run(&john, datetime!(2026-12-22 10:00 UTC))
             .await
@@ -530,7 +530,7 @@ mod tests {
             seen: Mutex::new(Vec::new()),
         };
 
-        let tasks = crate::tasks::TaskTables::new(&store, &store, &store, &store);
+        let tasks = crate::tasks::TaskTables::new(&store, &store, &store, &store, &store);
         let turn = TakeTurn::new(
             SessionTables::new(&store, &store, &store, &store),
             tasks,
@@ -577,7 +577,7 @@ mod tests {
             seen: Mutex::new(Vec::new()),
         };
         let tables = SessionTables::new(&store, &store, &store, &store);
-        let tasks = TaskTables::new(&store, &store, &store, &store);
+        let tasks = TaskTables::new(&store, &store, &store, &store, &store);
         let turn = TakeTurn::new(tables, tasks, &messages, &store, &store, &agent)
             .run(&john, datetime!(2026-12-22 10:00 UTC))
             .await
