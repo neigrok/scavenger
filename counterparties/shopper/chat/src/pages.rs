@@ -7,7 +7,7 @@ use shopper_domain::task::{PlanMark, TaskState};
 use shopper_domain::task_picks::ListingPick;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use telegram_bot::messages::Button as BotButton;
-use telegram_bot::pages::{Block, Page, Span, Task};
+use telegram_bot::pages::{Block, Checklist, Page, Span, Task};
 use time::macros::offset;
 
 pub const LOCAL_TIME: time::UtcOffset = offset!(+4);
@@ -118,10 +118,16 @@ pub fn task_page(live: &TaskLive) -> Page {
         })
         .collect::<Vec<_>>();
     tasks.extend(live.searches.iter().map(|search| search_task(search, live)));
+    let progress = match Checklist::new(tasks) {
+        Some(checklist) => Block::Checklist(checklist),
+        // just started: it has neither planned nor searched yet
+        None => Block::plain("Getting started…"),
+    };
     let stop = BotButton::press("Stop", &button_data(Button::Stop));
+
     Page::new()
         .with_block(Block::Heading(task.title().to_owned()))
-        .with_block(Block::Checklist(tasks))
+        .with_block(progress)
         .with_block(Block::Buttons(vec![stop]))
 }
 
@@ -313,4 +319,57 @@ pub fn task_listing_page(listing: &Listing, photo: Option<&Photo>) -> Page {
         .into_iter()
         .chain([Block::plain(&title), Block::Buttons(buttons)])
         .fold(Page::new(), Page::with_block)
+}
+
+#[cfg(test)]
+mod tests {
+    use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::people::TelegramId;
+    use shopper_domain::task::{Plan, PlanStep, Task as ShopperTask, TaskId};
+
+    use super::*;
+
+    #[test]
+    fn a_task_just_started_says_so_until_it_has_a_plan_to_tick() {
+        let john = TelegramId::new(100);
+        let asked = MessageId::new(TelegramId::new(1), john, MessageNumber::new(1));
+        let started = ShopperTask::new(
+            TaskId::new(uuid::Uuid::nil()),
+            john,
+            "Grey sofa",
+            "A grey sofa",
+            asked,
+        );
+        let planned = started.clone().with_plan(Plan::new(vec![
+            PlanStep::new("Learn the prices", PlanMark::Done),
+            PlanStep::new("Look for sofas", PlanMark::Doing),
+        ]));
+
+        let pages = [started, planned].map(|task| {
+            task_page(&TaskLive {
+                task,
+                searches: Vec::new(),
+                counts: Vec::new(),
+            })
+        });
+
+        let page = |progress: Block| {
+            Page::new()
+                .with_block(Block::Heading("Grey sofa".to_owned()))
+                .with_block(progress)
+                .with_block(Block::Buttons(vec![BotButton::press("Stop", "stop")]))
+        };
+        let checklist = Checklist::new(vec![
+            Task::new("Learn the prices", true),
+            Task::new("Look for sofas…", false),
+        ])
+        .unwrap();
+        assert_eq!(
+            pages,
+            [
+                page(Block::plain("Getting started…")),
+                page(Block::Checklist(checklist)),
+            ]
+        );
+    }
 }

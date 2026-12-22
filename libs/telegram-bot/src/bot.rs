@@ -414,7 +414,7 @@ mod tests {
 
     use super::*;
     use crate::messages::Button;
-    use crate::pages::{Block, Span, Task};
+    use crate::pages::{Block, Checklist, Span, Task};
 
     #[test]
     fn a_bot_is_the_account_its_token_names_before_the_colon() {
@@ -469,12 +469,14 @@ mod tests {
             .unwrap();
         let photo = Upload::new("photo.png", "image/png", png);
 
+        let checklist = Checklist::new(vec![
+            Task::new("Big shop: 4 found", true),
+            Task::new("Small shop", false),
+        ])
+        .unwrap();
         let page = Page::new()
             .with_block(Block::Heading("A test page: it deletes itself".to_owned()))
-            .with_block(Block::Checklist(vec![
-                Task::new("Big shop: 4 found", true),
-                Task::new("Small shop", false),
-            ]))
+            .with_block(Block::Checklist(checklist))
             .with_block(Block::Photo(photo.clone()))
             .with_block(Block::Paragraph(vec![
                 Span::Bold("900 AED".to_owned()),

@@ -17,6 +17,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 shopper-actions = { workspace = true, features = ["testing"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

@@ -13,7 +13,7 @@ pub enum Block {
     Paragraph(Vec<Span>),
     // small print, set apart from the text above it
     Footer(String),
-    Checklist(Vec<Task>),
+    Checklist(Checklist),
     Photo(Upload),
     // one row of up to eight
     Buttons(Vec<Button>),
@@ -28,6 +28,12 @@ pub enum Span {
     Bold(String),
     Italic(String),
     Link { text: String, url: String },
+}
+
+// one line or more: Telegram refuses a message with an empty list
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checklist {
+    tasks: Vec<Task>,
 }
 
 // a line of a checklist, which the bot ticks and its reader can't
@@ -57,6 +63,20 @@ impl Page {
 impl Block {
     pub fn plain(text: &str) -> Self {
         Self::Paragraph(vec![Span::Plain(text.to_owned())])
+    }
+}
+
+impl Checklist {
+    pub fn new(tasks: Vec<Task>) -> Option<Self> {
+        if tasks.is_empty() {
+            return None;
+        }
+
+        Some(Self { tasks })
+    }
+
+    pub fn tasks(&self) -> &[Task] {
+        &self.tasks
     }
 }
 

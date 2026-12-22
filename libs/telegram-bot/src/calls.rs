@@ -255,8 +255,8 @@ impl Call {
                 json!({"type": "paragraph", "text": spans})
             }
             Block::Footer(text) => json!({"type": "footer", "text": text}),
-            Block::Checklist(tasks) => {
-                let items = tasks.iter().map(Task::json).collect::<Vec<_>>();
+            Block::Checklist(checklist) => {
+                let items = checklist.tasks().iter().map(Task::json).collect::<Vec<_>>();
 
                 json!({"type": "list", "items": items})
             }
@@ -347,6 +347,7 @@ impl Task {
 mod tests {
     use super::*;
     use crate::messages::Button;
+    use crate::pages::Checklist;
 
     fn whole(call: &Call) -> (&'static str, Value, Vec<&str>) {
         let uploads = call.uploads().iter().map(|(name, _)| name.as_str()).collect();
@@ -457,12 +458,14 @@ mod tests {
      {
         let chat = ChatId::new(100);
         let photo = Upload::new("photo.jpg", "image/jpeg", vec![1]);
+        let checklist = Checklist::new(vec![
+            Task::new("Big shop: 4 found", true),
+            Task::new("Small shop", false),
+        ])
+        .unwrap();
         let page = Page::new()
             .with_block(Block::Heading("Grey sofa".to_owned()))
-            .with_block(Block::Checklist(vec![
-                Task::new("Big shop: 4 found", true),
-                Task::new("Small shop", false),
-            ]))
+            .with_block(Block::Checklist(checklist))
             .with_block(Block::Photo(photo.clone()))
             .with_block(Block::Paragraph(vec![
                 Span::Bold("900 AED".to_owned()),
