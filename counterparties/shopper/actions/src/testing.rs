@@ -317,6 +317,11 @@ impl PersonRepository for FakeErrands {
         people.sort_by(|a, b| a.name().cmp(b.name()));
         Ok(people)
     }
+    async fn waiting(&self) -> Result<Vec<Person>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        let waiting = kept.people.iter().filter(|person| person.access() == Access::Asked);
+        Ok(waiting.cloned().collect())
+    }
 }
 
 #[async_trait]

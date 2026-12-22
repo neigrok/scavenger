@@ -80,6 +80,17 @@ pub struct Question {
     version: u32,
 }
 
+// what a question comes to when it is asked again by its key
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskedAgain {
+    // still waiting for its answer, or its answer for its asker
+    Stands,
+    // to be shown and answered as if it were never asked
+    Anew(Question),
+    // its buttons in the chat would answer something else
+    InAnotherForm,
+}
+
 // a question answered, and its answer said to its asker
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answered {
@@ -157,9 +168,17 @@ impl Question {
         }
     }
 
-    // asked again in the same words and form, it is the same question
-    pub fn asks_as(&self, other: &Question) -> bool {
-        self.text == other.text && self.form == other.form
+    // an answer its asker has read is spent: asked again, the asker no longer has it
+    pub fn asked_again(&self, again: &Question, unread_answer: Option<&Said>) -> AskedAgain {
+        match self.state {
+            QuestionState::Open if self.form != again.form => AskedAgain::InAnotherForm,
+            QuestionState::Open if self.text == again.text => AskedAgain::Stands,
+            QuestionState::Answered if unread_answer.is_some() => AskedAgain::Stands,
+            QuestionState::Open | QuestionState::Answered => AskedAgain::Anew(Self {
+                version: self.version + 1,
+                ..again.clone()
+            }),
+        }
     }
 
     // a button for each choice, by the choice's words; none for a question answered in words
@@ -331,6 +350,60 @@ mod tests {
         );
         assert_eq!(answered.shown_answer(), None);
         assert_eq!(pressed, Err(Unanswerable::InWords));
+    }
+
+    #[test]
+    fn asked_again_a_question_stands_until_its_answer_is_read_unless_its_words_or_form_changed() {
+        let form = Form::Chosen {
+            choices: vec!["Let in".to_owned(), "Turn away".to_owned()],
+        };
+        let open = asked("access-100", form.clone());
+        let shopper = ClientId::new("shopper");
+        let key = QuestionKey::new("access-100").unwrap();
+        let same = Question::new(shopper.clone(), key.clone(), open.text(), form.clone());
+        let reworded = Question::new(shopper.clone(), key.clone(), "John Doe asks again", form);
+        let in_words = Question::new(shopper, key, open.text(), Form::Written { secret: false });
+
+        let answered = open.clone().answered_by(0).unwrap();
+        let spent = answered.question();
+
+        assert_eq!(open.asked_again(&same, None), AskedAgain::Stands);
+        assert_eq!(open.asked_again(&in_words, None), AskedAgain::InAnotherForm);
+        assert_eq!(
+            spent.asked_again(&reworded, Some(answered.said())),
+            AskedAgain::Stands
+        );
+
+        let anew = [
+            open.asked_again(&reworded, None),
+            spent.asked_again(&same, None),
+        ];
+        let anew = anew.map(|again| match again {
+            AskedAgain::Anew(question) => (
+                question.text().to_owned(),
+                question.shown(),
+                question.state(),
+                question.version(),
+            ),
+            AskedAgain::Stands | AskedAgain::InAnotherForm => unreachable!("asked anew"),
+        });
+        assert_eq!(
+            anew,
+            [
+                (
+                    "John Doe asks again".to_owned(),
+                    None,
+                    QuestionState::Open,
+                    3
+                ),
+                (
+                    "John Doe asks to use the shopper".to_owned(),
+                    None,
+                    QuestionState::Open,
+                    4
+                ),
+            ]
+        );
     }
 
     #[test]

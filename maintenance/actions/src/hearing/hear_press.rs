@@ -103,17 +103,17 @@ mod tests {
                 choices: vec!["Let in".to_owned(), "Turn away".to_owned()],
             },
         );
-        let reworded = Question::new(
+        let in_another_form = Question::new(
             shopper.clone(),
             QuestionKey::new("access-100").unwrap(),
-            "Jane Doe asks to use the shopper",
+            "John Doe asks to use the shopper",
             Form::Written { secret: false },
         );
 
-        let ask = Ask::new(&store, &store, &chat);
+        let ask = Ask::new(&store, &store, &store, &chat);
         let asked = ask.run(access.clone()).await.unwrap();
         let asked_again = ask.run(access).await.unwrap();
-        let otherwise = ask.run(reworded).await;
+        let otherwise = ask.run(in_another_form).await;
 
         let hear = HearPress::new(&store, &store, &chat);
         let turned_away =
@@ -128,7 +128,7 @@ mod tests {
         assert_eq!(asked_again, asked);
         assert_eq!(
             otherwise,
-            Err(AskError::AskedOtherwise {
+            Err(AskError::AskedInAnotherForm {
                 key: QuestionKey::new("access-100").unwrap(),
             })
         );

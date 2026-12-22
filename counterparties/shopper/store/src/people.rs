@@ -143,6 +143,19 @@ impl PersonRepository for PersonStore {
 
         rows.into_iter().map(Person::try_from).collect()
     }
+
+    async fn waiting(&self) -> Result<Vec<Person>, StoreError> {
+        let rows = sqlx::query_as::<_, PersonRow>(
+            "SELECT * FROM people WHERE access = 'asked' ORDER BY name",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| {
+            StoreError::new("find the people waiting to be let in", &error.to_string())
+        })?;
+
+        rows.into_iter().map(Person::try_from).collect()
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +188,7 @@ mod tests {
         )));
         batches.commit(&asked).await.unwrap();
         batches.commit(&asked).await.unwrap();
+        let waiting = people.waiting().await.unwrap();
 
         let mut judged = Batch::new();
         judged.write(Write::ChangedPerson(
@@ -186,12 +200,15 @@ mod tests {
         let kept = people.find(TelegramId::new(300)).await.unwrap();
         let let_in = people.let_in().await.unwrap();
         let let_in = let_in.iter().map(Person::name).collect::<Vec<_>>();
+        let still_waiting = people.waiting().await.unwrap();
 
-        assert_eq!(kept, Some(asking.judged(Verdict::LetIn).unwrap()));
+        assert_eq!(kept, Some(asking.clone().judged(Verdict::LetIn).unwrap()));
         assert_eq!(
             outdated,
             Err(CommitError::OutdatedPerson(TelegramId::new(300)))
         );
         assert_eq!(let_in, ["Jane Roe", "John Doe"]);
+        assert_eq!(waiting, [asking]);
+        assert_eq!(still_waiting, []);
     }
 }

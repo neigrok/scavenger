@@ -136,7 +136,7 @@ mod tests {
             "The login code?",
             Form::Written { secret: true },
         );
-        let asked = Ask::new(&store, &store, &chat).run(code).await.unwrap();
+        let asked = Ask::new(&store, &store, &store, &chat).run(code).await.unwrap();
         let shown = asked.shown().unwrap();
 
         let hear = HearWords::new(&store, &store, &store, &chat);

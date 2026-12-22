@@ -52,7 +52,7 @@ mod tests {
     };
     use maintenance_domain::command::Command;
     use maintenance_domain::ids::{ChatMessage, ClientId, CommandName, QuestionKey, SaidId};
-    use maintenance_domain::question::{Form, Question};
+    use maintenance_domain::question::{AskedAgain, Form, Question};
     use maintenance_domain::said::{Said, What};
 
     use super::*;
@@ -139,8 +139,26 @@ mod tests {
             std::slice::from_ref(&status)
         );
 
+        let found = said.find(status.id()).await.unwrap();
         said.forget(&telegram, status.id()).await.unwrap();
         said.forget(&telegram, status.id()).await.unwrap();
+
+        let reworded = Question::new(
+            shopper,
+            access.key().clone(),
+            "John Doe asks again",
+            access.form().clone(),
+        );
+        let AskedAgain::Anew(anew) = answered.question().asked_again(&reworded, None) else {
+            unreachable!("its answer was read");
+        };
+        let mut asking = Batch::new();
+        asking.write(Write::ChangedQuestion(anew.clone()));
+        batches.commit(&asking).await.unwrap();
+
+        assert_eq!(found, Some(status.clone()));
+        assert_eq!(said.find(status.id()).await.unwrap(), None);
+        assert_eq!(questions.find(access.id()).await.unwrap(), Some(anew));
 
         assert_eq!(said.waiting(&telegram, Page::new(0, 10)).await.unwrap(), []);
         assert_eq!(commands.all().await.unwrap(), [search]);

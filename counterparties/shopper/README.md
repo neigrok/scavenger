@@ -113,7 +113,7 @@ tables were dropped.
 | `[chat]` / `[task]` | optional `model` and `effort`; defaults are Opus 5.5 at low effort for chat and medium for tasks |
 | `broker` · `clients` · `client` | the broker, clients file and the shopper's client entry |
 | `database` | its SQLite file; `SHOPPER_DATABASE` overrides it |
-| `[[person]]` | `name`, `telegram`: let in at every start |
+| `[[person]]` | `name`, `telegram`: let in at every start; anyone else who writes waits for the owner's answer in the maintenance bot, and each start asks again about whoever still waits |
 | `maintenance` | maintenance operator URL; `MAINTENANCE_URL` overrides it |
 
 `skills/` sits beside the config and holds one Markdown page per skill; its first line is the description. Docker copies

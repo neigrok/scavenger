@@ -9,7 +9,7 @@ use crate::identity::Caller;
 use crate::questions::schemas::{QuestionIn, QuestionOut};
 use crate::router::ApiState;
 
-// asked again by the same key, it is the same question: shown once, and answered once
+// asked again by the same key, it is the same question until its answer is read: shown once, and answered once
 pub async fn put_question(
     State(state): State<ApiState>,
     caller: Caller,
@@ -21,7 +21,13 @@ pub async fn put_question(
     let form = asked.form()?;
     let question = Question::new(caller.client().clone(), key, &asked.text, form);
 
-    let kept = Ask::new(state.questions(), state.batches(), state.chat()).run(question).await?;
+    let ask = Ask::new(
+        state.questions(),
+        state.said(),
+        state.batches(),
+        state.chat(),
+    );
+    let kept = ask.run(question).await?;
 
     Ok(Json(QuestionOut::from(kept)))
 }
@@ -29,7 +35,7 @@ pub async fn put_question(
 impl From<AskError> for ApiError {
     fn from(error: AskError) -> Self {
         match error {
-            AskError::AskedOtherwise { .. } => {
+            AskError::AskedInAnotherForm { .. } => {
                 ApiError::new(ErrorCode::Conflict, error.to_string())
             }
             AskError::Store(error) => ApiError::from(error),

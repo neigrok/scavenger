@@ -10,7 +10,9 @@ A service shows maintenance the token it shows the broker, from `infra/clients.t
 - **tells** the operator a line: `POST /notes {text}`. The line comes headed with the service's name.
 - **shows** a code to scan, drawn from a link: `POST /codes {link, caption}`.
 - **asks** a question by a key of its own: `PUT /questions/{key} {text, choices?, secret?}`. A question asked again
-  by the same key is the same question: it is shown once, answered once, and asked otherwise it is refused (409).
+  by the same key is the same question until the service has taken its answer: it is shown once and answered once.
+  Asked again after that, the service has lost the answer, so it is shown anew. An open question asked in other words
+  is shown again in those; asked in another form, it is refused (409), since its buttons would answer something else.
   A question with choices is a message with a button each; one without waits for a reply in words. A secret answer
   is wiped from the chat once it is read.
 - **names its commands**: `PUT /commands {commands: [{name, about}]}`, in place of those it named before. A name
@@ -46,6 +48,9 @@ through: what happens to each container, and what it logs from now on. It tells 
 Every service logs a warning only when someone gets less for it and nothing will mend it on its own: a trouble a
 service meets as it should, as a site's challenge it backs off from, is information. Starts and stops are the watch's
 to tell, so a service tells the operator only what the watch can't see, as a chat it waits to be let into.
+
+The proxy cuts a log quiet for 10 minutes, so a container's log is read on from its last line until the container
+stops: a service's first trouble after a long quiet is told like any other.
 
 Its own service and the proxy go unwatched: telling their troubles would only add to them. Without
 `MAINTENANCE_DOCKER`, as in `cargo run`, nothing is watched.

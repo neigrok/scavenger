@@ -5,6 +5,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use operator::Said;
+use shopper_actions::people::ask_about_waiting::AskAboutWaiting;
 use shopper_actions::people::judge_access::{JudgeAccess, Judged};
 use shopper_domain::people::{Access, Person, TelegramId, Verdict};
 use tokio::sync::{Notify, mpsc};
@@ -71,6 +72,20 @@ pub async fn serve_people(
 
     // a stop lets each person's turn under way finish, and its answer go out
     while let Some(()) = serving.next().await {}
+
+    Ok(())
+}
+
+// a start asks the owner again about whoever waits, so no one waits on a question that was lost
+pub async fn ask_about_waiting(ask_about_waiting: &AskAboutWaiting<'_>) -> Result<(), Error> {
+    for (person, asked) in ask_about_waiting.run().await? {
+        match asked {
+            Ok(()) => info!(person = person.name(), "someone waits for the owner"),
+            Err(error) => {
+                warn!(person = person.name(), %error, "someone waits, and the owner can't be asked about them")
+            }
+        }
+    }
 
     Ok(())
 }

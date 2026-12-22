@@ -38,6 +38,8 @@ impl StoreError {
 pub trait PersonRepository: Send + Sync {
     async fn find(&self, telegram: TelegramId) -> Result<Option<Person>, StoreError>;
     async fn let_in(&self) -> Result<Vec<Person>, StoreError>;
+    // those the owner hasn't judged yet
+    async fn waiting(&self) -> Result<Vec<Person>, StoreError>;
 }
 
 #[async_trait]

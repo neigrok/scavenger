@@ -1,8 +1,35 @@
 use maintenance_domain::watch::{Level, Sighting};
 use serde::Deserialize;
 use serde_json::Value;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
-// a container's log stream, read without a terminal: frames each headed by 8 bytes, the last 4 its length
+// a line a container logged, and when it was whole
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogLine {
+    at: OffsetDateTime,
+    text: String,
+}
+
+impl LogLine {
+    pub fn new(at: OffsetDateTime, text: &str) -> Self {
+        Self {
+            at,
+            text: text.to_owned(),
+        }
+    }
+
+    pub fn at(&self) -> OffsetDateTime {
+        self.at
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+// a container's log stream, read without a terminal: frames each headed by 8 bytes, the last 4 its length, then the
+// time the engine took it and a space; a long line comes in several frames
 #[derive(Debug, Default)]
 pub struct LogStream {
     pending: Vec<u8>,
@@ -25,7 +52,7 @@ impl LogStream {
     }
 
     // the whole lines a chunk completes; the rest waits for the chunks after it
-    pub fn lines(&mut self, chunk: &[u8]) -> Vec<String> {
+    pub fn lines(&mut self, chunk: &[u8]) -> Vec<LogLine> {
         self.pending.extend_from_slice(chunk);
         let mut lines = Vec::new();
 
@@ -37,14 +64,18 @@ impl LogStream {
 
             let frame =
                 self.pending.drain(..Self::HEADER + length).skip(Self::HEADER).collect::<Vec<_>>();
-            for byte in frame {
-                match byte {
-                    b'\n' => {
-                        lines.push(String::from_utf8_lossy(&self.line).into_owned());
-                        self.line.clear();
-                    }
-                    other => self.line.push(other),
-                }
+            let Some(space) = frame.iter().position(|byte| *byte == b' ') else {
+                continue;
+            };
+            let at = String::from_utf8_lossy(&frame[..space]);
+            let Ok(at) = OffsetDateTime::parse(&at, &Rfc3339) else {
+                continue;
+            };
+
+            self.line.extend_from_slice(&frame[space + 1..]);
+            if let Some(whole) = self.line.strip_suffix(b"\n") {
+                lines.push(LogLine::new(at, &String::from_utf8_lossy(whole)));
+                self.line.clear();
             }
         }
 
@@ -80,29 +111,42 @@ pub fn logged(service: &str, line: &str) -> Option<Sighting> {
 
 #[cfg(test)]
 mod tests {
+    use time::macros::datetime;
+
     use super::*;
 
     #[test]
     fn a_line_is_read_whole_across_frames_and_chunks_and_only_warnings_and_errors_are_sightings() {
-        let framed = |text: &str| {
+        let framed = |at: &str, text: &str| {
+            let stamped = format!("{at} {text}");
             let mut frame = vec![1, 0, 0, 0];
-            frame.extend_from_slice(&(text.len() as u32).to_be_bytes());
-            frame.extend_from_slice(text.as_bytes());
+            frame.extend_from_slice(&(stamped.len() as u32).to_be_bytes());
+            frame.extend_from_slice(stamped.as_bytes());
             frame
         };
         let warned = r#"{"level":"WARN","message":"the latest check failed","error":"a captcha"}"#;
         let informed = r#"{"level":"INFO","message":"looked through"}"#;
-        let mut stream = framed(&format!("{}\n{}", informed, &warned[..20]));
-        stream.extend(framed(&format!("{}\n", &warned[20..])));
+        let mut stream = framed("2026-01-01T10:00:00Z", &format!("{informed}\n"));
+        stream.extend(framed("2026-01-01T10:00:01Z", &warned[..20]));
+        stream.extend(framed(
+            "2026-01-01T10:00:02Z",
+            &format!("{}\n", &warned[20..]),
+        ));
 
         let mut logs = LogStream::new();
         let first = logs.lines(&stream[..10]);
         let rest = logs.lines(&stream[10..]);
         let sightings =
-            rest.iter().filter_map(|line| logged("carswitch", line)).collect::<Vec<_>>();
+            rest.iter().filter_map(|line| logged("carswitch", line.text())).collect::<Vec<_>>();
 
-        assert_eq!(first, Vec::<String>::new());
-        assert_eq!(rest, [informed, warned]);
+        assert_eq!(first, []);
+        assert_eq!(
+            rest,
+            [
+                LogLine::new(datetime!(2026-01-01 10:00:00 UTC), informed),
+                LogLine::new(datetime!(2026-01-01 10:00:02 UTC), warned),
+            ]
+        );
         assert_eq!(
             sightings,
             [Sighting::Logged {

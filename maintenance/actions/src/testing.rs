@@ -65,6 +65,10 @@ impl SaidRepository for MemoryStore {
         Ok(paged.cloned().collect())
     }
 
+    async fn find(&self, id: SaidId) -> Result<Option<Said>, StoreError> {
+        Ok(self.kept().said.iter().find(|said| said.id() == id).cloned())
+    }
+
     async fn forget(&self, client: &ClientId, id: SaidId) -> Result<(), StoreError> {
         self.kept().said.retain(|said| !(said.to() == client && said.id() == id));
 

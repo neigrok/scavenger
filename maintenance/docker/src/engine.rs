@@ -3,12 +3,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use maintenance_domain::watch::Sighting;
-use reqwest::Response;
+use reqwest::{Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::logs::{LogStream, logged};
 
@@ -45,7 +45,8 @@ struct EventIn {
     action: String,
     #[serde(rename = "Actor")]
     actor: ActorIn,
-    time: i64,
+    #[serde(with = "time::serde::timestamp")]
+    time: OffsetDateTime,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,6 +54,82 @@ struct EventIn {
 pub struct EngineError {
     address: String,
     reason: String,
+}
+
+// follows what one container logs for as long as it runs: a stream cut on the way is read on from its last whole line
+struct Follower {
+    http: reqwest::Client,
+    logs: String,
+    service: String,
+    since: OffsetDateTime,
+    sightings: mpsc::Sender<Sighting>,
+}
+
+// why a stream of logs is over
+enum StreamEnd {
+    // the container stopped, or nobody takes the sightings any more
+    Done,
+    Cut(String),
+}
+
+impl Follower {
+    async fn run(mut self) {
+        loop {
+            match self.read().await {
+                StreamEnd::Done => return,
+                // the proxy cuts a stream quiet for 10 minutes, so for a quiet service this is how it goes
+                StreamEnd::Cut(reason) => {
+                    debug!(service = self.service, reason, "a log is read on")
+                }
+            }
+
+            tokio::time::sleep(DockerEngine::PAUSE).await;
+        }
+    }
+
+    async fn read(&mut self) -> StreamEnd {
+        let since = format!(
+            "{}.{:09}",
+            self.since.unix_timestamp(),
+            self.since.nanosecond()
+        );
+        let request = self.http.get(&self.logs).query(&[
+            ("follow", "true"),
+            ("stdout", "true"),
+            ("stderr", "true"),
+            ("timestamps", "true"),
+            ("since", &since),
+        ]);
+
+        let mut response = match request.send().await {
+            Ok(response) if response.status() == StatusCode::NOT_FOUND => return StreamEnd::Done,
+            Ok(response) if !response.status().is_success() => {
+                return StreamEnd::Cut(format!("the engine answered {}", response.status()));
+            }
+            Ok(response) => response,
+            Err(error) => return StreamEnd::Cut(error.to_string()),
+        };
+
+        let mut stream = LogStream::new();
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => return StreamEnd::Done,
+                Err(error) => return StreamEnd::Cut(error.to_string()),
+            };
+
+            for line in stream.lines(&chunk) {
+                if let Some(sighting) = logged(&self.service, line.text())
+                    && self.sightings.send(sighting).await.is_err()
+                {
+                    return StreamEnd::Done;
+                }
+
+                // the engine gives what was logged at `since` too, so the line itself is stepped over
+                self.since = line.at() + time::Duration::NANOSECOND;
+            }
+        }
+    }
 }
 
 impl DockerEngine {
@@ -72,7 +149,7 @@ impl DockerEngine {
 
     // watches for good: what each container logs from now on, and what happens to it
     pub async fn watch(&self, sightings: mpsc::Sender<Sighting>) {
-        let mut since = OffsetDateTime::now_utc().unix_timestamp();
+        let mut since = OffsetDateTime::now_utc();
 
         loop {
             match self.containers().await {
@@ -117,17 +194,17 @@ impl DockerEngine {
     // reads what happens to the containers until the engine stops answering, or nobody takes the sightings
     async fn events(
         &self,
-        since: &mut i64,
+        since: &mut OffsetDateTime,
         sightings: &mpsc::Sender<Sighting>,
     ) -> Result<(), EngineError> {
         let filters = format!(
             r#"{{"type":["container"],"event":["start","kill","die","health_status"],"label":["com.docker.compose.project={}"]}}"#,
             self.project
         );
-        let request = self
-            .http
-            .get(format!("{}/events", self.address))
-            .query(&[("since", since.to_string()), ("filters", filters)]);
+        let request = self.http.get(format!("{}/events", self.address)).query(&[
+            ("since", since.unix_timestamp().to_string()),
+            ("filters", filters),
+        ]);
         let mut response = self.answered(request.send().await)?;
 
         // a container killed since it started, however long it took to stop, was stopped by someone
@@ -196,12 +273,12 @@ impl DockerEngine {
         }
     }
 
-    // reads what a container logs from `since` on, until it stops; a container followed already is left to that
+    // a container followed already is left to its follower
     fn follow(
         &self,
         container: &str,
         service: &str,
-        since: i64,
+        since: OffsetDateTime,
         sightings: &mpsc::Sender<Sighting>,
     ) {
         if self.unwatched.iter().any(|unwatched| unwatched == service) {
@@ -217,33 +294,18 @@ impl DockerEngine {
             return;
         }
 
-        let request =
-            self.http.get(format!("{}/containers/{container}/logs", self.address)).query(&[
-                ("follow", "true"),
-                ("stdout", "true"),
-                ("stderr", "true"),
-                ("since", &since.to_string()),
-            ]);
+        let follower = Follower {
+            http: self.http.clone(),
+            logs: format!("{}/containers/{container}/logs", self.address),
+            service: service.to_owned(),
+            since,
+            sightings: sightings.clone(),
+        };
         let following = self.following.clone();
         let container = container.to_owned();
-        let service = service.to_owned();
-        let sightings = sightings.clone();
 
         tokio::spawn(async move {
-            let mut logs = LogStream::new();
-
-            if let Ok(mut response) = request.send().await {
-                while let Ok(Some(chunk)) = response.chunk().await {
-                    let lines = logs.lines(&chunk);
-                    let seen = lines.iter().filter_map(|line| logged(&service, line));
-
-                    for sighting in seen.collect::<Vec<_>>() {
-                        if sightings.send(sighting).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
+            follower.run().await;
 
             following.lock().unwrap_or_else(PoisonError::into_inner).remove(&container);
         });
@@ -272,5 +334,83 @@ impl DockerEngine {
             address: self.address.clone(),
             reason: reason.to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use maintenance_domain::watch::Level;
+    use time::macros::datetime;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_log_cut_while_it_was_quiet_is_read_on_from_its_last_line_until_the_container_stops()
+    {
+        let warned = |at: &str, message: &str| {
+            let line = format!("{at} {{\"level\":\"WARN\",\"message\":\"{message}\"}}\n");
+            let mut frame = vec![1, 0, 0, 0];
+            frame.extend_from_slice(&(line.len() as u32).to_be_bytes());
+            frame.extend_from_slice(line.as_bytes());
+
+            let mut chunk = format!("{:x}\r\n", frame.len()).into_bytes();
+            chunk.extend_from_slice(&frame);
+            chunk.extend_from_slice(b"\r\n");
+            chunk
+        };
+        let cut = warned("2026-01-01T10:00:00.500000000Z", "the first trouble");
+        let mut ended = warned("2026-01-01T10:20:00.000000000Z", "the second trouble");
+        ended.extend_from_slice(b"0\r\n\r\n");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let engine = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for answer in [cut, ended] {
+                let (mut connection, _) = listener.accept().await.unwrap();
+                let mut request = vec![0; 4096];
+                let read = connection.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                let since = request.split("since=").nth(1).unwrap();
+                asked.push(since.split(' ').next().unwrap().to_owned());
+
+                let head = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+                connection.write_all(head).await.unwrap();
+                connection.write_all(&answer).await.unwrap();
+            }
+            asked
+        });
+
+        let (seen, mut sightings) = mpsc::channel(16);
+        let follower = Follower {
+            http: reqwest::Client::new(),
+            logs: format!("{address}/containers/shopper-1/logs"),
+            service: "shopper".to_owned(),
+            since: datetime!(2026-01-01 9:00 UTC),
+            sightings: seen,
+        };
+        follower.run().await;
+
+        let mut told = Vec::new();
+        while let Some(sighting) = sightings.recv().await {
+            told.push(sighting);
+        }
+        let trouble = |message: &str| Sighting::Logged {
+            service: "shopper".to_owned(),
+            level: Level::Warning,
+            message: message.to_owned(),
+            details: None,
+        };
+
+        assert_eq!(
+            told,
+            [trouble("the first trouble"), trouble("the second trouble")]
+        );
+        assert_eq!(
+            engine.await.unwrap(),
+            ["1767258000.000000000", "1767261600.500000001"]
+        );
     }
 }

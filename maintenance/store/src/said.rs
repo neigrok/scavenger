@@ -103,6 +103,16 @@ impl SaidRepository for SaidStore {
         rows.into_iter().map(Said::try_from).collect()
     }
 
+    async fn find(&self, id: SaidId) -> Result<Option<Said>, StoreError> {
+        let row = sqlx::query_as::<_, SaidRow>("SELECT id, client, what FROM said WHERE id = ?")
+            .bind(id.uuid().to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| StoreError::new("find something that was said", &error.to_string()))?;
+
+        row.map(Said::try_from).transpose()
+    }
+
     async fn forget(&self, client: &ClientId, id: SaidId) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM said WHERE client = ? AND id = ?")
             .bind(client.as_str())

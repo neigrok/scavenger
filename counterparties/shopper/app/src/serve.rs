@@ -12,6 +12,7 @@ use operator::maintenance::MaintenanceOperator;
 use shopper_actions::answers::send_answers::SendAnswers;
 use shopper_actions::buttons::press_button::PressButton;
 use shopper_actions::messages::hear::Hear;
+use shopper_actions::people::ask_about_waiting::AskAboutWaiting;
 use shopper_actions::people::judge_access::JudgeAccess;
 use shopper_actions::people::let_in_listed::LetInListed;
 use shopper_actions::sessions::SessionTables;
@@ -37,7 +38,7 @@ use crate::config::Settings;
 use crate::error::Error;
 use crate::listen::listen;
 use crate::owner::OperatorOwner;
-use crate::people::{Turns, judge, serve_people};
+use crate::people::{Turns, ask_about_waiting, judge, serve_people};
 use crate::tasks::TaskScheduler;
 use crate::timing::{Bell, SystemClock};
 
@@ -157,6 +158,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     );
     let hear = Hear::new(&people, &batches, &owner, press_button, &chat, &edition);
     let judge_access = JudgeAccess::new(&people, &batches, &chat);
+    let ask_waiting = AskAboutWaiting::new(&people, &owner);
     let (said_by_operator, said) = mpsc::channel(16);
     let (admitted, admissions) = mpsc::channel(16);
     let session_tables = SessionTables::new(&sessions, &entries, &notices, &facts);
@@ -187,12 +189,18 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     };
     let running = Arc::new(Mutex::new(HashSet::new()));
 
+    // asked before the first answer is taken: a question whose answer still waits isn't asked twice
+    let ask_and_hear_operator = async {
+        ask_about_waiting(&ask_waiting).await?;
+        operator.listen(said_by_operator).await;
+
+        Ok(())
+    };
     let hear_operator = async {
         tokio::select! {
-            () = operator.listen(said_by_operator) => {}
-            () = bell.stopped() => {}
+            heard = ask_and_hear_operator => heard,
+            () = bell.stopped() => Ok(()),
         }
-        Ok(())
     };
 
     let mut loops: Vec<BoxFuture<'_, Result<(), Error>>> = vec![

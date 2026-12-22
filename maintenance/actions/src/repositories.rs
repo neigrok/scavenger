@@ -59,6 +59,9 @@ pub trait SaidRepository: Send + Sync {
     // oldest first
     async fn waiting(&self, client: &ClientId, page: Page) -> Result<Vec<Said>, StoreError>;
 
+    // nothing once the client has read it
+    async fn find(&self, id: SaidId) -> Result<Option<Said>, StoreError>;
+
     // forgotten already, it is as good as forgotten
     async fn forget(&self, client: &ClientId, id: SaidId) -> Result<(), StoreError>;
 }

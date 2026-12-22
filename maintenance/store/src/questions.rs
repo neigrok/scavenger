@@ -99,7 +99,7 @@ impl QuestionStore {
         Self { pool }
     }
 
-    // a question asked before by the same key stays as it was
+    // a question kept by the same key stays as it was
     pub async fn insert(
         connection: &mut SqliteConnection,
         question: &Question,
@@ -132,8 +132,11 @@ impl QuestionStore {
         let row = QuestionRow::new(question)?;
 
         let replaced = sqlx::query(
-            "UPDATE questions SET shown = ?, state = ?, version = ? WHERE id = ? AND version = ?",
+            "UPDATE questions SET text = ?, form = ?, shown = ?, state = ?, version = ? \
+             WHERE id = ? AND version = ?",
         )
+        .bind(row.text)
+        .bind(row.form)
         .bind(row.shown)
         .bind(row.state)
         .bind(row.version)
