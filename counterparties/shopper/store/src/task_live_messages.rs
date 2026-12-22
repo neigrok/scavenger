@@ -87,12 +87,13 @@ impl TaskLiveMessageRepository for TaskLiveMessageStore {
 
     async fn unsettled(&self) -> Result<Vec<TaskLiveMessage>, StoreError> {
         let rows = sqlx::query_as::<_, Row>(
-            "SELECT errand, bot, person, message FROM live_messages WHERE is_settled = 0 AND errand NOT IN \
-             (SELECT id FROM errands)",
+            "SELECT errand, bot, person, message FROM live_messages WHERE is_settled = 0",
         )
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| StoreError::new("read unsettled task live messages", &error.to_string()))?;
+        .map_err(|error| {
+            StoreError::new("read unsettled task live messages", &error.to_string())
+        })?;
         rows.into_iter().map(Row::live).collect()
     }
 

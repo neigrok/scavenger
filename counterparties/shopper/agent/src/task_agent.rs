@@ -173,7 +173,10 @@ impl LlmTask<'_> {
             .iter()
             .filter_map(|message| match message {
                 Message::Model(reply) => Some(reply.calls().len()),
-                Message::User(_) | Message::System(_) | Message::TurnSystem(_) | Message::Answers(_) => None,
+                Message::User(_)
+                | Message::System(_)
+                | Message::TurnSystem(_)
+                | Message::Answers(_) => None,
             })
             .sum::<usize>();
         let toolbox =
