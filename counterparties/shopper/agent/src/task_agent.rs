@@ -341,6 +341,7 @@ mod tests {
             markets: &store,
             broker: &broker,
             skills,
+            sessions: shopper_actions::sessions::SessionTables::new(&store, &store, &store, &store),
         });
         let agent = LlmTask::new(talk, tools, "claude-opus-5-5", "medium");
         let turn = TaskTurn::new(&task, &session, &entries, datetime!(2026-12-22 10:00 UTC));

@@ -208,7 +208,7 @@ mod tests {
     use serde_json::value::RawValue;
     use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
     use shopper_actions::tasks::TaskTables;
-    use shopper_actions::testing::FakeErrands;
+    use shopper_actions::testing::{FakeChat, FakeErrands};
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
     use shopper_domain::memory::Fact;
     use shopper_domain::message::{MessageId, MessageNumber};
@@ -313,12 +313,14 @@ mod tests {
         });
         let skills = Arc::new(Skills::load(folder).unwrap());
         let talk = Talk::new(Box::new(ScriptedTalker(Arc::clone(&scripted))), 20);
+        let chat = Box::leak(Box::new(FakeChat::new()));
         let backend = ChatBackend {
             batches: store,
             sessions: store,
             tasks: TaskTables::new(store, store, store, store),
             skills,
             task_edition: "task-edition".to_owned(),
+            chat,
         };
         let agent = LlmChat::new(talk, backend, "claude-opus-5-5", "low");
         (agent, scripted)
@@ -536,12 +538,14 @@ mod tests {
         let folder = skill_folder();
         let (agent, _) = chat_agent(vec![], &store, folder.path());
         let skills = Arc::new(Skills::load(folder.path()).unwrap());
+        let chat = Box::leak(Box::new(FakeChat::new()));
         let backend = ChatBackend {
             batches: &store,
             sessions: &store,
             tasks: TaskTables::new(&store, &store, &store, &store),
             skills,
             task_edition: "task-edition".to_owned(),
+            chat,
         };
         let other = LlmChat::new(
             Talk::new(

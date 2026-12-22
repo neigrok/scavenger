@@ -21,6 +21,7 @@ pub mod session;
 pub mod showing;
 pub mod step;
 pub mod task;
+pub mod task_picks;
 pub mod task_report;
 pub mod task_search;
 pub mod transcript;

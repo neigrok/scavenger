@@ -114,6 +114,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         markets: &markets,
         broker: &broker,
         skills: Arc::clone(&skills),
+        sessions: SessionTables::new(&sessions, &entries, &notices, &facts),
     });
     let task_agent = LlmTask::new(task_talk, task_tools, &task_model, &task_effort);
     let task_edition = task_agent.edition().to_owned();
@@ -134,6 +135,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         tasks: tables,
         skills: Arc::clone(&skills),
         task_edition,
+        chat: &chat,
     };
     let chat_agent = LlmChat::new(chat_talk, chat_backend, &chat_model, &chat_effort);
     let edition = chat_agent.edition().to_owned();

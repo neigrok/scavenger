@@ -3,6 +3,7 @@ pub mod list_tasks;
 pub mod plan;
 pub mod read_task;
 pub mod report;
+pub mod report_picks;
 pub mod start_task;
 pub mod stop_task;
 pub mod take_turn;

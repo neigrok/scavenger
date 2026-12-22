@@ -995,3 +995,192 @@ impl ListTasksIn {
         self.include_ended.unwrap_or(false)
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportPicksIn {
+    needs: Vec<NeedPickIn>,
+    advice: String,
+    picks: Vec<PickIn>,
+    #[serde(default)]
+    warnings: Vec<WarningIn>,
+    #[serde(default)]
+    passed_over: Vec<PassedOverIn>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NeedPickIn {
+    what: String,
+    weight: String,
+    #[serde(default)]
+    why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickIn {
+    listing: u32,
+    name: String,
+    price: Option<String>,
+    market: Option<String>,
+    speaks_for: String,
+    speaks_against: Option<String>,
+    #[serde(default)]
+    judged: Vec<JudgedIn>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JudgedIn {
+    need: String,
+    meets: String,
+    why: String,
+    source_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WarningIn {
+    text: String,
+    source_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PassedOverIn {
+    why: String,
+    listings: Vec<u32>,
+}
+
+impl ReportPicksIn {
+    pub fn schema() -> Value {
+        let need = json!({"what": {"type": "string"}, "weight": {"type": "string", "enum": ["safety", "must", "nice"]}, "why": {"type": "string"}});
+        let judged = json!({"need": {"type": "string"}, "meets": {"type": "string", "enum": ["yes", "partly", "no", "unknown"]}, "why": {"type": "string"}, "source_url": {"anyOf": [{"type": "string"}, {"type": "null"}]}});
+        json!({
+            "type": "object",
+            "properties": {
+                "needs": {"type": "array", "items": {"type": "object", "properties": need, "required": ["what", "weight", "why"], "additionalProperties": false}, "description": "Every need the brief names, the weightiest first."},
+                "advice": {"type": "string", "description": "A line of advice on choosing among the picks."},
+                "picks": {"type": "array", "items": {"type": "object", "properties": {
+                    "listing": {"type": "integer"},
+                    "name": {"type": "string"},
+                    "price": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "market": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "speaks_for": {"type": "string"},
+                    "speaks_against": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "judged": {"type": "array", "items": {"type": "object", "properties": judged, "required": ["need", "meets", "why"], "additionalProperties": false}}
+                }, "required": ["listing", "name", "price", "market", "speaks_for", "speaks_against", "judged"], "additionalProperties": false}, "description": "At most five listings, each judged on every need; a need left out is unknown, and the score is worked out by the shopper."},
+                "warnings": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "source_url": {"type": "string"}}, "required": ["text", "source_url"], "additionalProperties": false}, "description": "What a buyer must know before paying, each with an address the task read."},
+                "passed_over": {"type": "array", "items": {"type": "object", "properties": {"why": {"type": "string"}, "listings": {"type": "array", "items": {"type": "integer"}}}, "required": ["why", "listings"], "additionalProperties": false}}
+            },
+            "required": ["needs", "advice", "picks"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn proposal(&self) -> Result<shopper_domain::task_picks::PicksProposal, String> {
+        let needs = self
+            .needs
+            .iter()
+            .map(|n| {
+                let weight = match n.weight.as_str() {
+                    "safety" => shopper_domain::needs::Weight::Safety,
+                    "must" => shopper_domain::needs::Weight::Must,
+                    "nice" => shopper_domain::needs::Weight::Nice,
+                    other => return Err(format!("{other:?} is no weight of a need")),
+                };
+                Ok(shopper_domain::needs::Need::new(&n.what, weight, &n.why))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let picks = self
+            .picks
+            .iter()
+            .map(|p| {
+                let judged = p
+                    .judged
+                    .iter()
+                    .map(|j| {
+                        let meets = match j.meets.as_str() {
+                            "yes" => shopper_domain::needs::Meets::Yes,
+                            "partly" => shopper_domain::needs::Meets::Partly,
+                            "no" => shopper_domain::needs::Meets::No,
+                            "unknown" => shopper_domain::needs::Meets::Unknown,
+                            other => return Err(format!("{other:?} is no verdict")),
+                        };
+                        Ok(shopper_domain::task_picks::JudgedDraft {
+                            need: j.need.clone(),
+                            meets,
+                            why: j.why.clone(),
+                            source_url: j.source_url.clone(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                Ok(shopper_domain::task_picks::PickDraft {
+                    listing: shopper_domain::listing::ListingNumber::new(p.listing),
+                    name: p.name.clone(),
+                    price: p.price.clone(),
+                    market: p.market.clone(),
+                    speaks_for: p.speaks_for.clone(),
+                    speaks_against: p.speaks_against.clone(),
+                    judged,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let warnings = self
+            .warnings
+            .iter()
+            .map(|w| shopper_domain::task_picks::WarningDraft {
+                text: w.text.clone(),
+                source_url: w.source_url.clone(),
+            })
+            .collect();
+        let passed_over = self
+            .passed_over
+            .iter()
+            .map(|p| {
+                (
+                    p.why.clone(),
+                    p.listings
+                        .iter()
+                        .map(|n| shopper_domain::listing::ListingNumber::new(*n))
+                        .collect(),
+                )
+            })
+            .collect();
+        Ok(shopper_domain::task_picks::PicksProposal {
+            needs,
+            advice: self.advice.trim().to_owned(),
+            picks,
+            warnings,
+            passed_over,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShowListingsIn {
+    task: uuid::Uuid,
+    numbers: Vec<u32>,
+}
+
+impl ShowListingsIn {
+    pub fn schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "The task's id."},
+                "numbers": {"type": "array", "items": {"type": "integer"}, "description": "The listings to show, at most five."}
+            },
+            "required": ["task", "numbers"],
+            "additionalProperties": false
+        })
+    }
+    pub fn task(&self) -> shopper_domain::task::TaskId {
+        shopper_domain::task::TaskId::new(self.task)
+    }
+    pub fn numbers(&self) -> Vec<shopper_domain::listing::ListingNumber> {
+        self.numbers.iter().map(|n| shopper_domain::listing::ListingNumber::new(*n)).collect()
+    }
+}

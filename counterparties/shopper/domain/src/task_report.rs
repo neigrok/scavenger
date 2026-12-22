@@ -1,4 +1,5 @@
 use crate::task::TaskId;
+use crate::task_picks::ListingPicks;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ReportNumber(u32);
@@ -16,12 +17,21 @@ impl ReportNumber {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReportBody {
     Words(String),
+    Picks(ListingPicks),
 }
 
 impl ReportBody {
     pub fn words(&self) -> Option<&str> {
         match self {
             ReportBody::Words(words) => Some(words),
+            ReportBody::Picks(_) => None,
+        }
+    }
+
+    pub fn picks(&self) -> Option<&ListingPicks> {
+        match self {
+            ReportBody::Words(_) => None,
+            ReportBody::Picks(picks) => Some(picks),
         }
     }
 }

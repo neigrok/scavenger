@@ -6,9 +6,11 @@ use shopper_actions::repositories::{Batches, MarketRepository, StoreError};
 use shopper_actions::searches::place_search::PlaceSearch;
 use shopper_actions::searches::read_listings::ReadListings;
 use shopper_actions::searches::read_market::{MarketRead, ReadMarket};
+use shopper_actions::sessions::SessionTables;
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::plan::PlanTask;
 use shopper_actions::tasks::report::ReportTask;
+use shopper_actions::tasks::report_picks::ReportPicks;
 use shopper_domain::task::TaskId;
 use time::OffsetDateTime;
 use tracing::warn;
@@ -26,6 +28,7 @@ pub struct TaskBackend<'a> {
     pub markets: &'a dyn MarketRepository,
     pub broker: &'a dyn counterparty::placing::port::Broker,
     pub skills: Arc<Skills>,
+    pub sessions: SessionTables<'a>,
 }
 
 pub struct TaskTools<'a> {
@@ -34,6 +37,7 @@ pub struct TaskTools<'a> {
     markets: &'a dyn MarketRepository,
     broker: &'a dyn counterparty::placing::port::Broker,
     skills: Arc<Skills>,
+    sessions: SessionTables<'a>,
     tools: Vec<Tool>,
     server_tools: Vec<ServerTool>,
 }
@@ -46,6 +50,7 @@ impl<'a> TaskTools<'a> {
             markets,
             broker,
             skills,
+            sessions,
         } = backend;
         let tools = vec![
             Tool::new(
@@ -93,6 +98,11 @@ impl<'a> TaskTools<'a> {
                 "Reads a skill's page, by the name it was listed under, when the work calls for it.",
                 SkillIn::schema(),
             ),
+            Tool::new(
+                "report_picks",
+                "Reports the few listings worth choosing between, at most five best first, each judged on every need the brief names; the shopper works out the score and refuses a pick that fails a safety need.",
+                crate::wire::ReportPicksIn::schema(),
+            ),
         ];
         let server_tools = vec![ServerTool::web_search(10), ServerTool::web_fetch(6)];
 
@@ -102,6 +112,7 @@ impl<'a> TaskTools<'a> {
             markets,
             broker,
             skills,
+            sessions,
             tools,
             server_tools,
         }
@@ -148,6 +159,8 @@ enum ToolError {
     Plan(#[from] shopper_actions::tasks::plan::PlanError),
     #[error("{0}")]
     Report(#[from] shopper_actions::tasks::report::ReportError),
+    #[error("{0}")]
+    ReportPicks(#[from] shopper_actions::tasks::report_picks::ReportPicksError),
     #[error("{0}")]
     Place(#[from] shopper_actions::searches::place_search::PlaceError),
     #[error("{0}")]
@@ -252,6 +265,14 @@ impl TaskTurnTools<'_> {
                 let report = serde_json::from_str::<ReportIn>(input)?;
                 ReportTask::new(tables, batches).run(self.task, report.words(), self.now).await?;
                 Ok("Reported to the chat agent.".to_owned())
+            }
+            "report_picks" => {
+                let input = serde_json::from_str::<crate::wire::ReportPicksIn>(input)?;
+                let proposal = input.proposal().map_err(ToolError::Text)?;
+                ReportPicks::new(tables, self.tools.sessions, batches)
+                    .run(self.task, proposal, self.now)
+                    .await?;
+                Ok("Reported the picks to the chat agent.".to_owned())
             }
             "read_skill" => {
                 let skill = serde_json::from_str::<SkillIn>(input)?;

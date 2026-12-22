@@ -6,6 +6,7 @@ pub mod take_turn;
 use crate::repositories::{EntryRepository, FactRepository, NoticeRepository, SessionRepository};
 
 // the tables a chat session keeps: its transcript, what wakes it, and what the chat agent noted of its person
+#[derive(Clone, Copy)]
 pub struct SessionTables<'a> {
     pub(crate) sessions: &'a dyn SessionRepository,
     pub(crate) entries: &'a dyn EntryRepository,

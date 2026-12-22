@@ -63,6 +63,45 @@ impl TaskReading {
                 if let Some(words) = report.body().words() {
                     out.push_str(&format!("\n{}", words.trim()));
                 }
+                if let Some(picks) = report.body().picks() {
+                    out.push_str(&format!("\nAdvice: {}", picks.advice()));
+                    for pick in picks.picks() {
+                        let score = pick
+                            .score()
+                            .map_or("no score".to_owned(), |s| format!("{}/100", s.value()));
+                        let price = pick.price().unwrap_or("price not said");
+                        out.push_str(&format!(
+                            "\n- #{} \"{}\", {price}, Meets your needs: {score}. {}",
+                            pick.listing().value(),
+                            pick.name(),
+                            pick.speaks_for()
+                        ));
+                        for judged in pick.judged() {
+                            out.push_str(&format!(
+                                "; {}: {} {}",
+                                judged.need().what(),
+                                judged.meets().name(),
+                                judged.why()
+                            ));
+                        }
+                    }
+                    for warning in picks.warnings() {
+                        out.push_str(&format!(
+                            "\nWarning: {} ({})",
+                            warning.text(),
+                            warning.source().url()
+                        ));
+                    }
+                    for passed in picks.passed_over() {
+                        let numbers = passed
+                            .listings()
+                            .iter()
+                            .map(|n| format!("#{}", n.value()))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        out.push_str(&format!("\nNot picked: {}: {numbers}", passed.why()));
+                    }
+                }
             }
         }
         out
