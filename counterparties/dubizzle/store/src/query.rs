@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use dubizzle_domain::listing::Aed;
 use dubizzle_domain::query::Query;
-use dubizzle_domain::search::{Emirate, Search, Section};
+use dubizzle_domain::search::{Body, Emirate, Search, Section};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -19,6 +21,8 @@ pub struct StoredQuery {
 struct StoredSearch {
     section: String,
     words: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bodies: Vec<String>,
     max_price_aed: Option<u64>,
     emirate: Option<String>,
 }
@@ -31,6 +35,7 @@ impl StoredQuery {
             .map(|search| StoredSearch {
                 section: search.section().slug().to_owned(),
                 words: search.words().to_owned(),
+                bodies: search.bodies().iter().map(|body| body.name().to_owned()).collect(),
                 max_price_aed: search.max_price().map(Aed::value),
                 emirate: search.emirate().map(|emirate| emirate.slug().to_owned()),
             })
@@ -66,12 +71,18 @@ impl StoredQuery {
                 None => None,
             };
 
-            searches.push(Search::new(
+            let bodies = stored.bodies.iter().map(|name| {
+                Body::parse(name).ok_or_else(|| format!("a search for a body of \"{name}\""))
+            });
+            let bodies = bodies.collect::<Result<BTreeSet<_>, _>>()?;
+
+            let search = Search::new(
                 section,
                 &stored.words,
                 stored.max_price_aed.map(Aed::new),
                 emirate,
-            ));
+            );
+            searches.push(search.with_bodies(bodies));
         }
 
         match self.hot_until {

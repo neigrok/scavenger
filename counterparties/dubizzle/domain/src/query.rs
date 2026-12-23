@@ -6,6 +6,10 @@ use crate::search::Search;
 // had for it and what was posted since, and the searches are dropped
 pub const HOT_FOR: Duration = Duration::days(2);
 
+// a search is read this many listings deep, the newest first: a whole market of one model, and as much of a whole class as
+// can be brought while its order is waited for
+pub const MOST_READ: usize = 1000;
+
 // what an order answered yes is looked for with on Dubizzle
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {

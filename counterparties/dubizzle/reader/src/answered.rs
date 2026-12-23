@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use dubizzle_actions::reader::ReaderError;
 use dubizzle_domain::listing::Aed;
 use dubizzle_domain::reading::OrderReading;
-use dubizzle_domain::search::{Emirate, Search, Section};
+use dubizzle_domain::search::{Body, Emirate, Search, Section};
 use serde::Deserialize;
 
 // the model's answer, as the schema asks for it
@@ -20,6 +22,8 @@ pub struct Answered {
 struct Proposed {
     section: String,
     words: String,
+    #[serde(default)]
+    bodies: Vec<String>,
     max_price_aed: Option<u64>,
     emirate: Option<String>,
 }
@@ -50,12 +54,24 @@ impl Answered {
                         None => None,
                     };
 
-                    searches.push(Search::new(
+                    let bodies = proposed.bodies.iter().map(|name| {
+                        Body::parse(name).ok_or_else(|| unusable(format!("a body of \"{name}\"")))
+                    });
+                    let bodies = bodies.collect::<Result<BTreeSet<_>, _>>()?;
+                    if section != Section::Motors && !bodies.is_empty() {
+                        return Err(unusable(format!(
+                            "a car's body in the section \"{}\"",
+                            proposed.section
+                        )));
+                    }
+
+                    let search = Search::new(
                         section,
                         &proposed.words,
                         proposed.max_price_aed.map(Aed::new),
                         emirate,
-                    ));
+                    );
+                    searches.push(search.with_bodies(bodies));
                 }
 
                 Ok(OrderReading::Search {
@@ -79,7 +95,7 @@ mod tests {
             "reason": null,
             "searches": [
                 {"section": "motors", "words": "Toyota Corolla", "max_price_aed": 40000, "emirate": "dubai"},
-                {"section": "motors", "words": "honda civic", "max_price_aed": 40000, "emirate": null}
+                {"section": "motors", "words": "", "bodies": ["Sedan"], "max_price_aed": 40000, "emirate": null}
             ],
             "caveats": ["the service history"]
         }"#;
@@ -96,7 +112,8 @@ mod tests {
                         Some(Aed::new(40000)),
                         Some(Emirate::Dubai)
                     ),
-                    Search::new(Section::Motors, "honda civic", Some(Aed::new(40000)), None),
+                    Search::new(Section::Motors, "", Some(Aed::new(40000)), None)
+                        .with_bodies(BTreeSet::from([Body::Sedan])),
                 ],
                 caveats: vec!["the service history".to_owned()],
             }

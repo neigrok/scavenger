@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::listing::{Aed, Listing};
 
 // where on Dubizzle a search looks: each section lists its own kind of thing, under its own filters
@@ -129,12 +131,69 @@ impl Emirate {
     }
 }
 
-// one search on Dubizzle, as its own search box and filters run it: the words typed, the most it may cost,
-// and the emirate it is in, or the whole UAE
+// what a car is built as, which its seller picks from a list and seldom writes
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Body {
+    Sedan,
+    Hatchback,
+    Suv,
+    Crossover,
+    Coupe,
+    SportsCar,
+    Wagon,
+    Van,
+    PickUpTruck,
+    SoftTopConvertible,
+    HardTopConvertible,
+}
+
+impl Body {
+    pub fn all() -> [Body; 11] {
+        [
+            Body::Sedan,
+            Body::Hatchback,
+            Body::Suv,
+            Body::Crossover,
+            Body::Coupe,
+            Body::SportsCar,
+            Body::Wagon,
+            Body::Van,
+            Body::PickUpTruck,
+            Body::SoftTopConvertible,
+            Body::HardTopConvertible,
+        ]
+    }
+
+    pub fn parse(name: &str) -> Option<Body> {
+        Body::all().into_iter().find(|body| body.name() == name)
+    }
+
+    // as Dubizzle lists it
+    pub fn name(self) -> &'static str {
+        match self {
+            Body::Sedan => "Sedan",
+            Body::Hatchback => "Hatchback",
+            Body::Suv => "SUV",
+            Body::Crossover => "Crossover",
+            Body::Coupe => "Coupe",
+            Body::SportsCar => "Sports Car",
+            Body::Wagon => "Wagon",
+            Body::Van => "Van",
+            Body::PickUpTruck => "Pick Up Truck",
+            Body::SoftTopConvertible => "Soft Top Convertible",
+            Body::HardTopConvertible => "Hard Top Convertible",
+        }
+    }
+}
+
+// one search on Dubizzle, as its own search box and filters run it: the words typed, the bodies a car may have, the most
+// it may cost, and the emirate it is in, or the whole UAE
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Search {
     section: Section,
     words: String,
+    // none when any will do
+    bodies: BTreeSet<Body>,
     max_price: Option<Aed>,
     emirate: Option<Emirate>,
 }
@@ -150,6 +209,7 @@ impl Search {
         Self {
             section,
             words: words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase(),
+            bodies: BTreeSet::new(),
             max_price,
             emirate,
         }
@@ -163,12 +223,25 @@ impl Search {
         &self.words
     }
 
+    pub fn bodies(&self) -> &BTreeSet<Body> {
+        &self.bodies
+    }
+
     pub fn max_price(&self) -> Option<Aed> {
         self.max_price
     }
 
     pub fn emirate(&self) -> Option<Emirate> {
         self.emirate
+    }
+
+    pub fn with_bodies(self, bodies: BTreeSet<Body>) -> Self {
+        Self { bodies, ..self }
+    }
+
+    // whether nothing tells what it looks for from the rest of its section
+    pub fn takes_all(&self) -> bool {
+        self.words.is_empty() && self.bodies.is_empty()
     }
 
     pub fn with_max_price(self, max_price: Aed) -> Self {
@@ -195,9 +268,15 @@ impl Search {
         }
     }
 
-    // "toyota corolla" in Motors, up to 40,000 AED, in Dubai
+    // "toyota corolla" in Motors, up to 40,000 AED, in Dubai; any Sedan or Hatchback in Motors, anywhere in the UAE
     pub fn describe(&self) -> String {
-        let mut described = format!("\"{}\" in {}", self.words, self.section.name());
+        let bodies = self.bodies.iter().map(|body| body.name()).collect::<Vec<_>>().join(" or ");
+        let sought = match (self.words.as_str(), bodies.as_str()) {
+            (words, "") => format!("\"{words}\""),
+            ("", bodies) => format!("any {bodies}"),
+            (words, bodies) => format!("\"{words}\", a {bodies},"),
+        };
+        let mut described = format!("{sought} in {}", self.section.name());
 
         if let Some(max_price) = self.max_price {
             let written = self.section.written_price(max_price);
@@ -247,6 +326,8 @@ mod tests {
             Some(Emirate::Dubai),
         );
         let anywhere = Search::new(Section::Classifieds, "corner sofa", None, None);
+        let of_a_class = Search::new(Section::Motors, "", Some(Aed::new(40000)), None)
+            .with_bodies(BTreeSet::from([Body::Hatchback, Body::Sedan]));
         let rented = Search::new(
             Section::RentalCars,
             "toyota corolla",
@@ -261,6 +342,10 @@ mod tests {
         assert_eq!(
             anywhere.describe(),
             "\"corner sofa\" in Classifieds, anywhere in the UAE"
+        );
+        assert_eq!(
+            of_a_class.describe(),
+            "any Sedan or Hatchback in Motors, up to 40,000 AED, anywhere in the UAE"
         );
         assert_eq!(
             rented.describe(),

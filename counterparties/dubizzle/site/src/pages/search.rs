@@ -19,7 +19,7 @@ pub fn request(search: &Search, page: u32) -> Request {
         "query": search.words(),
         "filters": filters(search),
         "page": page.saturating_sub(1),
-        "hitsPerPage": 25,
+        "hitsPerPage": 100,
     });
 
     algolia::request(search.section(), body)
@@ -59,15 +59,38 @@ fn filters(search: &Search) -> String {
         Section::PropertyForSale => "categories_v2.slug_paths:\"property-for-sale/residential\"",
     };
 
-    let Some(emirate) = search.emirate() else {
-        return section.to_owned();
-    };
+    let mut filters = vec![section.to_owned()];
 
-    format!(
-        "{section} AND {}:{}",
-        city_attribute(search.section()),
-        city(emirate)
-    )
+    if let Some(emirate) = search.emirate() {
+        let attribute = city_attribute(search.section());
+        filters.push(format!("{attribute}:{}", city(emirate)));
+    }
+
+    if !search.bodies().is_empty() {
+        let bodies = search.bodies().iter();
+        let bodies =
+            bodies.map(|body| format!("\"details.Body Type.en.value\":\"{}\"", body.name()));
+        filters.push(format!("({})", bodies.collect::<Vec<_>>().join(" OR ")));
+    }
+
+    if let Some(max_price) = search.max_price()
+        && is_priced_as_sought(search.section())
+    {
+        filters.push(format!("price<={}", max_price.value()));
+    }
+
+    filters.join(" AND ")
+}
+
+// a rental car's `price` is its rent for a day, and what is sought is a rent for a month
+fn is_priced_as_sought(section: Section) -> bool {
+    match section {
+        Section::RentalCars => false,
+        Section::Motors
+        | Section::PropertyForRent
+        | Section::PropertyForSale
+        | Section::Classifieds => true,
+    }
 }
 
 fn city_attribute(section: Section) -> &'static str {
@@ -287,7 +310,10 @@ fn at_uae(address: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use dubizzle_domain::listing::Aed;
+    use dubizzle_domain::search::Body;
     use serde_json::{Value, json};
 
     use super::*;
@@ -297,13 +323,14 @@ mod tests {
     }
 
     #[test]
-    fn a_searchs_request_states_its_index_words_city_and_page_but_not_its_price() {
+    fn a_searchs_request_states_its_index_words_city_bodies_price_and_page() {
         let search = Search::new(
             Section::Motors,
-            "Toyota Corolla",
+            "Toyota",
             Some(Aed::new(40000)),
             Some(Emirate::Dubai),
-        );
+        )
+        .with_bodies(BTreeSet::from([Body::Sedan, Body::Hatchback]));
 
         let request = request(&search, 2);
         let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
@@ -315,10 +342,10 @@ mod tests {
         assert_eq!(
             body,
             json!({
-                "query": "toyota corolla",
-                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2",
+                "query": "toyota",
+                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2 AND (\"details.Body Type.en.value\":\"Sedan\" OR \"details.Body Type.en.value\":\"Hatchback\") AND price<=40000",
                 "page": 1,
-                "hitsPerPage": 25,
+                "hitsPerPage": 100,
             })
         );
     }
@@ -408,7 +435,7 @@ mod tests {
                 "query": "toyota corolla",
                 "filters": "category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2",
                 "page": 0,
-                "hitsPerPage": 25,
+                "hitsPerPage": 100,
             })
         );
 

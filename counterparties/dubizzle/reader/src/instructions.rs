@@ -10,8 +10,8 @@ not state.
 - `unservable`: the order is not something Dubizzle lists in the UAE (a service, a job, a thing abroad), or \
 it gives nothing to search by (\"something nice\"). Say why in `reason`, quoting the order.
 
-A search is one section, the words typed into Dubizzle's search box, the most it may cost, and the emirate \
-it is in:
+A search is one section, the words typed into Dubizzle's search box, the bodies a car may have, the most it may \
+cost, and the emirate it is in:
 
 - `motors`: cars, motorcycles, boats, heavy vehicles and their parts, to buy.
 - `rental-cars`: cars to rent by the day, week or month. Dubizzle states rent per month.
@@ -24,6 +24,12 @@ Write the words as a person types them: short, the thing and the terms that defi
 wouldn't say (\"toyota corolla 2019\", \"corner sofa\", \"2 bedroom dubai marina\"). Use several searches only \
 where the order gives real alternatives (\"a Corolla or a Civic\" is two searches), never to spell one thing \
 several ways.
+
+`bodies` is Dubizzle's own filter for how a car is built, in `motors` only and empty everywhere else. An order for a \
+class of car (\"a sedan\", \"a compact SUV\", \"a family car\") is told by its bodies: give every one that could be \
+what is meant (a compact SUV is an SUV or a Crossover), and leave `words` empty unless a make or a model is named too. \
+Never type a class into `words`: a seller picks it from a list and doesn't write it. When a model is named, leave \
+`bodies` empty.
 
 `max_price_aed` is the most the order says it pays, in whole dirhams; null when it says none, or names \
 another currency. A rent is for the time its section states it for: a car's budget a day or a week is made \

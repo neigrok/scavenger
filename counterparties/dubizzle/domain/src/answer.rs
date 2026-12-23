@@ -4,7 +4,7 @@ use counterparty_domain::answer::Answer;
 use time::OffsetDateTime;
 
 use crate::listing::Aed;
-use crate::query::{HOT_FOR, Query};
+use crate::query::{HOT_FOR, MOST_READ, Query};
 use crate::reading::OrderReading;
 use crate::search::Search;
 
@@ -42,7 +42,7 @@ impl Budget {
 }
 
 impl OrderReading {
-    // the reading is a proposal: it is a yes only once every search has words to type, and the budget is in
+    // the reading is a proposal: it is a yes only once every search looks for something, and the budget is in
     // the dirhams Dubizzle prices in
     pub fn answer(self, budget: Option<Budget>, published_at: OffsetDateTime) -> Answer<Query> {
         let (searches, caveats) = match self.searches() {
@@ -77,7 +77,7 @@ impl OrderReading {
 
         let described = searches.iter().map(|search| search.describe()).collect::<Vec<_>>();
         let mut reason = format!(
-            "Watching Dubizzle for {}, for two days.",
+            "Watching Dubizzle for {}, for two days. Each search is read to its newest {MOST_READ} listings.",
             described.join("; or ")
         );
 
@@ -133,7 +133,7 @@ impl OrderReading {
         }
     }
 
-    // the searches proposed and what a listing may not say, once each has words to type; or why the order can't be
+    // the searches proposed and what a listing may not say, once each has something to look for; or why the order can't be
     // served
     fn searches(self) -> Result<(Vec<Search>, Vec<String>), String> {
         let (searches, caveats) = match self {
@@ -145,10 +145,10 @@ impl OrderReading {
             return Err("The order was read as a search with nothing to look for.".to_owned());
         }
 
-        if let Some(wordless) = searches.iter().find(|search| search.words().is_empty()) {
+        if let Some(open) = searches.iter().find(|search| search.takes_all()) {
             return Err(format!(
-                "The order was read as a search in {} with no words to type, so it would find everything there.",
-                wordless.section().name()
+                "The order was read as a search in {} with nothing to look for, so it would find everything there.",
+                open.section().name()
             ));
         }
 
@@ -202,8 +202,8 @@ mod tests {
                     hot_until: datetime!(2026-12-15 10:00 UTC),
                 },
                 reason: "Watching Dubizzle for \"toyota corolla\" in Motors, up to 40,000 AED, in \
-                         Dubai, for two days. A listing may not say the service history: that's \
-                         yours to judge."
+                         Dubai, for two days. Each search is read to its newest 1000 listings. A \
+                         listing may not say the service history: that's yours to judge."
                     .to_owned(),
             }
         );
@@ -237,7 +237,8 @@ mod tests {
             answer.reason(),
             "Watching Dubizzle for \"toyota corolla\" in Motors, up to 45,000 AED, anywhere in the \
              UAE; or \"toyota corolla\" in Rental Cars, up to 3,000 AED a month, anywhere in the UAE; \
-             or \"studio\" in Property for Rent, up to 60,000 AED a year, in Dubai, for two days."
+             or \"studio\" in Property for Rent, up to 60,000 AED a year, in Dubai, for two days. Each \
+             search is read to its newest 1000 listings."
         );
     }
 
@@ -254,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn a_search_with_no_words_is_a_no() {
+    fn a_search_for_nothing_in_particular_is_a_no() {
         let reading = OrderReading::Search {
             searches: vec![Search::new(Section::Classifieds, "  ", None, None)],
             caveats: Vec::new(),
@@ -264,7 +265,7 @@ mod tests {
 
         assert_eq!(
             answer.reason(),
-            "The order was read as a search in Classifieds with no words to type, so it would \
+            "The order was read as a search in Classifieds with nothing to look for, so it would \
              find everything there."
         );
     }

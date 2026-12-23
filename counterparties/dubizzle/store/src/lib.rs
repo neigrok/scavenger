@@ -142,8 +142,10 @@ impl Answers<Query> for Store {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use dubizzle_domain::listing::Aed;
-    use dubizzle_domain::search::{Emirate, Search, Section};
+    use dubizzle_domain::search::{Body, Emirate, Search, Section};
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -164,7 +166,8 @@ mod tests {
                         Some(Aed::new(40000)),
                         Some(Emirate::Dubai),
                     ),
-                    Search::new(Section::Classifieds, "corner sofa", None, None),
+                    Search::new(Section::Motors, "", None, None)
+                        .with_bodies(BTreeSet::from([Body::Sedan, Body::Hatchback])),
                 ],
                 hot_until: datetime!(2026-12-15 10:00 UTC),
             },

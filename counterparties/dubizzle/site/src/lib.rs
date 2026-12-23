@@ -186,11 +186,11 @@ impl Port for DubizzleSite {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
+    use std::collections::{BTreeSet, VecDeque};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use dubizzle_domain::listing::{Aed, ListingId};
-    use dubizzle_domain::search::Emirate;
+    use dubizzle_domain::search::{Body, Emirate};
     use futures_util::future::join_all;
     use serde_json::{Value, json};
     use tokio::sync::Mutex;
@@ -479,6 +479,18 @@ mod tests {
 
         let mut photos = Vec::new();
 
+        let small_suvs = Search::new(
+            Section::Motors,
+            "",
+            Some(Aed::new(60000)),
+            Some(Emirate::Dubai),
+        )
+        .with_bodies(BTreeSet::from([Body::Crossover, Body::Suv]));
+        let of_a_class = site.search(&small_suvs, 1).await.unwrap();
+
+        assert_eq!(of_a_class.listings().len(), 100);
+        assert!(of_a_class.listings().iter().all(|listing| small_suvs.admits(listing)));
+
         for search in &searches {
             let found = site.search(search, 1).await.unwrap();
             let newest = found.listings().first().expect("a listing");
@@ -510,7 +522,7 @@ mod tests {
             photos.extend(page.photos().first().cloned());
         }
 
-        let second = site.search(&searches[0], 2).await.unwrap();
+        let second = site.search(&small_suvs, 2).await.unwrap();
         let photo = site.photo(&photos[0]).await.unwrap();
 
         assert!(!second.listings().is_empty());

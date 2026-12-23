@@ -71,9 +71,13 @@ broker says, so a restart doesn't make them hot again.
 - **Every 10 minutes** (`search_every_minutes`), while it is hot, they are read again. One read after its two days, as
   after a restart, is the last.
 
+A search is what Dubizzle's own box and filters take: a section, words, the bodies a car may have, the most it may cost,
+an emirate. A class of car is read as its bodies, since a seller picks "Sedan" from a list and seldom writes it.
+
 A read goes newest first and stops at the first page that brings nothing the order's search hasn't found before, or at
-its last page, or three pages deep: the first read of a search takes what Dubizzle lists for it now, within reason, and
-later reads only what was posted since. A listing is new to an order once, and again when its price changes. What an
+its last page, or a thousand listings deep: the first read of a search takes what Dubizzle lists for it now, which is all
+there is of one model and the newest of a whole class, and later reads only what was posted since. The answer to the order
+says so. A listing is new to an order once, and again when its price changes. What an
 order's searches found lives in memory: a restart reads them anew, and the slots the order holds keep a listing from
 going to it twice.
 
@@ -221,8 +225,10 @@ markets/tell_market.rs         all its searches list read, the cheapest opened, 
 ## 9. Limits
 
 - How well a listing fits is Dubizzle's search's to say: the counterparty checks only its price.
-- The first read of a search goes three pages deep; what Dubizzle lists past that isn't seen. A price cap
-  narrows what's delivered, not what's read: three pages of a capped search hold fewer listings that fit.
+- A search is read to its newest thousand listings; what Dubizzle lists past that isn't seen. A price cap narrows what is
+  read too, except for a rental car, whose price there is for a day.
+- Every listing's own page is read before it is handed over, four pages a second for all orders together: a thousand take
+  over four minutes.
 - Dubizzle lists Al Ain apart from Abu Dhabi: a search in Abu Dhabi doesn't read it.
 - Property is read under its residential pages; commercial space isn't read.
 - The Algolia key and the listing API are Dubizzle's, not documented: a change there is `Changed` or `Unread`,
