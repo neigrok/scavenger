@@ -254,9 +254,10 @@ pub fn advised_page(
     let only_if = (!only_if.is_empty()).then(|| {
         let hangs_on = match is_ask {
             true => format!(
-                "🔑 {} ({}/100): ",
+                "🔑 {} ({}/100){}: ",
                 phrases.would_lead,
-                offer.at_best().value()
+                offer.at_best().value(),
+                phrases.if_answered
             ),
             false => format!("🔑 {}: ", phrases.only_if),
         };

@@ -49,7 +49,9 @@ every offer found and again whenever either changes.
   is kept; or it isn't, when they are too few to tell. What follows from it are `below_fair_percent`, `loss_a_year` and
   `cost_a_year`. What wears costs more to keep up each year: such a cost says by how much it rises, the fact it rests on
   says how used a one it is told of, and each offer is charged by its own age and distance, halfway through the time it is
-  kept. A figure that doesn't say how used a one it is of is refused. An offer 25% below its fair price is taken for a doubt, not for a bargain.
+  kept. A figure that doesn't say how used a one it is of is refused. What is lost in a year is what is paid less what it
+  sells for after, so paying over the fair price costs and paying under it saves: by half of the difference, as the other
+  half is taken for what the ad doesn't say. An offer 25% below its fair price is taken for a doubt, not for a bargain.
 - **Ranking** holds every offer: a place with its score by part, or the limit that keeps it out. It names which wishes
   the lead rests on, which is what is worth asking the person.
 - **Prospects** say how far a ranking can be trusted. A kind nobody looked up scores low only for that, so each that

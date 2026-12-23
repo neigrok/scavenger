@@ -21,7 +21,18 @@ fn a_brief_alone_brings_to_the_top_what_the_benchmark_has_near_its_own() {
     let benchmark_ranks = leading.map(|number| cars.benchmark_rank(number)).collect::<Vec<_>>();
     assert_eq!(
         benchmark_ranks,
-        [48, 14, 51, 160, 8, 2, 20, 16, 34, 5].map(Some)
+        [
+            Some(51),
+            Some(14),
+            Some(48),
+            Some(34),
+            Some(16),
+            Some(2),
+            None,
+            Some(8),
+            Some(40),
+            Some(160),
+        ]
     );
 }
 
@@ -44,9 +55,9 @@ fn what_was_said_against_the_shoppers_picks_puts_each_of_them_far_down_or_out() 
     assert_eq!(
         moved,
         [
-            (Some(2), Some(88)),
-            (Some(8), Some(104)),
-            (Some(57), Some(158)),
+            (Some(2), Some(36)),
+            (Some(5), Some(53)),
+            (Some(36), Some(92)),
             (None, None),
         ]
     );

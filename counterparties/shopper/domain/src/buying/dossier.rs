@@ -200,8 +200,8 @@ impl Dossier {
         worn
     }
 
-    // with what follows from its fair price: how far below it the offer asks, what it loses in a year at the price it
-    // asks, and what a year with it costs in all
+    // with what follows from its fair price: how far below it the offer asks, what is lost on it in a year when it
+    // is bought for that and sold on, and what a year with it costs in all
     pub fn priced(self, fair: Option<&FairPrice>, criteria: &Criteria) -> Self {
         let mut priced = self;
         let price = priced.number(Variable::PRICE);
@@ -218,9 +218,8 @@ impl Dossier {
             }
             priced.work_out(Variable::BELOW_FAIR, below);
 
-            if let Some(loses) = fair.loses_percent() {
-                let years = criteria.held_years().value();
-                let loss = price * loses.value() / 100.0 / years;
+            let loss = fair.loss_a_year(Number::new(price), criteria.held_years());
+            if let Some(loss) = loss.map(Number::value) {
                 priced.work_out(Variable::LOSS_A_YEAR, loss);
 
                 let costs = criteria.yearly_costs().iter();

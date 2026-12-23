@@ -18,6 +18,21 @@ pub struct FairPrice {
 }
 
 impl FairPrice {
+    // an offer asks more or less than such offers do for two reasons that can't be told apart: something about it that its
+    // ad leaves out, and its seller's mistake. Only the second is made or lost when it is sold on
+    const MISTAKEN: f64 = 0.5;
+
+    // what is paid for it less what it sells for after the years it is held, by the year. Nobody counts on a gain
+    pub fn loss_a_year(&self, price: Number, years: Number) -> Option<Number> {
+        let keeps = 1.0 - self.loses_percent?.value() / 100.0;
+        let mistaken = (price.value() - self.amount.value()) * Self::MISTAKEN;
+        let sells_for = (price.value() - mistaken) * keeps;
+
+        Some(Number::new(
+            (price.value() - sells_for).max(0.0) / years.value(),
+        ))
+    }
+
     pub fn amount(&self) -> Number {
         self.amount
     }
@@ -378,5 +393,20 @@ mod tests {
         assert!((halved.amount().value() - 50_000.0).abs() < 1_000.0);
         assert!((new_car.loses_percent().unwrap().value() - 10.0).abs() < 0.5);
         assert_eq!((new_car.alike(), fair(41)), (40, None));
+
+        // held for two years, one asked for as such cars are, one for 10,000 more and one for 20,000 less
+        let as_read = |price: f64| {
+            let fair = FairPrice {
+                amount: Number::new(50_000.0),
+                loses_percent: Some(Number::new(10.0)),
+                ..new_car.clone()
+            };
+
+            fair.loss_a_year(Number::new(price), Number::new(2.0)).map(Number::value)
+        };
+        assert_eq!(
+            [50_000.0, 60_000.0, 30_000.0].map(as_read),
+            [Some(2_500.0), Some(5_250.0), Some(0.0)]
+        );
     }
 }
