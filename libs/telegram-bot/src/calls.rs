@@ -443,11 +443,11 @@ mod tests {
         assert_eq!(
             call.form_fields(),
             [
-                ("caption".to_owned(), "Big sofa, 900 AED".to_owned()),
                 ("chat_id".to_owned(), "100".to_owned()),
+                ("caption".to_owned(), "Big sofa, 900 AED".to_owned()),
                 (
                     "reply_markup".to_owned(),
-                    r#"{"inline_keyboard":[[{"callback_data":"fits:7","text":"✅"}]]}"#.to_owned()
+                    r#"{"inline_keyboard":[[{"text":"✅","callback_data":"fits:7"}]]}"#.to_owned()
                 ),
             ]
         );

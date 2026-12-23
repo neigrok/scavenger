@@ -161,7 +161,8 @@ http-body-util = "0.1.5"
 rustix = { version = "1.1.6", features = ["fs"] }
 sha2 = "0.11.3"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["arbitrary_precision", "raw_value"] }
+# a model writes its answer's fields in the order the schema gives them, so a schema has to keep the order it was written in
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "preserve_order", "raw_value"] }
 scraper = "0.29.0"
 url = "2.5.7"
 log = "0.4"

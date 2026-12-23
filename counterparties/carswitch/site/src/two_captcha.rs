@@ -280,7 +280,7 @@ mod tests {
             asked.lock().unwrap().clone(),
             [
                 format!(
-                    r#"POST /createTask HTTP/1.1 {{"clientKey":"Test key","task":{{"challengeScript":"{address}/a1/b2/challenge.js","context":"Big context","iv":"Big iv","type":"AmazonTaskProxyless","userAgent":"Test agent","websiteKey":"Big key","websiteURL":"https://example.com/cars"}}}}"#
+                    r#"POST /createTask HTTP/1.1 {{"clientKey":"Test key","task":{{"type":"AmazonTaskProxyless","websiteURL":"https://example.com/cars","websiteKey":"Big key","iv":"Big iv","context":"Big context","challengeScript":"{address}/a1/b2/challenge.js","userAgent":"Test agent"}}}}"#
                 ),
                 r#"POST /getTaskResult HTTP/1.1 {"clientKey":"Test key","taskId":101}"#.to_owned(),
                 r#"POST /getTaskResult HTTP/1.1 {"clientKey":"Test key","taskId":101}"#.to_owned(),

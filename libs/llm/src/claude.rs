@@ -725,6 +725,23 @@ mod tests {
     }
 
     #[test]
+    fn a_schema_is_sent_with_its_fields_in_the_order_they_were_written_in() {
+        let prompt = Prompt::new(
+            "read the ad".to_owned(),
+            String::new(),
+            "Blue sofa, no stains".to_owned(),
+            json!({ "properties": { "variable": {}, "says": {}, "value": {} } }),
+        );
+
+        let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-5");
+
+        assert_eq!(
+            body.output_config.to_string(),
+            r#"{"effort":"high","format":{"type":"json_schema","schema":{"properties":{"variable":{},"says":{},"value":{}}}}}"#
+        );
+    }
+
+    #[test]
     fn the_reference_is_the_part_a_provider_can_cache_and_without_one_the_instructions_are() {
         let prompt = Prompt::new(
             "read the order".to_owned(),

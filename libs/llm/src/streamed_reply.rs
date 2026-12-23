@@ -159,7 +159,7 @@ impl StreamedReply {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut fields = self.message;
-        fields.remove("content");
+        fields.shift_remove("content");
 
         let message = MessageOut { fields, content };
 
@@ -264,7 +264,7 @@ impl WrittenBlock {
             }
         })?;
         let mut fields = begun.fields;
-        fields.remove("input");
+        fields.shift_remove("input");
 
         Ok(BlockOut {
             fields,
@@ -395,7 +395,7 @@ mod tests {
 
         assert_eq!(
             message.unwrap(),
-            r#"{"id":"m1","model":"claude-opus-5","role":"assistant","stop_reason":"tool_use","stop_sequence":null,"type":"message","usage":{"input_tokens":100,"output_tokens":50},"content":[{"signature":"s1","thinking":"","type":"thinking"},{"citations":[{"cited_text":"Blue sofa","type":"char_location"}],"text":"The blue sofa.","type":"text"},{"from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"},"type":"fallback"},{"id":"c1","name":"price","type":"tool_use","input":{"item": "Blue sofa", "colour": "blue"}},{"id":"c2","input":{},"name":"basket","type":"tool_use"}]}"#
+            r#"{"id":"m1","type":"message","role":"assistant","model":"claude-opus-5","stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":50},"stop_sequence":null,"content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"The blue sofa.","citations":[{"type":"char_location","cited_text":"Blue sofa"}]},{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}},{"type":"tool_use","id":"c1","name":"price","input":{"item": "Blue sofa", "colour": "blue"}},{"type":"tool_use","id":"c2","name":"basket","input":{}}]}"#
         );
     }
 
@@ -412,7 +412,7 @@ mod tests {
 
         assert_eq!(
             message.unwrap(),
-            r#"{"model":"claude-opus-5-5","stop_reason":"max_tokens","usage":{},"content":[{"id":"c1","input":{},"name":"price","type":"tool_use"}]}"#
+            r#"{"model":"claude-opus-5-5","stop_reason":"max_tokens","usage":{},"content":[{"type":"tool_use","id":"c1","name":"price","input":{}}]}"#
         );
     }
 

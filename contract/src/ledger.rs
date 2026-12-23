@@ -164,7 +164,7 @@ mod tests {
             error.as_deref(),
             Some(
                 "the event log: wanted seq 2 next, with no gap, \
-                 got {\"data\":{\"id\":\"jane\"},\"seq\":3,\"type\":\"counterparty.registered\"}"
+                 got {\"seq\":3,\"type\":\"counterparty.registered\",\"data\":{\"id\":\"jane\"}}"
             )
         );
     }
