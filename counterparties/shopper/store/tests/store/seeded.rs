@@ -13,6 +13,7 @@ use shopper_store::checks::CheckStore;
 use shopper_store::kinds::KindStore;
 use shopper_store::listings::ListingStore;
 use shopper_store::purchases::PurchaseStore;
+use shopper_store::seller_answers::SellerAnswerStore;
 use shopper_store::task_reports::TaskReportStore;
 use shopper_store::task_searches::TaskSearchStore;
 use shopper_store::tasks::TaskStore;
@@ -31,6 +32,7 @@ pub struct TaskStores {
     pub purchases: PurchaseStore,
     pub kinds: KindStore,
     pub checks: CheckStore,
+    pub seller_answers: SellerAnswerStore,
 }
 
 impl TaskStores {
@@ -44,6 +46,7 @@ impl TaskStores {
             purchases: database.purchases(),
             kinds: database.kinds(),
             checks: database.checks(),
+            seller_answers: database.seller_answers(),
         }
     }
 
@@ -54,7 +57,12 @@ impl TaskStores {
             &self.listings,
             &self.reports,
             &self.schedules,
-            PurchaseTables::new(&self.purchases, &self.kinds, &self.checks),
+            PurchaseTables::new(
+                &self.purchases,
+                &self.kinds,
+                &self.checks,
+                &self.seller_answers,
+            ),
         )
     }
 }

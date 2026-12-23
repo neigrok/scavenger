@@ -397,6 +397,9 @@ enum OriginDocument {
     Check {
         says: String,
     },
+    Seller {
+        says: String,
+    },
     WorkedOut,
 }
 
@@ -417,6 +420,7 @@ impl From<&Known> for KnownDocument {
                     source: SourceDocument::from(source),
                 },
                 Origin::Check { says } => OriginDocument::Check { says: says.clone() },
+                Origin::Seller { says } => OriginDocument::Seller { says: says.clone() },
                 Origin::WorkedOut => OriginDocument::WorkedOut,
             },
         }
@@ -432,6 +436,7 @@ impl From<KnownDocument> for Known {
                 source: Source::from(source),
             },
             OriginDocument::Check { says } => Origin::Check { says },
+            OriginDocument::Seller { says } => Origin::Seller { says },
             OriginDocument::WorkedOut => Origin::WorkedOut,
         };
 

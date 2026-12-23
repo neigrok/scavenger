@@ -1,4 +1,4 @@
-use crate::buying::value::Variable;
+use crate::buying::value::{Quote, Variable};
 
 // when a sceptic reads what decides a purchase: as it is written, and once more beside the finalists, of which all is known
 // by then
@@ -45,7 +45,7 @@ impl Heard {
 // it could cost them
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Omission {
-    words: String,
+    words: Quote,
     variable: Variable,
     why: String,
 }
@@ -53,7 +53,7 @@ pub struct Omission {
 impl Omission {
     pub fn new(words: &str, variable: Variable, why: &str) -> Self {
         Self {
-            words: words.trim().to_owned(),
+            words: Quote::new(words),
             variable,
             why: why.trim().to_owned(),
         }
@@ -61,13 +61,11 @@ impl Omission {
 
     // whether it rests on what they did say, however it is spelt
     pub fn is_quoted_from(&self, said: &str) -> bool {
-        let quoted = Variable::new(&self.words);
-
-        !quoted.as_str().is_empty() && Variable::new(said).as_str().contains(quoted.as_str())
+        self.words.is_from(said)
     }
 
     pub fn words(&self) -> &str {
-        &self.words
+        self.words.as_str()
     }
 
     pub fn variable(&self) -> &Variable {

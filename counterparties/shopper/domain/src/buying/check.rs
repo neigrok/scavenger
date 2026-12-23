@@ -1,6 +1,6 @@
 use time::OffsetDateTime;
 
-use crate::buying::value::{Value, Variable};
+use crate::buying::value::{Quote, Value, Variable};
 use crate::listing::{FindingPlace, Listing, ListingNumber};
 use crate::task::TaskId;
 
@@ -9,7 +9,7 @@ use crate::task::TaskId;
 pub struct Correction {
     variable: Variable,
     value: Value,
-    says: String,
+    says: Quote,
 }
 
 impl Correction {
@@ -17,7 +17,7 @@ impl Correction {
         Self {
             variable,
             value,
-            says: says.trim().to_owned(),
+            says: Quote::new(says),
         }
     }
 
@@ -30,7 +30,7 @@ impl Correction {
     }
 
     pub fn says(&self) -> &str {
-        &self.says
+        self.says.as_str()
     }
 }
 
@@ -51,14 +51,8 @@ impl Checked {
 
     // only what the offer's own words do say, of what may be said of an offer: a quote that isn't there corrects nothing
     pub fn quoting(self, text: &str) -> Self {
-        let plain = |text: &str| Variable::new(text);
-        let text = plain(text);
         let corrections = self.corrections.into_iter().filter(|correction| {
-            let quoted = plain(&correction.says);
-
-            !correction.variable.is_worked_out()
-                && !quoted.as_str().is_empty()
-                && text.as_str().contains(quoted.as_str())
+            !correction.variable.is_worked_out() && correction.says.is_from(text)
         });
 
         Self {
@@ -71,7 +65,9 @@ impl Checked {
         let corrections = self.corrections.iter().map(|correction| {
             format!(
                 "{} is {}, as it says \"{}\"",
-                correction.variable, correction.value, correction.says
+                correction.variable,
+                correction.value,
+                correction.says()
             )
         });
         let doubts = self.doubts.iter().map(|doubt| format!("doubt: {doubt}"));

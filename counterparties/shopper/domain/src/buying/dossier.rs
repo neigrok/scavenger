@@ -6,6 +6,7 @@ use crate::buying::criteria::Criteria;
 use crate::buying::fair_price::FairPrice;
 use crate::buying::kind::{Kind, KindName, Source};
 use crate::buying::offer::{Currency, Money};
+use crate::buying::seller_answer::SellerAnswer;
 use crate::buying::value::{Number, Value, Variable};
 use crate::listing::{Listing, ListingNumber, Mark};
 
@@ -18,6 +19,8 @@ pub enum Origin {
     Kind { name: KindName, source: Source },
     // the offer's own words, read whole
     Check { says: String },
+    // what its seller answered their person
+    Seller { says: String },
     WorkedOut,
 }
 
@@ -41,8 +44,8 @@ impl Known {
     }
 }
 
-// all that is known of one offer, whoever says it: what is found out of its kind stands over what its seller ticked, and
-// what its own words say, read whole, over both
+// all that is known of one offer, whoever says it: what is found out of its kind stands over what its seller ticked, what
+// its own words say, read whole, over both, and what its seller answers over all of them
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dossier {
     listing: ListingNumber,
@@ -140,6 +143,20 @@ impl Dossier {
             doubts,
             is_checked: check.is_some(),
         }
+    }
+
+    // with what its seller answered, of whichever offers these are
+    pub fn answered(self, answers: &[SellerAnswer]) -> Self {
+        let mut answered = self;
+        for answer in answers.iter().filter(|answer| answer.listing() == answered.listing) {
+            let origin = Origin::Seller {
+                says: answer.says().to_owned(),
+            };
+            let known = Known::new(answer.value().clone(), origin);
+            answered.known.insert(answer.variable().clone(), known);
+        }
+
+        answered
     }
 
     // with what follows from its fair price: how far below it the offer asks, what it loses in a year at the price it

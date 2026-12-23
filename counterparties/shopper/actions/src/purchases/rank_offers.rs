@@ -161,9 +161,10 @@ impl<'a> RankOffers<'a> {
                         source.url()
                     )
                 }
-                Origin::Offer | Origin::Check { .. } | Origin::WorkedOut => {
-                    known.value().to_string()
-                }
+                Origin::Offer
+                | Origin::Check { .. }
+                | Origin::Seller { .. }
+                | Origin::WorkedOut => known.value().to_string(),
             };
 
             format!(

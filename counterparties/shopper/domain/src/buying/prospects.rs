@@ -272,9 +272,12 @@ impl Prospects {
                 || origins.iter().any(|origin| matches!(origin, Origin::Kind { .. }));
 
             !is_of_kinds
-                && origins
-                    .iter()
-                    .any(|origin| matches!(origin, Origin::Offer | Origin::Check { .. }))
+                && origins.iter().any(|origin| {
+                    matches!(
+                        origin,
+                        Origin::Offer | Origin::Check { .. } | Origin::Seller { .. }
+                    )
+                })
         });
 
         said.cloned().collect()
@@ -484,7 +487,7 @@ mod tests {
             Kind::new(KindName::new(name), vec![is_one], facts.collect(), unfound).unwrap()
         });
 
-        let dossiers = purchase.dossiers(&listings, &kinds.collect::<Vec<_>>(), &[]);
+        let dossiers = purchase.dossiers(&listings, &kinds.collect::<Vec<_>>(), &[], &[]);
         let ranking = purchase.ranking(&dossiers).unwrap();
 
         purchase.prospects(&ranking, &dossiers).unwrap()

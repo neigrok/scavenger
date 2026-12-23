@@ -46,6 +46,7 @@ impl<'a> ReadOffer<'a> {
                     format!(" (of every {}, as {} says)", name.as_str(), source.url())
                 }
                 Origin::Check { says } => format!(" (its own words: \"{says}\")"),
+                Origin::Seller { says } => format!(" (its seller answered: \"{says}\")"),
                 Origin::WorkedOut => " (worked out)".to_owned(),
             };
 

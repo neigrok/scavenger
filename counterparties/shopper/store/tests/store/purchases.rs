@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use shopper_actions::purchases::advise::Advise;
 use shopper_actions::repositories::{
     Batches, CheckRepository, CommitError, KindRepository, ListingRepository, PurchaseRepository,
-    TaskReportRepository,
+    SellerAnswerRepository, TaskReportRepository,
 };
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
@@ -16,6 +16,7 @@ use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
 use shopper_domain::buying::omission::{Omission, Stage};
 use shopper_domain::buying::purchase::Purchase;
+use shopper_domain::buying::seller_answer::SellerAnswer;
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::search::{CounterpartyId, OrderId};
@@ -125,6 +126,12 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         Checked::new(vec![torn], vec!["Only one photo".to_owned()]),
         now,
     );
+    let answered = |smells: bool| {
+        let variable = Variable::new("smells");
+        let value = Value::Flag(smells);
+
+        SellerAnswer::new(task, cheaper.number(), variable, value, "of nothing", now)
+    };
     let omission = Omission::new(
         "for my cat",
         Variable::new("tears_easily"),
@@ -141,12 +148,18 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
     seeded.write(Write::Listing(cheaper.clone())).await;
     seeded.write(Write::NewKind(kind.clone())).await;
     seeded.write(Write::Check(check.clone())).await;
+    seeded.write(Write::SellerAnswer(answered(true))).await;
+    seeded.write(Write::SellerAnswer(answered(false))).await;
 
     let kept = stores.listings.by_task(task).await.unwrap();
     assert_eq!(stores.purchases.find(task).await.unwrap(), Some(purchase));
     assert_eq!(kept, [cheaper.clone().with_mark(Some(Mark::Liked))]);
     assert_eq!(stores.kinds.all().await.unwrap(), [kind]);
     assert_eq!(stores.checks.by_task(task).await.unwrap(), [check]);
+    assert_eq!(
+        stores.seller_answers.by_task(task).await.unwrap(),
+        [answered(false)]
+    );
 
     let draft = AdviceDraft {
         words: "Take it".to_owned(),

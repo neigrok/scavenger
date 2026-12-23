@@ -12,5 +12,6 @@ pub mod prospects;
 pub mod purchase;
 pub mod ranking;
 pub mod ridge;
+pub mod seller_answer;
 pub mod value;
 pub mod vocabulary;

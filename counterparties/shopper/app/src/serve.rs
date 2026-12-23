@@ -90,6 +90,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let purchases = database.purchases();
     let kinds = database.kinds();
     let checks = database.checks();
+    let seller_answers = database.seller_answers();
     let cursor = database.cursor();
 
     let stopping = CancellationToken::new();
@@ -111,7 +112,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let inbox = TelegramInbox::new(Bot::new(&token), account);
     let chat = TelegramChat::new(Bot::new(&token), account);
 
-    let bought = PurchaseTables::new(&purchases, &kinds, &checks);
+    let bought = PurchaseTables::new(&purchases, &kinds, &checks, &seller_answers);
     let tables = TaskTables::new(
         &tasks,
         &searches,

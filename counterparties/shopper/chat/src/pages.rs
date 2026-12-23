@@ -182,7 +182,9 @@ fn sourced(line: &str, known: &Known) -> Block {
                 url: source.url().to_owned(),
             },
         ]),
-        Origin::Offer | Origin::Check { .. } | Origin::WorkedOut => Block::plain(line),
+        Origin::Offer | Origin::Check { .. } | Origin::Seller { .. } | Origin::WorkedOut => {
+            Block::plain(line)
+        }
     }
 }
 

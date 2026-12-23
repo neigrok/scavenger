@@ -7,6 +7,7 @@ use crate::buying::offer::Currency;
 use crate::buying::omission::{Heard, Omission, Stage};
 use crate::buying::prospects::Prospects;
 use crate::buying::ranking::Ranking;
+use crate::buying::seller_answer::SellerAnswer;
 use crate::listing::Listing;
 use crate::task::TaskId;
 
@@ -85,7 +86,13 @@ impl Purchase {
     }
 
     // all that is known of each offer, its fair price included once there are criteria to read prices by
-    pub fn dossiers(&self, listings: &[Listing], kinds: &[Kind], checks: &[Check]) -> Vec<Dossier> {
+    pub fn dossiers(
+        &self,
+        listings: &[Listing],
+        kinds: &[Kind],
+        checks: &[Check],
+        answers: &[SellerAnswer],
+    ) -> Vec<Dossier> {
         let priced_in = |listing: &Listing| match (&self.criteria, listing.offer().price()) {
             (Some(criteria), _) => criteria.currency().clone(),
             (None, Some(price)) => price.currency().clone(),
@@ -96,7 +103,7 @@ impl Purchase {
             .map(|listing| {
                 let check = checks.iter().find(|check| check.is_of(listing));
 
-                Dossier::new(listing, kinds, check, &priced_in(listing))
+                Dossier::new(listing, kinds, check, &priced_in(listing)).answered(answers)
             })
             .collect::<Vec<_>>();
 

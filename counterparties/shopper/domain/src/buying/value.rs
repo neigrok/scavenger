@@ -67,6 +67,27 @@ impl fmt::Display for Variable {
     }
 }
 
+// words copied from what somebody said or wrote
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote(String);
+
+impl Quote {
+    pub fn new(words: &str) -> Self {
+        Self(words.trim().to_owned())
+    }
+
+    // whether the text holds them, however either is spaced and punctuated
+    pub fn is_from(&self, text: &str) -> bool {
+        let quoted = Variable::new(&self.0);
+
+        !quoted.as_str().is_empty() && Variable::new(text).as_str().contains(quoted.as_str())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Value {
     Number(Number),

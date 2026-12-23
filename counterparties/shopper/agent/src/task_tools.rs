@@ -8,6 +8,7 @@ use shopper_actions::purchases::check_finalists::{CheckFinalists, CheckFinalists
 use shopper_actions::purchases::checker::Checker;
 use shopper_actions::purchases::critic::Critic;
 use shopper_actions::purchases::note_kind::{NoteKind, NoteKindError};
+use shopper_actions::purchases::note_seller_answers::{NoteSellerAnswers, NoteSellerAnswersError};
 use shopper_actions::purchases::rank_offers::{RankOffers, RankOffersError};
 use shopper_actions::purchases::read_offer::{ReadOffer, ReadOfferError};
 use shopper_actions::purchases::read_offers::ReadOffers;
@@ -31,7 +32,8 @@ use tracing::warn;
 
 use crate::budget::Budget;
 use crate::purchase_wire::{
-    AdviseIn, NoteKindIn, PurchaseInError, RankOffersIn, ReadOffersIn, SetCriteriaIn,
+    AdviseIn, NoteKindIn, NoteSellerAnswersIn, PurchaseInError, RankOffersIn, ReadOffersIn,
+    SetCriteriaIn,
 };
 use crate::skills::Skills;
 use crate::wire::{
@@ -109,6 +111,12 @@ impl<'a> TaskTools<'a> {
                  is then known of every offer it covers, in this purchase and later ones. A fact noted again replaces \
                  what was noted before.",
                 NoteKindIn::schema(),
+            ),
+            Tool::new(
+                "note_seller_answers",
+                "Keeps what the seller of one offer answered their person, as you were told of it: it stands over what \
+                 the ad says, and every offer is ranked anew.",
+                NoteSellerAnswersIn::schema(),
             ),
             Tool::new(
                 "rank_offers",
@@ -233,6 +241,8 @@ enum ToolError {
     #[error("{0}")]
     Kind(#[from] NoteKindError),
     #[error("{0}")]
+    SellerAnswers(#[from] NoteSellerAnswersError),
+    #[error("{0}")]
     Rank(#[from] RankOffersError),
     #[error("{0}")]
     Check(#[from] CheckFinalistsError),
@@ -316,6 +326,12 @@ impl TaskTurnTools<'_> {
                 let note = serde_json::from_str::<NoteKindIn>(input)?;
                 Ok(NoteKind::new(tables, self.tools.sessions, batches)
                     .run(self.task, note.kind()?)
+                    .await?)
+            }
+            "note_seller_answers" => {
+                let note = serde_json::from_str::<NoteSellerAnswersIn>(input)?;
+                Ok(NoteSellerAnswers::new(tables, self.tools.sessions, batches)
+                    .run(self.task, note.listing(), note.answers(self.task, now))
                     .await?)
             }
             "rank_offers" => {

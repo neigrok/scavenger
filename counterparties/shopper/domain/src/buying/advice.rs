@@ -615,7 +615,7 @@ mod tests {
             listings.push(listing);
         }
 
-        purchase.dossiers(&listings, &[], &checks)
+        purchase.dossiers(&listings, &[], &checks, &[])
     }
 
     // sofas by how soft they are alone, from 0 to 100

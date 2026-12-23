@@ -12,6 +12,7 @@ pub mod messages;
 pub mod notices;
 pub mod people;
 pub mod purchases;
+pub mod seller_answers;
 pub mod sessions;
 pub mod task_live_messages;
 pub mod task_reports;
@@ -41,6 +42,7 @@ use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
 use crate::purchases::PurchaseStore;
+use crate::seller_answers::SellerAnswerStore;
 use crate::sessions::SessionStore;
 use crate::task_live_messages::TaskLiveMessageStore;
 use crate::task_reports::TaskReportStore;
@@ -105,6 +107,10 @@ impl Database {
 
     pub fn checks(&self) -> CheckStore {
         CheckStore::new(self.pool.clone())
+    }
+
+    pub fn seller_answers(&self) -> SellerAnswerStore {
+        SellerAnswerStore::new(self.pool.clone())
     }
 
     pub fn batches(&self) -> BatchStore {

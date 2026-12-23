@@ -10,8 +10,11 @@ use shopper_domain::buying::kind::{Kind, KindError, KindFact, KindName, Source};
 use shopper_domain::buying::offer::Currency;
 use shopper_domain::buying::offer_table::OfferQuery;
 use shopper_domain::buying::omission::Omission;
+use shopper_domain::buying::seller_answer::SellerAnswer;
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::ListingNumber;
+use shopper_domain::task::TaskId;
+use time::OffsetDateTime;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PurchaseInError {
@@ -374,6 +377,66 @@ impl NoteKindIn {
             facts.collect(),
             self.not_found.iter().map(|name| Variable::new(name)).collect(),
         )?)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SellerAnswerIn {
+    variable: String,
+    value: ValueIn,
+    says: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoteSellerAnswersIn {
+    listing: u32,
+    answers: Vec<SellerAnswerIn>,
+}
+
+impl NoteSellerAnswersIn {
+    pub fn schema() -> Json {
+        json!({
+            "type": "object",
+            "properties": {
+                "listing": { "type": "integer", "description": "The number of the offer whose seller it was." },
+                "answers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "variable": { "type": "string", "description": "The name it is judged by, exactly; price for what they would let it go for." },
+                            "value": ValueIn::schema(),
+                            "says": { "type": "string", "description": "The words you were told it in, copied." }
+                        },
+                        "required": ["variable", "value", "says"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["listing", "answers"],
+            "additionalProperties": false
+        })
+    }
+
+    pub fn listing(&self) -> ListingNumber {
+        ListingNumber::new(self.listing)
+    }
+
+    pub fn answers(&self, task: TaskId, now: OffsetDateTime) -> Vec<SellerAnswer> {
+        let answers = self.answers.iter().map(|answer| {
+            SellerAnswer::new(
+                task,
+                self.listing(),
+                Variable::new(&answer.variable),
+                answer.value.value(),
+                &answer.says,
+                now,
+            )
+        });
+
+        answers.collect()
     }
 }
 

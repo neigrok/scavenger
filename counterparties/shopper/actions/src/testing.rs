@@ -10,6 +10,7 @@ use shopper_domain::buying::advice::Advice;
 use shopper_domain::buying::check::Check;
 use shopper_domain::buying::kind::{Kind, KindName};
 use shopper_domain::buying::purchase::Purchase;
+use shopper_domain::buying::seller_answer::SellerAnswer;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
@@ -36,6 +37,7 @@ struct Kept {
     purchases: Vec<Purchase>,
     kinds: Vec<Kind>,
     checks: Vec<Check>,
+    seller_answers: Vec<SellerAnswer>,
     people: Vec<Person>,
     sessions: Vec<Session>,
     entries: Vec<Entry>,
@@ -66,7 +68,7 @@ impl FakeErrands {
     }
 
     pub fn tables(&self) -> TaskTables<'_> {
-        let bought = PurchaseTables::new(self, self, self);
+        let bought = PurchaseTables::new(self, self, self, self);
 
         TaskTables::new(self, self, self, self, self, bought)
     }
@@ -202,6 +204,7 @@ impl Kept {
                 | Write::NewPurchase(_)
                 | Write::NewKind(_)
                 | Write::Check(_)
+                | Write::SellerAnswer(_)
                 | Write::TaskReport(_) => {}
             }
         }
@@ -233,6 +236,14 @@ impl Kept {
                     self.checks
                         .retain(|c| !(c.task() == check.task() && c.listing() == check.listing()));
                     self.checks.push(check.clone());
+                }
+                Write::SellerAnswer(answer) => {
+                    self.seller_answers.retain(|a| {
+                        !(a.task() == answer.task()
+                            && a.listing() == answer.listing()
+                            && a.variable() == answer.variable())
+                    });
+                    self.seller_answers.push(answer.clone());
                 }
                 Write::NewPerson(person) => {
                     if self.people.iter().all(|p| p.telegram() != person.telegram()) {
@@ -526,6 +537,14 @@ impl CheckRepository for FakeErrands {
     async fn by_task(&self, task: TaskId) -> Result<Vec<Check>, StoreError> {
         let kept = self.kept.lock().unwrap();
         Ok(kept.checks.iter().filter(|c| c.task() == task).cloned().collect())
+    }
+}
+
+#[async_trait]
+impl SellerAnswerRepository for FakeErrands {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<SellerAnswer>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        Ok(kept.seller_answers.iter().filter(|a| a.task() == task).cloned().collect())
     }
 }
 

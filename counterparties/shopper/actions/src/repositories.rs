@@ -5,6 +5,7 @@ use shopper_domain::batch::Batch;
 use shopper_domain::buying::check::Check;
 use shopper_domain::buying::kind::{Kind, KindName};
 use shopper_domain::buying::purchase::Purchase;
+use shopper_domain::buying::seller_answer::SellerAnswer;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
@@ -154,6 +155,11 @@ pub trait KindRepository: Send + Sync {
 #[async_trait]
 pub trait CheckRepository: Send + Sync {
     async fn by_task(&self, task: TaskId) -> Result<Vec<Check>, StoreError>;
+}
+
+#[async_trait]
+pub trait SellerAnswerRepository: Send + Sync {
+    async fn by_task(&self, task: TaskId) -> Result<Vec<SellerAnswer>, StoreError>;
 }
 
 #[async_trait]

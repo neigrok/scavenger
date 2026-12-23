@@ -76,6 +76,7 @@ impl<'a> ReadPurchase<'a> {
         let listings = self.tables.listings.by_task(task).await?;
         let kinds = bought.kinds.all().await?;
         let checks = bought.checks.by_task(task).await?;
+        let seller_answers = bought.seller_answers.by_task(task).await?;
         let searches = self.tables.searches.by_task(task).await?;
 
         let mut found = HashMap::new();
@@ -88,7 +89,7 @@ impl<'a> ReadPurchase<'a> {
             .map(|((order, counterparty), count)| (order, counterparty, count))
             .collect::<Vec<_>>();
 
-        let dossiers = purchase.dossiers(&listings, &kinds, &checks);
+        let dossiers = purchase.dossiers(&listings, &kinds, &checks, &seller_answers);
         let coverage = Coverage::new(&searches, &found);
 
         Ok(PurchaseReading {

@@ -25,7 +25,8 @@ every offer found and again whenever either changes.
 ```
  offers, as their counterparties tell them ─┐
  kinds: facts looked up once, with sources ─┼─► dossiers ─► fair prices ─► ranking ─► advice
- checks: ads read whole by a sceptic ───────┘                  ▲              ▲
+ checks: ads read whole by a sceptic ───────┤                  ▲              ▲
+ seller's answers, as the person tells them ┘                  │              │
                                                                └── criteria ──┘
 ```
 
@@ -63,6 +64,9 @@ every offer found and again whenever either changes.
   bar only by one or two things its seller can say is advised on that condition. An advice waits until no omission and no
   contender is open; near the end of the task's time it goes out all the same, and says what was left open. The agent's
   names for the offers are held to the ranking, and the figures are the shopper's own.
+- **Seller's answers** are what the seller of one offer told the person, kept in the words they passed on, which must be in
+  what the task was told. An answer stands over what the ad says, however often the offer is found again, and everything
+  is ranked anew by it.
 - **What they say against an offer** changes the criteria or a fact, and everything is ranked anew.
 
 ## How it works
