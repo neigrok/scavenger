@@ -283,7 +283,8 @@ impl Prospects {
         said.cloned().collect()
     }
 
-    // what is unsaid of the lead as well tells nothing of which of the two is better, so it is not asked about
+    // what is unsaid of the lead as well tells nothing of which of the two is better, so it is not asked about. They stay in
+    // the order of the ranking: the one that may go furthest is the one that says least, which is no reason to trust it
     fn asks_of(
         lead: &Place,
         places: &[Place],
@@ -309,10 +310,8 @@ impl Prospects {
                 unsaid,
             })
         });
-        let mut asks = asks.collect::<Vec<_>>();
-        asks.sort_by_key(|ask| Reverse((ask.at_best, ask.score)));
 
-        asks
+        asks.collect()
     }
 
     fn supports_of(
@@ -390,8 +389,8 @@ impl Prospects {
         &self.contenders
     }
 
-    // the offers that would lead and clear the bar, were their sellers to say well of what their ads leave out, the one
-    // that may go furthest first
+    // the offers that would lead and clear the bar, were their sellers to say well of what their ads leave out, the nearest
+    // to the lead as it stands first
     pub fn asks(&self) -> &[Contender] {
         &self.asks
     }
@@ -513,7 +512,8 @@ mod tests {
     }
 
     #[test]
-    fn the_seller_to_ask_is_the_one_who_could_put_it_furthest_ahead_by_what_is_known_of_the_lead() {
+    fn the_sellers_to_ask_are_those_whose_word_would_put_their_offer_in_the_lead_the_nearest_first()
+    {
         let part = |name: &str, weight: u32, worth: Option<u32>| {
             let known = worth.map(|_| Known::new(Value::Flag(true), Origin::Offer));
 
@@ -562,16 +562,16 @@ mod tests {
         };
 
         let others = vec![
-            sofa(2, 80, Some(50), Some(100), None),
-            sofa(3, 85, None, None, None),
-            sofa(4, 90, None, Some(100), None),
+            sofa(2, 80, None, Some(100), Some(100)),
+            sofa(3, 80, Some(50), Some(100), None),
+            sofa(4, 90, None, None, None),
             sofa(5, 60, None, None, None),
         ];
         let folds_untold = sofa(1, 80, Some(100), Some(100), None);
 
         assert_eq!(
             asks(folds_untold, others.clone()),
-            ["#4 72 to 87: washed", "#3 61 to 84: washed, whole"]
+            ["#2 73 to 88: washed", "#4 64 to 87: washed, whole"]
         );
         assert_eq!(
             asks(sofa(1, 100, Some(100), Some(100), Some(100)), others),

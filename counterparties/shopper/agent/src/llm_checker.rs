@@ -29,12 +29,25 @@ impl Checker for LlmChecker<'_> {
             .filter(|(variable, _)| !variable.is_worked_out())
             .map(|(variable, known)| format!("- {variable}: {}", known.value()))
             .collect::<Vec<_>>();
+        let unsaid = finalist
+            .criteria
+            .variables()
+            .into_iter()
+            .filter(|variable| !variable.is_worked_out())
+            .filter(|variable| finalist.dossier.value(variable).is_none())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>();
+        let unsaid = match unsaid.as_slice() {
+            [] => "none".to_owned(),
+            unsaid => unsaid.join(", "),
+        };
         let doubts = match finalist.dossier.doubts() {
             [] => "none".to_owned(),
             doubts => doubts.join("; "),
         };
         let input = format!(
-            "Believed of it:\n{}\n\nAlready in doubt: {doubts}\n\nThe ad, \"{}\":\n\n{}",
+            "Believed of it:\n{}\n\nDecides the purchase, and not known of it yet: {unsaid}\n\nAlready in doubt: \
+             {doubts}\n\nThe ad, \"{}\":\n\n{}",
             known.join("\n"),
             finalist.title,
             finalist.text

@@ -30,7 +30,7 @@ impl<'a> RankOffers<'a> {
     const SHOWN: usize = 12;
     const MOST_GAPS: usize = 12;
     const MOST_CONTENDERS: usize = 12;
-    const MOST_ASKS: usize = 5;
+    const MOST_ASKS: usize = 8;
 
     pub fn new(tables: TaskTables<'a>) -> Self {
         Self { tables }

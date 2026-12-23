@@ -559,7 +559,7 @@ impl AdviseIn {
         json!({
             "type": "object",
             "properties": {
-                "words": { "type": "string", "description": "The decision and what it rests on, in their language, three sentences at most: what to take and why it and not the next, or why nothing yet and what would change that." },
+                "words": { "type": "string", "description": "The decision and what it rests on, in their language, three sentences at most: what to take and why it and not the next, or why nothing yet and what would change that. No other offers in it, unless they asked after one." },
                 "lead": advised("The offer the ranking leads with, when it clears the bar."),
                 "runner_up": advised("The one after it, when it clears the bar too and there is none to ask about first."),
                 "nearest": advised("Only when nothing clears the bar: the offer that comes nearest."),
@@ -585,8 +585,8 @@ impl AdviseIn {
 #[serde(deny_unknown_fields)]
 struct CorrectionIn {
     variable: String,
-    value: ValueIn,
     says: String,
+    value: ValueIn,
 }
 
 // what the checker answers with
@@ -608,10 +608,10 @@ impl CheckedIn {
                         "type": "object",
                         "properties": {
                             "variable": { "type": "string", "description": "The name it is judged by, exactly." },
-                            "value": ValueIn::schema(),
-                            "says": { "type": "string", "description": "The ad's own words that say so, copied." }
+                            "says": { "type": "string", "description": "The ad's own words that settle it, copied." },
+                            "value": ValueIn::schema()
                         },
-                        "required": ["variable", "value", "says"],
+                        "required": ["variable", "says", "value"],
                         "additionalProperties": false
                     }
                 },
@@ -643,8 +643,8 @@ impl CheckedIn {
 #[serde(deny_unknown_fields)]
 struct OmissionIn {
     words: String,
-    variable: String,
     why: String,
+    variable: String,
 }
 
 // what the critic answers with
@@ -665,10 +665,10 @@ impl OmissionsIn {
                         "type": "object",
                         "properties": {
                             "words": { "type": "string", "description": "Their own words that ask for it, copied." },
-                            "variable": { "type": "string", "description": "What would measure it: \"noise_db\"." },
-                            "why": { "type": "string", "description": "What they could regret without it, in their language." }
+                            "why": { "type": "string", "description": "What they could regret without it, in their language." },
+                            "variable": { "type": "string", "description": "What would measure it: \"noise_db\"." }
                         },
-                        "required": ["words", "variable", "why"],
+                        "required": ["words", "why", "variable"],
                         "additionalProperties": false
                     }
                 }

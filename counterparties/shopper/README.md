@@ -53,8 +53,9 @@ every offer found and again whenever either changes.
 - **Prospects** say how far a ranking can be trusted. A kind nobody looked up scores low only for that, so each that
   would lead, were its open facts as good as the best of the others, is a contender to be looked up first. An offer whose
   ad leaves things out scores low only for that too, and nobody but its seller can say them: one that would lead, were its
-  seller to say well of the three that weigh most, is one to ask about. What the lead's own ad leaves out as well isn't
-  asked, as it tells the two apart by nothing. A fact that alone carries the lead is named with its page, to the agent and
+  seller to say well of the three that weigh most, is one to ask about, the nearest to the lead as it stands first: the
+  one that could go furthest is only the one that says least. What the lead's own ad leaves out as well isn't asked, as it
+  tells the two apart by nothing. A fact that alone carries the lead is named with its page, to the agent and
   to the person.
 - **Checks**: the leading twenty, and the first eight to ask about, are read whole by a model that sees one ad at a time
   and never the ranking. It corrects facts, each by a quote that must be in the ad, and raises doubts; the ranking follows.
