@@ -158,6 +158,7 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         }),
         runner_up: None,
         nearest: None,
+        ask_first: None,
     };
     let advised = Advise::new(stores.tables(), &seeded.database.batches())
         .run(task, &draft, true, now)

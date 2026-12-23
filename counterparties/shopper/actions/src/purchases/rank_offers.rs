@@ -30,6 +30,7 @@ impl<'a> RankOffers<'a> {
     const SHOWN: usize = 12;
     const MOST_GAPS: usize = 12;
     const MOST_CONTENDERS: usize = 12;
+    const MOST_ASKS: usize = 5;
 
     pub fn new(tables: TaskTables<'a>) -> Self {
         Self { tables }
@@ -100,6 +101,30 @@ impl<'a> RankOffers<'a> {
                  as the best of the others: {}. No advice goes \
                  out before these are looked up, by the same measure for all, and noted.",
                 contenders.chain(more).collect::<Vec<_>>().join("; ")
+            ));
+        }
+
+        let asks = prospects.asks().iter().take(Self::MOST_ASKS).map(|ask| {
+            let unsaid = ask.unsaid().iter().map(ToString::to_string).collect::<Vec<_>>();
+            let is_read = match ranking.place(ask.listing()).is_some_and(Place::is_checked) {
+                true => "read whole",
+                false => "not read whole yet",
+            };
+
+            format!(
+                "{} ({} now, up to {}, {is_read}): {}",
+                reading.title(ask.listing()),
+                ask.score().value(),
+                ask.at_best().value(),
+                unsaid.join(", ")
+            )
+        });
+        let asks = asks.collect::<Vec<_>>();
+        if !asks.is_empty() {
+            parts.push(format!(
+                "Would lead, were their sellers to say well of what their ads leave out: {}. The first of them, once \
+                 read whole, goes out with the advice as the one to ask about first.",
+                asks.join("; ")
             ));
         }
 

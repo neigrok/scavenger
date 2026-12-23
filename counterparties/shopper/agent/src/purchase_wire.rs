@@ -473,6 +473,7 @@ pub struct AdviseIn {
     lead: Option<AdvisedIn>,
     runner_up: Option<AdvisedIn>,
     nearest: Option<AdvisedIn>,
+    ask_first: Option<AdvisedIn>,
 }
 
 impl AdviseIn {
@@ -497,8 +498,9 @@ impl AdviseIn {
             "properties": {
                 "words": { "type": "string", "description": "The decision and what it rests on, in their language, three sentences at most: what to take and why it and not the next, or why nothing yet and what would change that." },
                 "lead": advised("The offer the ranking leads with, when it clears the bar."),
-                "runner_up": advised("The one after it, when it clears the bar too."),
-                "nearest": advised("Only when nothing clears the bar: the offer that comes nearest.")
+                "runner_up": advised("The one after it, when it clears the bar too and there is none to ask about first."),
+                "nearest": advised("Only when nothing clears the bar: the offer that comes nearest."),
+                "ask_first": advised("The first that rank_offers says would lead, were its seller to say well of what its ad leaves out: speaks_for says what they gain with it, speaks_against what to ask its seller.")
             },
             "required": ["words"],
             "additionalProperties": false
@@ -511,6 +513,7 @@ impl AdviseIn {
             lead: self.lead.as_ref().map(AdvisedIn::draft),
             runner_up: self.runner_up.as_ref().map(AdvisedIn::draft),
             nearest: self.nearest.as_ref().map(AdvisedIn::draft),
+            ask_first: self.ask_first.as_ref().map(AdvisedIn::draft),
         }
     }
 }

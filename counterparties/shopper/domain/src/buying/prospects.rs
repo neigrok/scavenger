@@ -7,11 +7,10 @@ use crate::buying::ranking::{Place, Ranking};
 use crate::buying::value::{Number, Value, Variable};
 use crate::listing::ListingNumber;
 
-// a kind that may lead yet: its best offer would, were what nobody has looked up of it as good as the best of the others.
-// What its ad may still say, unread, is held against neither it nor the lead
+// an offer that may lead yet: it would, were what is unsaid of it said, and said well
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contender {
-    kind: String,
+    kind: Option<String>,
     listing: ListingNumber,
     score: Score,
     at_best: Score,
@@ -24,7 +23,7 @@ impl Contender {
 
         format!(
             "{} (#{}, {} now, up to {}): {} not looked up",
-            self.kind,
+            self.kind.as_deref().unwrap_or("one of no kind told"),
             self.listing.value(),
             self.score.value(),
             self.at_best.value(),
@@ -32,8 +31,8 @@ impl Contender {
         )
     }
 
-    pub fn kind(&self) -> &str {
-        &self.kind
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
     }
 
     pub fn listing(&self) -> ListingNumber {
@@ -59,10 +58,27 @@ pub struct Support {
     variable: Variable,
     known: Known,
     other: ListingNumber,
+    other_kind: String,
     of_other: Known,
 }
 
 impl Support {
+    pub fn restored(
+        variable: Variable,
+        known: Known,
+        other: ListingNumber,
+        other_kind: &str,
+        of_other: Known,
+    ) -> Self {
+        Self {
+            variable,
+            known,
+            other,
+            other_kind: other_kind.to_owned(),
+            of_other,
+        }
+    }
+
     pub fn variable(&self) -> &Variable {
         &self.variable
     }
@@ -73,6 +89,10 @@ impl Support {
 
     pub fn other(&self) -> ListingNumber {
         self.other
+    }
+
+    pub fn other_kind(&self) -> &str {
+        &self.other_kind
     }
 
     pub fn of_other(&self) -> &Known {
@@ -147,16 +167,22 @@ impl LookedUp {
     }
 }
 
-// how far a ranking can be trusted: what looking things up may change in it, and what its lead rests on
+// how far a ranking can be trusted: what looking things up or asking a seller may change in it, and what its lead rests on
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prospects {
     contenders: Vec<Contender>,
+    asks: Vec<Contender>,
+    // what is an offer's own, so that only its seller can say it
+    sellers_say: Vec<Variable>,
     // what is weighed though nobody says it of any offer
     unheard: Vec<Variable>,
     supports: Vec<Support>,
 }
 
 impl Prospects {
+    // what a person can ask a seller in one message
+    const MOST_ASKED: usize = 3;
+
     pub fn new(ranking: &Ranking, dossiers: &[Dossier], criteria: &Criteria) -> Self {
         let Some(lead) = ranking.places().first() else {
             return Self::default();
@@ -198,7 +224,7 @@ impl Prospects {
                 continue;
             }
             let contender = Contender {
-                kind: kind.clone(),
+                kind: Some(kind.clone()),
                 listing: place.listing(),
                 score: place.score(),
                 at_best: supposed.score(),
@@ -219,11 +245,71 @@ impl Prospects {
                 && dossiers.iter().all(|dossier| dossier.value(variable).is_none())
         });
 
+        let sellers_say = Self::said_by_sellers(dossiers, criteria);
+
         Self {
             contenders,
+            asks: Self::asks_of(
+                lead,
+                ranking.places(),
+                &dossiers_by_listing,
+                criteria.bar(),
+                &sellers_say,
+            ),
+            sellers_say,
             unheard: unheard.cloned().collect(),
             supports: Self::supports_of(lead, ranking, &dossiers_by_listing, criteria),
         }
+    }
+
+    // the wishes some offer answers for itself and nobody looks up of a whole kind
+    fn said_by_sellers(dossiers: &[Dossier], criteria: &Criteria) -> Vec<Variable> {
+        let wished = criteria.wishes().iter().map(Wish::variable);
+        let said = wished.filter(|variable| {
+            let known = dossiers.iter().filter_map(|dossier| dossier.known().get(*variable));
+            let origins = known.map(Known::origin).collect::<Vec<_>>();
+            let is_of_kinds = dossiers.iter().any(|dossier| dossier.is_unfound(variable))
+                || origins.iter().any(|origin| matches!(origin, Origin::Kind { .. }));
+
+            !is_of_kinds
+                && origins
+                    .iter()
+                    .any(|origin| matches!(origin, Origin::Offer | Origin::Check { .. }))
+        });
+
+        said.cloned().collect()
+    }
+
+    // what is unsaid of the lead as well tells nothing of which of the two is better, so it is not asked about
+    fn asks_of(
+        lead: &Place,
+        places: &[Place],
+        dossiers: &BTreeMap<ListingNumber, &Dossier>,
+        bar: Score,
+        sellers_say: &[Variable],
+    ) -> Vec<Contender> {
+        let open_of_lead = lead.open_to(sellers_say);
+        let known_of_lead = sellers_say.iter().filter(|variable| !open_of_lead.contains(variable));
+        let known_of_lead = known_of_lead.cloned().collect::<Vec<_>>();
+
+        let asks = places.iter().skip(1).filter_map(|place| {
+            let mut unsaid = place.open_to(&known_of_lead);
+            unsaid.truncate(Self::MOST_ASKED);
+            let at_best = place.answered_well(&unsaid).score();
+            let would_lead = !unsaid.is_empty() && at_best > lead.score() && at_best >= bar;
+
+            would_lead.then(|| Contender {
+                kind: dossiers.get(&place.listing()).and_then(|dossier| kind(dossier)),
+                listing: place.listing(),
+                score: place.score(),
+                at_best,
+                unsaid,
+            })
+        });
+        let mut asks = asks.collect::<Vec<_>>();
+        asks.sort_by_key(|ask| Reverse((ask.at_best, ask.score)));
+
+        asks
     }
 
     fn supports_of(
@@ -232,13 +318,17 @@ impl Prospects {
         dossiers: &BTreeMap<ListingNumber, &Dossier>,
         criteria: &Criteria,
     ) -> Vec<Support> {
-        let leading = dossiers.get(&lead.listing());
+        let Some(leading) = dossiers.get(&lead.listing()) else {
+            return Vec::new();
+        };
+        let leading_kind = kind(leading);
         let other = ranking.places().iter().find_map(|place| {
             let dossier = dossiers.get(&place.listing())?;
+            let other_kind = kind(dossier)?;
 
-            (kind(dossier) != leading.and_then(|leading| kind(leading))).then_some((place, dossier))
+            (Some(&other_kind) != leading_kind.as_ref()).then_some((place, dossier, other_kind))
         });
-        let (Some(leading), Some((place, other))) = (leading, other) else {
+        let Some((place, other, other_kind)) = other else {
             return Vec::new();
         };
 
@@ -281,6 +371,7 @@ impl Prospects {
                     variable: variable.clone(),
                     known: known.clone(),
                     other: place.listing(),
+                    other_kind: other_kind.clone(),
                     of_other: of_other.clone(),
                 });
             }
@@ -289,9 +380,21 @@ impl Prospects {
         supports
     }
 
-    // the kinds that may lead yet, the one that may go furthest first; the leading kind too, while something of it is open
+    // the best offer of each kind that would lead, were what nobody has looked up of it as good as the best of the others,
+    // the one that may go furthest first; the leading kind too, while something of it is open. What an ad may still say,
+    // unread, is held against neither it nor the lead
     pub fn contenders(&self) -> &[Contender] {
         &self.contenders
+    }
+
+    // the offers that would lead and clear the bar, were their sellers to say well of what their ads leave out, the one
+    // that may go furthest first
+    pub fn asks(&self) -> &[Contender] {
+        &self.asks
+    }
+
+    pub fn sellers_say(&self) -> &[Variable] {
+        &self.sellers_say
     }
 
     pub fn unheard(&self) -> &[Variable] {
@@ -321,6 +424,7 @@ mod tests {
     use crate::buying::kind::{Kind, KindFact, KindName, Source};
     use crate::buying::offer::{Currency, Offer};
     use crate::buying::purchase::Purchase;
+    use crate::buying::ranking::Part;
     use crate::listing::{FindingPlace, ItemId, Listing};
     use crate::search::{CounterpartyId, OrderId};
     use crate::task::TaskId;
@@ -403,6 +507,73 @@ mod tests {
             ["Alpha (#1, 53 now, up to 85): lasts not looked up"]
         );
         assert_eq!(prospects(&[]).unheard(), [Variable::new("lasts")]);
+    }
+
+    #[test]
+    fn the_seller_to_ask_is_the_one_who_could_put_it_furthest_ahead_by_what_is_known_of_the_lead() {
+        let part = |name: &str, weight: u32, worth: Option<u32>| {
+            let known = worth.map(|_| Known::new(Value::Flag(true), Origin::Offer));
+
+            Part::restored(Variable::new(name), weight, known, worth.map(Score::new))
+        };
+        // each by how soft it is, and whether it says it was washed, whether it is torn and whether it folds
+        let sofa = |number: u32, softness: u32, washed, whole, folds| {
+            let parts = vec![
+                part("softness", 60, Some(softness)),
+                part("washed", 20, washed),
+                part("whole", 10, whole),
+                part("folds", 10, folds),
+            ];
+
+            Place::restored(
+                ListingNumber::new(number),
+                parts,
+                Vec::new(),
+                Vec::new(),
+                true,
+            )
+        };
+        let sellers_say = ["washed", "whole", "folds"].map(Variable::new);
+        let asks = |lead: Place, others: Vec<Place>| {
+            let places = [vec![lead.clone()], others].concat();
+            let asks = Prospects::asks_of(
+                &lead,
+                &places,
+                &BTreeMap::new(),
+                Score::new(70),
+                &sellers_say,
+            );
+
+            asks.iter()
+                .map(|ask| {
+                    let unsaid = ask.unsaid().iter().map(Variable::as_str).collect::<Vec<_>>();
+                    format!(
+                        "#{} {} to {}: {}",
+                        ask.listing().value(),
+                        ask.score().value(),
+                        ask.at_best().value(),
+                        unsaid.join(", ")
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let others = vec![
+            sofa(2, 80, Some(50), Some(100), None),
+            sofa(3, 85, None, None, None),
+            sofa(4, 90, None, Some(100), None),
+            sofa(5, 60, None, None, None),
+        ];
+        let folds_untold = sofa(1, 80, Some(100), Some(100), None);
+
+        assert_eq!(
+            asks(folds_untold, others.clone()),
+            ["#4 72 to 87: washed", "#3 61 to 84: washed, whole"]
+        );
+        assert_eq!(
+            asks(sofa(1, 100, Some(100), Some(100), Some(100)), others),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

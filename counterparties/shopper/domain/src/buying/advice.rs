@@ -1,7 +1,7 @@
-use crate::buying::criteria::{Concern, Criteria, Score, Wish};
-use crate::buying::dossier::{Dossier, Known, Origin};
+use crate::buying::criteria::{Concern, Criteria, Score};
+use crate::buying::dossier::Dossier;
 use crate::buying::offer::Money;
-use crate::buying::prospects::{Contender, Prospects};
+use crate::buying::prospects::{Contender, Prospects, Support};
 use crate::buying::purchase::{Purchase, Undecided};
 use crate::buying::ranking::{Place, Ranking};
 use crate::buying::value::{Value, Variable};
@@ -25,6 +25,8 @@ pub struct AdviceDraft {
     pub runner_up: Option<AdvisedDraft>,
     // the one that comes nearest, when nothing is good enough
     pub nearest: Option<AdvisedDraft>,
+    // the one that would lead, were its seller to say well of what its ad leaves out
+    pub ask_first: Option<AdvisedDraft>,
 }
 
 // an offer as it was advised: the agent's words, and the shopper's own figures as they stood then
@@ -39,7 +41,7 @@ pub struct Advised {
     cost_a_year: Option<Money>,
     score: Score,
     place: Place,
-    // what its seller has to say well of first: without it, it isn't good enough
+    // what its seller has to say well of first: without it, it isn't good enough, or doesn't lead
     only_if: Vec<Variable>,
 }
 
@@ -131,6 +133,11 @@ impl Advised {
 
     pub fn score(&self) -> Score {
         self.score
+    }
+
+    // what it comes to once its seller has said well of what it hangs on
+    pub fn at_best(&self) -> Score {
+        self.place.answered_well(&self.only_if).score()
     }
 
     pub fn place(&self) -> &Place {
@@ -226,14 +233,30 @@ pub enum AdviceError {
     NoRunnerUp,
     #[error("the ranking has a nearest offer, #{}: name it as well", .0.value())]
     NearestUnnamed(ListingNumber),
+    #[error(
+        "#{} would lead with {}, were its seller to say well of {asked}: name it as ask_first, with what to ask in \
+         speaks_against, and no runner-up beside it",
+        .listing.value(), .at_best.value()
+    )]
+    AskUnnamed {
+        listing: ListingNumber,
+        at_best: Score,
+        asked: String,
+    },
+    #[error("no offer would lead by what its seller can still say: name none as ask_first")]
+    NoneToAsk,
 }
 
-// what a purchase comes to: one offer to take and at most one beside it, or nothing yet. Which they are follows from the
-// ranking; the agent has them right, or is told where it differs
+// what a purchase comes to: one offer to take, or nothing yet, and at most one beside it: the one that would beat it, were
+// its seller to say well of what its ad leaves out, or the next in the ranking. Which they are follows from the ranking; the
+// agent has them right, or is told where it differs
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Advice {
     words: String,
     verdict: Verdict,
+    ask_first: Option<Box<Advised>>,
+    // the facts of its kind that alone carry the lead
+    rests_on: Vec<Support>,
     bar: Score,
     // how much of the decision each concern was, of 100
     judged_by: Vec<(Concern, u32)>,
@@ -265,24 +288,16 @@ impl Advice {
 
         let bar = criteria.bar();
         let ranked = ranking.places().iter().take(2).collect::<Vec<_>>();
-        if let Some(place) = ranked.iter().find(|place| !place.is_checked()) {
+        // one nobody has read whole yet holds an advice up only while there is time to read it
+        let to_ask = prospects.asks().iter().find_map(|ask| {
+            let place = ranking.place(ask.listing())?;
+
+            (place.is_checked() || !is_due).then_some((ask, place))
+        });
+        let mut named = ranked.iter().copied().chain(to_ask.map(|(_, place)| place));
+        if let Some(place) = named.find(|place| !place.is_checked()) {
             return Err(AdviceError::Unchecked(place.listing()));
         }
-
-        // a wish some offer answers for itself and nobody says of a whole kind
-        let sellers_say = criteria.wishes().iter().map(Wish::variable).filter(|variable| {
-            let origins = dossiers
-                .iter()
-                .filter_map(|dossier| dossier.known().get(*variable).map(Known::origin));
-            let is_of_kinds = dossiers.iter().any(|dossier| dossier.is_unfound(variable))
-                || origins.clone().any(|origin| matches!(origin, Origin::Kind { .. }));
-            let is_of_offers = origins
-                .clone()
-                .any(|origin| matches!(origin, Origin::Offer | Origin::Check { .. }));
-
-            is_of_offers && !is_of_kinds
-        });
-        let sellers_say = sellers_say.cloned().collect::<Vec<_>>();
 
         let advised =
             |draft: &AdvisedDraft, place: &Place, only_if: Vec<Variable>, role: &'static str| {
@@ -299,8 +314,32 @@ impl Advice {
                 Ok(Advised::new(draft, place, dossier, criteria, only_if))
             };
 
+        let ask_first = match (to_ask, &draft.ask_first) {
+            (Some((ask, place)), Some(named)) if draft.runner_up.is_none() => {
+                let only_if = ask.unsaid().to_vec();
+
+                Some(Box::new(advised(
+                    named,
+                    place,
+                    only_if,
+                    "to ask about first",
+                )?))
+            }
+            (Some((ask, _)), Some(_) | None) => {
+                let asked = ask.unsaid().iter().map(ToString::to_string).collect::<Vec<_>>();
+
+                return Err(AdviceError::AskUnnamed {
+                    listing: ask.listing(),
+                    at_best: ask.at_best(),
+                    asked: asked.join(", "),
+                });
+            }
+            (None, Some(_)) => return Err(AdviceError::NoneToAsk),
+            (None, None) => None,
+        };
+
         let clearing = ranked.iter().map_while(|place| {
-            let only_if = place.short_of(bar, &sellers_say)?;
+            let only_if = place.short_of(bar, prospects.sellers_say())?;
 
             Some((*place, only_if))
         });
@@ -308,7 +347,8 @@ impl Advice {
         let verdict = match (clearing.as_slice(), ranked.first(), &draft.lead) {
             ([(lead, only_if), others @ ..], _, Some(named)) => {
                 let lead = advised(named, lead, only_if.clone(), "in the lead")?;
-                let runner_up = match (others.first(), &draft.runner_up) {
+                let runner_up = others.first().filter(|_| ask_first.is_none());
+                let runner_up = match (runner_up, &draft.runner_up) {
                     (Some((place, only_if)), Some(named)) => {
                         Some(Box::new(advised(named, place, only_if.clone(), "next")?))
                     }
@@ -355,6 +395,10 @@ impl Advice {
             ([], None, _) => return Err(AdviceError::NothingWithinLimits),
         };
 
+        let rests_on = match &verdict {
+            Verdict::Take { .. } => prospects.supports().to_vec(),
+            Verdict::NothingYet { .. } => Vec::new(),
+        };
         let kept_out = ranking
             .reasons()
             .into_iter()
@@ -364,6 +408,8 @@ impl Advice {
         Ok(Self {
             words: draft.words.trim().to_owned(),
             verdict,
+            ask_first,
+            rests_on,
             bar,
             judged_by: criteria.shares(),
             seen: ranking.places().len() + ranking.excluded().len(),
@@ -415,6 +461,8 @@ impl Advice {
     pub fn restored(
         words: &str,
         verdict: Verdict,
+        ask_first: Option<Box<Advised>>,
+        rests_on: Vec<Support>,
         bar: Score,
         judged_by: Vec<(Concern, u32)>,
         seen: usize,
@@ -425,6 +473,8 @@ impl Advice {
         Self {
             words: words.to_owned(),
             verdict,
+            ask_first,
+            rests_on,
             bar,
             judged_by,
             seen,
@@ -436,12 +486,12 @@ impl Advice {
 
     // the offers it shows, the one to take first
     pub fn offers(&self) -> Vec<&Advised> {
-        match &self.verdict {
-            Verdict::Take { lead, runner_up } => {
-                std::iter::once(lead).chain(runner_up.as_deref()).collect()
-            }
-            Verdict::NothingYet { nearest } => nearest.iter().collect(),
-        }
+        let ranked = match &self.verdict {
+            Verdict::Take { lead, runner_up } => [Some(lead), runner_up.as_deref()],
+            Verdict::NothingYet { nearest } => [nearest.as_ref(), None],
+        };
+
+        ranked.into_iter().flatten().chain(self.ask_first.as_deref()).collect()
     }
 
     // whether another ranking brings something to tell of: an offer past the bar that now leads and didn't before
@@ -470,6 +520,14 @@ impl Advice {
 
     pub fn verdict(&self) -> &Verdict {
         &self.verdict
+    }
+
+    pub fn ask_first(&self) -> Option<&Advised> {
+        self.ask_first.as_deref()
+    }
+
+    pub fn rests_on(&self) -> &[Support] {
+        &self.rests_on
     }
 
     pub fn bar(&self) -> Score {
@@ -518,27 +576,34 @@ mod tests {
     use crate::search::{CounterpartyId, OrderId};
     use crate::task::TaskId;
 
-    // sofas by how soft they are, from 0 to 100, those read whole marked so
-    fn ranked(purchase: &Purchase, sofas: &[(u32, f64, bool)]) -> (Vec<Dossier>, Ranking) {
+    // a sofa by what its seller says of it, and whether it was read whole
+    struct Sofa {
+        number: u32,
+        said: Vec<(&'static str, f64)>,
+        is_read: bool,
+    }
+
+    fn told(purchase: &Purchase, sofas: &[Sofa]) -> Vec<Dossier> {
         let shop = CounterpartyId::new("big-shop");
         let mut checks = Vec::new();
         let mut listings = Vec::new();
 
-        for (number, softness, is_checked) in sofas {
-            let place = FindingPlace::new(OrderId::new(Uuid::from_u128(1)), u64::from(*number));
-            let softness = (Variable::new("softness"), Value::number(*softness));
+        for sofa in sofas {
+            let place = FindingPlace::new(OrderId::new(Uuid::from_u128(1)), sofa.number.into());
+            let said = sofa.said.iter();
+            let said = said.map(|(name, figure)| (Variable::new(name), Value::number(*figure)));
             let listing = Listing::new(
                 purchase.task(),
-                ListingNumber::new(*number),
+                ListingNumber::new(sofa.number),
                 ItemId::found(&shop, None, place),
                 shop.clone(),
                 place,
                 "Big sofa",
                 None,
             )
-            .with_offer(Offer::new(None, BTreeMap::from([softness])));
+            .with_offer(Offer::new(None, said.collect::<BTreeMap<_, _>>()));
 
-            if *is_checked {
+            if sofa.is_read {
                 checks.push(Check::new(
                     purchase.task(),
                     listing.number(),
@@ -550,27 +615,42 @@ mod tests {
             listings.push(listing);
         }
 
-        let dossiers = purchase.dossiers(&listings, &[], &checks);
+        purchase.dossiers(&listings, &[], &checks)
+    }
+
+    // sofas by how soft they are alone, from 0 to 100
+    fn ranked(purchase: &Purchase, sofas: &[(u32, f64, bool)]) -> (Vec<Dossier>, Ranking) {
+        let sofas = sofas.iter().map(|(number, softness, is_read)| Sofa {
+            number: *number,
+            said: vec![("softness", *softness)],
+            is_read: *is_read,
+        });
+        let dossiers = told(purchase, &sofas.collect::<Vec<_>>());
         let ranking = purchase.ranking(&dossiers).unwrap();
 
         (dossiers, ranking)
     }
 
-    fn sofas_by_softness() -> Purchase {
+    fn wish(name: &str, weight: u32) -> Wish {
         let scale = Scale::Even {
             nothing: Number::new(0.0),
             full: Number::new(100.0),
         };
+
+        Wish::new(
+            Concern::Fit,
+            Variable::new(name),
+            weight,
+            scale,
+            "to nap on",
+        )
+    }
+
+    fn sofas_by(wishes: Vec<Wish>) -> Purchase {
         let criteria = Criteria::new(
             Currency::new("AED"),
             Vec::new(),
-            vec![Wish::new(
-                Concern::Fit,
-                Variable::new("softness"),
-                10,
-                scale,
-                "to nap on",
-            )],
+            wishes,
             Comparison::default(),
             Vec::new(),
             Number::new(1.0),
@@ -591,7 +671,7 @@ mod tests {
 
     #[test]
     fn advice_names_the_offers_the_ranking_leads_with_or_is_told_where_it_differs() {
-        let purchase = sofas_by_softness();
+        let purchase = sofas_by(vec![wish("softness", 10)]);
         let advise = |sofas: &[(u32, f64, bool)], lead, runner_up, nearest| {
             let (dossiers, _) = ranked(&purchase, sofas);
             let draft = AdviceDraft {
@@ -599,6 +679,7 @@ mod tests {
                 lead,
                 runner_up,
                 nearest,
+                ask_first: None,
             };
             let advice = Advice::new(&draft, &purchase, &dossiers, &Coverage::default(), false);
 
@@ -636,14 +717,79 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_its_seller_could_put_in_the_lead_goes_out_in_the_runner_ups_place() {
+        let purchase = sofas_by(vec![wish("softness", 80), wish("clean", 20)]);
+        let sofas = |is_silent_one_read| {
+            let sofa = |number, said, is_read| Sofa {
+                number,
+                said,
+                is_read,
+            };
+
+            told(
+                &purchase,
+                &[
+                    sofa(1, vec![("softness", 80.0), ("clean", 100.0)], true),
+                    sofa(2, vec![("softness", 75.0), ("clean", 100.0)], true),
+                    sofa(3, vec![("softness", 90.0)], is_silent_one_read),
+                ],
+            )
+        };
+        let advise = |dossiers: &[Dossier], runner_up, ask_first, is_due| {
+            let draft = AdviceDraft {
+                words: "Take it".to_owned(),
+                lead: named(1),
+                runner_up,
+                nearest: None,
+                ask_first,
+            };
+            let advice = Advice::new(&draft, &purchase, dossiers, &Coverage::default(), is_due)?;
+            let offers = advice.offers().into_iter().map(|offer| {
+                let only_if = offer.only_if().iter().map(ToString::to_string).collect::<Vec<_>>();
+
+                (
+                    offer.listing().value(),
+                    offer.at_best().value(),
+                    only_if.join(", "),
+                )
+            });
+
+            Ok(offers.collect::<Vec<_>>())
+        };
+
+        let lead = (1, 84, String::new());
+        let ask = (3, 92, "clean".to_owned());
+        assert_eq!(
+            advise(&sofas(true), None, named(3), false),
+            Ok(vec![lead.clone(), ask])
+        );
+        assert_eq!(
+            advise(&sofas(true), named(2), None, false),
+            Err(AdviceError::AskUnnamed {
+                listing: ListingNumber::new(3),
+                at_best: Score::new(92),
+                asked: "clean".to_owned(),
+            })
+        );
+
+        let unread = Err(AdviceError::Unchecked(ListingNumber::new(3)));
+        assert_eq!(advise(&sofas(false), None, named(3), false), unread);
+        assert_eq!(
+            advise(&sofas(false), named(2), None, true),
+            Ok(vec![lead, (2, 80, String::new())])
+        );
+    }
+
+    #[test]
     fn advice_is_beaten_only_by_an_offer_past_the_bar_that_leads_over_the_one_it_named() {
-        let purchase = sofas_by_softness();
+        let purchase = sofas_by(vec![wish("softness", 10)]);
         let (dossiers, _) = ranked(&purchase, &[(1, 80.0, true)]);
         let draft = AdviceDraft {
             words: "Take it".to_owned(),
             lead: named(1),
             runner_up: None,
             nearest: None,
+            ask_first: None,
         };
         let advice =
             Advice::new(&draft, &purchase, &dossiers, &Coverage::default(), false).unwrap();

@@ -11,6 +11,7 @@ use shopper_domain::buying::dossier::{Known, Origin};
 use shopper_domain::buying::kind::{KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
 use shopper_domain::buying::omission::Omission;
+use shopper_domain::buying::prospects::Support;
 use shopper_domain::buying::ranking::{Part, Place};
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::listing::ListingNumber;
@@ -536,9 +537,46 @@ enum VerdictDocument {
 }
 
 #[derive(Serialize, Deserialize)]
+struct SupportDocument {
+    variable: String,
+    known: KnownDocument,
+    other: u32,
+    other_kind: String,
+    of_other: KnownDocument,
+}
+
+impl From<&Support> for SupportDocument {
+    fn from(support: &Support) -> Self {
+        Self {
+            variable: support.variable().to_string(),
+            known: KnownDocument::from(support.known()),
+            other: support.other().value(),
+            other_kind: support.other_kind().to_owned(),
+            of_other: KnownDocument::from(support.of_other()),
+        }
+    }
+}
+
+impl From<SupportDocument> for Support {
+    fn from(document: SupportDocument) -> Self {
+        Support::restored(
+            Variable::new(&document.variable),
+            Known::from(document.known),
+            ListingNumber::new(document.other),
+            &document.other_kind,
+            Known::from(document.of_other),
+        )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct AdviceDocument {
     words: String,
     verdict: VerdictDocument,
+    // an advice kept before these were told has neither
+    ask_first: Option<Box<AdvisedDocument>>,
+    #[serde(default)]
+    rests_on: Vec<SupportDocument>,
     bar: u32,
     // each concern, and its share of the decision
     judged_by: Vec<(String, u32)>,
@@ -565,6 +603,8 @@ impl From<&Advice> for AdviceDocument {
                     nearest: nearest.as_ref().map(boxed),
                 },
             },
+            ask_first: advice.ask_first().map(boxed),
+            rests_on: advice.rests_on().iter().map(SupportDocument::from).collect(),
             bar: advice.bar().value(),
             judged_by: judged_by.collect(),
             seen: advice.seen(),
@@ -594,6 +634,8 @@ impl TryFrom<AdviceDocument> for Advice {
         Ok(Advice::restored(
             &document.words,
             verdict,
+            document.ask_first.map(|offer| Box::new(Advised::from(*offer))),
+            document.rests_on.into_iter().map(Support::from).collect(),
             Score::new(document.bar),
             judged_by.collect::<Result<Vec<_>, _>>()?,
             document.seen,

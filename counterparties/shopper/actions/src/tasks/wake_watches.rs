@@ -191,6 +191,7 @@ mod tests {
             }),
             runner_up: None,
             nearest: None,
+            ask_first: None,
         };
         Advise::new(store.tables(), &store).run(id, &draft, false, now).await.unwrap();
         let told = store.notices().await.len();

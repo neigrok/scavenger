@@ -140,28 +140,31 @@ impl Place {
         Score::new(self.points().round() as u32)
     }
 
-    // what its seller has still to say well of for it to clear the bar, the weightiest first: nothing when it clears it as
-    // it is, and none when what they can say wouldn't do
-    pub fn short_of(&self, bar: Score, sellers_say: &[Variable]) -> Option<Vec<Variable>> {
-        if self.score() >= bar {
-            return Some(Vec::new());
-        }
-
+    // what nobody says of it and its seller can, the weightiest first
+    pub fn open_to(&self, sellers_say: &[Variable]) -> Vec<Variable> {
         let is_open = |part: &&Part| part.known.is_none() && sellers_say.contains(&part.variable);
         let mut open = self.parts.iter().filter(is_open).collect::<Vec<_>>();
         open.sort_by_key(|part| Reverse(part.weight));
 
-        let mut asked = Vec::new();
-        let mut worths = BTreeMap::new();
-        for part in open.into_iter().take(Self::MOST_ASKED) {
-            asked.push(part.variable.clone());
-            worths.insert(part.variable.clone(), Some(Score::new(100)));
-            if self.supposing(&worths).score() >= bar {
-                return Some(asked);
-            }
-        }
+        open.into_iter().map(|part| part.variable.clone()).collect()
+    }
 
-        None
+    // the same offer, were its seller to say all that can be wished for of these
+    pub fn answered_well(&self, asked: &[Variable]) -> Self {
+        let worths = asked.iter().map(|variable| (variable.clone(), Some(Score::FULL)));
+
+        self.supposing(&worths.collect())
+    }
+
+    // what its seller has still to say well of for it to clear the bar, the weightiest first: nothing when it clears it as
+    // it is, and none when what they can say wouldn't do
+    pub fn short_of(&self, bar: Score, sellers_say: &[Variable]) -> Option<Vec<Variable>> {
+        let open = self.open_to(sellers_say);
+        let most = open.len().min(Self::MOST_ASKED);
+
+        (0..=most)
+            .map(|count| open.iter().take(count).cloned().collect::<Vec<_>>())
+            .find(|asked| self.answered_well(asked).score() >= bar)
     }
 
     pub fn listing(&self) -> ListingNumber {

@@ -172,6 +172,20 @@ fn plain_name(variable: &Variable) -> String {
     variable.as_str().replace('_', " ")
 }
 
+// a line with the page it is from, when it is from one
+fn sourced(line: &str, known: &Known) -> Block {
+    match known.origin() {
+        Origin::Kind { source, .. } => Block::Paragraph(vec![
+            Span::Plain(format!("{line} ")),
+            Span::Link {
+                text: "source".to_owned(),
+                url: source.url().to_owned(),
+            },
+        ]),
+        Origin::Offer | Origin::Check { .. } | Origin::WorkedOut => Block::plain(line),
+    }
+}
+
 // an offer as it was advised: what it asks beside what such offers ask, how it does on each thing the purchase is decided
 // by and whose word that is, and what is still to be found out before paying
 pub fn advised_page(
@@ -185,8 +199,14 @@ pub fn advised_page(
 
     let offers = advice.offers();
     let is_last = offers.last().is_some_and(|last| last.listing() == offer.listing());
+    let is_ask = advice.ask_first().is_some_and(|ask| ask.listing() == offer.listing());
+    let is_lead = match advice.verdict() {
+        Verdict::Take { lead, .. } => lead.listing() == offer.listing(),
+        Verdict::NothingYet { .. } => false,
+    };
     let role = match advice.verdict() {
-        Verdict::Take { lead, .. } if lead.listing() == offer.listing() => "Take",
+        _ if is_ask => "Ask about it first",
+        Verdict::Take { .. } if is_lead => "Take",
         Verdict::Take { .. } => "Next best",
         Verdict::NothingYet { .. } => "Nearest, not good enough yet",
     };
@@ -216,26 +236,34 @@ pub fn advised_page(
         let value = known.map_or("nobody says".to_owned(), |known| known.value().to_string());
         let line = format!("{mark} {}: {value}", plain_name(part.variable()));
 
-        match known.map(Known::origin) {
-            Some(Origin::Kind { source, .. }) => Block::Paragraph(vec![
-                Span::Plain(format!("{line} ")),
-                Span::Link {
-                    text: "source".to_owned(),
-                    url: source.url().to_owned(),
-                },
-            ]),
-            Some(Origin::Offer | Origin::Check { .. } | Origin::WorkedOut) | None => {
-                Block::plain(&line)
-            }
-        }
+        known.map_or_else(|| Block::plain(&line), |known| sourced(&line, known))
     });
 
     let only_if = offer.only_if().iter().map(plain_name).collect::<Vec<_>>();
     let only_if = (!only_if.is_empty()).then(|| {
-        Block::plain(&format!(
-            "Only if the seller can show a good answer on: {}",
-            only_if.join(", ")
-        ))
+        let asked = only_if.join(", ");
+        let hangs_on = match is_ask {
+            true => format!(
+                "It would be the one to take, with {}/100, if the seller can show a good answer on: {asked}",
+                offer.at_best().value()
+            ),
+            false => format!("Only if the seller can show a good answer on: {asked}"),
+        };
+
+        Block::plain(&hangs_on)
+    });
+
+    let supports = advice.rests_on().iter().filter(|_| is_lead);
+    let rests_on = supports.map(|support| {
+        let line = format!(
+            "It leads only while its {} is {}, against {} for {}",
+            plain_name(support.variable()),
+            support.known().value(),
+            support.of_other().value(),
+            support.other_kind()
+        );
+
+        sourced(&line, support.known())
     });
 
     let speaks_for = Block::plain(&format!("+ {}", offer.speaks_for()));
@@ -289,6 +317,7 @@ pub fn advised_page(
         .chain(parts)
         .chain([speaks_for])
         .chain(speaks_against)
+        .chain(rests_on)
         .chain(to_ask)
         .chain(judged_by)
         .chain(left_open)

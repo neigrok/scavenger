@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use counterparty::placing::port::{Broker, BrokerError};
 use futures_util::{FutureExt, StreamExt, stream};
 use shopper_domain::batch::{Batch, Write};
@@ -37,8 +39,9 @@ pub enum CheckFinalistsError {
     Store(#[from] StoreError),
 }
 
-// has the leading offers read whole by someone who doesn't choose between them, and ranks them anew by what comes of it,
-// until the ones that lead have all been read. Then the criteria are read again beside the offers they come to
+// has the leading offers read whole by someone who doesn't choose between them, and those their sellers could put in the
+// lead, and ranks them anew by what comes of it, until all an advice may name have been read. Then the criteria are read
+// again beside the offers they come to
 pub struct CheckFinalists<'a> {
     tables: TaskTables<'a>,
     sessions: SessionTables<'a>,
@@ -51,8 +54,10 @@ pub struct CheckFinalists<'a> {
 impl<'a> CheckFinalists<'a> {
     // enough that a few of them may fall and one read still leads
     const FINALISTS: usize = 20;
-    // those that must have been read, as an advice may name them
+    // those that must have been read, as an advice may name them, beside the first to ask about
     const LEADING: usize = 3;
+    // an ad's own words often say what its seller left unticked, which settles it without asking
+    const ASKS: usize = 8;
     const ROUNDS: usize = 4;
     const AT_ONCE: usize = 8;
 
@@ -91,15 +96,21 @@ impl<'a> CheckFinalists<'a> {
                 return Err(CheckFinalistsError::NoFinalists);
             }
 
-            let is_unread = |place: &&Place| !place.is_checked();
-            let is_settled =
-                ranking.places().iter().take(Self::LEADING).filter(is_unread).count() == 0;
+            let prospects = reading.prospects(&ranking)?;
+            let unread = |leading: usize, asks: usize| {
+                let leading = ranking.places().iter().take(leading);
+                let asks = prospects.asks().iter().take(asks);
+                let asks = asks.filter_map(|ask| ranking.place(ask.listing()));
+                let unread = leading.chain(asks).filter(|place| !place.is_checked());
+
+                unread.map(Place::listing).collect::<BTreeSet<_>>()
+            };
+            let is_settled = unread(Self::LEADING, 1).is_empty();
             if round > 0 && is_settled {
                 break;
             }
 
-            let finalists = ranking.places().iter().take(Self::FINALISTS).filter(is_unread);
-            let finalists = finalists.map(Place::listing).collect::<Vec<_>>();
+            let finalists = unread(Self::FINALISTS, Self::ASKS);
             if finalists.is_empty() {
                 break;
             }
@@ -145,7 +156,7 @@ impl<'a> CheckFinalists<'a> {
         &self,
         reading: &PurchaseReading,
         criteria: &Criteria,
-        finalists: &[ListingNumber],
+        finalists: &BTreeSet<ListingNumber>,
         now: OffsetDateTime,
     ) -> Result<Vec<Check>, CheckFinalistsError> {
         let mut reads = Vec::new();
@@ -262,7 +273,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn finalists_are_read_until_those_that_lead_have_been_and_what_is_wrong_puts_them_out() {
+    async fn finalists_are_read_until_those_that_lead_or_would_by_their_sellers_word_have_been() {
         let store = FakeErrands::new();
         let task = TaskId::new(Uuid::from_u128(1));
         let connection = Connection::new(
@@ -280,13 +291,22 @@ mod tests {
         let criteria = Criteria::new(
             Currency::new("AED"),
             vec![Limit::new(not_torn, "to be sat on")],
-            vec![Wish::new(
-                Concern::Fit,
-                Variable::new("softness"),
-                10,
-                scale,
-                "to nap on",
-            )],
+            vec![
+                Wish::new(
+                    Concern::Fit,
+                    Variable::new("softness"),
+                    60,
+                    scale.clone(),
+                    "to nap on",
+                ),
+                Wish::new(
+                    Concern::Past,
+                    Variable::new("clean"),
+                    40,
+                    scale,
+                    "to live with",
+                ),
+            ],
             Comparison::default(),
             Vec::new(),
             Number::new(1.0),
@@ -300,16 +320,23 @@ mod tests {
             Purchase::new(task).decided_by(criteria.unwrap()),
         ));
 
-        // the ten softest are torn, and the three after them are not
-        for number in 1..=13_u32 {
+        // the ten softest are torn, and those after them are not; the last is soft and doesn't say how clean it is
+        for number in 1..=40_u32 {
             let shop = CounterpartyId::new("big-shop");
             let place = FindingPlace::new(OrderId::new(Uuid::from_u128(2)), u64::from(number));
             let title = match number {
                 1..=10 => format!("Sofa {number}, torn"),
                 _ => format!("Sofa {number}"),
             };
-            let softness = Value::number(f64::from(100 - number));
-            let attributes = BTreeMap::from([(Variable::new("softness"), softness)]);
+            let softness = match number {
+                40 => 95,
+                _ => 100 - number,
+            };
+            let mut attributes = BTreeMap::new();
+            attributes.insert(Variable::new("softness"), Value::number(softness.into()));
+            if number < 40 {
+                attributes.insert(Variable::new("clean"), Value::number(100.0));
+            }
             let listing = Listing::new(
                 task,
                 ListingNumber::new(number),
@@ -342,14 +369,11 @@ mod tests {
 
         let reading = ReadPurchase::new(store.tables()).run(task).await.unwrap();
         let ranking = reading.ranking().unwrap();
-        let places = ranking.places().iter();
-        let places = places.map(|place| (place.listing().value(), place.is_checked()));
-        assert_eq!(sceptic.read.lock().unwrap().len(), 13);
+        let unread = ranking.places().iter().filter(|place| !place.is_checked());
+        let unread = unread.map(|place| place.listing().value());
+        assert_eq!(sceptic.read.lock().unwrap().len(), 31);
         assert_eq!(ranking.excluded().len(), 10);
-        assert_eq!(
-            places.collect::<Vec<_>>(),
-            [(11, true), (12, true), (13, true)]
-        );
+        assert_eq!(unread.collect::<Vec<_>>(), (31..=39).collect::<Vec<_>>());
 
         let omissions = reading.purchase().open_omissions();
         let omissions = omissions.iter().map(|omission| omission.variable().as_str());

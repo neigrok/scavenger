@@ -99,6 +99,23 @@ impl TaskReading {
                     }
                 }
 
+                if let Some(ask) = advice.ask_first() {
+                    out.push_str(&format!(
+                        "\nTo ask about first, as it would lead with {}: {}",
+                        ask.at_best().value(),
+                        advised_words(ask)
+                    ));
+                }
+                for support in advice.rests_on() {
+                    out.push_str(&format!(
+                        "\nThe lead hangs on one fact: {} is {}, against {} of {}.",
+                        support.variable(),
+                        support.known().value(),
+                        support.of_other().value(),
+                        support.other_kind()
+                    ));
+                }
+
                 let kept_out = advice.kept_out().iter();
                 let kept_out = kept_out.map(|(reason, count)| format!("{reason} ({count})"));
                 out.push_str(&format!(

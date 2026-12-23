@@ -50,14 +50,19 @@ every offer found and again whenever either changes.
 - **Ranking** holds every offer: a place with its score by part, or the limit that keeps it out. It names which wishes
   the lead rests on, which is what is worth asking the person.
 - **Prospects** say how far a ranking can be trusted. A kind nobody looked up scores low only for that, so each that
-  would lead, were its open facts as good as the best of the others, is a contender to be looked up first. A fact that
-  alone carries the lead is named with its page.
-- **Checks**: the leading twenty are read whole by a model that sees one ad at a time and never the ranking. It corrects
-  facts, each by a quote that must be in the ad, and raises doubts; the ranking follows. The first three must have been
-  read before anything is advised.
-- **Advice** is one offer and at most one beside it, both past the bar, or that nothing is good enough yet with the one
-  that comes nearest. An offer short of the bar only by one or two things its seller can say is advised on that condition. It waits until no omission and no contender is open; near the end of the task's time it goes out
-  all the same, and says what was left open. The agent's names for them are held to the ranking, and the figures are the shopper's own.
+  would lead, were its open facts as good as the best of the others, is a contender to be looked up first. An offer whose
+  ad leaves things out scores low only for that too, and nobody but its seller can say them: one that would lead, were its
+  seller to say well of the three that weigh most, is one to ask about. What the lead's own ad leaves out as well isn't
+  asked, as it tells the two apart by nothing. A fact that alone carries the lead is named with its page, to the agent and
+  to the person.
+- **Checks**: the leading twenty, and the first eight to ask about, are read whole by a model that sees one ad at a time
+  and never the ranking. It corrects facts, each by a quote that must be in the ad, and raises doubts; the ranking follows.
+  The first three, and the first to ask about, must have been read before anything is advised.
+- **Advice** is one offer, or that nothing is good enough yet with the one that comes nearest, and at most one beside it:
+  the one to ask about first, as it would lead by its seller's word, or else the next in the ranking. An offer short of the
+  bar only by one or two things its seller can say is advised on that condition. An advice waits until no omission and no
+  contender is open; near the end of the task's time it goes out all the same, and says what was left open. The agent's
+  names for the offers are held to the ranking, and the figures are the shopper's own.
 - **What they say against an offer** changes the criteria or a fact, and everything is ranked anew.
 
 ## How it works
