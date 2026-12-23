@@ -117,7 +117,7 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "show_advice",
-                "Shows this person the offer a task last advised, and the one beside it if there is one, each as a message of its own after your words.",
+                "Shows this person the offer a task last advised, and the one beside it if there is one, each as a message of its own after your words. Call it before you write them.",
                 TaskIn::schema(),
             ),
             Tool::new(
@@ -343,7 +343,8 @@ impl ChatTurnTools<'_> {
                 let offers = self.showings(call).await?.len();
 
                 Ok(format!(
-                    "What it advised, {offers} in all, goes out after your words, each a message of its own."
+                    "What it advised, {offers} in all, goes out after your words, each a message of its own. Now write \
+                     those words: nothing you wrote before this reaches them."
                 ))
             }
             "show_listings" => {

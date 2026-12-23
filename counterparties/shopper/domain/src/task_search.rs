@@ -169,7 +169,7 @@ impl TaskSearch {
         for (counterparty, title) in counterparties {
             match sources.iter_mut().find(|source| source.counterparty() == counterparty) {
                 Some(source) => {
-                    *source = Source::new(counterparty.clone(), title, source.state().clone());
+                    *source = source.clone().with_title(title);
                 }
                 None => {
                     sources.push(Source::new(counterparty.clone(), title, SourceState::Asked));
@@ -189,11 +189,23 @@ impl TaskSearch {
         }
     }
 
+    // a source that takes the order says how it will look, and what it can't tell
+    pub fn taken_by(self, counterparty: &CounterpartyId, says: Option<String>) -> Self {
+        let mut taken = self.heard_from(counterparty, SourceState::Looking);
+        for source in &mut taken.sources {
+            if source.counterparty() == counterparty {
+                *source = source.clone().with_says(says.clone());
+            }
+        }
+
+        taken
+    }
+
     pub fn heard_from(self, counterparty: &CounterpartyId, state: SourceState) -> Self {
         let mut sources = self.sources;
         match sources.iter_mut().find(|source| source.counterparty() == counterparty) {
             Some(source) => {
-                *source = Source::new(counterparty.clone(), source.title(), state);
+                *source = source.clone().with_state(state);
             }
             None => sources.push(Source::new(
                 counterparty.clone(),
@@ -337,5 +349,30 @@ mod tests {
         assert_eq!(over_after(&looking), [false, false, true]);
         assert_eq!(over_after(&failing), [false, true, true]);
         assert_eq!(over_after(&done), [true, true, true]);
+    }
+
+    #[test]
+    fn what_a_source_said_of_how_it_looks_stays_with_it_however_the_look_goes() {
+        let big_shop = CounterpartyId::new("big-shop");
+        let sought = Sought::Listings {
+            name: "Grey sofa".to_owned(),
+            terms: "{}".to_owned(),
+        };
+        let search = TaskSearch::new(
+            OrderId::new(Uuid::from_u128(1)),
+            TaskId::new(Uuid::from_u128(2)),
+            sought,
+            datetime!(2026-01-01 10:00 UTC),
+        );
+
+        let done = search
+            .asked(&[(big_shop.clone(), "Big shop".to_owned())])
+            .taken_by(&big_shop, Some("Only the newest 100".to_owned()))
+            .heard_from(&big_shop, SourceState::Done);
+
+        let source = &done.sources()[0];
+        assert_eq!(source.title(), "Big shop");
+        assert_eq!(source.state(), &SourceState::Done);
+        assert_eq!(source.says(), Some("Only the newest 100"));
     }
 }

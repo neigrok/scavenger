@@ -51,6 +51,8 @@ pub struct Dossier {
     listing: ListingNumber,
     mark: Option<Mark>,
     known: BTreeMap<Variable, Known>,
+    // how used a one each fact of its kind is told of
+    told_of: BTreeMap<Variable, BTreeMap<Variable, Number>>,
     // what was looked for of its kind and nobody says
     unfound: BTreeSet<Variable>,
     doubts: Vec<String>,
@@ -104,6 +106,7 @@ impl Dossier {
             told.entry(fact.variable().clone()).or_insert((kind, fact));
         }
 
+        let mut told_of = BTreeMap::new();
         for (variable, (kind, fact)) in told {
             if let Some(Known { value: said, .. }) = known.get(&variable)
                 && matches!(said, Value::Flag(_) | Value::Text(_))
@@ -120,6 +123,7 @@ impl Dossier {
                 name: kind.name().clone(),
                 source: fact.source().clone(),
             };
+            told_of.insert(variable.clone(), fact.told_of().clone());
             known.insert(variable, Known::new(fact.value().clone(), origin));
         }
 
@@ -139,6 +143,7 @@ impl Dossier {
             listing: listing.number(),
             mark: listing.mark(),
             known,
+            told_of,
             unfound,
             doubts,
             is_checked: check.is_some(),
@@ -157,6 +162,42 @@ impl Dossier {
         }
 
         answered
+    }
+
+    // with what it costs in a year brought from the one it is told of to this one, as used as it will be halfway through the
+    // time it is kept. What doesn't say how used a one it is told of can't be brought anywhere, and isn't known
+    pub fn worn(self, criteria: &Criteria) -> Self {
+        let mut worn = self;
+        let numbers = worn
+            .known
+            .iter()
+            .filter_map(|(variable, known)| Some((variable.clone(), known.value().as_number()?)));
+        let own_use = numbers.collect::<BTreeMap<_, _>>();
+
+        for cost in criteria.yearly_costs().iter().filter(|cost| cost.is_rising()) {
+            let variable = cost.variable();
+            let Some(known) = worn.known.get(variable) else {
+                continue;
+            };
+            let (Origin::Kind { .. }, Some(told)) = (known.origin(), known.value().as_number())
+            else {
+                continue;
+            };
+
+            let told_of = worn.told_of.get(variable).cloned().unwrap_or_default();
+            if told_of.is_empty() {
+                worn.known.remove(variable);
+                continue;
+            }
+
+            let years = criteria.comparison().years_between(&told_of, &own_use);
+            let held = criteria.held_years().value() / 2.0;
+            let cost = cost.after(told.value(), years.unwrap_or_default() + held);
+            let own = Known::new(Value::number(cost.round()), known.origin().clone());
+            worn.known.insert(variable.clone(), own);
+        }
+
+        worn
     }
 
     // with what follows from its fair price: how far below it the offer asks, what it loses in a year at the price it
@@ -183,8 +224,9 @@ impl Dossier {
                 priced.work_out(Variable::LOSS_A_YEAR, loss);
 
                 let costs = criteria.yearly_costs().iter();
-                let costs =
-                    costs.map(|cost| priced.number(cost.as_str())).collect::<Option<Vec<_>>>();
+                let costs = costs
+                    .map(|cost| priced.number(cost.variable().as_str()))
+                    .collect::<Option<Vec<_>>>();
                 if let Some(costs) = costs {
                     priced.work_out(Variable::COST_A_YEAR, loss + costs.iter().sum::<f64>());
                 }

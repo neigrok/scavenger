@@ -10,7 +10,7 @@ use shopper_domain::buying::advice::{AdviceDraft, AdvisedDraft};
 use shopper_domain::buying::check::{Check, Checked, Correction};
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Concern, Criteria, Limit, PriceDriver, Scale, Score, SetAside, Wish,
+    Comparison, Concern, Criteria, Limit, PriceDriver, Scale, Score, SetAside, Wish, YearlyCost,
 };
 use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
@@ -64,7 +64,10 @@ fn criteria() -> Criteria {
             vec![model],
             vec![PriceDriver::new(Variable::new("age"), Number::new(1.0))],
         ),
-        vec![Variable::new("cleaning_a_year")],
+        vec![YearlyCost::new(
+            Variable::new("cleaning_a_year"),
+            Number::new(10.0),
+        )],
         Number::new(3.0),
         Score::new(60),
     )
@@ -115,7 +118,8 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         Variable::new("cleaning_a_year"),
         Value::number(100.0),
         Source::new("Cleaning is 100 a year", "https://alpha.test"),
-    );
+    )
+    .with_told_of(BTreeMap::from([(Variable::new("age"), Number::new(1.0))]));
     let unfound = vec![Variable::new("lasts")];
     let kind = Kind::new(KindName::new("Alpha"), vec![alpha], vec![fact], unfound).unwrap();
     let torn = Correction::new(Variable::new("torn"), Value::Flag(false), "not torn");
@@ -166,8 +170,9 @@ async fn a_purchase_with_its_offers_kinds_checks_and_advice_is_read_as_it_was_ke
         lead: Some(AdvisedDraft {
             listing: cheaper.number(),
             name: "Sofa Alpha".to_owned(),
-            speaks_for: "It is soft".to_owned(),
-            speaks_against: Some("It is grey".to_owned()),
+            speaks_for: vec!["It is soft".to_owned(), "It is washable".to_owned()],
+            speaks_against: vec!["It is grey".to_owned()],
+            to_ask: vec!["For more photos".to_owned()],
         }),
         runner_up: None,
         nearest: None,

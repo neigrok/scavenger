@@ -110,6 +110,8 @@ impl Purchase {
         let Some(criteria) = &self.criteria else {
             return dossiers;
         };
+        let dossiers =
+            dossiers.into_iter().map(|dossier| dossier.worn(criteria)).collect::<Vec<_>>();
         let fair_prices = FairPrices::new(&dossiers, criteria);
 
         dossiers
@@ -170,11 +172,112 @@ impl Purchase {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use uuid::Uuid;
 
     use super::*;
-    use crate::buying::criteria::{Comparison, Concern, Scale, Score, SetAside, Wish};
-    use crate::buying::value::{Number, Variable};
+    use crate::buying::condition::{Condition, Test};
+    use crate::buying::criteria::{
+        Comparison, Concern, PriceDriver, Scale, Score, SetAside, Wish, YearlyCost,
+    };
+    use crate::buying::kind::{KindFact, KindName, Source};
+    use crate::buying::offer::Offer;
+    use crate::buying::value::{Number, Value, Variable};
+    use crate::listing::{FindingPlace, ItemId, ListingNumber};
+    use crate::search::{CounterpartyId, OrderId};
+
+    #[test]
+    fn what_wears_costs_each_offer_by_its_own_use_and_isnt_known_of_a_figure_that_names_none() {
+        let repairs = Variable::new("repairs_a_year");
+        let power = Variable::new("power_a_year");
+        let scale = Scale::Even {
+            nothing: Number::new(100.0),
+            full: Number::new(0.0),
+        };
+        let criteria = Criteria::new(
+            Currency::new("AED"),
+            Vec::new(),
+            vec![Wish::new(Concern::Cost, repairs.clone(), 10, scale, "")],
+            Comparison::new(
+                vec![Variable::new("kind")],
+                vec![
+                    PriceDriver::new(Variable::new("year"), Number::new(-1.0)),
+                    PriceDriver::new(Variable::new("km"), Number::new(10_000.0)),
+                    PriceDriver::new(Variable::new("trim"), Number::default()),
+                ],
+            ),
+            vec![
+                YearlyCost::new(repairs.clone(), Number::new(100.0)),
+                YearlyCost::new(power.clone(), Number::default()),
+            ],
+            Number::new(2.0),
+            Score::new(70),
+        )
+        .unwrap();
+        let purchase = Purchase::new(TaskId::new(Uuid::from_u128(1))).decided_by(criteria.clone());
+
+        let bus = |number: u32, year: f64, km: f64| {
+            let shop = CounterpartyId::new("big-shop");
+            let place = FindingPlace::new(OrderId::new(Uuid::from_u128(1)), number.into());
+            let item = ItemId::found(&shop, None, place);
+            let said = BTreeMap::from([
+                (Variable::new("kind"), Value::text("Big bus")),
+                (Variable::new("year"), Value::number(year)),
+                (Variable::new("km"), Value::number(km)),
+            ]);
+
+            Listing::new(
+                purchase.task(),
+                ListingNumber::new(number),
+                item,
+                shop,
+                place,
+                "Big bus",
+                None,
+            )
+            .with_offer(Offer::new(None, said))
+        };
+        let buses = [
+            bus(1, 2020.0, 50_000.0),
+            bus(2, 2018.0, 70_000.0),
+            bus(3, 2022.0, 30_000.0),
+        ];
+
+        let kind = |told_of: BTreeMap<Variable, Number>| {
+            let is_one = Test::OneOf(vec![Value::text("Big bus")]);
+            let source = Source::new("Repairs are 1000 a year", "https://buses.test");
+            let facts = vec![
+                KindFact::new(repairs.clone(), Value::number(1000.0), source.clone())
+                    .with_told_of(told_of),
+                KindFact::new(power.clone(), Value::number(300.0), source),
+            ];
+            let covers = vec![Condition::new(Variable::new("kind"), is_one)];
+
+            Kind::new(KindName::new("Big bus"), covers, facts, Vec::new()).unwrap()
+        };
+        let told = kind(BTreeMap::from([
+            (Variable::new("year"), Number::new(2020.0)),
+            (Variable::new("km"), Number::new(50_000.0)),
+        ]));
+        let untold = kind(BTreeMap::new());
+        let figures = |kind: &Kind, variable: &Variable| {
+            let dossiers = purchase.dossiers(&buses, std::slice::from_ref(kind), &[], &[]);
+            let figures = dossiers.iter().map(|dossier| dossier.value(variable).cloned());
+
+            figures.map(|value| value?.as_number().map(Number::value)).collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            figures(&told, &repairs),
+            [Some(2000.0), Some(8000.0), Some(500.0)]
+        );
+        assert_eq!(figures(&told, &power), [Some(300.0); 3]);
+        assert_eq!(figures(&untold, &repairs), [None; 3]);
+
+        assert_eq!(criteria.of_unsaid_use(&told), None);
+        assert_eq!(criteria.of_unsaid_use(&untold), Some(&repairs));
+    }
 
     #[test]
     fn what_a_sceptic_finds_is_open_until_settled_and_they_read_again_only_once_more_is_told() {

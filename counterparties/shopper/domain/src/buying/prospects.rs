@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use crate::buying::criteria::{Criteria, Score, Wish};
+use crate::buying::criteria::{Criteria, Score, Wish, YearlyCost};
 use crate::buying::dossier::{Dossier, Known, Origin};
 use crate::buying::ranking::{Place, Ranking};
 use crate::buying::value::{Number, Value, Variable};
@@ -123,7 +123,8 @@ impl LookedUp {
 
             Some((wish.variable().clone(), best))
         });
-        let least_costs = criteria.yearly_costs().iter().filter_map(|cost| {
+        let least_costs = criteria.yearly_costs().iter().map(YearlyCost::variable);
+        let least_costs = least_costs.filter_map(|cost| {
             let costs = told(cost)?.into_iter();
             let least = costs.filter_map(|known| known.value().as_number()).min()?;
 
@@ -153,7 +154,7 @@ impl LookedUp {
 
         let mut cost = number(dossier, &Variable::new(Variable::LOSS_A_YEAR))?;
         let mut missing = Vec::new();
-        for part in criteria.yearly_costs() {
+        for part in criteria.yearly_costs().iter().map(YearlyCost::variable) {
             cost += match number(dossier, part) {
                 Some(known) => known,
                 None => {
@@ -239,7 +240,8 @@ impl Prospects {
         let mut contenders = contenders.into_values().collect::<Vec<_>>();
         contenders.sort_by_key(|contender| Reverse((contender.at_best, contender.score)));
 
-        let weighed = criteria.wishes().iter().map(Wish::variable).chain(criteria.yearly_costs());
+        let costs = criteria.yearly_costs().iter().map(YearlyCost::variable);
+        let weighed = criteria.wishes().iter().map(Wish::variable).chain(costs);
         let unheard = weighed.filter(|variable| {
             !variable.is_worked_out()
                 && dossiers.iter().all(|dossier| dossier.value(variable).is_none())
@@ -350,7 +352,7 @@ impl Prospects {
                 let supposed = if wish.variable() == variable {
                     Some(of_other.value().clone())
                 } else if wish.variable().as_str() == Variable::COST_A_YEAR
-                    && criteria.yearly_costs().contains(variable)
+                    && criteria.yearly_costs().iter().any(|cost| cost.variable() == variable)
                 {
                     let cost = number(leading, wish.variable());
                     let own = known.value().as_number().map(Number::value);

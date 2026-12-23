@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::buying::condition::Condition;
+use crate::buying::kind::Kind;
 use crate::buying::offer::Currency;
 use crate::buying::omission::Omission;
 use crate::buying::value::{Number, Value, Variable};
@@ -152,17 +154,31 @@ pub struct Wish {
     weight: u32,
     scale: Scale,
     why: String,
+    // what the person buying calls it
+    name: String,
 }
 
 impl Wish {
     pub fn new(concern: Concern, variable: Variable, weight: u32, scale: Scale, why: &str) -> Self {
         Self {
             concern,
+            name: variable.words(),
             variable,
             weight,
             scale,
             why: why.trim().to_owned(),
         }
+    }
+
+    pub fn with_name(self, name: &str) -> Self {
+        Self {
+            name: name.trim().to_owned(),
+            ..self
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn variable(&self) -> &Variable {
@@ -234,6 +250,51 @@ impl PriceDriver {
     pub fn in_a_year(&self) -> Number {
         self.in_a_year
     }
+
+    // whether use moves it: a trim moves the price as well, and stays what it is
+    pub fn is_of_use(&self) -> bool {
+        self.in_a_year != Number::default()
+    }
+}
+
+// what having one costs in a year beside what it loses, in the purchase's currency, and by how many percent that rises with
+// each year of use: what wears costs more to keep up the more worn it is
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YearlyCost {
+    variable: Variable,
+    rises: Number,
+}
+
+impl YearlyCost {
+    pub fn new(variable: Variable, rises: Number) -> Self {
+        Self { variable, rises }
+    }
+
+    pub fn variable(&self) -> &Variable {
+        &self.variable
+    }
+
+    pub fn rises(&self) -> Number {
+        self.rises
+    }
+
+    pub fn is_rising(&self) -> bool {
+        self.rises > Number::default()
+    }
+
+    // what it comes to after so many years more of use, or fewer, than the figure is told of
+    pub fn after(&self, told: f64, years: f64) -> f64 {
+        told * (1.0 + self.rises.value() / 100.0).powf(years)
+    }
+}
+
+impl fmt::Display for YearlyCost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.is_rising() {
+            true => write!(f, "{} (rises {}% a year of use)", self.variable, self.rises),
+            false => write!(f, "{}", self.variable),
+        }
+    }
 }
 
 // which offers' prices are read against each other: those alike in these variables, by what moves the price among them
@@ -255,6 +316,23 @@ impl Comparison {
     pub fn drivers(&self) -> &[PriceDriver] {
         &self.drivers
     }
+
+    // how many years more of use one has seen than another, by all that both say of it. None when they share nothing
+    pub fn years_between(
+        &self,
+        less: &BTreeMap<Variable, Number>,
+        more: &BTreeMap<Variable, Number>,
+    ) -> Option<f64> {
+        let years = self.drivers.iter().filter(|driver| driver.is_of_use()).filter_map(|driver| {
+            let from = less.get(&driver.variable)?;
+            let to = more.get(&driver.variable)?;
+
+            Some((to.value() - from.value()) / driver.in_a_year.value())
+        });
+        let years = years.collect::<Vec<_>>();
+
+        (!years.is_empty()).then(|| years.iter().sum::<f64>() / years.len() as f64)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -275,6 +353,12 @@ pub enum CriteriaError {
         "the offers are held for {0} years: say how long they are kept before they are sold on, more than none"
     )]
     Held(Number),
+    #[error("\"{variable}\" rises {rises}% with each year of use: say 0 to 100", rises = .0.rises, variable = .0.variable)]
+    Rises(YearlyCost),
+    #[error(
+        "\"{0}\" rises with use, and nothing says what a year of use is: name in price_drivers what a year adds"
+    )]
+    NoUse(Variable),
 }
 
 // what decides a purchase, as its person's situation has it: the limits an offer has to be within, what makes one within
@@ -285,8 +369,7 @@ pub struct Criteria {
     limits: Vec<Limit>,
     wishes: Vec<Wish>,
     comparison: Comparison,
-    // what it costs to have one for a year, beside what it loses: variables in the purchase's currency
-    yearly_costs: Vec<Variable>,
+    yearly_costs: Vec<YearlyCost>,
     held_years: Number,
     bar: Score,
     set_aside: Vec<SetAside>,
@@ -300,7 +383,7 @@ impl Criteria {
         limits: Vec<Limit>,
         wishes: Vec<Wish>,
         comparison: Comparison,
-        yearly_costs: Vec<Variable>,
+        yearly_costs: Vec<YearlyCost>,
         held_years: Number,
         bar: Score,
     ) -> Result<Self, CriteriaError> {
@@ -333,6 +416,16 @@ impl Criteria {
                     return Err(CriteriaError::NoGrades(variable.clone()));
                 }
                 Scale::Even { .. } | Scale::Graded(_) => {}
+            }
+        }
+
+        for cost in &yearly_costs {
+            if !(0.0..=100.0).contains(&cost.rises.value()) {
+                return Err(CriteriaError::Rises(cost.clone()));
+            }
+
+            if cost.is_rising() && !comparison.drivers.iter().any(PriceDriver::is_of_use) {
+                return Err(CriteriaError::NoUse(cost.variable.clone()));
             }
         }
 
@@ -440,7 +533,7 @@ impl Criteria {
             .chain(wishes)
             .chain(&self.comparison.alike)
             .chain(drivers)
-            .chain(&self.yearly_costs);
+            .chain(self.yearly_costs.iter().map(YearlyCost::variable));
 
         let mut variables = Vec::new();
         for variable in asked {
@@ -468,8 +561,21 @@ impl Criteria {
         &self.comparison
     }
 
-    pub fn yearly_costs(&self) -> &[Variable] {
+    pub fn yearly_costs(&self) -> &[YearlyCost] {
         &self.yearly_costs
+    }
+
+    // the first fact of a kind that tells what such a thing costs in a year, and not how used a one that is
+    pub fn of_unsaid_use<'a>(&self, kind: &'a Kind) -> Option<&'a Variable> {
+        let mut rising = self.yearly_costs.iter().filter(|cost| cost.is_rising());
+
+        rising.find_map(|cost| {
+            let fact = kind.facts().iter().find(|fact| *fact.variable() == cost.variable)?;
+            let mut drivers = self.comparison.drivers.iter().filter(|driver| driver.is_of_use());
+            let says_use = drivers.any(|driver| fact.told_of().contains_key(&driver.variable));
+
+            (!says_use).then(|| fact.variable())
+        })
     }
 
     pub fn held_years(&self) -> Number {

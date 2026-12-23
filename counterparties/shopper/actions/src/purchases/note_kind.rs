@@ -4,6 +4,7 @@ use llm::claude::read_addresses;
 use llm::conversation::Message;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::kind::Kind;
+use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::entry::EntryRole;
 use shopper_domain::session::SessionId;
 use shopper_domain::task::TaskId;
@@ -19,6 +20,11 @@ pub enum NoteKindError {
         "{variable} rests on {address:?}, which this task hasn't read: read the page first, and give its address as it is"
     )]
     UnreadAddress { variable: String, address: String },
+    #[error(
+        "{variable} rises with use, and this doesn't say how used a one it is: say in told_of the {drivers} the page tells \
+         it of, or the middle of those it averages over"
+    )]
+    UnsaidUse { variable: String, drivers: String },
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -50,6 +56,21 @@ impl<'a> NoteKind<'a> {
             return Err(NoteKindError::UnreadAddress {
                 variable: fact.variable().to_string(),
                 address: fact.source().url().to_owned(),
+            });
+        }
+
+        let purchase = self.tables.bought.purchases.find(task).await?;
+        let criteria = purchase.as_ref().and_then(Purchase::criteria);
+        let unsaid =
+            criteria.and_then(|criteria| Some((criteria, criteria.of_unsaid_use(&noted)?)));
+        if let Some((criteria, variable)) = unsaid {
+            let drivers =
+                criteria.comparison().drivers().iter().filter(|driver| driver.is_of_use());
+            let drivers = drivers.map(|driver| driver.variable().to_string()).collect::<Vec<_>>();
+
+            return Err(NoteKindError::UnsaidUse {
+                variable: variable.to_string(),
+                drivers: drivers.join(" and "),
             });
         }
 

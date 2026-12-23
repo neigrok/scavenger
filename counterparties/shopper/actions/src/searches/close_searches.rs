@@ -105,10 +105,17 @@ impl<'a> CloseSearches<'a> {
                     .map(|(counterparty, count)| (search.order(), counterparty, count))
                     .collect::<Vec<_>>();
                 let coverage = Coverage::new(std::slice::from_ref(search), &found);
+                let looked = search.sources().iter().filter_map(|source| {
+                    Some(format!("\n{}: \"{}\"", source.title(), source.says()?))
+                });
+                let looked = match looked.collect::<String>() {
+                    none if none.is_empty() => none,
+                    looked => format!(" How each says it looked:{looked}\n"),
+                };
 
                 format!(
                     "(Not from {name}: the search for \"{sought}\" is over. What each source brought that wasn't \
-                     found before: {}.)",
+                     found before: {}.{looked})",
                     coverage.words()
                 )
             }

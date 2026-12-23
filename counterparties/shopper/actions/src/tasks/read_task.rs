@@ -190,15 +190,19 @@ fn advised_words(offer: &Advised) -> String {
             only_if.join(", ")
         ),
     };
-    let against = offer.speaks_against().map(|against| format!(" Against it: {against}."));
+    let told = |heading: &str, lines: &[String]| match lines {
+        [] => String::new(),
+        lines => format!(" {heading}: {}.", lines.join("; ")),
+    };
 
     format!(
-        "#{} \"{}\", {}/100: {figures}.{only_if} For it: {}.{} It has: {}.{to_find_out}",
+        "#{} \"{}\", {}/100: {figures}.{only_if}{}{}{} It has: {}.{to_find_out}",
         offer.listing().value(),
         offer.name(),
         offer.score().value(),
-        offer.speaks_for(),
-        against.unwrap_or_default(),
+        told("For it", offer.speaks_for()),
+        told("Against it", offer.speaks_against()),
+        told("To ask its seller", offer.to_ask()),
         parts.collect::<Vec<_>>().join(", ")
     )
 }

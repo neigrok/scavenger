@@ -14,6 +14,8 @@ pub enum Block {
     // small print, set apart from the text above it
     Footer(String),
     Checklist(Checklist),
+    // a point a line
+    List(Vec<Vec<Span>>),
     Photo(Upload),
     // one row of up to eight
     Buttons(Vec<Button>),

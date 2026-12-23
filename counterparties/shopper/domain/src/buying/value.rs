@@ -56,6 +56,11 @@ impl Variable {
         &self.0
     }
 
+    // as a person reads it: "curtain_airbags" is "curtain airbags"
+    pub fn words(&self) -> String {
+        self.0.replace('_', " ")
+    }
+
     pub fn is_worked_out(&self) -> bool {
         Self::WORKED_OUT.contains(&self.as_str())
     }

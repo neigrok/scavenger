@@ -351,7 +351,8 @@ impl TaskTurnTools<'_> {
             }
             "advise" => {
                 let advise = serde_json::from_str::<AdviseIn>(input)?;
-                Advise::new(tables, batches).run(self.task, &advise.draft(), is_due, now).await?;
+                let draft = advise.draft()?;
+                Advise::new(tables, batches).run(self.task, &draft, is_due, now).await?;
                 Ok("Advised: the chat agent is told.".to_owned())
             }
             "ask_around" => {

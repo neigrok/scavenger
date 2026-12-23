@@ -63,7 +63,8 @@ impl ChatAgent for LlmChat<'_> {
 
         let (mut messages, mut words) = self.talk.take(kept, &toolbox, journal, until).await?;
 
-        if let Some(reason) = stop_checks::chat_words(&words) {
+        let mut said = toolbox.said(&words, &messages).await;
+        if let Some(reason) = stop_checks::chat_answer(&said) {
             let sent_back = Message::User(format!("(Not from {}: {reason})", turn.person().name()));
             journal
                 .keep(&sent_back)
@@ -72,9 +73,9 @@ impl ChatAgent for LlmChat<'_> {
             messages.push(sent_back);
 
             (messages, words) = self.talk.take(messages, &toolbox, journal, until).await?;
+            said = toolbox.said(&words, &messages).await;
         }
 
-        let said = toolbox.said(&words, &messages).await;
         if said.is_blank() {
             let reason =
                 "the model answered with blank space, and neither reacted nor showed anything";
@@ -107,6 +108,9 @@ mod tests {
     use shopper_actions::testing::FakeErrands;
     use shopper_domain::answer::{Reaction, Showing};
     use shopper_domain::batch::{Batch, Write};
+    use shopper_domain::buying::advice::{Advice, Advised, Verdict};
+    use shopper_domain::buying::criteria::Score;
+    use shopper_domain::buying::ranking::Place;
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
     use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::memory::Fact;
@@ -115,6 +119,7 @@ mod tests {
     use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::session::{Session, SessionId};
     use shopper_domain::task::TaskId;
+    use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -352,7 +357,7 @@ mod tests {
         let session = Session::new_chat(john.telegram(), "edition");
         let entries = vec![text_entry(1, EntryRole::User, "Tell me.")];
         let (agent, scripted) = chat_agent(
-            vec![reply_text("It is **great**."), reply_text("It is great.")],
+            vec![reply_text("# It is great."), reply_text("It is great.")],
             &store,
             folder.path(),
         );
@@ -370,9 +375,7 @@ mod tests {
         assert_eq!(said.words(), "It is great.");
         assert_eq!(scripted.asked.lock().unwrap().len(), 2);
         let journal = journal.0.lock().unwrap();
-        assert!(
-            journal[1].starts_with("user: (Not from John Doe: line 1 has Markdown in it (bold)")
-        );
+        assert!(journal[1].starts_with("user: (Not from John Doe: line 1 has a Markdown heading"));
         assert_eq!(journal[2], "model: It is great.");
     }
 
@@ -508,6 +511,85 @@ mod tests {
                 .with_reaction(Some(Reaction::Done))
                 .with_showings(vec![Showing::Listing(task.id(), ListingNumber::new(1))])
         );
+    }
+
+    #[tokio::test]
+    async fn an_advice_shown_without_a_word_sends_the_agent_back_for_its_words() {
+        let store = FakeErrands::new();
+        let folder = skill_folder();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let session = Session::new_chat(john.telegram(), "edition");
+        let entries = vec![text_entry(1, EntryRole::User, "What did you find?")];
+
+        let task = Task::new(
+            TaskId::new(Uuid::from_u128(1)),
+            john.telegram(),
+            "A car",
+            "Under 80k",
+            asked(&john),
+        );
+        let camry = ListingNumber::new(1);
+        let nearest = Advised::restored(
+            "Camry 2019",
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            None,
+            None,
+            None,
+            None,
+            Place::restored(camry, Vec::new(), Vec::new(), Vec::new(), true),
+            Vec::new(),
+        );
+        let advice = Advice::restored(
+            "Nothing yet",
+            Verdict::NothingYet {
+                nearest: Some(nearest),
+            },
+            None,
+            Vec::new(),
+            Score::new(70),
+            Vec::new(),
+            1,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let body = ReportBody::Advice(Box::new(advice));
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(task.clone()));
+        batch.write(Write::TaskReport(TaskReport::new(
+            task.id(),
+            ReportNumber::new(1),
+            body,
+        )));
+        store.commit(&batch).await.unwrap();
+
+        let show = json!({ "task": task.id().to_string() }).to_string();
+        let call = ToolCall::new("c1", "show_advice", raw(&show));
+        let (agent, _) = chat_agent(
+            vec![
+                Ok(Reply::new(vec![Block::Call(call)])),
+                Ok(Reply::new(Vec::new())),
+                reply_text("Take the **Camry**."),
+            ],
+            &store,
+            folder.path(),
+        );
+        let journal = RecordingJournal(Mutex::new(Vec::new()));
+        let now = datetime!(2026-12-22 10:00 UTC);
+        let turn = ChatTurn::new(&john, &session, &entries, now, asked(&john));
+
+        let said = agent.answer(&turn, &journal).await.unwrap();
+
+        let advised = Showing::Advised(task.id(), camry);
+        assert_eq!(
+            said,
+            Said::new("Take the **Camry**.").with_showings(vec![advised])
+        );
+        let sent_back =
+            "user: (Not from John Doe: you show what was advised and say nothing of it.";
+        assert!(journal.0.lock().unwrap()[2].starts_with(sent_back));
     }
 
     #[test]

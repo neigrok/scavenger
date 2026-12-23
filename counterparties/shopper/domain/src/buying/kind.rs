@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::buying::condition::Condition;
-use crate::buying::value::{Value, Variable};
+use crate::buying::value::{Number, Value, Variable};
 
 // what a page says of a kind, and where
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub struct KindFact {
     variable: Variable,
     value: Value,
     source: Source,
+    // how used a one it is told of, as an offer says it: "year 2016, km 150000". Empty when it is true of any
+    told_of: BTreeMap<Variable, Number>,
 }
 
 impl KindFact {
@@ -40,7 +42,16 @@ impl KindFact {
             variable,
             value,
             source,
+            told_of: BTreeMap::new(),
         }
+    }
+
+    pub fn with_told_of(self, told_of: BTreeMap<Variable, Number>) -> Self {
+        Self { told_of, ..self }
+    }
+
+    pub fn told_of(&self) -> &BTreeMap<Variable, Number> {
+        &self.told_of
     }
 
     pub fn variable(&self) -> &Variable {

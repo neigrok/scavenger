@@ -186,8 +186,9 @@ mod tests {
             lead: Some(AdvisedDraft {
                 listing: first.number(),
                 name: "Big sofa".to_owned(),
-                speaks_for: "It is soft".to_owned(),
-                speaks_against: None,
+                speaks_for: vec!["It is soft".to_owned()],
+                speaks_against: Vec::new(),
+                to_ask: Vec::new(),
             }),
             runner_up: None,
             nearest: None,

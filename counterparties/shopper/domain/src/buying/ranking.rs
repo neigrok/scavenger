@@ -11,6 +11,8 @@ use crate::listing::{ListingNumber, Mark};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     variable: Variable,
+    // what the person buying calls it
+    name: String,
     weight: u32,
     // none when nobody says, or says it in a way the wish can't measure
     known: Option<Known>,
@@ -31,6 +33,7 @@ impl Part {
             known.cloned(),
             worth,
         )
+        .with_name(wish.name())
     }
 
     pub fn restored(
@@ -40,11 +43,23 @@ impl Part {
         worth: Option<Score>,
     ) -> Self {
         Self {
+            name: variable.words(),
             variable,
             weight,
             known,
             worth,
         }
+    }
+
+    pub fn with_name(self, name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            ..self
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn variable(&self) -> &Variable {

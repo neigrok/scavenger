@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
-    Comparison, Concern, Criteria, Limit, PriceDriver, Scale, Score, Wish,
+    Comparison, Concern, Criteria, Limit, PriceDriver, Scale, Score, Wish, YearlyCost,
 };
 use shopper_domain::buying::kind::{Kind, KindFact, KindName, Source};
 use shopper_domain::buying::offer::{Currency, Money, Offer};
@@ -212,7 +212,9 @@ fn criteria(wishes: Vec<Wish>) -> Criteria {
                 driver("trim", 0.0),
             ],
         ),
-        vec![Variable::new("fuel_a_year"), Variable::new("upkeep_a_year")],
+        ["fuel_a_year", "upkeep_a_year"]
+            .map(|cost| YearlyCost::new(Variable::new(cost), Number::default()))
+            .to_vec(),
         Number::new(1.0),
         Score::new(70),
     )

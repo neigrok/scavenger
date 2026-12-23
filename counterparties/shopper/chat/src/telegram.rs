@@ -14,7 +14,7 @@ use telegram_bot::messages::Text;
 use telegram_bot::updates::{ChatKind, Event};
 use tracing::warn;
 
-use crate::pages::{advised_page, pressed_button, task_listing_page, task_page};
+use crate::pages::{advised_page, pressed_button, task_listing_page, task_page, words_page};
 
 pub struct TelegramInbox {
     bot: Bot,
@@ -149,11 +149,13 @@ impl Chat for TelegramChat {
     }
 
     async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError> {
-        let sent = self
-            .bot
-            .send_text(ChatId::new(to.value()), &Text::new(text))
-            .await
-            .map_err(|e| Self::trouble("say a line", e))?;
+        let chat = ChatId::new(to.value());
+        let sent = match words_page(text) {
+            Some(page) => self.bot.send_page(chat, &page).await,
+            None => self.bot.send_text(chat, &Text::new(text)).await,
+        };
+
+        let sent = sent.map_err(|error| Self::trouble("say a line", error))?;
         Ok(self.sent_as(to, sent))
     }
 
@@ -163,15 +165,14 @@ impl Chat for TelegramChat {
         text: &str,
         reply_to: MessageId,
     ) -> Result<MessageId, ChatError> {
-        let sent = self
-            .bot
-            .send_text_reply(
-                ChatId::new(to.value()),
-                &Text::new(text),
-                BotMessageId::new(reply_to.number().value()),
-            )
-            .await
-            .map_err(|e| Self::trouble("reply", e))?;
+        let chat = ChatId::new(to.value());
+        let reply_to = BotMessageId::new(reply_to.number().value());
+        let sent = match words_page(text) {
+            Some(page) => self.bot.send_page_reply(chat, &page, reply_to).await,
+            None => self.bot.send_text_reply(chat, &Text::new(text), reply_to).await,
+        };
+
+        let sent = sent.map_err(|error| Self::trouble("reply", error))?;
         Ok(self.sent_as(to, sent))
     }
 
@@ -248,7 +249,7 @@ impl Chat for TelegramChat {
             .bot
             .send_page(
                 ChatId::new(task.person().value()),
-                &task_listing_page(listing, photo),
+                &task_listing_page(task, listing, photo),
             )
             .await
             .map_err(|error| Self::trouble("show a listing", error))?;

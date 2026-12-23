@@ -13,8 +13,11 @@ use crate::listing::ListingNumber;
 pub struct AdvisedDraft {
     pub listing: ListingNumber,
     pub name: String,
-    pub speaks_for: String,
-    pub speaks_against: Option<String>,
+    // each a line of its own
+    pub speaks_for: Vec<String>,
+    pub speaks_against: Vec<String>,
+    // what to ask its seller before paying
+    pub to_ask: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,8 +36,9 @@ pub struct AdviceDraft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Advised {
     name: String,
-    speaks_for: String,
-    speaks_against: Option<String>,
+    speaks_for: Vec<String>,
+    speaks_against: Vec<String>,
+    to_ask: Vec<String>,
     price: Option<Money>,
     fair_price: Option<Money>,
     loss_a_year: Option<Money>,
@@ -58,11 +62,17 @@ impl Advised {
 
             Some(Money::new(amount, criteria.currency().clone()))
         };
+        let lines = |lines: &[String]| {
+            let lines = lines.iter().map(|line| line.trim().to_owned());
+
+            lines.filter(|line| !line.is_empty()).collect()
+        };
 
         Self {
             name: draft.name.trim().to_owned(),
-            speaks_for: draft.speaks_for.trim().to_owned(),
-            speaks_against: draft.speaks_against.as_deref().map(str::trim).map(str::to_owned),
+            speaks_for: lines(&draft.speaks_for),
+            speaks_against: lines(&draft.speaks_against),
+            to_ask: lines(&draft.to_ask),
             price: money(Variable::PRICE),
             fair_price: money(Variable::FAIR_PRICE),
             loss_a_year: money(Variable::LOSS_A_YEAR),
@@ -76,8 +86,9 @@ impl Advised {
     #[allow(clippy::too_many_arguments)]
     pub fn restored(
         name: &str,
-        speaks_for: &str,
-        speaks_against: Option<&str>,
+        speaks_for: Vec<String>,
+        speaks_against: Vec<String>,
+        to_ask: Vec<String>,
         price: Option<Money>,
         fair_price: Option<Money>,
         loss_a_year: Option<Money>,
@@ -87,8 +98,9 @@ impl Advised {
     ) -> Self {
         Self {
             name: name.to_owned(),
-            speaks_for: speaks_for.to_owned(),
-            speaks_against: speaks_against.map(str::to_owned),
+            speaks_for,
+            speaks_against,
+            to_ask,
             price,
             fair_price,
             loss_a_year,
@@ -107,12 +119,25 @@ impl Advised {
         &self.name
     }
 
-    pub fn speaks_for(&self) -> &str {
+    pub fn speaks_for(&self) -> &[String] {
         &self.speaks_for
     }
 
-    pub fn speaks_against(&self) -> Option<&str> {
-        self.speaks_against.as_deref()
+    pub fn speaks_against(&self) -> &[String] {
+        &self.speaks_against
+    }
+
+    pub fn to_ask(&self) -> &[String] {
+        &self.to_ask
+    }
+
+    // what is to be found out of it before paying, by whoever found it open: the ranking, its limits, its reader
+    fn open(&self) -> Vec<String> {
+        let only_if = self.only_if.iter().map(ToString::to_string);
+        let unsaid = self.place.unsaid().iter().filter(|limit| limit.is_asked_for());
+        let unsaid = unsaid.map(ToString::to_string);
+
+        only_if.chain(unsaid).chain(self.place.doubts().iter().cloned()).collect()
     }
 
     pub fn price(&self) -> Option<&Money> {
@@ -204,8 +229,8 @@ pub enum AdviceError {
         bar: Score,
     },
     #[error(
-        "#{} leads with {}, short of the bar of {} only by what its seller can say: {asked}. Advise it as the lead, and say \
-         first in speaks_against what to ask them",
+        "#{} leads with {}, short of the bar of {} only by what its seller can say: {asked}. Advise it as the lead, with \
+         that first in to_ask",
         .lead.value(), .score.value(), .bar.value()
     )]
     ClearsOnceSaid {
@@ -234,8 +259,8 @@ pub enum AdviceError {
     #[error("the ranking has a nearest offer, #{}: name it as well", .0.value())]
     NearestUnnamed(ListingNumber),
     #[error(
-        "#{} would lead with {}, were its seller to say well of {asked}: name it as ask_first, with what to ask in \
-         speaks_against, and no runner-up beside it",
+        "#{} would lead with {}, were its seller to say well of {asked}: name it as ask_first, with that first in \
+         to_ask, and no runner-up beside it",
         .listing.value(), .at_best.value()
     )]
     AskUnnamed {
@@ -245,6 +270,14 @@ pub enum AdviceError {
     },
     #[error("no offer would lead by what its seller can still say: name none as ask_first")]
     NoneToAsk,
+    #[error(
+        "#{} has things to find out before paying, and to_ask is empty: {open}. Say in to_ask what to ask its seller",
+        .listing.value()
+    )]
+    Unasked {
+        listing: ListingNumber,
+        open: String,
+    },
 }
 
 // what a purchase comes to: one offer to take, or nothing yet, and at most one beside it: the one that would beat it, were
@@ -311,7 +344,16 @@ impl Advice {
                 let dossier = dossiers.iter().find(|dossier| dossier.listing() == place.listing());
                 let dossier = dossier.ok_or(AdviceError::Unchecked(place.listing()))?;
 
-                Ok(Advised::new(draft, place, dossier, criteria, only_if))
+                let advised = Advised::new(draft, place, dossier, criteria, only_if);
+                let open = advised.open();
+                if advised.to_ask.is_empty() && !open.is_empty() {
+                    return Err(AdviceError::Unasked {
+                        listing: place.listing(),
+                        open: open.join("; "),
+                    });
+                }
+
+                Ok(advised)
             };
 
         let ask_first = match (to_ask, &draft.ask_first) {
@@ -664,8 +706,9 @@ mod tests {
         Some(AdvisedDraft {
             listing: ListingNumber::new(listing),
             name: "Big sofa".to_owned(),
-            speaks_for: "It is soft".to_owned(),
-            speaks_against: None,
+            speaks_for: vec!["It is soft".to_owned()],
+            speaks_against: Vec::new(),
+            to_ask: vec!["What it is stuffed with".to_owned()],
         })
     }
 

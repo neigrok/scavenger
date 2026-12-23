@@ -139,13 +139,14 @@ impl<'a> FollowTasks<'a> {
                     return Ok(true);
                 }
                 let counterparty = CounterpartyId::new(counterparty.as_str());
-                let state = match answer {
-                    Answer::Yes => SourceState::Looking,
-                    Answer::No => SourceState::NotForThis {
-                        reason: reason.clone().unwrap_or_default(),
-                    },
+                let heard = match answer {
+                    Answer::Yes => search.taken_by(&counterparty, reason.clone()),
+                    Answer::No => {
+                        let reason = reason.clone().unwrap_or_default();
+                        search.heard_from(&counterparty, SourceState::NotForThis { reason })
+                    }
                 };
-                self.keep(search.heard_from(&counterparty, state)).await?;
+                self.keep(heard).await?;
                 Ok(true)
             }
             EventKind::OfferLooked {

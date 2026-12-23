@@ -260,6 +260,15 @@ impl Call {
 
                 json!({"type": "list", "items": items})
             }
+            Block::List(points) => {
+                let items = points.iter().map(|spans| {
+                    let spans = spans.iter().map(Span::json).collect::<Vec<_>>();
+
+                    json!({"blocks": [{"type": "paragraph", "text": spans}]})
+                });
+
+                json!({"type": "list", "items": items.collect::<Vec<_>>()})
+            }
             Block::Photo(photo) => {
                 let name = format!("photo-{}", self.uploads.len() + 1);
                 let media = format!("attach://{name}");
@@ -466,6 +475,7 @@ mod tests {
         let page = Page::new()
             .with_block(Block::Heading("Grey sofa".to_owned()))
             .with_block(Block::Checklist(checklist))
+            .with_block(Block::List(vec![vec![Span::Bold("Soft".to_owned())]]))
             .with_block(Block::Photo(photo.clone()))
             .with_block(Block::Paragraph(vec![
                 Span::Bold("900 AED".to_owned()),
@@ -508,6 +518,9 @@ mod tests {
                         {"type": "list", "items": [
                             {"blocks": done, "has_checkbox": true, "is_checked": true},
                             {"blocks": underway, "has_checkbox": true},
+                        ]},
+                        {"type": "list", "items": [
+                            {"blocks": [{"type": "paragraph", "text": [{"type": "bold", "text": "Soft"}]}]},
                         ]},
                         {"type": "photo", "photo": {"type": "photo", "media": "attach://photo-1"}},
                         {"type": "paragraph", "text": [

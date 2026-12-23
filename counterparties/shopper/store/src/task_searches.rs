@@ -77,6 +77,8 @@ struct SourceDocument {
     counterparty: String,
     title: String,
     state: SourceStateDocument,
+    #[serde(default)]
+    says: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,6 +108,7 @@ impl From<&Source> for SourceDocument {
             counterparty: source.counterparty().as_str().to_owned(),
             title: source.title().to_owned(),
             state,
+            says: source.says().map(str::to_owned),
         }
     }
 }
@@ -124,6 +127,7 @@ impl From<SourceDocument> for Source {
             &document.title,
             state,
         )
+        .with_says(document.says)
     }
 }
 

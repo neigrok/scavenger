@@ -6,6 +6,7 @@ use shopper_domain::buying::check::Correction;
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
     Comparison, Concern, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
+    YearlyCost,
 };
 use shopper_domain::buying::dossier::{Known, Origin};
 use shopper_domain::buying::kind::{KindFact, KindName, Source};
@@ -164,6 +165,8 @@ struct WishDocument {
     weight: u32,
     scale: ScaleDocument,
     why: String,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -175,6 +178,9 @@ pub struct CriteriaDocument {
     // each variable, and how much of it a year adds
     drivers: Vec<(String, f64)>,
     yearly_costs: Vec<String>,
+    // each of them that rises with use, and by how many percent a year
+    #[serde(default)]
+    rising: Vec<(String, f64)>,
     held_years: f64,
     bar: u32,
     // each variable, and why it isn't weighed
@@ -205,12 +211,15 @@ impl From<&Criteria> for CriteriaDocument {
                 }
             },
             why: wish.why().to_owned(),
+            name: Some(wish.name().to_owned()),
         });
         let set_aside = criteria.set_aside().iter();
         let set_aside =
             set_aside.map(|aside| (aside.variable().to_string(), aside.why().to_owned()));
         let comparison = criteria.comparison();
         let drivers = comparison.drivers().iter();
+        let costs = criteria.yearly_costs();
+        let rising = costs.iter().filter(|cost| cost.is_rising());
 
         Self {
             currency: criteria.currency().as_str().to_owned(),
@@ -220,7 +229,10 @@ impl From<&Criteria> for CriteriaDocument {
             drivers: drivers
                 .map(|driver| (driver.variable().to_string(), driver.in_a_year().value()))
                 .collect(),
-            yearly_costs: criteria.yearly_costs().iter().map(ToString::to_string).collect(),
+            yearly_costs: costs.iter().map(|cost| cost.variable().to_string()).collect(),
+            rising: rising
+                .map(|cost| (cost.variable().to_string(), cost.rises().value()))
+                .collect(),
             held_years: criteria.held_years().value(),
             bar: criteria.bar().value(),
             set_aside: set_aside.collect(),
@@ -253,18 +265,22 @@ impl TryFrom<CriteriaDocument> for Criteria {
                 }
             };
 
-            Ok(Wish::new(
-                concern,
-                Variable::new(&wish.variable),
-                wish.weight,
-                scale,
-                &wish.why,
-            ))
+            let variable = Variable::new(&wish.variable);
+            let name = wish.name.unwrap_or_else(|| variable.words());
+
+            Ok(Wish::new(concern, variable, wish.weight, scale, &wish.why).with_name(&name))
         });
         let wishes = wishes.collect::<Result<Vec<_>, CriteriaError>>()?;
 
         let drivers = document.drivers.iter().map(|(name, in_a_year)| {
             PriceDriver::new(Variable::new(name), Number::new(*in_a_year))
+        });
+
+        let yearly_costs = document.yearly_costs.iter().map(|name| {
+            let rises = document.rising.iter().find(|(rising, _)| rising == name);
+            let rises = rises.map(|(_, rises)| Number::new(*rises)).unwrap_or_default();
+
+            YearlyCost::new(Variable::new(name), rises)
         });
 
         let set_aside = document.set_aside.iter();
@@ -275,7 +291,7 @@ impl TryFrom<CriteriaDocument> for Criteria {
             limits.collect(),
             wishes,
             Comparison::new(variables(document.alike), drivers.collect()),
-            variables(document.yearly_costs),
+            yearly_costs.collect(),
             Number::new(document.held_years),
             Score::new(document.bar),
         )?;
@@ -337,6 +353,8 @@ pub struct KindFactDocument {
     variable: String,
     value: ValueDocument,
     source: SourceDocument,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    told_of: Vec<(String, f64)>,
 }
 
 impl From<&KindFact> for KindFactDocument {
@@ -345,17 +363,27 @@ impl From<&KindFact> for KindFactDocument {
             variable: fact.variable().to_string(),
             value: ValueDocument::from(fact.value()),
             source: SourceDocument::from(fact.source()),
+            told_of: fact
+                .told_of()
+                .iter()
+                .map(|(variable, number)| (variable.to_string(), number.value()))
+                .collect(),
         }
     }
 }
 
 impl From<KindFactDocument> for KindFact {
     fn from(document: KindFactDocument) -> Self {
+        let told_of = document.told_of.iter();
+        let told_of =
+            told_of.map(|(variable, number)| (Variable::new(variable), Number::new(*number)));
+
         KindFact::new(
             Variable::new(&document.variable),
             Value::from(document.value),
             Source::from(document.source),
         )
+        .with_told_of(told_of.collect())
     }
 }
 
@@ -447,17 +475,38 @@ impl From<KnownDocument> for Known {
 #[derive(Serialize, Deserialize)]
 struct PartDocument {
     variable: String,
+    #[serde(default)]
+    name: Option<String>,
     weight: u32,
     known: Option<KnownDocument>,
     worth: Option<u32>,
+}
+
+// what speaks for an offer was a single text before it was a line for each thing
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum LinesDocument {
+    Lines(Vec<String>),
+    Text(Option<String>),
+}
+
+impl LinesDocument {
+    fn lines(self) -> Vec<String> {
+        match self {
+            LinesDocument::Lines(lines) => lines,
+            LinesDocument::Text(text) => text.into_iter().collect(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct AdvisedDocument {
     listing: u32,
     name: String,
-    speaks_for: String,
-    speaks_against: Option<String>,
+    speaks_for: LinesDocument,
+    speaks_against: LinesDocument,
+    #[serde(default)]
+    to_ask: Vec<String>,
     price: Option<MoneyDocument>,
     fair_price: Option<MoneyDocument>,
     loss_a_year: Option<MoneyDocument>,
@@ -474,6 +523,7 @@ impl From<&Advised> for AdvisedDocument {
         let place = offer.place();
         let parts = place.parts().iter().map(|part| PartDocument {
             variable: part.variable().to_string(),
+            name: Some(part.name().to_owned()),
             weight: part.weight(),
             known: part.known().map(KnownDocument::from),
             worth: part.worth().map(Score::value),
@@ -482,8 +532,9 @@ impl From<&Advised> for AdvisedDocument {
         Self {
             listing: offer.listing().value(),
             name: offer.name().to_owned(),
-            speaks_for: offer.speaks_for().to_owned(),
-            speaks_against: offer.speaks_against().map(str::to_owned),
+            speaks_for: LinesDocument::Lines(offer.speaks_for().to_vec()),
+            speaks_against: LinesDocument::Lines(offer.speaks_against().to_vec()),
+            to_ask: offer.to_ask().to_vec(),
             price: offer.price().map(MoneyDocument::from),
             fair_price: offer.fair_price().map(MoneyDocument::from),
             loss_a_year: offer.loss_a_year().map(MoneyDocument::from),
@@ -500,12 +551,12 @@ impl From<&Advised> for AdvisedDocument {
 impl From<AdvisedDocument> for Advised {
     fn from(document: AdvisedDocument) -> Self {
         let parts = document.parts.into_iter().map(|part| {
-            Part::restored(
-                Variable::new(&part.variable),
-                part.weight,
-                part.known.map(Known::from),
-                part.worth.map(Score::new),
-            )
+            let variable = Variable::new(&part.variable);
+            let name = part.name.unwrap_or_else(|| variable.words());
+            let known = part.known.map(Known::from);
+
+            Part::restored(variable, part.weight, known, part.worth.map(Score::new))
+                .with_name(&name)
         });
         let place = Place::restored(
             ListingNumber::new(document.listing),
@@ -517,8 +568,9 @@ impl From<AdvisedDocument> for Advised {
 
         Advised::restored(
             &document.name,
-            &document.speaks_for,
-            document.speaks_against.as_deref(),
+            document.speaks_for.lines(),
+            document.speaks_against.lines(),
+            document.to_ask,
             document.price.map(Money::from),
             document.fair_price.map(Money::from),
             document.loss_a_year.map(Money::from),

@@ -5,6 +5,7 @@ use shopper_domain::buying::check::{Checked, Correction};
 use shopper_domain::buying::condition::{Condition, Test};
 use shopper_domain::buying::criteria::{
     Comparison, Concern, Criteria, CriteriaError, Limit, PriceDriver, Scale, Score, SetAside, Wish,
+    YearlyCost,
 };
 use shopper_domain::buying::kind::{Kind, KindError, KindFact, KindName, Source};
 use shopper_domain::buying::offer::Currency;
@@ -26,6 +27,16 @@ pub enum PurchaseInError {
         "{0:?} has no scale: give nothing and full, the figures it is worth nothing and all at, or grades for its values"
     )]
     NoScale(String),
+    #[error(
+        "#{listing} is given {given} lines where {most} are read: keep the weightiest",
+        most = AdvisedIn::MOST_LINES
+    )]
+    ManyLines { listing: u32, given: usize },
+    #[error(
+        "{0:?} is too long for a line on a phone: say it in {most} characters or fewer, one thing a line",
+        most = AdvisedIn::LONGEST_LINE
+    )]
+    LongLine(String),
     #[error(transparent)]
     Criteria(#[from] CriteriaError),
     #[error(transparent)]
@@ -129,6 +140,7 @@ struct WishIn {
     nothing: Option<f64>,
     full: Option<f64>,
     grades: Option<Vec<GradeIn>>,
+    name: String,
     why: String,
 }
 
@@ -154,7 +166,8 @@ impl WishIn {
             self.weight,
             scale,
             &self.why,
-        ))
+        )
+        .with_name(&self.name))
     }
 }
 
@@ -163,6 +176,13 @@ impl WishIn {
 struct PriceDriverIn {
     variable: String,
     in_a_year: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct YearlyCostIn {
+    variable: String,
+    rises: f64,
 }
 
 #[derive(Deserialize)]
@@ -180,7 +200,7 @@ pub struct SetCriteriaIn {
     wishes: Vec<WishIn>,
     alike: Vec<String>,
     price_drivers: Vec<PriceDriverIn>,
-    yearly_costs: Vec<String>,
+    yearly_costs: Vec<YearlyCostIn>,
     held_years: f64,
     bar: Option<u32>,
     #[serde(default)]
@@ -236,9 +256,10 @@ impl SetCriteriaIn {
                                     "additionalProperties": false
                                 }
                             },
+                            "name": { "type": "string", "description": "What they would call it, in their language, in one to three words: \"quiet at night\". They read it beside its value." },
                             "why": { "type": "string", "description": "What of theirs it stands for, in their language: they read it." }
                         },
-                        "required": ["concern", "variable", "weight", "why"],
+                        "required": ["concern", "variable", "weight", "name", "why"],
                         "additionalProperties": false
                     }
                 },
@@ -253,7 +274,19 @@ impl SetCriteriaIn {
                         "additionalProperties": false
                     }
                 },
-                "yearly_costs": { "type": "array", "items": { "type": "string" }, "description": "The variables that say what having it costs in a year beside what it loses, in the same currency: \"fuel_a_year\". cost_a_year adds them up, for an offer that has all of them." },
+                "yearly_costs": {
+                    "type": "array",
+                    "description": "What having it costs in a year beside what it loses, in the same currency. cost_a_year adds them up, for an offer that has all of them.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "variable": { "type": "string", "description": "\"power_a_year\"." },
+                            "rises": { "type": "number", "description": "By how many percent it rises with each year of use. 0 for what stays the same however old it is. What wears costs more to repair and service each year: look up by how much. Each offer is then charged by its own age and use." }
+                        },
+                        "required": ["variable", "rises"],
+                        "additionalProperties": false
+                    }
+                },
                 "held_years": { "type": "number", "description": "How long they will keep it before they sell it on or replace it." },
                 "bar": { "type": "integer", "description": "The score from which an offer is good enough to advise, 70 unless there is a reason." },
                 "set_aside": {
@@ -294,6 +327,10 @@ impl SetCriteriaIn {
         });
         let comparison = Comparison::new(variables(&self.alike), drivers.collect());
 
+        let yearly_costs = self.yearly_costs.iter();
+        let yearly_costs = yearly_costs
+            .map(|cost| YearlyCost::new(Variable::new(&cost.variable), Number::new(cost.rises)));
+
         let set_aside = self.set_aside.iter();
         let set_aside =
             set_aside.map(|aside| SetAside::new(Variable::new(&aside.variable), &aside.why));
@@ -303,7 +340,7 @@ impl SetCriteriaIn {
             limits,
             wishes,
             comparison,
-            variables(&self.yearly_costs),
+            yearly_costs.collect(),
             Number::new(self.held_years),
             Score::new(self.bar.unwrap_or(Self::BAR)),
         )?;
@@ -314,9 +351,18 @@ impl SetCriteriaIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ToldOfIn {
+    variable: String,
+    value: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct KindFactIn {
     variable: String,
     value: ValueIn,
+    #[serde(default)]
+    told_of: Vec<ToldOfIn>,
     says: String,
     url: String,
 }
@@ -346,6 +392,16 @@ impl NoteKindIn {
                         "properties": {
                             "variable": { "type": "string" },
                             "value": ValueIn::schema(),
+                            "told_of": {
+                                "type": "array",
+                                "description": "For a yearly cost that rises with use, and needless otherwise: how used a one the figure is of, by the names of the price drivers, as an offer would say it. An average over many years is of the middle of them.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": { "variable": { "type": "string" }, "value": { "type": "number" } },
+                                    "required": ["variable", "value"],
+                                    "additionalProperties": false
+                                }
+                            },
                             "says": { "type": "string", "description": "What the page says of it, in its own words." },
                             "url": { "type": "string", "description": "The page, by the address you read it at." }
                         },
@@ -364,11 +420,16 @@ impl NoteKindIn {
         let covers =
             self.covers.iter().map(ConditionIn::conditions).collect::<Result<Vec<_>, _>>()?;
         let facts = self.facts.iter().map(|fact| {
+            let told_of = fact.told_of.iter();
+            let told_of =
+                told_of.map(|told| (Variable::new(&told.variable), Number::new(told.value)));
+
             KindFact::new(
                 Variable::new(&fact.variable),
                 fact.value.value(),
                 Source::new(&fact.says, &fact.url),
             )
+            .with_told_of(told_of.collect())
         });
 
         Ok(Kind::new(
@@ -514,18 +575,40 @@ impl RankOffersIn {
 struct AdvisedIn {
     listing: u32,
     name: String,
-    speaks_for: String,
-    speaks_against: Option<String>,
+    speaks_for: Vec<String>,
+    #[serde(default)]
+    speaks_against: Vec<String>,
+    #[serde(default)]
+    to_ask: Vec<String>,
 }
 
 impl AdvisedIn {
-    fn draft(&self) -> AdvisedDraft {
-        AdvisedDraft {
+    // each is read on a phone, a line at a time
+    const MOST_LINES: usize = 4;
+    const LONGEST_LINE: usize = 120;
+
+    fn draft(&self) -> Result<AdvisedDraft, PurchaseInError> {
+        for lines in [&self.speaks_for, &self.speaks_against, &self.to_ask] {
+            if lines.len() > Self::MOST_LINES {
+                return Err(PurchaseInError::ManyLines {
+                    listing: self.listing,
+                    given: lines.len(),
+                });
+            }
+
+            let long = lines.iter().find(|line| line.chars().count() > Self::LONGEST_LINE);
+            if let Some(line) = long {
+                return Err(PurchaseInError::LongLine(line.clone()));
+            }
+        }
+
+        Ok(AdvisedDraft {
             listing: ListingNumber::new(self.listing),
             name: self.name.clone(),
             speaks_for: self.speaks_for.clone(),
             speaks_against: self.speaks_against.clone(),
-        }
+            to_ask: self.to_ask.clone(),
+        })
     }
 }
 
@@ -547,9 +630,10 @@ impl AdviseIn {
                 "description": description,
                 "properties": {
                     "listing": { "type": "integer", "description": "The offer's number." },
-                    "name": { "type": "string", "description": "What it is, in a few words, as they would tell it apart." },
-                    "speaks_for": { "type": "string", "description": "Why it is the one, for them: a sentence." },
-                    "speaks_against": { "type": "string", "description": "What they give up with it, or have to find out before paying." }
+                    "name": { "type": "string", "description": "What it is, in two to five words, as they would tell it apart: no price, no place." },
+                    "speaks_for": { "type": "array", "items": { "type": "string" }, "description": "Why it is the one, for them, in their language: up to four lines, a reason each, the weightiest first, none past 120 characters. Its price, score and yearly cost are shown beside them." },
+                    "speaks_against": { "type": "array", "items": { "type": "string" }, "description": "What they give up with it, in the same way: a line each, four at most." },
+                    "to_ask": { "type": "array", "items": { "type": "string" }, "description": "What to ask its seller or see for themselves before paying, a line each, four at most, what decides it first. All that is open or in doubt of it belongs here." }
                 },
                 "required": ["listing", "name", "speaks_for"],
                 "additionalProperties": false
@@ -563,21 +647,21 @@ impl AdviseIn {
                 "lead": advised("The offer the ranking leads with, when it clears the bar."),
                 "runner_up": advised("The one after it, when it clears the bar too and there is none to ask about first."),
                 "nearest": advised("Only when nothing clears the bar: the offer that comes nearest."),
-                "ask_first": advised("The first that rank_offers says would lead, were its seller to say well of what its ad leaves out: speaks_for says what they gain with it, speaks_against what to ask its seller.")
+                "ask_first": advised("The first that rank_offers says would lead, were its seller to say well of what its ad leaves out: speaks_for says what they gain with it, to_ask what has to be answered well.")
             },
             "required": ["words"],
             "additionalProperties": false
         })
     }
 
-    pub fn draft(&self) -> AdviceDraft {
-        AdviceDraft {
+    pub fn draft(&self) -> Result<AdviceDraft, PurchaseInError> {
+        Ok(AdviceDraft {
             words: self.words.clone(),
-            lead: self.lead.as_ref().map(AdvisedIn::draft),
-            runner_up: self.runner_up.as_ref().map(AdvisedIn::draft),
-            nearest: self.nearest.as_ref().map(AdvisedIn::draft),
-            ask_first: self.ask_first.as_ref().map(AdvisedIn::draft),
-        }
+            lead: self.lead.as_ref().map(AdvisedIn::draft).transpose()?,
+            runner_up: self.runner_up.as_ref().map(AdvisedIn::draft).transpose()?,
+            nearest: self.nearest.as_ref().map(AdvisedIn::draft).transpose()?,
+            ask_first: self.ask_first.as_ref().map(AdvisedIn::draft).transpose()?,
+        })
     }
 }
 
@@ -706,12 +790,12 @@ mod tests {
                 { "condition": { "variable": "torn", "none_of": [true] }, "why": "to be sat on" }
             ],
             "wishes": [
-                { "concern": "cost", "variable": "price", "weight": 40, "nothing": 3000, "full": 1000, "why": "to spend less" },
-                { "concern": "fit", "variable": "fabric", "weight": 20, "grades": [{ "value": "linen", "score": 100 }, { "value": 2, "score": 10 }], "why": "it breathes" }
+                { "concern": "cost", "variable": "price", "weight": 40, "nothing": 3000, "full": 1000, "name": "price", "why": "to spend less" },
+                { "concern": "fit", "variable": "fabric", "weight": 20, "grades": [{ "value": "linen", "score": 100 }, { "value": 2, "score": 10 }], "name": "fabric", "why": "it breathes" }
             ],
             "alike": ["kind"],
             "price_drivers": [{ "variable": "age", "in_a_year": 1 }],
-            "yearly_costs": ["cleaning_a_year"],
+            "yearly_costs": [{ "variable": "cleaning_a_year", "rises": 10 }],
             "held_years": 2.5,
             "set_aside": [{ "variable": "noise_db", "why": "nobody measures it" }]
         }"#;
@@ -722,7 +806,7 @@ mod tests {
              (to be sat on)\nWishes:\n- price weighs 40 for cost: nothing at 3000, all at 1000 (to spend \
              less)\n- fabric weighs 20 for fit: linen 100, 2 10 (it breathes)\nTogether: harm 0%, failure 0%, fit 33%, \
              cost 67%, parting 0%, past 0%.\nA year with it costs: what it \
-             loses + cleaning_a_year.\nSet aside:\n- noise_db (nobody measures it)\nIt is good enough from 70 of 100, \
+             loses + cleaning_a_year (rises 10% a year of use).\nSet aside:\n- noise_db (nobody measures it)\nIt is good enough from 70 of 100, \
              and is kept for 2.5 years."
         );
 

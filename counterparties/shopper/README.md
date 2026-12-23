@@ -47,7 +47,9 @@ every offer found and again whenever either changes.
   next ones.
 - **Fair price** is worked out from the offers of a kind, by what moves the price among them, now and after the time it
   is kept; or it isn't, when they are too few to tell. What follows from it are `below_fair_percent`, `loss_a_year` and
-  `cost_a_year`. An offer 25% below its fair price is taken for a doubt, not for a bargain.
+  `cost_a_year`. What wears costs more to keep up each year: such a cost says by how much it rises, the fact it rests on
+  says how used a one it is told of, and each offer is charged by its own age and distance, halfway through the time it is
+  kept. A figure that doesn't say how used a one it is of is refused. An offer 25% below its fair price is taken for a doubt, not for a bargain.
 - **Ranking** holds every offer: a place with its score by part, or the limit that keeps it out. It names which wishes
   the lead rests on, which is what is worth asking the person.
 - **Prospects** say how far a ranking can be trusted. A kind nobody looked up scores low only for that, so each that
@@ -64,7 +66,7 @@ every offer found and again whenever either changes.
   the one to ask about first, as it would lead by its seller's word, or else the next in the ranking. An offer short of the
   bar only by one or two things its seller can say is advised on that condition. An advice waits until no omission and no
   contender is open; near the end of the task's time it goes out all the same, and says what was left open. The agent's
-  names for the offers are held to the ranking, and the figures are the shopper's own.
+  names for the offers are held to the ranking, what is open of an offer has to come with what to ask its seller, and the figures are the shopper's own.
 - **Seller's answers** are what the seller of one offer told the person, kept in the words they passed on, which must be in
   what the task was told. An answer stands over what the ad says, however often the offer is found again, and everything
   is ranked anew by it.
@@ -88,8 +90,8 @@ every offer found and again whenever either changes.
   that reports is done unless told more or watched.
 - **Searches** are listing searches and report orders. The log listener updates their sources and listings; a search
   closes when every source is done, and otherwise 3 min after the order for a source that never answered or keeps
-  failing, and 10 min for one still looking. Closing a search wakes its task with a notice of what each source brought and
-  which didn't finish. An offer that comes later is kept all the same. A stopped or reported task's
+  failing, and 10 min for one still looking. Closing a search wakes its task with a notice of what each source brought, how it said it would look and
+  what it can't tell, and which didn't finish. An offer that comes later is kept all the same. A stopped or reported task's
   open orders are canceled, retried until the broker confirms.
 - **Watching** turns each of a task's listing searches into a broker schedule: it looks now and again every cadence
   (hourly, every 6 or 12 hours, or daily) for 30 days by default, 1 to 90 when asked. A watch can be set on a reported
@@ -111,7 +113,12 @@ every offer found and again whenever either changes.
   claim, or a listing.
 - **One task for one purchase.** `start_task` for something to buy is refused while the person has another such task,
   until the chat agent tells that task instead or says it is yet another thing.
-- **Plain words.** Markdown in the chat agent's last words breaks a stop check and it rewrites them once.
+- **Laid out to be read at a glance.** The chat agent's words may have bold and points, which are drawn as Telegram draws
+  them; any other Markdown breaks a stop check, and it writes them once more. What speaks for and against an advised
+  offer, and what to ask, are lines, four of each at most and none past 120 characters. The shopper's own labels are in
+  the language of the advice, English or Russian; the score's parts and how the offer was chosen are folded under it.
+- **No advice without a word.** What the model writes before a tool call isn't an answer, so an answer that shows an
+  advice and says nothing is sent back for its words once.
 - **Nothing left hanging.** A task that ends a turn with nothing open and nothing reported is sent back once; if it
   fails again, its last words are reported for it.
 - **Limits.** A chat turn has 120 s and 20 tool calls. A task has 150 tool calls and an hour to each report, counted from

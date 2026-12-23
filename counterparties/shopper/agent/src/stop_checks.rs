@@ -1,66 +1,55 @@
-// what the chat agent's last words break in the harness's own rules, and why, from the words themselves
-pub fn chat_words(words: &str) -> Option<String> {
+use shopper_actions::agent::Said;
+use shopper_domain::answer::Showing;
+
+// what the chat agent's answer lacks or breaks in the harness's own rules, and why, from the answer itself
+pub fn chat_answer(said: &Said) -> Option<String> {
+    let is_advised = |showing: &Showing| match showing {
+        Showing::Advised(..) => true,
+        Showing::Listing(..) => false,
+    };
+
+    if said.words().trim().is_empty() && said.showings().iter().any(is_advised) {
+        return Some(
+            "you show what was advised and say nothing of it. What you wrote before a tool call never reached them: only \
+             what you write after your last one does. Tell them now what to take and why, without calling a tool."
+                .to_owned(),
+        );
+    }
+
+    chat_words(said.words())
+}
+
+fn chat_words(words: &str) -> Option<String> {
+    const LAID_OUT: &str = "A message is laid out with **bold** and with lines that start with \"- \", and with nothing \
+                            else of Markdown.";
+
     for (number, line) in words.lines().enumerate() {
         let number = number + 1;
         let trimmed = line.trim();
 
-        if trimmed.starts_with('#')
-            && trimmed.trim_start_matches('#').chars().next().is_none_or(char::is_whitespace)
-        {
-            return Some(format!(
-                "line {number} is a Markdown heading (\"{trimmed}\"). Write the message again in plain words, with no \
-                 Markdown: no bold, headings, lists or tables."
-            ));
-        }
+        let is_heading = trimmed.starts_with('#')
+            && trimmed.trim_start_matches('#').chars().next().is_none_or(char::is_whitespace);
+        let broken = match trimmed {
+            _ if is_heading => Some("a Markdown heading"),
+            line if line.starts_with("* ") || line.starts_with("+ ") => Some("a list item"),
+            line if line.contains("__") || line.matches("**").count() % 2 == 1 => Some("bold"),
+            line if line.contains('`') => Some("inline code"),
+            line if line.starts_with('>') => Some("a quote"),
+            _ => None,
+        };
 
-        if is_list_item(trimmed) {
+        if let Some(broken) = broken {
             return Some(format!(
-                "line {number} is a Markdown list item (\"{trimmed}\"). Write the message again in plain words, with \
-                 no Markdown: no bold, headings, lists or tables."
-            ));
-        }
-
-        if let Some(mark) = markdown_in_line(trimmed) {
-            return Some(format!(
-                "line {number} has Markdown in it ({mark}): \"{trimmed}\". Write the message again in plain words, \
-                 with no Markdown: no bold, headings, lists or tables."
+                "line {number} has {broken} written as it can't be shown: \"{trimmed}\". {LAID_OUT} Write the message \
+                 again."
             ));
         }
     }
 
     if has_table(words) {
-        return Some(
-            "the message is laid out as a Markdown table. Write it again in plain words: when you set things side by \
-             side, say it in sentences. No Markdown: no bold, headings, lists or tables."
-                .to_owned(),
-        );
-    }
-
-    None
-}
-
-fn is_list_item(trimmed: &str) -> bool {
-    if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
-        return true;
-    }
-
-    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-    if digits == 0 {
-        return false;
-    }
-    let rest = &trimmed[digits..];
-    rest.starts_with(". ") || rest.starts_with(") ")
-}
-
-fn markdown_in_line(line: &str) -> Option<&'static str> {
-    if line.contains("**") || line.contains("__") {
-        return Some("bold");
-    }
-    if line.contains('`') {
-        return Some("inline code");
-    }
-    if line.starts_with('>') {
-        return Some("a quote");
+        return Some(format!(
+            "the message has a Markdown table, which can't be shown. {LAID_OUT} Write the message again."
+        ));
     }
 
     None
@@ -81,21 +70,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plain_words_pass_and_markdown_names_the_line_and_what_is_wrong() {
-        let plain = "New from the dealer at 180,000 AED, as their site says today:\nhttps://example.com/han";
-        let bold = "It is **great**.";
+    fn bold_and_points_pass_and_other_markdown_names_the_line_and_what_is_wrong() {
+        let laid_out = "Take the **Han**, 180,000 AED:\n- 🔋 it goes 500 km\n- 🛡 five stars\n\nhttps://example.com/han";
+        let half_bold = "It is **great.";
         let heading = "Prices:\n# New cars";
-        let list = "Two to look at:\n- the Han\n- the Seal";
         let table = "Model | Price\n------|------\nHan | 180,000";
 
-        assert_eq!(chat_words(plain), None);
+        assert_eq!(chat_words(laid_out), None);
         assert_eq!(
-            chat_words(bold).unwrap(),
-            "line 1 has Markdown in it (bold): \"It is **great**.\". Write the message again in plain words, with \
-             no Markdown: no bold, headings, lists or tables."
+            chat_words(half_bold).unwrap(),
+            "line 1 has bold written as it can't be shown: \"It is **great.\". A message is laid out with **bold** and \
+             with lines that start with \"- \", and with nothing else of Markdown. Write the message again."
         );
-        assert!(chat_words(heading).unwrap().starts_with("line 2 is a Markdown heading"));
-        assert!(chat_words(list).unwrap().starts_with("line 2 is a Markdown list item"));
+        assert!(chat_words(heading).unwrap().starts_with("line 2 has a Markdown heading"));
         assert!(chat_words(table).unwrap().contains("Markdown table"));
     }
 }

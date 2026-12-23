@@ -50,6 +50,8 @@ pub struct Source {
     counterparty: CounterpartyId,
     title: String,
     state: SourceState,
+    // how it looks and what it can't tell, as it said when it took the order
+    says: Option<String>,
 }
 
 impl Source {
@@ -58,8 +60,25 @@ impl Source {
             counterparty,
             title: title.to_owned(),
             state,
+            says: None,
         }
     }
+
+    pub fn with_title(self, title: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            ..self
+        }
+    }
+
+    pub fn with_state(self, state: SourceState) -> Self {
+        Self { state, ..self }
+    }
+
+    pub fn with_says(self, says: Option<String>) -> Self {
+        Self { says, ..self }
+    }
+
     pub fn is_done(&self) -> bool {
         match self.state {
             SourceState::Done | SourceState::NotForThis { .. } => true,
@@ -74,6 +93,10 @@ impl Source {
     }
     pub fn state(&self) -> &SourceState {
         &self.state
+    }
+
+    pub fn says(&self) -> Option<&str> {
+        self.says.as_deref()
     }
 }
 
