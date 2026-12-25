@@ -88,6 +88,16 @@ troubles through maintenance. It runs from `counterparties/shopper/shopper.toml`
 the client `shopper` of `infra/clients.toml`, and keeps its SQLite file in its own volume
 ([counterparties/shopper/README.md](../counterparties/shopper/README.md) §8).
 
+## Compare two shoppers
+
+Two shoppers with different settings, such as their models, can answer the same people side by side. Give the second its
+own `counterparties/shopper/shopper-b.toml`, with its own `bot_token` and `client = "shopper-b"`, a client of that id in
+`infra/clients.toml`, and a `[[shopper]]` of its own in `coordinator/coordinator.toml`. Then restart the broker and the coordinator, and run:
+
+```
+docker compose -f infra/compose.yaml --profile compare up -d
+```
+
 ## Upgrade
 
 Pull the new code and run the start command again: compose rebuilds the images and replaces the containers.
