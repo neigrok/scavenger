@@ -12,30 +12,30 @@ use shopper_domain::people::Person;
 use crate::budget::Budget;
 use crate::recap;
 use crate::session_talk::SessionTalk;
-use crate::task_tools::TaskTools;
+use crate::toolset::{Toolset, TurnTools};
 
+// works tasks by whatever toolset it is given
 pub struct LlmTask<'a> {
     talk: SessionTalk,
-    tools: TaskTools<'a>,
+    toolset: &'a dyn Toolset,
 }
 
 impl<'a> LlmTask<'a> {
-    const INSTRUCTIONS: &'static str = include_str!("task.md");
     const MOST_TIME: Duration = Duration::from_secs(3600);
 
-    pub fn new(talk: Talk, tools: TaskTools<'a>, model: &str, effort: &str) -> Self {
+    pub fn new(talk: Talk, toolset: &'a dyn Toolset, model: &str, effort: &str) -> Self {
         let talk = SessionTalk::new(
             talk,
             Self::MOST_TIME,
-            Self::INSTRUCTIONS,
-            &tools.skill_index(),
-            tools.tools(),
-            tools.server_tools(),
+            toolset.instructions(),
+            &toolset.skill_index(),
+            toolset.tools(),
+            toolset.server_tools(),
             model,
             effort,
         );
 
-        Self { talk, tools }
+        Self { talk, toolset }
     }
 }
 
@@ -56,8 +56,8 @@ impl TaskAgent for LlmTask<'_> {
     ) -> Result<Said, TurnFailure> {
         let messages =
             restored(turn.entries()).map_err(|error| AgentError::new(&error.to_string()))?;
-        let budget = Budget::new(turn.task(), &messages);
-        let toolbox = self.tools.for_turn(turn.task().id(), budget, turn.now());
+        let budget = Budget::new(turn.task(), &messages, self.toolset.most_calls());
+        let toolbox = TurnTools::new(self.toolset, turn.task().id(), budget, turn.now());
 
         let (_, words) = self.talk.take(messages, &toolbox, journal, self.talk.until()).await?;
 
@@ -99,8 +99,9 @@ mod tests {
     use super::*;
     use crate::llm_checker::LlmChecker;
     use crate::llm_critic::LlmCritic;
+    use crate::ranking_tools::RankingTools;
     use crate::skills::Skills;
-    use crate::task_tools::{TaskBackend, TaskTools};
+    use crate::work_tools::TaskBackend;
 
     struct Scripted {
         replies: Mutex<VecDeque<Result<Reply, LlmError>>>,
@@ -228,16 +229,16 @@ mod tests {
         let nothing_left_out = Answers(r#"{"omissions":[]}"#);
         let checker = LlmChecker::new(&one_doubt);
         let critic = LlmCritic::new(&nothing_left_out);
-        let tools = TaskTools::new(TaskBackend {
+        let backend = TaskBackend {
             tables: store.tables(),
             batches: &store,
             broker: &broker,
-            checker: &checker,
-            critic: &critic,
             skills,
-            sessions: shopper_actions::sessions::SessionTables::new(&store, &store, &store, &store),
-        });
-        let agent = LlmTask::new(talk, tools, "claude-opus-5-6", "medium");
+        };
+        let sessions =
+            shopper_actions::sessions::SessionTables::new(&store, &store, &store, &store);
+        let tools = RankingTools::new(backend, sessions, &checker, &critic);
+        let agent = LlmTask::new(talk, &tools, "claude-opus-5-6", "medium");
         let turn = TaskTurn::new(&task, &session, &entries, datetime!(2026-12-22 10:00 UTC));
 
         let said = agent.answer(&turn, &NullJournal).await.unwrap();

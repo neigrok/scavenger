@@ -46,7 +46,7 @@ impl From<ValueDocument> for Value {
 }
 
 #[derive(Serialize, Deserialize)]
-struct MoneyDocument {
+pub struct MoneyDocument {
     amount: f64,
     currency: String,
 }

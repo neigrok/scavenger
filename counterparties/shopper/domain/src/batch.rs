@@ -3,6 +3,7 @@ use crate::buying::check::Check;
 use crate::buying::kind::Kind;
 use crate::buying::purchase::Purchase;
 use crate::buying::seller_answer::SellerAnswer;
+use crate::choosing::choice::Choice;
 use crate::entry::Entry;
 use crate::listing::Listing;
 use crate::memory::Fact;
@@ -38,6 +39,8 @@ pub enum Write {
     Listing(Listing),
     NewPurchase(Purchase),
     ChangedPurchase(Purchase),
+    NewChoice(Choice),
+    ChangedChoice(Choice),
     NewKind(Kind),
     ChangedKind(Kind),
     Check(Check),

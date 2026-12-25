@@ -2,6 +2,7 @@ pub mod agent;
 pub mod answers;
 pub mod buttons;
 pub mod chat;
+pub mod choosing;
 pub mod findings;
 pub mod live;
 pub mod log;

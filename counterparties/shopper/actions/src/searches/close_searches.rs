@@ -99,12 +99,8 @@ impl<'a> CloseSearches<'a> {
                 )
             }
             Sought::Listings { name: sought, .. } => {
-                let found = self.tables.listings.count_by_order(search.order()).await?;
-                let found = found
-                    .into_iter()
-                    .map(|(counterparty, count)| (search.order(), counterparty, count))
-                    .collect::<Vec<_>>();
-                let coverage = Coverage::new(std::slice::from_ref(search), &found);
+                let listings = self.tables.listings.by_task(task.id()).await?;
+                let coverage = Coverage::new(std::slice::from_ref(search), &listings);
                 let looked = search.sources().iter().filter_map(|source| {
                     Some(format!("\n{}: \"{}\"", source.title(), source.says()?))
                 });

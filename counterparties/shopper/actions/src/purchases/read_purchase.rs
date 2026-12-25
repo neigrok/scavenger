@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use shopper_domain::buying::dossier::Dossier;
 use shopper_domain::buying::prospects::Prospects;
 use shopper_domain::buying::purchase::{Purchase, Undecided};
@@ -79,18 +77,8 @@ impl<'a> ReadPurchase<'a> {
         let seller_answers = bought.seller_answers.by_task(task).await?;
         let searches = self.tables.searches.by_task(task).await?;
 
-        let mut found = HashMap::new();
-        for listing in &listings {
-            let source = (listing.place().order(), listing.counterparty().clone());
-            *found.entry(source).or_default() += 1;
-        }
-        let found = found
-            .into_iter()
-            .map(|((order, counterparty), count)| (order, counterparty, count))
-            .collect::<Vec<_>>();
-
         let dossiers = purchase.dossiers(&listings, &kinds, &checks, &seller_answers);
-        let coverage = Coverage::new(&searches, &found);
+        let coverage = Coverage::new(&searches, &listings);
 
         Ok(PurchaseReading {
             purchase,

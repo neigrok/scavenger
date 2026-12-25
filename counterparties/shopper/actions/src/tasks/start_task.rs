@@ -1,5 +1,6 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::purchase::Purchase;
+use shopper_domain::choosing::choice::Choice;
 use shopper_domain::message::MessageId;
 use shopper_domain::notice::NewNotice;
 use shopper_domain::people::Person;
@@ -9,6 +10,7 @@ use time::OffsetDateTime;
 
 use crate::repositories::{Batches, StoreError};
 use crate::tasks::TaskTables;
+use crate::tasks::task_agent::Buyer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartTaskError {
@@ -34,24 +36,50 @@ pub enum Aim {
     Buy { apart_from: Vec<TaskId> },
 }
 
+// one task, or one for each way of buying while they are compared
 #[derive(Debug)]
 pub enum Started {
-    New(Task),
-    Before(Task),
+    New(Vec<Task>),
+    Before(Vec<Task>),
+}
+
+// who buys what is asked for now, and the edition of each agent there is
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Buyers {
+    buying: Vec<Buyer>,
+    ranking_edition: String,
+    choosing_edition: String,
+}
+
+impl Buyers {
+    pub fn new(buying: Vec<Buyer>, ranking_edition: &str, choosing_edition: &str) -> Self {
+        Self {
+            buying,
+            ranking_edition: ranking_edition.to_owned(),
+            choosing_edition: choosing_edition.to_owned(),
+        }
+    }
+
+    fn edition(&self, buyer: Option<Buyer>) -> &str {
+        match buyer {
+            None | Some(Buyer::Ranking) => &self.ranking_edition,
+            Some(Buyer::Choosing) => &self.choosing_edition,
+        }
+    }
 }
 
 pub struct StartTask<'a> {
     tables: TaskTables<'a>,
     batches: &'a dyn Batches,
-    edition: String,
+    buyers: &'a Buyers,
 }
 
 impl<'a> StartTask<'a> {
-    pub fn new(tables: TaskTables<'a>, batches: &'a dyn Batches, edition: &str) -> Self {
+    pub fn new(tables: TaskTables<'a>, batches: &'a dyn Batches, buyers: &'a Buyers) -> Self {
         Self {
             tables,
             batches,
-            edition: edition.to_owned(),
+            buyers,
         }
     }
 
@@ -76,40 +104,62 @@ impl<'a> StartTask<'a> {
             return Err(StartTaskError::BlankBrief);
         }
 
-        let id = super::task_id(chat, call_id);
-        if let Some(before) = self.tables.tasks.find(id).await? {
+        let buyers = match aim {
+            Aim::FindOut => vec![None],
+            Aim::Buy { .. } => self.buyers.buying.iter().copied().map(Some).collect(),
+        };
+        let ids = (0..buyers.len()).map(|index| match index {
+            0 => super::task_id(chat, call_id),
+            beside => super::task_id(chat, &format!("{call_id}/{beside}")),
+        });
+        let ids = ids.collect::<Vec<_>>();
+
+        let mut before = Vec::new();
+        for id in &ids {
+            before.extend(self.tables.tasks.find(*id).await?);
+        }
+        if !before.is_empty() {
             return Ok(Started::Before(before));
         }
 
-        let is_bought = match aim {
-            Aim::FindOut => false,
+        match aim {
+            Aim::FindOut => {}
             Aim::Buy { apart_from } => {
                 let mut buying = self.buying(person).await?;
                 if !buying.iter().all(|task| apart_from.contains(&task.id())) {
                     buying.retain(|task| !apart_from.contains(&task.id()));
                     return Err(StartTaskError::BuyingAlready(buying));
                 }
-
-                true
             }
-        };
+        }
 
-        let task = Task::new(id, person.telegram(), title, brief, asked).asked_at(now);
-        let session =
-            Session::new_task(SessionId::task(id.uuid()), person.telegram(), &self.edition);
-        let notice = NewNotice::new(session.id(), brief, true, now);
         let mut batch = Batch::new();
-        batch.write(Write::NewTask(task.clone()));
-        batch.write(Write::NewSession(session));
-        batch.write(Write::Notice(notice));
-        if is_bought {
-            batch.write(Write::NewPurchase(Purchase::new(id)));
+        let mut started = Vec::new();
+        for ((id, buyer), letter) in ids.iter().zip(&buyers).zip('A'..) {
+            let title = match buyers.len() {
+                1 => title.to_owned(),
+                _ => format!("{letter} · {title}"),
+            };
+            let task = Task::new(*id, person.telegram(), &title, brief, asked).asked_at(now);
+            let edition = self.buyers.edition(*buyer);
+            let session = Session::new_task(SessionId::task(id.uuid()), person.telegram(), edition);
+            let notice = NewNotice::new(session.id(), brief, true, now);
+
+            batch.write(Write::NewTask(task.clone()));
+            batch.write(Write::NewSession(session));
+            batch.write(Write::Notice(notice));
+            match buyer {
+                None => {}
+                Some(Buyer::Ranking) => batch.write(Write::NewPurchase(Purchase::new(*id))),
+                Some(Buyer::Choosing) => batch.write(Write::NewChoice(Choice::new(*id))),
+            }
+            started.push(task);
         }
         self.batches
             .commit(&batch)
             .await
             .map_err(|error| StoreError::new("start a task", &error.to_string()))?;
-        Ok(Started::New(task))
+        Ok(Started::New(started))
     }
 
     // what they are still after: a task that advised once is told what was wrong with it, and advises anew
@@ -117,7 +167,7 @@ impl<'a> StartTask<'a> {
         let mut buying = Vec::new();
 
         for task in self.tables.tasks.of_person(person.telegram(), true).await? {
-            let is_bought = self.tables.bought.purchases.find(task.id()).await?.is_some();
+            let is_bought = self.tables.bought.buyer(task.id()).await?.is_some();
             if is_bought && !task.state().is_over() {
                 buying.push(task);
             }
@@ -146,7 +196,8 @@ mod tests {
         let john = Person::new("John Doe", TelegramId::new(100));
         let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
         let now = datetime!(2026-12-22 10:00 UTC);
-        let start = StartTask::new(store.tables(), &store, "edition");
+        let buyers = Buyers::new(vec![Buyer::Ranking], "edition", "other edition");
+        let start = StartTask::new(store.tables(), &store, &buyers);
         let chat = SessionId::chat(john.telegram());
 
         let aim = Aim::Buy {
@@ -180,9 +231,9 @@ mod tests {
             .unwrap();
 
         let task = match (first, again) {
-            (Started::New(task), Started::Before(before)) => {
-                assert_eq!(task.id(), before.id());
-                task
+            (Started::New(mut started), Started::Before(before)) => {
+                assert_eq!(started, before);
+                started.remove(0)
             }
             other => panic!("{other:?}"),
         };
@@ -206,7 +257,8 @@ mod tests {
         let john = Person::new("John Doe", TelegramId::new(100));
         let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
         let now = datetime!(2026-12-22 10:00 UTC);
-        let start = StartTask::new(store.tables(), &store, "edition");
+        let buyers = Buyers::new(vec![Buyer::Ranking], "edition", "other edition");
+        let start = StartTask::new(store.tables(), &store, &buyers);
         let chat = SessionId::chat(john.telegram());
         let buying = |apart_from: Vec<TaskId>| Aim::Buy { apart_from };
 
@@ -223,9 +275,10 @@ mod tests {
             )
             .await
             .unwrap();
-        let Started::New(car) = car else {
+        let Started::New(cars) = car else {
             panic!("the car's task was started before");
         };
+        let car = &cars[0];
         let refused = start
             .run(
                 chat,
@@ -278,5 +331,45 @@ mod tests {
                 car.id()
             ))
         );
+    }
+
+    #[tokio::test]
+    async fn ways_of_buying_that_are_compared_get_a_task_each_and_count_as_one_thing_bought() {
+        let store = FakeErrands::new();
+        let tables = store.tables();
+        let john = Person::new("John Doe", TelegramId::new(100));
+        let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
+        let now = datetime!(2026-12-22 10:00 UTC);
+        let buyers = Buyers::new(vec![Buyer::Ranking, Buyer::Choosing], "ranks", "chooses");
+        let start = StartTask::new(tables, &store, &buyers);
+        let chat = SessionId::chat(john.telegram());
+        let aim = Aim::Buy {
+            apart_from: Vec::new(),
+        };
+
+        let started =
+            start.run(chat, "1", &john, asked, "A sofa", "Grey", &aim, now).await.unwrap();
+        let again = start.run(chat, "1", &john, asked, "A sofa", "Grey", &aim, now).await.unwrap();
+        let another = start.run(chat, "2", &john, asked, "A sofa", "Red", &aim, now).await;
+
+        let (Started::New(tasks), Started::Before(before)) = (started, again) else {
+            panic!("the first call starts them, and the second finds them");
+        };
+        assert_eq!(tasks, before);
+        let mut worked = Vec::new();
+        for task in &tasks {
+            let session = SessionId::task(task.id().uuid());
+            let session = SessionRepository::find(&store, session).await.unwrap().unwrap();
+            let buyer = tables.bought.buyer(task.id()).await.unwrap();
+            worked.push((task.title(), session.edition().to_owned(), buyer));
+        }
+        assert_eq!(
+            worked,
+            [
+                ("A · A sofa", "ranks".to_owned(), Some(Buyer::Ranking)),
+                ("B · A sofa", "chooses".to_owned(), Some(Buyer::Choosing)),
+            ]
+        );
+        assert!(matches!(another, Err(StartTaskError::BuyingAlready(buying)) if buying.len() == 2));
     }
 }

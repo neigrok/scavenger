@@ -1,5 +1,4 @@
 use shopper_domain::answer::Showing;
-use shopper_domain::buying::advice::Advice;
 use shopper_domain::listing::ListingNumber;
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::TaskId;
@@ -44,13 +43,13 @@ impl<'a> ShowOffers<'a> {
         }
 
         let reports = self.tables.reports.by_task(id).await?;
-        let advice = reports.iter().rev().find_map(|report| report.body().advice());
-        let offers = advice.map(Advice::offers).filter(|offers| !offers.is_empty());
-        let Some(offers) = offers else {
+        let mut told = reports.iter().rev().filter(|report| report.body().words().is_none());
+        let offers = told.next().map(|report| report.body().advised()).unwrap_or_default();
+        if offers.is_empty() {
             return Err(ShowError::NoAdvice(id));
-        };
+        }
 
-        Ok(offers.iter().map(|offer| Showing::Advised(id, offer.listing())).collect())
+        Ok(offers.into_iter().map(|offer| Showing::Advised(id, offer)).collect())
     }
 
     pub async fn listings(

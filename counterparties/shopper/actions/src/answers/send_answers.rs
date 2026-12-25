@@ -1,6 +1,7 @@
 use counterparty::placing::port::Broker;
 use shopper_domain::answer::{Answer, Delivery, Showing};
 use shopper_domain::people::Person;
+use shopper_domain::task_report::TaskReport;
 use tracing::warn;
 
 use crate::chat::{Chat, ChatError};
@@ -127,13 +128,13 @@ impl<'a> SendAnswers<'a> {
         let shown = match showing {
             Showing::Advised(..) => {
                 let reports = self.tables.reports.by_task(id).await?;
-                let mut advices = reports.iter().rev().filter_map(|report| report.body().advice());
-                let Some(advice) = advices.find(|advice| advice.offer(number).is_some()) else {
+                let mut bodies = reports.iter().rev().map(TaskReport::body);
+                let Some(body) = bodies.find(|body| body.advised().contains(&number)) else {
                     warn!(task = %id, listing = number.value(), "an offer to show was never advised");
                     return Ok(());
                 };
 
-                self.chat.show_advised(&task, advice, &listing, photo.as_ref()).await
+                self.chat.show_advised(&task, body, &listing, photo.as_ref()).await
             }
             Showing::Listing(..) => {
                 self.chat.show_task_listing(&task, &listing, photo.as_ref()).await

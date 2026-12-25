@@ -22,6 +22,10 @@ llm_key = "sk-ant-..."
 # [task]
 # model = "claude-opus-5-6"
 # effort = "medium"
+# Who chooses what is bought: "ranking" has the agent write criteria and look up facts, and a ranking of all offers
+# choose; "choosing" has one agent query the offers and choose by its own judgement; "both" starts each purchase
+# twice, as A and B, to compare them, and costs both.
+# buyer = "ranking"
 
 # The broker, and the clients file whose `shopper` owner the shopper is. BROKER_URL and BROKER_CLIENTS stand
 # over them in a container.

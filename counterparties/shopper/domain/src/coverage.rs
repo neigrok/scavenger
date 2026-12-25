@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::search::{CounterpartyId, OrderId, SourceState};
+use crate::listing::Listing;
+use crate::search::{CounterpartyId, SourceState};
 use crate::task_search::{Sought, TaskSearch};
 
 // how far one source looked, over every search it was asked
@@ -46,7 +47,7 @@ pub struct Coverage {
 }
 
 impl Coverage {
-    pub fn new(searches: &[TaskSearch], found: &[(OrderId, CounterpartyId, usize)]) -> Self {
+    pub fn new(searches: &[TaskSearch], found: &[Listing]) -> Self {
         let mut sources = BTreeMap::<&CounterpartyId, SourceCoverage>::new();
 
         for search in searches {
@@ -63,8 +64,9 @@ impl Coverage {
                     SourceState::Looking => Some("still looking".to_owned()),
                     SourceState::Failing { reason } => Some(reason.clone()),
                 };
-                let brought = found.iter().filter(|(order, counterparty, _)| {
-                    *order == search.order() && counterparty == source.counterparty()
+                let brought = found.iter().filter(|listing| {
+                    listing.place().order() == search.order()
+                        && listing.counterparty() == source.counterparty()
                 });
 
                 let covered =
@@ -73,7 +75,7 @@ impl Coverage {
                         found: 0,
                         unfinished: None,
                     });
-                covered.found += brought.map(|(_, _, count)| count).sum::<usize>();
+                covered.found += brought.count();
                 covered.unfinished = covered.unfinished.take().or(unfinished);
             }
         }

@@ -9,7 +9,7 @@ use shopper_actions::sessions::SessionTables;
 use shopper_actions::tasks::read_task::TaskReading;
 use shopper_actions::tasks::report::ReportTask;
 use shopper_actions::tasks::take_turn::{TakeTaskTurn, TaskTurnOutcome};
-use shopper_actions::tasks::task_agent::{TaskAgent, TaskTurn};
+use shopper_actions::tasks::task_agent::{TaskAgent, TaskAgents, TaskTurn};
 use shopper_actions::tasks::tell_task::TellTask;
 use shopper_domain::batch::Write;
 use shopper_domain::entry::Entry;
@@ -38,7 +38,7 @@ async fn take_turn(seeded: &Seeded, agent: &dyn TaskAgent) -> TaskTurnOutcome {
         stores.tables(),
         &database.people(),
         &database.batches(),
-        agent,
+        TaskAgents::new(agent, agent),
     )
     .run(seeded.task.id(), datetime!(2026-01-01 10:00 UTC))
     .await

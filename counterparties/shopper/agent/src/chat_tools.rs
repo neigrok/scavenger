@@ -12,7 +12,7 @@ use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::list_tasks::ListTasks;
 use shopper_actions::tasks::read_task::ReadTask;
 use shopper_actions::tasks::show_offers::{ShowError, ShowOffers};
-use shopper_actions::tasks::start_task::{StartTask, Started};
+use shopper_actions::tasks::start_task::{Buyers, StartTask, Started};
 use shopper_actions::tasks::stop_task::StopTask;
 use shopper_actions::tasks::tell_task::TellTask;
 use shopper_actions::tasks::watch_task::WatchTask;
@@ -36,7 +36,7 @@ pub struct ChatBackend<'a> {
     pub sessions: &'a dyn SessionRepository,
     pub tasks: TaskTables<'a>,
     pub skills: Arc<Skills>,
-    pub task_edition: String,
+    pub buyers: Buyers,
     pub broker: &'a dyn Broker,
 }
 
@@ -44,7 +44,7 @@ pub struct ChatTools<'a> {
     batches: &'a dyn Batches,
     sessions: &'a dyn SessionRepository,
     tasks: TaskTables<'a>,
-    task_edition: String,
+    buyers: Buyers,
     skills: Arc<Skills>,
     broker: &'a dyn Broker,
     tools: Vec<Tool>,
@@ -58,7 +58,7 @@ impl<'a> ChatTools<'a> {
             sessions,
             tasks,
             skills,
-            task_edition,
+            buyers,
             broker,
         } = backend;
         let tools = vec![
@@ -132,7 +132,7 @@ impl<'a> ChatTools<'a> {
             batches,
             sessions,
             tasks,
-            task_edition,
+            buyers,
             skills,
             broker,
             tools,
@@ -251,30 +251,37 @@ impl ChatTurnTools<'_> {
             }
             "start_task" => {
                 let start = serde_json::from_str::<StartTaskIn>(input)?;
-                let started =
-                    StartTask::new(self.chat.tasks, self.chat.batches, &self.chat.task_edition)
-                        .run(
-                            self.session,
-                            call.id(),
-                            self.person,
-                            self.asked,
-                            start.title(),
-                            start.brief(),
-                            &start.aim(),
-                            self.now,
-                        )
-                        .await
-                        .map_err(|error| ToolError::Task(error.to_string()))?;
+                let started = StartTask::new(self.chat.tasks, self.chat.batches, &self.chat.buyers)
+                    .run(
+                        self.session,
+                        call.id(),
+                        self.person,
+                        self.asked,
+                        start.title(),
+                        start.brief(),
+                        &start.aim(),
+                        self.now,
+                    )
+                    .await
+                    .map_err(|error| ToolError::Task(error.to_string()))?;
+                let named = |task: &Task| format!("{} \"{}\"", task.id(), task.title());
                 match started {
-                    Started::New(task) => Ok(format!(
-                        "Started task {} \"{}\". Its live message appears under their message.",
-                        task.id(),
-                        task.title()
-                    )),
-                    Started::Before(task) => Ok(format!(
-                        "Nothing new was started: this turn was cut off and is taken again, and it had started task {} \"{}\" already. If you meant another, call start_task again.",
-                        task.id(),
-                        task.title()
+                    Started::New(tasks) => Ok(match tasks.as_slice() {
+                        [task] => format!(
+                            "Started task {}. Its live message appears under their message.",
+                            named(task)
+                        ),
+                        tasks => format!(
+                            "Started the same thing in {} ways, so that they can compare them: {}. Each has a live \
+                             message under theirs.",
+                            tasks.len(),
+                            tasks.iter().map(named).collect::<Vec<_>>().join(" and ")
+                        ),
+                    }),
+                    Started::Before(tasks) => Ok(format!(
+                        "Nothing new was started: this turn was cut off and is taken again, and it had started {} \
+                         already. If you meant another, call start_task again.",
+                        tasks.iter().map(named).collect::<Vec<_>>().join(" and ")
                     )),
                 }
             }

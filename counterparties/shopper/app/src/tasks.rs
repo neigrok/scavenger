@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use counterparty::placing::port::Broker;
 use shopper_actions::chat::{Chat, ChatError};
+use shopper_actions::choosing::offer_queries::OfferQueries;
 use shopper_actions::live::paint_tasks::{PaintError, PaintTasks};
 use shopper_actions::log::follow_tasks::{FollowTasks, FollowTasksError};
 use shopper_actions::repositories::{
@@ -15,7 +16,7 @@ use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::due::DueTasks;
 use shopper_actions::tasks::end_watches::EndWatches;
 use shopper_actions::tasks::take_turn::{TakeTaskTurn, TaskTurnOutcome};
-use shopper_actions::tasks::task_agent::TaskAgent;
+use shopper_actions::tasks::task_agent::TaskAgents;
 use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
@@ -36,7 +37,8 @@ pub struct TaskScheduler<'a> {
     pub live_messages: &'a dyn TaskLiveMessageRepository,
     pub batches: &'a dyn Batches,
     pub chat: &'a dyn Chat,
-    pub agent: &'a dyn TaskAgent,
+    pub queries: &'a dyn OfferQueries,
+    pub agents: TaskAgents<'a>,
 }
 
 impl<'a> TaskScheduler<'a> {
@@ -70,7 +72,7 @@ impl<'a> TaskScheduler<'a> {
 
     pub async fn close(&self, bell: &Bell<'_>) -> Result<(), Error> {
         let close = CloseSearches::new(self.tables, self.people, self.batches);
-        let wake = WakeWatches::new(self.tables, self.people, self.batches);
+        let wake = WakeWatches::new(self.tables, self.queries, self.people, self.batches);
         let end = EndWatches::new(self.tables, self.batches);
         while !bell.is_stopping() {
             if let Err(error) = close.run(bell.now()).await {
@@ -143,7 +145,7 @@ impl<'a> TaskScheduler<'a> {
             self.tables,
             self.people,
             self.batches,
-            self.agent,
+            self.agents,
         );
         while !bell.is_stopping() {
             let candidates = match due.run().await {

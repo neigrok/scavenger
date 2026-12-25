@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 
 use crate::answers::AnswerStore;
 use crate::checks::CheckStore;
+use crate::choices::ChoiceStore;
 use crate::entries::EntryStore;
 use crate::facts::FactStore;
 use crate::kinds::KindStore;
@@ -73,6 +74,10 @@ impl Batches for BatchStore {
                 }
                 Write::ChangedPurchase(purchase) => {
                     PurchaseStore::replace(&mut transaction, purchase).await?
+                }
+                Write::NewChoice(choice) => ChoiceStore::insert(&mut transaction, choice).await?,
+                Write::ChangedChoice(choice) => {
+                    ChoiceStore::replace(&mut transaction, choice).await?
                 }
                 Write::NewKind(kind) => KindStore::insert(&mut transaction, kind).await?,
                 Write::ChangedKind(kind) => KindStore::replace(&mut transaction, kind).await?,

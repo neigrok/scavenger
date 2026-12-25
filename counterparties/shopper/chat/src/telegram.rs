@@ -3,18 +3,18 @@ use std::time::Duration;
 use async_trait::async_trait;
 use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId, TaskLive};
 use shopper_domain::answer::Reaction;
-use shopper_domain::buying::advice::Advice;
 use shopper_domain::listing::Listing;
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
+use shopper_domain::task_report::ReportBody;
 use telegram_bot::bot::{Bot, BotError};
 use telegram_bot::ids::{ChatId, MessageId as BotMessageId, PressId as BotPressId, UpdateId};
 use telegram_bot::messages::Text;
 use telegram_bot::updates::{ChatKind, Event};
 use tracing::warn;
 
-use crate::pages::{advised_page, pressed_button, task_listing_page, task_page, words_page};
+use crate::pages::{pressed_button, task_listing_page, task_page, told_page, words_page};
 
 pub struct TelegramInbox {
     bot: Bot,
@@ -216,19 +216,18 @@ impl Chat for TelegramChat {
     async fn show_advised(
         &self,
         task: &Task,
-        advice: &Advice,
+        body: &ReportBody,
         listing: &Listing,
         photo: Option<&Photo>,
     ) -> Result<TaskShowing, ChatError> {
         let doing = "show an advised offer";
-        let Some(offer) = advice.offer(listing.number()) else {
+        let Some(page) = told_page(body, listing, photo) else {
             return Err(ChatError::Refused {
                 doing: doing.to_owned(),
                 reason: format!("listing #{} wasn't advised", listing.number().value()),
             });
         };
 
-        let page = advised_page(advice, offer, listing, photo);
         let sent = self
             .bot
             .send_page(ChatId::new(task.person().value()), &page)

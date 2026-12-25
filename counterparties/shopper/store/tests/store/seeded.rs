@@ -10,6 +10,7 @@ use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId};
 use shopper_store::Database;
 use shopper_store::checks::CheckStore;
+use shopper_store::choices::ChoiceStore;
 use shopper_store::kinds::KindStore;
 use shopper_store::listings::ListingStore;
 use shopper_store::purchases::PurchaseStore;
@@ -30,6 +31,7 @@ pub struct TaskStores {
     pub reports: TaskReportStore,
     pub schedules: WatchScheduleStore,
     pub purchases: PurchaseStore,
+    pub choices: ChoiceStore,
     pub kinds: KindStore,
     pub checks: CheckStore,
     pub seller_answers: SellerAnswerStore,
@@ -44,6 +46,7 @@ impl TaskStores {
             reports: database.task_reports(),
             schedules: database.watch_schedules(),
             purchases: database.purchases(),
+            choices: database.choices(),
             kinds: database.kinds(),
             checks: database.checks(),
             seller_answers: database.seller_answers(),
@@ -59,6 +62,7 @@ impl TaskStores {
             &self.schedules,
             PurchaseTables::new(
                 &self.purchases,
+                &self.choices,
                 &self.kinds,
                 &self.checks,
                 &self.seller_answers,

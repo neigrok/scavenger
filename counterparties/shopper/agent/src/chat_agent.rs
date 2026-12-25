@@ -105,6 +105,8 @@ mod tests {
     use shopper_actions::repositories::Batches;
     use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
     use shopper_actions::sessions::journal::recorded;
+    use shopper_actions::tasks::start_task::Buyers;
+    use shopper_actions::tasks::task_agent::Buyer;
     use shopper_actions::testing::FakeErrands;
     use shopper_domain::answer::{Reaction, Showing};
     use shopper_domain::batch::{Batch, Write};
@@ -232,7 +234,7 @@ mod tests {
             sessions: store,
             tasks: store.tables(),
             skills,
-            task_edition: "task-edition".to_owned(),
+            buyers: Buyers::new(vec![Buyer::Ranking], "task-edition", "other-edition"),
             broker,
         };
         let agent = LlmChat::new(talk, backend, "claude-opus-5-6", "low");
@@ -610,7 +612,7 @@ mod tests {
             sessions: &store,
             tasks: store.tables(),
             skills,
-            task_edition: "task-edition".to_owned(),
+            buyers: Buyers::new(vec![Buyer::Ranking], "task-edition", "other-edition"),
             broker,
         };
         let other = LlmChat::new(

@@ -17,7 +17,7 @@ use crate::sessions::journal::SessionWriter;
 use super::TaskTables;
 use super::read_task::ReadTask;
 use super::report::{ReportError, ReportTask};
-use super::task_agent::{TaskAgent, TaskTurn};
+use super::task_agent::{TaskAgent, TaskAgents, TaskTurn};
 
 // how a task stands once its turn is over
 #[derive(Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub struct TakeTaskTurn<'a> {
     tables: TaskTables<'a>,
     people: &'a dyn PersonRepository,
     batches: &'a dyn Batches,
-    agent: &'a dyn TaskAgent,
+    agents: TaskAgents<'a>,
 }
 
 impl<'a> TakeTaskTurn<'a> {
@@ -50,14 +50,14 @@ impl<'a> TakeTaskTurn<'a> {
         tables: TaskTables<'a>,
         people: &'a dyn PersonRepository,
         batches: &'a dyn Batches,
-        agent: &'a dyn TaskAgent,
+        agents: TaskAgents<'a>,
     ) -> Self {
         Self {
             sessions,
             tables,
             people,
             batches,
-            agent,
+            agents,
         }
     }
 
@@ -76,9 +76,11 @@ impl<'a> TakeTaskTurn<'a> {
             return Ok(TaskTurnOutcome::Idle);
         };
 
+        let agent = self.agents.working_for(self.tables.bought.buyer(id).await?);
         let chapter = match session.state() {
             SessionState::Idle => {
-                let Some(claimed) = self.claim(&person, task, session, now).await? else {
+                let claimed = self.claim(agent, &person, task, session, now).await?;
+                let Some(claimed) = claimed else {
                     return Ok(TaskTurnOutcome::Idle);
                 };
                 claimed
@@ -95,7 +97,7 @@ impl<'a> TakeTaskTurn<'a> {
             };
             let session = writer.session().await;
             let turn = TaskTurn::new(&task, &session, &entries, now);
-            let said = match self.agent.answer(&turn, &writer).await {
+            let said = match agent.answer(&turn, &writer).await {
                 Ok(said) => said,
                 Err(TurnFailure::Model(error)) => {
                     return self.give_up(&writer, &person, id, &error, now).await;
@@ -147,6 +149,7 @@ impl<'a> TakeTaskTurn<'a> {
     // claims an idle session with a waking notice: all it was told, and how things stand, open the turn
     async fn claim(
         &self,
+        agent: &dyn TaskAgent,
         person: &Person,
         task: Task,
         session: Session,
@@ -161,14 +164,14 @@ impl<'a> TakeTaskTurn<'a> {
         };
 
         let chapter = Chapter::load(self.sessions, session).await?;
-        let chapter = if chapter.goes_on(self.agent.edition()) {
+        let chapter = if chapter.goes_on(agent.edition()) {
             chapter
         } else {
             let Some(reading) = ReadTask::new(self.tables).run(task.id()).await? else {
                 return Ok(None);
             };
-            let recap = self.agent.recap(person, &reading, chapter.entries());
-            chapter.followed_by(self.agent.edition(), &recap)?
+            let recap = agent.recap(person, &reading, chapter.entries());
+            chapter.followed_by(agent.edition(), &recap)?
         };
 
         let told = notices.iter().map(Notice::text).collect::<Vec<_>>().join("\n\n");
@@ -427,10 +430,16 @@ mod tests {
         };
         let tables = store.tables();
         let sessions = SessionTables::new(&store, &store, &store, &store);
-        let outcome = TakeTaskTurn::new(sessions, tables, &store, &store, &agent)
-            .run(task.id(), datetime!(2026-12-22 10:00 UTC))
-            .await
-            .unwrap();
+        let outcome = TakeTaskTurn::new(
+            sessions,
+            tables,
+            &store,
+            &store,
+            TaskAgents::new(&agent, &agent),
+        )
+        .run(task.id(), datetime!(2026-12-22 10:00 UTC))
+        .await
+        .unwrap();
 
         assert!(matches!(outcome, TaskTurnOutcome::Reported));
         assert_eq!(agent.seen.lock().unwrap().len(), 2);

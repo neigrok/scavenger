@@ -3,12 +3,14 @@ use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::{CommitError, StoreError, TaskReportRepository};
 use shopper_domain::buying::advice::Advice;
 use shopper_domain::buying::criteria::CriteriaError;
+use shopper_domain::choosing::pick::Pick;
 use shopper_domain::task::TaskId;
 use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::buying_documents::AdviceDocument;
+use crate::choosing_documents::PickDocument;
 
 pub struct TaskReportStore {
     pool: SqlitePool,
@@ -44,6 +46,7 @@ impl TaskReportStore {
 enum ReportBodyDocument {
     Words(String),
     Advice(Box<AdviceDocument>),
+    Pick(PickDocument),
 }
 
 impl From<&ReportBody> for ReportBodyDocument {
@@ -53,6 +56,7 @@ impl From<&ReportBody> for ReportBodyDocument {
             ReportBody::Advice(advice) => {
                 Self::Advice(Box::new(AdviceDocument::from(advice.as_ref())))
             }
+            ReportBody::Pick(pick) => Self::Pick(PickDocument::from(pick)),
         }
     }
 }
@@ -66,6 +70,7 @@ impl TryFrom<ReportBodyDocument> for ReportBody {
             ReportBodyDocument::Advice(advice) => {
                 Ok(ReportBody::Advice(Box::new(Advice::try_from(*advice)?)))
             }
+            ReportBodyDocument::Pick(pick) => Ok(ReportBody::Pick(Pick::from(pick))),
         }
     }
 }

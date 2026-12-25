@@ -2,6 +2,8 @@ pub mod answers;
 pub mod batches;
 pub mod buying_documents;
 pub mod checks;
+pub mod choices;
+pub mod choosing_documents;
 pub mod cursor;
 pub mod documents;
 pub mod entries;
@@ -10,6 +12,7 @@ pub mod kinds;
 pub mod listings;
 pub mod messages;
 pub mod notices;
+pub mod offer_sheets;
 pub mod people;
 pub mod purchases;
 pub mod seller_answers;
@@ -33,6 +36,7 @@ use std::time::Duration;
 use crate::answers::AnswerStore;
 use crate::batches::BatchStore;
 use crate::checks::CheckStore;
+use crate::choices::ChoiceStore;
 use crate::cursor::CursorStore;
 use crate::entries::EntryStore;
 use crate::facts::FactStore;
@@ -95,6 +99,10 @@ impl Database {
 
     pub fn answers(&self) -> AnswerStore {
         AnswerStore::new(self.pool.clone())
+    }
+
+    pub fn choices(&self) -> ChoiceStore {
+        ChoiceStore::new(self.pool.clone())
     }
 
     pub fn purchases(&self) -> PurchaseStore {

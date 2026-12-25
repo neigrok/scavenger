@@ -1,6 +1,7 @@
 pub mod answer;
 pub mod batch;
 pub mod buying;
+pub mod choosing;
 pub mod coverage;
 pub mod entry;
 pub mod listing;

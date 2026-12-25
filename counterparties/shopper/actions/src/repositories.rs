@@ -6,6 +6,7 @@ use shopper_domain::buying::check::Check;
 use shopper_domain::buying::kind::{Kind, KindName};
 use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::buying::seller_answer::SellerAnswer;
+use shopper_domain::choosing::choice::Choice;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
@@ -145,6 +146,11 @@ pub trait PurchaseRepository: Send + Sync {
     async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError>;
 }
 
+#[async_trait]
+pub trait ChoiceRepository: Send + Sync {
+    async fn find(&self, task: TaskId) -> Result<Option<Choice>, StoreError>;
+}
+
 // kinds are looked up once for everybody: they belong to no task
 #[async_trait]
 pub trait KindRepository: Send + Sync {
@@ -200,6 +206,8 @@ pub enum CommitError {
     OutdatedWatch(WatchId),
     #[error("the purchase of task {0} was changed by someone else since it was read")]
     OutdatedPurchase(TaskId),
+    #[error("the choice of task {0} was changed by someone else since it was read")]
+    OutdatedChoice(TaskId),
     #[error("what is known of a {} was changed by someone else since it was read", .0.as_str())]
     OutdatedKind(KindName),
     #[error("message {} is kept already", .0.number().value())]
@@ -218,6 +226,7 @@ impl CommitError {
             | CommitError::OutdatedSearch(_)
             | CommitError::OutdatedWatch(_)
             | CommitError::OutdatedPurchase(_)
+            | CommitError::OutdatedChoice(_)
             | CommitError::OutdatedKind(_) => true,
             CommitError::KeptMessage(_) | CommitError::Store(_) => false,
         }

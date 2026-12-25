@@ -4,6 +4,7 @@ use clap::Parser;
 use clients::clients_file::ClientsFile;
 use reqwest::Url;
 use serde::Deserialize;
+use shopper_actions::tasks::task_agent::Buyer;
 use shopper_domain::people::{People, Person, TelegramId};
 use telegram_bot::bot::Bot;
 
@@ -37,7 +38,7 @@ struct ConfigFile {
     #[serde(default)]
     chat: AgentIn,
     #[serde(default)]
-    task: AgentIn,
+    task: TaskIn,
     #[serde(default)]
     person: Vec<PersonIn>,
 }
@@ -47,6 +48,24 @@ struct ConfigFile {
 struct AgentIn {
     model: Option<String>,
     effort: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct TaskIn {
+    model: Option<String>,
+    effort: Option<String>,
+    #[serde(default)]
+    buyer: BuyerIn,
+}
+
+#[derive(Clone, Copy, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum BuyerIn {
+    #[default]
+    Ranking,
+    Choosing,
+    Both,
 }
 
 #[derive(Deserialize)]
@@ -184,6 +203,15 @@ impl Settings {
 
     pub fn task_effort(&self) -> String {
         self.file.task.effort.clone().unwrap_or_else(|| "medium".to_owned())
+    }
+
+    // who buys what is asked for from now on. A task goes on with whoever began it
+    pub fn buyers(&self) -> Vec<Buyer> {
+        match self.file.task.buyer {
+            BuyerIn::Ranking => vec![Buyer::Ranking],
+            BuyerIn::Choosing => vec![Buyer::Choosing],
+            BuyerIn::Both => vec![Buyer::Ranking, Buyer::Choosing],
+        }
     }
 
     // the skills live beside the config: a page each, its first line a description

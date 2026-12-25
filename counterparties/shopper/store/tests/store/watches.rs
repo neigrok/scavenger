@@ -4,6 +4,7 @@ use shopper_domain::batch::Write;
 use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::watch::WatchCadence;
+use shopper_store::offer_sheets::OfferSheets;
 use time::Duration;
 use time::macros::datetime;
 use uuid::Uuid;
@@ -40,6 +41,7 @@ async fn a_watching_task_is_due_once_new_listings_wake_it_or_its_person_tells_it
     let stores = TaskStores::new(&woken.database);
     WakeWatches::new(
         stores.tables(),
+        &OfferSheets::new(std::time::Duration::from_secs(5)),
         &woken.database.people(),
         &woken.database.batches(),
     )

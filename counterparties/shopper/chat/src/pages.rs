@@ -5,9 +5,11 @@ use shopper_domain::buying::advice::{Advice, Advised, Verdict};
 use shopper_domain::buying::criteria::{Concern, Score};
 use shopper_domain::buying::dossier::{Known, Origin};
 use shopper_domain::buying::value::Variable;
+use shopper_domain::choosing::pick::{Pick, Picked, Role};
 use shopper_domain::listing::{Listing, ListingNumber, Mark};
 use shopper_domain::search::SourceState;
 use shopper_domain::task::{PlanMark, Task as ShopperTask, TaskState};
+use shopper_domain::task_report::ReportBody;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use telegram_bot::messages::Button as BotButton;
 use telegram_bot::pages::{Block, Checklist, Page, Span, Task};
@@ -196,9 +198,80 @@ fn points(heading: &str, lines: &[String]) -> Vec<Block> {
     ]
 }
 
+// the card of an offer a report tells of, however it was chosen, or nothing when it tells of no such offer
+pub fn told_page(body: &ReportBody, listing: &Listing, photo: Option<&Photo>) -> Option<Page> {
+    match body {
+        ReportBody::Words(_) => None,
+        ReportBody::Advice(advice) => {
+            advice.offer(listing.number()).map(|offer| advised_page(advice, offer, listing, photo))
+        }
+        ReportBody::Pick(pick) => {
+            pick.offer(listing.number()).map(|offer| picked_page(pick, offer, listing, photo))
+        }
+    }
+}
+
+// an offer an agent chose by its own judgement, which has no score to unfold
+fn picked_page(pick: &Pick, offer: &Picked, listing: &Listing, photo: Option<&Photo>) -> Page {
+    let phrases = Phrases::beside(pick.words());
+    let is_last = pick.offers().last().is_some_and(|last| last.listing() == offer.listing());
+
+    let role = match offer.role() {
+        Role::Take => format!("🏆 {}", phrases.take),
+        Role::Nearest => format!("🔎 {}", phrases.nearest),
+        Role::Next => format!("🥈 {}", phrases.next),
+        Role::AskFirst => format!("💬 {}", phrases.ask_first),
+    };
+    let heading = Block::Heading(format!("{role}: {}", offer.name()));
+    let price = offer.price().map(|price| phrases.money(price));
+    let price = Block::Paragraph(vec![
+        Span::Plain("💰 ".to_owned()),
+        Span::Bold(price.unwrap_or_else(|| phrases.no_price.to_owned())),
+    ]);
+    let usual_price = offer.usual_price().map(|usual| {
+        let usual = phrases.money(&usual);
+        Block::plain(&format!("⚖️ {} {usual}", phrases.such_ask))
+    });
+    let cost_a_year = offer.cost_a_year().map(|cost| {
+        let cost = phrases.money(&cost);
+        Block::plain(&format!("📉 {} {cost}", phrases.a_year))
+    });
+
+    let seen = Block::plain(&format!("👀 {}: {}", phrases.seen, pick.seen()));
+    let unfinished = (!pick.unfinished().is_empty()).then(|| {
+        let unfinished = pick.unfinished().join(", ");
+        Block::plain(&format!("⏳ {}: {unfinished}", phrases.unfinished))
+    });
+    let chosen_from = is_last.then(|| Block::Fold {
+        summary: format!("🔎 {}", phrases.how_chosen),
+        blocks: [Some(seen), unfinished].into_iter().flatten().collect(),
+    });
+    let watch = is_last.then(|| {
+        let watch = BotButton::press(phrases.watch, &button_data(Button::Watch));
+        Block::Buttons(vec![watch])
+    });
+
+    photo
+        .map(photo_block)
+        .into_iter()
+        .chain([heading, price])
+        .chain(usual_price)
+        .chain(cost_a_year)
+        .chain(points(&format!("✅ {}", phrases.pros), offer.speaks_for()))
+        .chain(points(
+            &format!("⚠️ {}", phrases.cons),
+            offer.speaks_against(),
+        ))
+        .chain(points(&format!("❓ {}", phrases.to_ask), offer.to_ask()))
+        .chain(chosen_from)
+        .chain([Block::Buttons(listing_buttons(listing, phrases))])
+        .chain(watch)
+        .fold(Page::new(), Page::with_block)
+}
+
 // an offer as it was advised, to be read at a glance: what it is and asks, why it, what it costs its person and what to ask
 // first. What its score is made of, whose word that is and how it was chosen are folded under it
-pub fn advised_page(
+fn advised_page(
     advice: &Advice,
     offer: &Advised,
     listing: &Listing,
@@ -664,6 +737,58 @@ mod tests {
                 "  - удобство: подойдёт любой",
                 "[Открыть] [👍] [👎]",
                 "[🔔 Следить, не появится ли лучше]",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_picked_offer_is_laid_out_like_any_other_with_no_score_and_only_the_last_may_be_watched() {
+        let shop = CounterpartyId::new("big-shop");
+        let listing = |number: u32| {
+            let found = FindingPlace::new(OrderId::new(uuid::Uuid::nil()), u64::from(number));
+            let item = ItemId::found(&shop, None, found);
+            let task = TaskId::new(uuid::Uuid::nil());
+
+            Listing::new(
+                task,
+                ListingNumber::new(number),
+                item,
+                shop.clone(),
+                found,
+                "Sofa",
+                None,
+            )
+        };
+        let aed = Money::new(Number::new(27000.0), Currency::new("AED"));
+        let take = Picked::new(ListingNumber::new(1), Role::Take, "Sofa Alpha")
+            .priced(Some(aed))
+            .estimated_at(Some(Number::new(30000.0)), Some(Number::new(1200.0)))
+            .argued(vec!["It lasts".to_owned()], Vec::new(), Vec::new());
+        let ask = Picked::new(ListingNumber::new(2), Role::AskFirst, "Sofa Beta").argued(
+            Vec::new(),
+            vec!["It is worn".to_owned()],
+            vec!["What it smells of".to_owned()],
+        );
+        let pick = Pick::new(
+            "Take the Alpha",
+            vec![take, ask],
+            100,
+            vec!["Big shop".to_owned()],
+        );
+        let body = ReportBody::Pick(pick);
+
+        let pages = [1, 2, 3].map(|number| told_page(&body, &listing(number), None));
+
+        let pages = pages.map(|page| page.map(|page| lines(page.blocks())).unwrap_or_default());
+        assert_eq!(
+            pages.map(|page| page.join("\n")),
+            [
+                "# 🏆 Take it: Sofa Alpha\n💰 **27,000 AED**\n⚖️ Such offers ask 30,000 AED\n📉 A year with it 1,200 AED\n\
+                 **✅ Why this one**\n- It lasts\n[👍] [👎]",
+                "# 💬 Ask about it first: Sofa Beta\n💰 **no price given**\n**⚠️ What you give up**\n- It is worn\n\
+                 **❓ Ask before paying**\n- What it smells of\n> 🔎 How it was chosen\n  👀 Offers looked at: 100\n  \
+                 ⏳ Not looked through to the end: Big shop\n[👍] [👎]\n[🔔 Watch for a better one]",
+                "",
             ]
         );
     }

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use counterparty::placing::http_broker::{HttpBroker, Token};
 use counterparty::placing::ids::ClientId;
@@ -20,16 +21,20 @@ use shopper_actions::sessions::SessionTables;
 use shopper_actions::sessions::chat_agent::ChatAgent;
 use shopper_actions::sessions::take_turn::TakeTurn;
 use shopper_actions::tasks::TaskTables;
-use shopper_actions::tasks::task_agent::TaskAgent;
+use shopper_actions::tasks::start_task::Buyers;
+use shopper_actions::tasks::task_agent::{TaskAgent, TaskAgents};
 use shopper_agent::chat_agent::LlmChat;
 use shopper_agent::chat_tools::ChatBackend;
+use shopper_agent::choosing_tools::ChoosingTools;
 use shopper_agent::llm_checker::LlmChecker;
 use shopper_agent::llm_critic::LlmCritic;
+use shopper_agent::ranking_tools::RankingTools;
 use shopper_agent::skills::Skills;
 use shopper_agent::task_agent::LlmTask;
-use shopper_agent::task_tools::{TaskBackend, TaskTools};
+use shopper_agent::work_tools::TaskBackend;
 use shopper_chat::telegram::{TelegramChat, TelegramInbox};
 use shopper_store::Database;
+use shopper_store::offer_sheets::OfferSheets;
 use telegram_bot::bot::Bot;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
@@ -49,6 +54,7 @@ const FALLBACK: &str = "claude-sonnet-5-6";
 const MOST_CALLS: usize = 20;
 const TASK_MOST_CALLS: usize = 60;
 const TASK_WORKERS: usize = 4;
+const LONGEST_QUERY: Duration = Duration::from_secs(5);
 // an ad is read against what is known of it: there is little to think over, and several are read at a time
 const CHECK_EFFORT: &str = "low";
 // a need left out costs the whole purchase, and takes more thought to see than what an ad says
@@ -88,6 +94,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let task_showings = database.task_showings();
     let schedules = database.watch_schedules();
     let purchases = database.purchases();
+    let choices = database.choices();
     let kinds = database.kinds();
     let checks = database.checks();
     let seller_answers = database.seller_answers();
@@ -112,7 +119,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let inbox = TelegramInbox::new(Bot::new(&token), account);
     let chat = TelegramChat::new(Bot::new(&token), account);
 
-    let bought = PurchaseTables::new(&purchases, &kinds, &checks, &seller_answers);
+    let bought = PurchaseTables::new(&purchases, &choices, &kinds, &checks, &seller_answers);
     let tables = TaskTables::new(
         &tasks,
         &searches,
@@ -137,27 +144,28 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         TASK_TOKENS,
     ));
     let critic = LlmCritic::new(&criticising_model);
-    let task_talk = Talk::new(
-        Box::new(Claude::new(Config::new(
-            &llm_key,
-            &task_model,
-            FALLBACK,
-            &task_effort,
-            TASK_TOKENS,
-        ))),
-        TASK_MOST_CALLS,
-    );
-    let task_tools = TaskTools::new(TaskBackend {
+    let task_talk = || {
+        let model = Config::new(&llm_key, &task_model, FALLBACK, &task_effort, TASK_TOKENS);
+
+        Talk::new(Box::new(Claude::new(model)), TASK_MOST_CALLS)
+    };
+    let backend = TaskBackend {
         tables,
         batches: &batches,
         broker: &broker,
-        checker: &checker,
-        critic: &critic,
         skills: Arc::clone(&skills),
-        sessions: SessionTables::new(&sessions, &entries, &notices, &facts),
-    });
-    let task_agent = LlmTask::new(task_talk, task_tools, &task_model, &task_effort);
-    let task_edition = task_agent.edition().to_owned();
+    };
+    let session_tables = SessionTables::new(&sessions, &entries, &notices, &facts);
+    let queries = OfferSheets::new(LONGEST_QUERY);
+    let ranking_tools = RankingTools::new(backend.clone(), session_tables, &checker, &critic);
+    let ranking_agent = LlmTask::new(task_talk(), &ranking_tools, &task_model, &task_effort);
+    let choosing_tools = ChoosingTools::new(backend, &queries);
+    let choosing_agent = LlmTask::new(task_talk(), &choosing_tools, &task_model, &task_effort);
+    let buyers = Buyers::new(
+        settings.buyers(),
+        ranking_agent.edition(),
+        choosing_agent.edition(),
+    );
 
     let chat_talk = Talk::new(
         Box::new(Claude::new(Config::new(
@@ -174,7 +182,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         sessions: &sessions,
         tasks: tables,
         skills: Arc::clone(&skills),
-        task_edition,
+        buyers,
         broker: &broker,
     };
     let chat_agent = LlmChat::new(chat_talk, chat_backend, &chat_model, &chat_effort);
@@ -199,7 +207,6 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let ask_waiting = AskAboutWaiting::new(&people, &owner);
     let (said_by_operator, said) = mpsc::channel(16);
     let (admitted, admissions) = mpsc::channel(16);
-    let session_tables = SessionTables::new(&sessions, &entries, &notices, &facts);
     let take_turn = TakeTurn::new(
         session_tables,
         tables,
@@ -223,7 +230,8 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         live_messages: &task_live_messages,
         batches: &batches,
         chat: &chat,
-        agent: &task_agent,
+        queries: &queries,
+        agents: TaskAgents::new(&ranking_agent, &choosing_agent),
     };
     let running = Arc::new(Mutex::new(HashSet::new()));
 

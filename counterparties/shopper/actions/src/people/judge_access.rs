@@ -58,6 +58,7 @@ impl<'a> JudgeAccess<'a> {
                     | CommitError::OutdatedSearch(_)
                     | CommitError::OutdatedWatch(_)
                     | CommitError::OutdatedPurchase(_)
+                    | CommitError::OutdatedChoice(_)
                     | CommitError::OutdatedKind(_)
                     | CommitError::KeptMessage(_),
                 ) => {

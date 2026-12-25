@@ -17,9 +17,14 @@ It places orders and never takes them, so it never registers.
           sessions · chapters · facts · tools
 ```
 
+There are two ways to choose, side by side while they are compared: a [ranking](#how-a-purchase-is-decided) the domain
+works out from what an agent finds out, and [one agent](#how-one-agent-chooses) that queries the offers and chooses by its
+own judgement. `[task] buyer` says which works what is asked for next; with `both`, a purchase is started twice, as A
+(ranking) and B (choosing), each with its own searches, live message and advice.
+
 ## How a purchase is decided
 
-The agent never picks an offer. It writes down two things, criteria and facts, and the domain works out the rest, over
+With `buyer = "ranking"`, the agent never picks an offer. It writes down two things, criteria and facts, and the domain works out the rest, over
 every offer found and again whenever either changes.
 
 ```
@@ -74,6 +79,31 @@ every offer found and again whenever either changes.
   is ranked anew by it.
 - **What they say against an offer** changes the criteria or a fact, and everything is ranked anew.
 
+## How one agent chooses
+
+With `buyer = "choosing"`, one agent holds the whole purchase in its head, and code only gives it the means.
+
+```
+ offers, as their counterparties tell them ─► one table ◄── queries ──┐
+ ads in front, read whole ────────────────────────────────────────────┼─► agent ─► pick
+ the web ─────────────────────────────────────────────────────────────┘
+```
+
+- **Sheet**: every offer found as one table, `offers`: a column for its number, title, source, address, price and
+  currency, and one for each thing the ads say of themselves. An ad that doesn't say leaves its cell empty.
+- **Queries** are the agent's own SQL over that table, one `SELECT` each, run on a copy in memory that holds nothing
+  else, for five seconds at most. It gets forty rows back, so counting and comparing are the query's work.
+- **Pick**: one offer to take, or the nearest to one, and at most one beside it: to ask about first, or the next best.
+  The agent argues it and estimates what such offers ask and what a year costs; the price is the ad's own.
+- **Choice** is what is kept of it between turns: which ads were read whole, and the query that is to wake it.
+- **What code still holds it to**: an offer is picked only when its ad was read whole; the first is one to take or the
+  nearest, and the one beside it is not; lines are short; the waking query runs and selects numbers.
+- **Watching** costs no model until something matches: the query is asked again after each look, and the agent is woken
+  only by what it finds and didn't before.
+
+It has no criteria, kinds, checks or score, so two runs over the same offers may choose differently, and nothing but its
+own words says why.
+
 ## How it works
 
 - **One loop.** Each session is one agent's transcript and notices. A turn claims the session, appends notices and how
@@ -123,7 +153,8 @@ every offer found and again whenever either changes.
   advice and says nothing is sent back for its words once.
 - **Nothing left hanging.** A task that ends a turn with nothing open and nothing reported is sent back once; if it
   fails again, its last words are reported for it.
-- **Limits.** A chat turn has 120 s and 20 tool calls. A task has 150 tool calls and an hour to each report, counted from
+- **Limits.** A chat turn has 120 s and 20 tool calls. A task has 150 tool calls, or 40 when one agent chooses, and an
+  hour to each report, counted from
   when it was asked or told more; it is told when either is nearly over, and after it only `plan` and the reports run. A
   watching task owes no report, and has 150 calls a turn. One turn of a task has an hour and 60 tool calls. A task
   failing three turns in a row is marked failed and its person's chat hears of it.
@@ -139,6 +170,8 @@ every offer found and again whenever either changes.
 - **Search**: one order at the broker: listings, or a report on what owners and testers say.
 - **Listing**: one thing on offer a task found, numbered within the task; its **offer** is what it says in typed values.
 - **Purchase**: what a task that buys decides by: its criteria.
+- **Choice**: what is kept of a purchase one agent chooses in: the ads it read whole, and the query that wakes it.
+- **Pick**: what that agent tells its person to buy.
 - **Variable**: what is measured or said of an offer, by one name wherever it comes from.
 - **Dossier**: all that is known of one offer, and whose word each thing is.
 - **Concern**: one of six questions every purchase has to answer.
@@ -153,9 +186,12 @@ every offer found and again whenever either changes.
 **Chat agent:** `web_search`, `web_fetch`, `start_task`, `tell_task`, `stop_task`, `watch_task`, `list_tasks`,
 `read_task`, `show_advice`, `show_listings`, `react`, `remember`, `forget`, `read_skill`.
 
-**Task agent:** `web_search`, `web_fetch`, `plan`, `search_listings`, `read_variables`, `read_offers`, `read_offer`,
-`set_criteria`, `note_kind`, `rank_offers`, `check_finalists`, `advise`, `ask_around`, `read_reports`, `report`,
-`read_skill`.
+**Every task agent:** `web_search`, `web_fetch`, `plan`, `search_listings`, `report`, `read_skill`.
+
+**For a ranking:** `read_variables`, `read_offers`, `read_offer`, `set_criteria`, `note_kind`, `rank_offers`,
+`check_finalists`, `advise`, `ask_around`, `read_reports`.
+
+**For one agent's choice:** `read_columns`, `query_offers`, `read_ads`, `advise`.
 
 ## Data
 
@@ -171,9 +207,10 @@ Its own SQLite file, `data/shopper.db`:
 | `watch_schedules` | a watched listing search: its cadence, broker schedule state and current run |
 | `listings` | a task's things found, numbered within the task, with their offers and the person's mark |
 | `purchases` | what decides a buying task's purchase, version |
+| `choices` | the ads one choosing agent read whole, and the query that wakes it with what it finds already, version |
 | `kinds` | what was looked up of a model, trim or generation: which offers it covers, facts with sources, version |
 | `checks` | what came of reading a listing whole, as it was delivered then |
-| `reports` | a task's reports, words or advice as JSON |
+| `reports` | a task's reports: words, an advice or a pick, as JSON |
 | `facts` | each person's noted facts |
 | `answers` | what a person is told: words, a reaction, listings still to show, and whether it went out |
 | `people`, `messages`, `live_messages`, `showings`, `cursor` | access and Telegram delivery, live task messages, shown listings, broker log position |
@@ -190,6 +227,7 @@ tables were dropped.
 | `bot_token` | its own bot's token from @BotFather |
 | `llm_key` | the model key |
 | `[chat]` / `[task]` | optional `model` and `effort`; defaults are Opus 5.6 at low effort for chat and medium for tasks |
+| `[task] buyer` | who chooses: `ranking` (the default), `choosing`, or `both` to compare them at the cost of both. A task goes on with whoever began it |
 | `broker` · `clients` · `client` | the broker, clients file and the shopper's client entry |
 | `database` | its SQLite file; `SHOPPER_DATABASE` overrides it |
 | `[[person]]` | `name`, `telegram`: let in at every start; anyone else who writes waits for the owner's answer in the maintenance bot, and each start asks again about whoever still waits |
@@ -208,15 +246,16 @@ counterparties/shopper/
   domain/    messages, answers, people; sessions, entries, notices; tasks and plans; searches, sources,
              coverage, listings, reports; facts; pure
              buying/  offers, kinds, checks and dossiers; criteria, fair prices, ranking, advice
+             choosing/  the sheet of offers, an agent's choice and its pick
   domain/tests/replay/  a purchase of a car played over 1,412 real ads, held to what a careful human search chose
   actions/   one file per action: messages/hear; sessions/take_turn, chapter and journal; tasks/*; searches/*; purchases/*;
-             watches/*; memory/*;
+             choosing/*; watches/*; memory/*;
              log/follow_tasks; answers/send_answers; buttons/press_button; live/paint_tasks; people/*
-  agent/     chat.md and task.md; session_talk, chat_agent, task_agent; chat_tools, task_tools, budget; wire,
-             purchase_wire; llm_checker and checker.md; text; recap; stop_checks; skills
+  agent/     chat.md, ranking.md and choosing.md; session_talk, chat_agent, task_agent; chat_tools, work_tools, toolset,
+             budget; ranking_tools and purchase_wire; choosing_tools and choosing_wire; wire; llm_checker and checker.md; text; recap; stop_checks; skills
   skills/    one page per skill  (cars-in-the-uae, choosing-what-to-buy, judging-a-listing,
              things-for-babies, prices)
-  store/     SQLite repositories, the batch that commits them together, and migrations
+  store/     SQLite repositories, the batch that commits them together, offer_sheets (queries), and migrations
   chat/      Telegram: inbox, pages, advice and listings messages
   app/       config, wiring, and the loops: listen, chat turns, task pool, log follow, close/cancel, paint
 ```

@@ -6,11 +6,15 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::{Answer, AnswerId, Reaction};
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::buying::advice::Advice;
+use shopper_domain::buying::advice::Advised;
 use shopper_domain::buying::check::Check;
 use shopper_domain::buying::kind::{Kind, KindName};
 use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::buying::seller_answer::SellerAnswer;
+use shopper_domain::buying::value::Value;
+use shopper_domain::choosing::choice::Choice;
+use shopper_domain::choosing::pick::Picked;
+use shopper_domain::choosing::sheet::Sheet;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
 use shopper_domain::memory::Fact;
@@ -20,13 +24,14 @@ use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId, SessionState};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing, TaskState};
-use shopper_domain::task_report::{ReportNumber, TaskReport};
+use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::{WatchId, WatchSchedule, WatchState};
 use time::OffsetDateTime;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::chat::{Chat, ChatError, GroupId, Photo, PressId, TaskLive};
+use crate::choosing::offer_queries::{OfferQueries, QueryError};
 use crate::owner::{Owner, OwnerError};
 use crate::purchases::PurchaseTables;
 use crate::repositories::*;
@@ -35,6 +40,7 @@ use crate::tasks::TaskTables;
 #[derive(Default)]
 struct Kept {
     purchases: Vec<Purchase>,
+    choices: Vec<Choice>,
     kinds: Vec<Kind>,
     checks: Vec<Check>,
     seller_answers: Vec<SellerAnswer>,
@@ -68,7 +74,7 @@ impl FakeErrands {
     }
 
     pub fn tables(&self) -> TaskTables<'_> {
-        let bought = PurchaseTables::new(self, self, self, self);
+        let bought = PurchaseTables::new(self, self, self, self, self);
 
         TaskTables::new(self, self, self, self, self, bought)
     }
@@ -178,6 +184,12 @@ impl Kept {
                         return Err(CommitError::OutdatedPurchase(purchase.task()));
                     }
                 }
+                Write::ChangedChoice(choice) => {
+                    let kept = self.choices.iter().find(|c| c.task() == choice.task());
+                    if kept.is_none_or(|k| k.version() + 1 != choice.version()) {
+                        return Err(CommitError::OutdatedChoice(choice.task()));
+                    }
+                }
                 Write::ChangedKind(kind) => {
                     let kept = self.kinds.iter().find(|k| k.name().key() == kind.name().key());
                     if kept.is_none_or(|k| k.version() + 1 != kind.version()) {
@@ -202,6 +214,7 @@ impl Kept {
                 | Write::NewWatch(_)
                 | Write::Listing(_)
                 | Write::NewPurchase(_)
+                | Write::NewChoice(_)
                 | Write::NewKind(_)
                 | Write::Check(_)
                 | Write::SellerAnswer(_)
@@ -220,6 +233,17 @@ impl Kept {
                         .iter_mut()
                         .filter(|p| p.task() == purchase.task())
                         .for_each(|p| *p = purchase.clone());
+                }
+                Write::NewChoice(choice) => {
+                    if self.choices.iter().all(|c| c.task() != choice.task()) {
+                        self.choices.push(choice.clone());
+                    }
+                }
+                Write::ChangedChoice(choice) => {
+                    self.choices
+                        .iter_mut()
+                        .filter(|c| c.task() == choice.task())
+                        .for_each(|c| *c = choice.clone());
                 }
                 Write::NewKind(kind) => {
                     if self.kinds.iter().all(|k| k.name().key() != kind.name().key()) {
@@ -518,6 +542,13 @@ impl AnswerRepository for FakeErrands {
 impl PurchaseRepository for FakeErrands {
     async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError> {
         Ok(self.kept.lock().unwrap().purchases.iter().find(|p| p.task() == task).cloned())
+    }
+}
+
+#[async_trait]
+impl ChoiceRepository for FakeErrands {
+    async fn find(&self, task: TaskId) -> Result<Option<Choice>, StoreError> {
+        Ok(self.kept.lock().unwrap().choices.iter().find(|c| c.task() == task).cloned())
     }
 }
 
@@ -1000,11 +1031,14 @@ impl Chat for FakeChat {
     async fn show_advised(
         &self,
         task: &Task,
-        advice: &Advice,
+        body: &ReportBody,
         listing: &Listing,
         photo: Option<&Photo>,
     ) -> Result<TaskShowing, ChatError> {
-        let named = advice.offer(listing.number()).map_or("not advised", |offer| offer.name());
+        let number = listing.number();
+        let advised = body.advice().and_then(|advice| advice.offer(number)).map(Advised::name);
+        let picked = body.pick().and_then(|pick| pick.offer(number)).map(Picked::name);
+        let named = advised.or(picked).unwrap_or("not advised");
         let photo = photo.map_or("no photo", Photo::name);
         let said = format!("to {}: advised {named} ({photo})", task.person());
         let message = self.send(task.person(), said).await?;
@@ -1052,5 +1086,27 @@ impl Owner for FakeOwner {
     async fn ask_to_let_in(&self, person: &Person) -> Result<(), OwnerError> {
         self.asked.lock().await.push(person.clone());
         Ok(())
+    }
+}
+
+// finds the same offers whatever it is asked
+pub struct FakeOfferQueries {
+    found: Vec<u32>,
+}
+
+impl FakeOfferQueries {
+    pub fn finding(found: &[u32]) -> Self {
+        Self {
+            found: found.to_vec(),
+        }
+    }
+}
+
+#[async_trait]
+impl OfferQueries for FakeOfferQueries {
+    async fn ask(&self, _: &Sheet, _: &str) -> Result<Sheet, QueryError> {
+        let rows = self.found.iter().map(|number| vec![Some(Value::number(f64::from(*number)))]);
+
+        Ok(Sheet::new(vec!["number".to_owned()], rows.collect()))
     }
 }

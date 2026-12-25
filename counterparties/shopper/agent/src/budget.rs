@@ -8,18 +8,18 @@ use time::{Duration, OffsetDateTime};
 // reporting are always open to it
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Budget {
+    most_calls: usize,
     calls_left: usize,
     report_by: Option<OffsetDateTime>,
 }
 
 impl Budget {
-    const MOST_CALLS: usize = 150;
     const FEW_CALLS: usize = 10;
     const LITTLE_TIME: Duration = Duration::minutes(10);
 
     // what is left once the calls made since the last report are taken off. A watching task owes no report, and starts
     // anew at each turn
-    pub fn new(task: &Task, messages: &[Message]) -> Self {
+    pub fn new(task: &Task, messages: &[Message], most_calls: usize) -> Self {
         let mut done = HashSet::new();
         for message in messages {
             if let Message::Answers(answers) = message {
@@ -52,7 +52,8 @@ impl Budget {
         }
 
         Self {
-            calls_left: Self::MOST_CALLS.saturating_sub(spent),
+            most_calls,
+            calls_left: most_calls.saturating_sub(spent),
             report_by: task.report_by(),
         }
     }
@@ -70,7 +71,7 @@ impl Budget {
         if self.calls_left == 0 {
             return Err(format!(
                 "not run: the {} tool calls before a report are spent. Report what you have now",
-                Self::MOST_CALLS
+                self.most_calls
             ));
         }
         if self.report_by.is_some_and(|report_by| report_by <= now) {
@@ -107,7 +108,7 @@ impl Budget {
     }
 
     pub fn reported(&mut self) {
-        self.calls_left = Self::MOST_CALLS;
+        self.calls_left = self.most_calls;
         self.report_by = None;
     }
 }
@@ -171,11 +172,12 @@ mod tests {
             made("rank_offers", 20, true),
         ]
         .concat();
-        let left =
-            [&task, &watching].map(|task| Budget::new(task, &worked)).map(|left| left.calls_left);
+        let left = [&task, &watching]
+            .map(|task| Budget::new(task, &worked, 150))
+            .map(|left| left.calls_left);
         assert_eq!(left, [100, 130]);
 
-        let mut nearly_spent = Budget::new(&task, &made("read_offer", 149, true));
+        let mut nearly_spent = Budget::new(&task, &made("read_offer", 149, true), 150);
         let warned = nearly_spent.warning(now);
         let taken = [nearly_spent.spend(now), nearly_spent.spend(now)];
         assert_eq!(
@@ -191,7 +193,7 @@ mod tests {
             ]
         );
 
-        let mut fresh = Budget::new(&task, &[]);
+        let mut fresh = Budget::new(&task, &[], 150);
         let late = now + Duration::minutes(55);
         let over = now + Duration::minutes(60);
         assert_eq!(fresh.warning(now), None);
