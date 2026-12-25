@@ -33,7 +33,7 @@ beside it on the same requests: it led with the same car, offered a few more bes
 - **Queries** are the agent's own SQL over that table, one `SELECT` each, run on a copy in memory that holds nothing
   else, for five seconds at most. It gets forty rows back, so counting and comparing are the query's work.
 - **Pick**: the agent's advice in its own words, and the numbers of the offers it tells of, as many as it finds worth
-  their money. The chat agent tells them in one message, laid out as it sees fit; it has the price and the address of each
+  their money. The chat agent tells them in one message, as a friend would; it has the price and the address of each
   from the ad.
 - **Ads** are read six at a time, and each thing an ad says is told once: a shop's record repeats most of what its offer
   says in typed values, and the agent pays for every letter it reads. What contradicts the offer stays.
@@ -60,7 +60,7 @@ own words says why.
   manage tasks, react, tell what a task advises and show listings. An answer goes out as a reaction, then its words, then each listing it
   shows, and what went out is kept as it goes. Their instructions stay short and general.
 - **Tasks** are started by the chat agent with a title and brief, and run in a worker pool, the person with the fewest
-  open tasks first. Each has a plan shown in a live Telegram message, places searches and waits to be woken. A task
+  open tasks first. Each has a plan, whose step under way is shown in a live Telegram message, places searches and waits to be woken. A task
   that reports is done unless told more or watched.
 - **Searches** are listing searches and report orders. The log listener updates their sources and listings; a search
   closes when every source is done, and otherwise 3 min after the order for a source that never answered or keeps
@@ -83,9 +83,9 @@ own words says why.
   judge.
 - **One task for one purchase.** `start_task` for something to buy is refused while the person has another such task,
   until the chat agent tells that task instead or says it is yet another thing.
-- **Laid out to be read at a glance.** The chat agent's words may have bold, links and points, which are drawn as Telegram
-  draws them. Any other Markdown breaks a stop check, and so does a link to an address nothing it read has: it writes them
-  once more. There is no template: the shopper's own labels stand only on a task's live message and on buttons.
+- **Written as a person writes.** What the bot says is plain text: no bold, no lists, no cards and no buttons. Formatting
+  breaks a stop check, and so does an address nothing it read has, or a message past what Telegram takes: the chat agent
+  writes it once more. A task's live message is the one line of what it is doing. To stop or to watch, they say so.
 - **Nothing left hanging.** A task that ends a turn with nothing open and nothing reported is sent back once; if it
   fails again, its last words are reported for it.
 - **Limits.** A chat turn has 120 s and 20 tool calls. A task has 40 tool calls and an hour to each report, counted from
@@ -130,12 +130,12 @@ Its own SQLite file, `data/shopper.db`:
 | `tasks` | title, brief, state, plan, watch, the message that asked, tries, when its report is due, version |
 | `searches` | a task's orders: what was sought, sources, when placed, when over, the watch it belongs to |
 | `watch_schedules` | a watched listing search: its cadence, broker schedule state and current run |
-| `listings` | a task's things found, numbered within the task, with their offers and the person's mark |
+| `listings` | a task's things found, numbered within the task, with their offers |
 | `choices` | the ads a buying task read whole, and the query that wakes it with what it finds already, version |
 | `reports` | a task's reports: words or a pick, as JSON |
 | `facts` | each person's noted facts |
 | `answers` | what a person is told: words, a reaction, listings still to show, and whether it went out |
-| `people`, `messages`, `live_messages`, `showings`, `cursor` | access and Telegram delivery, live task messages, shown listings, broker log position |
+| `people`, `messages`, `live_messages`, `cursor` | access and Telegram delivery, live task messages, broker log position |
 
 Findings and files are read from the broker, never copied. A fresh database starts with these tables; the errands'
 tables were dropped.
@@ -171,13 +171,13 @@ counterparties/shopper/
              choosing/  the sheet of offers, an agent's choice and its pick
   actions/   one file per action: messages/hear; sessions/take_turn, chapter and journal; tasks/*; searches/*;
              choosing/*; watches/*; memory/*;
-             log/follow_tasks; answers/send_answers; buttons/press_button; live/paint_tasks; people/*
+             log/follow_tasks; answers/send_answers; live/paint_tasks; people/*
   agent/     chat.md and choosing.md; session_talk, chat_agent, task_agent; chat_tools, work_tools, choosing_tools, toolset,
              budget; wire and choosing_wire; text; recap; stop_checks; skills
   skills/    one page per skill  (cars-in-the-uae, choosing-what-to-buy, judging-a-listing,
              things-for-babies, prices)
   store/     SQLite repositories, the batch that commits them together, offer_sheets (queries), and migrations
-  chat/      Telegram: inbox, pages and listings messages
+  chat/      Telegram: inbox, and what the shopper says of its own
   app/       config, wiring, and the loops: listen, chat turns, task pool, log follow, close/cancel, paint
 ```
 

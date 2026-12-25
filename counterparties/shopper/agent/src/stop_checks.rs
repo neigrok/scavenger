@@ -10,11 +10,12 @@ pub fn chat_answer(said: &Said, messages: &[Message]) -> Option<String> {
     chat_words(said.words()).or_else(|| made_up_link(said.words(), &heard))
 }
 
-// an address the agent links to that stands nowhere but in its own words. What it heard holds those words too
+// an address the agent gives that stands nowhere but in its own words. What it heard holds those words too
 fn made_up_link(words: &str, heard: &str) -> Option<String> {
-    let addresses = words.split("](").skip(1).filter_map(|rest| rest.split_once(')'));
+    let addresses =
+        words.split_whitespace().filter_map(|word| word.find("http").map(|at| &word[at..]));
     let made_up = addresses
-        .map(|(address, _)| address)
+        .map(|address| address.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '»']))
         .find(|address| heard.matches(address).count() <= words.matches(address).count())?;
 
     Some(format!(
@@ -24,49 +25,42 @@ fn made_up_link(words: &str, heard: &str) -> Option<String> {
 }
 
 fn chat_words(words: &str) -> Option<String> {
-    const LAID_OUT: &str = "A message is laid out with **bold**, [links](address) and lines that start with \"- \", and with \
-                            nothing else of Markdown.";
+    // Telegram takes 4,096, and the coordinator's mark is among them
+    const MOST_LETTERS: usize = 4000;
+    const PLAIN: &str = "Write as a person does in a messenger, in plain sentences with no formatting. Write the message \
+                         again.";
 
-    for (number, line) in words.lines().enumerate() {
-        let number = number + 1;
-        let trimmed = line.trim();
-
-        let is_heading = trimmed.starts_with('#')
-            && trimmed.trim_start_matches('#').chars().next().is_none_or(char::is_whitespace);
-        let broken = match trimmed {
-            _ if is_heading => Some("a Markdown heading"),
-            line if line.starts_with("* ") || line.starts_with("+ ") => Some("a list item"),
-            line if line.contains("__") || line.matches("**").count() % 2 == 1 => Some("bold"),
-            line if line.contains('`') => Some("inline code"),
-            line if line.starts_with('>') => Some("a quote"),
-            _ => None,
+    for line in words.lines().map(str::trim) {
+        let is_heading =
+            line.starts_with('#') && line.trim_start_matches('#').starts_with(char::is_whitespace);
+        let is_point =
+            ["- ", "– ", "— ", "* ", "+ ", "• ", "> "].iter().any(|point| line.starts_with(point));
+        let is_numbered = line.split_once(['.', ')']).is_some_and(|(number, item)| {
+            matches!(number.len(), 1 | 2)
+                && number.chars().all(|digit| digit.is_ascii_digit())
+                && item.starts_with(' ')
+        });
+        let formatted = match line {
+            _ if is_heading => "a heading",
+            _ if is_point || is_numbered => "a list or a quote",
+            line if line.contains("**") => "bold",
+            line if line.contains('`') => "code",
+            line if line.contains("](") => "a link in brackets",
+            line if line.matches('|').count() > 1 => "a table",
+            _ => continue,
         };
 
-        if let Some(broken) = broken {
-            return Some(format!(
-                "line {number} has {broken} written as it can't be shown: \"{trimmed}\". {LAID_OUT} Write the message \
-                 again."
-            ));
-        }
+        return Some(format!("\"{line}\" has {formatted}. {PLAIN}"));
     }
 
-    if has_table(words) {
+    let letters = words.encode_utf16().count();
+    if letters > MOST_LETTERS {
         return Some(format!(
-            "the message has a Markdown table, which can't be shown. {LAID_OUT} Write the message again."
+            "the message is {letters} characters long, and one can hold {MOST_LETTERS}. Write it again, shorter."
         ));
     }
 
     None
-}
-
-fn has_table(words: &str) -> bool {
-    let lines = words.lines().map(str::trim).collect::<Vec<_>>();
-    lines.windows(2).any(|pair| {
-        pair[0].contains('|')
-            && pair[1].contains('-')
-            && pair[1].chars().all(|letter| matches!(letter, '|' | '-' | ':' | ' '))
-            && pair[1].contains('|')
-    })
 }
 
 #[cfg(test)]
@@ -74,25 +68,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bold_and_points_pass_and_other_markdown_names_the_line_and_what_is_wrong() {
-        let laid_out = "Take the **Han**, 180,000 AED:\n- 🔋 it goes 500 km\n- 🛡 five stars\n\nhttps://example.com/han";
-        let half_bold = "It is **great.";
-        let heading = "Prices:\n# New cars";
-        let table = "Model | Price\n------|------\nHan | 180,000";
+    fn plain_sentences_pass_and_formatting_or_a_message_too_long_is_sent_back() {
+        let plain = "I'd take the Han, it's 180,000 AED - and it goes 500 km.\n\nhttps://shop.test/han_a__1";
+        let formatted = [
+            "It is **great**.",
+            "Two of them:\n- a Han",
+            "1. The Han",
+            "# New cars",
+            "Han | 180,000 | new",
+            "See [the ad](https://shop.test/han)",
+        ];
 
-        assert_eq!(chat_words(laid_out), None);
+        let sent_back = formatted.map(|words| chat_words(words).unwrap());
+
+        assert_eq!(chat_words(plain), None);
         assert_eq!(
-            chat_words(half_bold).unwrap(),
-            "line 1 has bold written as it can't be shown: \"It is **great.\". A message is laid out with **bold**, \
-             [links](address) and lines that start with \"- \", and with nothing else of Markdown. Write the message again."
+            sent_back.map(|why| why.split(". Write as").next().unwrap().to_owned()),
+            [
+                "\"It is **great**.\" has bold",
+                "\"- a Han\" has a list or a quote",
+                "\"1. The Han\" has a list or a quote",
+                "\"# New cars\" has a heading",
+                "\"Han | 180,000 | new\" has a table",
+                "\"See [the ad](https://shop.test/han)\" has a link in brackets",
+            ]
         );
-        assert!(chat_words(heading).unwrap().starts_with("line 2 has a Markdown heading"));
-        assert!(chat_words(table).unwrap().contains("Markdown table"));
+        assert!(chat_words(&"a".repeat(4001)).unwrap().starts_with("the message is 4001"));
     }
 
     #[test]
     fn a_link_to_an_address_that_nothing_read_has_is_sent_back() {
-        let words = "Take [Alpha](https://shop.test/1) or [Beta](https://shop.test/2).";
+        let words = "Take https://shop.test/1, or this one (https://shop.test/2).";
         let read = "#1 Alpha, https://shop.test/1\n#2 Beta, https://shop.test/2\n";
         let half_read = "#1 Alpha, https://shop.test/1\n";
 

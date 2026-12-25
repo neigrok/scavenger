@@ -16,7 +16,6 @@ pub mod sessions;
 pub mod task_live_messages;
 pub mod task_reports;
 pub mod task_searches;
-pub mod task_showings;
 pub mod tasks;
 pub mod watch_schedules;
 
@@ -43,7 +42,6 @@ use crate::sessions::SessionStore;
 use crate::task_live_messages::TaskLiveMessageStore;
 use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
-use crate::task_showings::TaskShowingStore;
 use crate::tasks::TaskStore;
 use crate::watch_schedules::WatchScheduleStore;
 
@@ -139,10 +137,6 @@ impl Database {
 
     pub fn task_live_messages(&self) -> TaskLiveMessageStore {
         TaskLiveMessageStore::new(self.pool.clone())
-    }
-
-    pub fn task_showings(&self) -> TaskShowingStore {
-        TaskShowingStore::new(self.pool.clone())
     }
 
     pub fn watch_schedules(&self) -> WatchScheduleStore {

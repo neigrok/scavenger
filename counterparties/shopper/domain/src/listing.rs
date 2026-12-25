@@ -79,13 +79,6 @@ impl ItemId {
     }
 }
 
-// what its person pressed under it
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mark {
-    Liked,
-    Disliked,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ListingNumber(u32);
 
@@ -109,7 +102,6 @@ pub struct Listing {
     title: String,
     url: Option<String>,
     offer: Offer,
-    mark: Option<Mark>,
 }
 
 impl Listing {
@@ -131,31 +123,6 @@ impl Listing {
             title: title.to_owned(),
             url: url.map(str::to_owned),
             offer: Offer::default(),
-            mark: None,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn restored(
-        task: TaskId,
-        number: ListingNumber,
-        item: ItemId,
-        counterparty: CounterpartyId,
-        place: FindingPlace,
-        title: &str,
-        url: Option<&str>,
-        mark: Option<Mark>,
-    ) -> Self {
-        Self {
-            task,
-            number,
-            item,
-            counterparty,
-            place,
-            title: title.to_owned(),
-            url: url.map(str::to_owned),
-            offer: Offer::default(),
-            mark,
         }
     }
 
@@ -192,10 +159,6 @@ impl Listing {
         &self.offer
     }
 
-    pub fn mark(&self) -> Option<Mark> {
-        self.mark
-    }
-
     pub fn with_offer(self, offer: Offer) -> Self {
         Self { offer, ..self }
     }
@@ -220,10 +183,6 @@ impl Listing {
             offer,
             ..self
         }
-    }
-
-    pub fn with_mark(self, mark: Option<Mark>) -> Self {
-        Self { mark, ..self }
     }
 }
 

@@ -1,19 +1,20 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, PressId, TaskLive};
+use shopper_actions::chat::{Chat, ChatError, GroupId, Heard, Photo, TaskLive};
 use shopper_domain::answer::Reaction;
 use shopper_domain::listing::Listing;
 use shopper_domain::message::{MessageId, MessageNumber};
 use shopper_domain::people::TelegramId;
-use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
+use shopper_domain::task::{Task, TaskLiveMessage};
 use telegram_bot::bot::{Bot, BotError};
-use telegram_bot::ids::{ChatId, MessageId as BotMessageId, PressId as BotPressId, UpdateId};
-use telegram_bot::messages::Text;
+use telegram_bot::ids::{ChatId, MessageId as BotMessageId, UpdateId};
+use telegram_bot::messages::{Photo as BotPhoto, Text, Upload};
+use telegram_bot::pages::{Block, Page};
 use telegram_bot::updates::{ChatKind, Event};
 use tracing::warn;
 
-use crate::pages::{pressed_button, task_listing_page, task_page, words_page};
+use crate::words::{listing_words, progress_words};
 
 pub struct TelegramInbox {
     bot: Bot,
@@ -59,26 +60,8 @@ impl TelegramInbox {
                     }
                 }
                 Event::Added(chat) => heard.push(Heard::Group(GroupId::new(chat.id().value()))),
-                Event::Press(press) => {
-                    let Some(button) = pressed_button(press.data()) else {
-                        warn!(
-                            data = press.data(),
-                            "the bot passed over a button it doesn't know"
-                        );
-                        continue;
-                    };
-                    let person = TelegramId::new(press.chat().value());
-                    heard.push(Heard::Press {
-                        id: PressId::new(press.id().as_str()),
-                        message: MessageId::new(
-                            self.account,
-                            person,
-                            MessageNumber::new(press.message().value()),
-                        ),
-                        button,
-                    });
-                }
-                Event::Other => {}
+                // no message of its carries a button any more, though old ones in a chat may
+                Event::Press(_) | Event::Other => {}
                 Event::Unreadable { reason } => {
                     warn!(reason, "the bot passed over an update it can't read")
                 }
@@ -149,11 +132,7 @@ impl Chat for TelegramChat {
 
     async fn say(&self, to: TelegramId, text: &str) -> Result<MessageId, ChatError> {
         let chat = ChatId::new(to.value());
-        let sent = match words_page(text) {
-            Some(page) => self.bot.send_page(chat, &page).await,
-            None => self.bot.send_text(chat, &Text::new(text)).await,
-        };
-
+        let sent = self.bot.send_text(chat, &Text::new(text)).await;
         let sent = sent.map_err(|error| Self::trouble("say a line", error))?;
         Ok(self.sent_as(to, sent))
     }
@@ -166,11 +145,7 @@ impl Chat for TelegramChat {
     ) -> Result<MessageId, ChatError> {
         let chat = ChatId::new(to.value());
         let reply_to = BotMessageId::new(reply_to.number().value());
-        let sent = match words_page(text) {
-            Some(page) => self.bot.send_page_reply(chat, &page, reply_to).await,
-            None => self.bot.send_text_reply(chat, &Text::new(text), reply_to).await,
-        };
-
+        let sent = self.bot.send_text_reply(chat, &Text::new(text), reply_to).await;
         let sent = sent.map_err(|error| Self::trouble("reply", error))?;
         Ok(self.sent_as(to, sent))
     }
@@ -191,7 +166,7 @@ impl Chat for TelegramChat {
             .bot
             .send_page_reply(
                 ChatId::new(to.value()),
-                &task_page(live),
+                &Page::new().with_block(Block::plain(&progress_words(live))),
                 BotMessageId::new(reply_to.number().value()),
             )
             .await
@@ -207,7 +182,11 @@ impl Chat for TelegramChat {
         let doing = "redraw how a task goes";
         let (chat, message) = self.found(doing, live.message())?;
         self.bot
-            .edit_page(chat, message, &task_page(view))
+            .edit_page(
+                chat,
+                message,
+                &Page::new().with_block(Block::plain(&progress_words(view))),
+            )
             .await
             .map_err(|e| Self::trouble(doing, e))
     }
@@ -217,25 +196,19 @@ impl Chat for TelegramChat {
         task: &Task,
         listing: &Listing,
         photo: Option<&Photo>,
-    ) -> Result<TaskShowing, ChatError> {
-        let sent = self
-            .bot
-            .send_page(
-                ChatId::new(task.person().value()),
-                &task_listing_page(task, listing, photo),
-            )
-            .await
-            .map_err(|error| Self::trouble("show a listing", error))?;
+    ) -> Result<(), ChatError> {
+        let chat = ChatId::new(task.person().value());
+        let words = listing_words(task, listing);
 
-        let message = self.sent_as(task.person(), sent);
-        Ok(TaskShowing::new(task.id(), message, vec![listing.number()]))
-    }
+        let sent = match photo {
+            Some(photo) => {
+                let file = Upload::new(photo.name(), photo.media_type(), photo.bytes().to_vec());
+                self.bot.send_photo(chat, &BotPhoto::new(file, &words)).await
+            }
+            None => self.bot.send_text(chat, &Text::new(&words)).await,
+        };
 
-    async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {
-        self.bot
-            .answer_press(&BotPressId::new(press.as_str()), Some(notice))
-            .await
-            .map_err(|e| Self::trouble("answer a press", e))
+        sent.map(|_| ()).map_err(|error| Self::trouble("show a listing", error))
     }
 
     async fn leave(&self, group: GroupId) -> Result<(), ChatError> {

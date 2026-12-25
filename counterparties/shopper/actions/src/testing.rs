@@ -10,21 +10,21 @@ use shopper_domain::buying::value::Value;
 use shopper_domain::choosing::choice::Choice;
 use shopper_domain::choosing::sheet::Sheet;
 use shopper_domain::entry::{Entry, EntryNumber};
-use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
+use shopper_domain::listing::{ItemId, Listing, ListingNumber};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId, MessageNumber};
 use shopper_domain::notice::{Notice, NoticeId, NoticeKind};
 use shopper_domain::people::{Access, Person, TelegramId};
-use shopper_domain::search::{CounterpartyId, OrderId};
+use shopper_domain::search::OrderId;
 use shopper_domain::session::{Session, SessionId, SessionState};
-use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing, TaskState};
+use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskState};
 use shopper_domain::task_report::{ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::{WatchId, WatchSchedule, WatchState};
 use time::OffsetDateTime;
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::chat::{Chat, ChatError, GroupId, Photo, PressId, TaskLive};
+use crate::chat::{Chat, ChatError, GroupId, Photo, TaskLive};
 use crate::choosing::offer_queries::{OfferQueries, QueryError};
 use crate::owner::{Owner, OwnerError};
 use crate::repositories::*;
@@ -46,7 +46,6 @@ struct Kept {
     reports: Vec<TaskReport>,
     task_live_messages: Vec<TaskLiveMessage>,
     settled: Vec<TaskId>,
-    task_showings: Vec<TaskShowing>,
     watches: Vec<WatchSchedule>,
     cursor: Option<Cursor>,
     ahead: VecDeque<Batch>,
@@ -285,7 +284,7 @@ impl Kept {
                     let is_same =
                         |l: &Listing| l.task() == listing.task() && l.item() == listing.item();
                     match self.listings.iter_mut().find(|l| is_same(l)) {
-                        Some(kept) => *kept = listing.clone().with_mark(kept.mark()),
+                        Some(kept) => *kept = listing.clone(),
                         None => self.listings.push(listing.clone()),
                     }
                 }
@@ -666,30 +665,6 @@ impl ListingRepository for FakeErrands {
             .unwrap_or(0);
         Ok(ListingNumber::new(last + 1))
     }
-    async fn count_by_order(
-        &self,
-        order: OrderId,
-    ) -> Result<Vec<(CounterpartyId, usize)>, StoreError> {
-        let kept = self.kept.lock().unwrap();
-        let mut counts: std::collections::BTreeMap<_, usize> = std::collections::BTreeMap::new();
-        for l in kept.listings.iter().filter(|l| l.place().order() == order) {
-            *counts.entry(l.counterparty().clone()).or_default() += 1;
-        }
-        Ok(counts.into_iter().collect())
-    }
-    async fn set_mark(
-        &self,
-        task: TaskId,
-        number: ListingNumber,
-        mark: Option<Mark>,
-    ) -> Result<(), StoreError> {
-        let mut kept = self.kept.lock().unwrap();
-        if let Some(l) = kept.listings.iter_mut().find(|l| l.task() == task && l.number() == number)
-        {
-            *l = l.clone().with_mark(mark);
-        }
-        Ok(())
-    }
 }
 
 #[async_trait]
@@ -721,19 +696,6 @@ impl TaskReportRepository for FakeErrands {
 
 #[async_trait]
 impl TaskLiveMessageRepository for FakeErrands {
-    async fn find_by_message(
-        &self,
-        message: MessageId,
-    ) -> Result<Option<TaskLiveMessage>, StoreError> {
-        Ok(self
-            .kept
-            .lock()
-            .unwrap()
-            .task_live_messages
-            .iter()
-            .find(|l| l.message() == message)
-            .copied())
-    }
     async fn by_task(&self, task: TaskId) -> Result<Option<TaskLiveMessage>, StoreError> {
         Ok(self.kept.lock().unwrap().task_live_messages.iter().find(|l| l.task() == task).copied())
     }
@@ -799,29 +761,6 @@ impl WatchScheduleRepository for FakeErrands {
             .filter(|w| w.state() == WatchState::Running)
             .cloned()
             .collect())
-    }
-}
-
-#[async_trait]
-impl TaskShowingRepository for FakeErrands {
-    async fn put(&self, showing: &TaskShowing) -> Result<(), StoreError> {
-        let mut kept = self.kept.lock().unwrap();
-        match kept.task_showings.iter().position(|s| s.message() == showing.message()) {
-            Some(at) => kept.task_showings[at] = showing.clone(),
-            None => kept.task_showings.push(showing.clone()),
-        }
-        Ok(())
-    }
-    async fn find(&self, message: MessageId) -> Result<Option<TaskShowing>, StoreError> {
-        Ok(
-            self.kept
-                .lock()
-                .unwrap()
-                .task_showings
-                .iter()
-                .find(|s| s.message() == message)
-                .cloned(),
-        )
     }
 }
 
@@ -899,11 +838,10 @@ impl Chat for FakeChat {
         self.send(
             to,
             format!(
-                "to {to} (reply to {}): task \"{}\", {:?}, {} searches",
+                "to {to} (reply to {}): {}, {:?}",
                 reply_to.number().value(),
-                live.task.title(),
-                live.task.state(),
-                live.searches.len()
+                live.title(),
+                live.progress()
             ),
         )
         .await
@@ -914,11 +852,10 @@ impl Chat for FakeChat {
         live: &TaskLive,
     ) -> Result<(), ChatError> {
         self.act(format!(
-            "{} now: task \"{}\", {:?}, {} searches",
+            "{} now: {}, {:?}",
             message.message().number().value(),
-            live.task.title(),
-            live.task.state(),
-            live.searches.len()
+            live.title(),
+            live.progress()
         ))
         .await
     }
@@ -927,18 +864,15 @@ impl Chat for FakeChat {
         task: &Task,
         listing: &Listing,
         photo: Option<&Photo>,
-    ) -> Result<TaskShowing, ChatError> {
+    ) -> Result<(), ChatError> {
         let photo = photo.map_or("no photo", Photo::name);
         let said = format!(
             "to {}: listing {} ({photo})",
             task.person(),
             listing.title()
         );
-        let message = self.send(task.person(), said).await?;
-        Ok(TaskShowing::new(task.id(), message, vec![listing.number()]))
-    }
-    async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError> {
-        self.act(format!("{}: {notice}", press.as_str())).await
+        self.send(task.person(), said).await?;
+        Ok(())
     }
     async fn leave(&self, group: GroupId) -> Result<(), ChatError> {
         self.act(format!("left {}", group.value())).await

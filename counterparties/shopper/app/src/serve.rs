@@ -11,7 +11,6 @@ use llm::claude::{Claude, Config};
 use llm::conversation::Talk;
 use operator::maintenance::MaintenanceOperator;
 use shopper_actions::answers::send_answers::SendAnswers;
-use shopper_actions::buttons::press_button::PressButton;
 use shopper_actions::messages::hear::Hear;
 use shopper_actions::people::ask_about_waiting::AskAboutWaiting;
 use shopper_actions::people::judge_access::JudgeAccess;
@@ -82,7 +81,6 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let listings = database.listings();
     let task_reports = database.task_reports();
     let task_live_messages = database.task_live_messages();
-    let task_showings = database.task_showings();
     let schedules = database.watch_schedules();
     let choices = database.choices();
     let cursor = database.cursor();
@@ -163,16 +161,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
 
     let owner = OperatorOwner::new(operator);
     let turns = Turns::new();
-    let press_button = PressButton::new(
-        tables,
-        &sessions,
-        &task_live_messages,
-        &task_showings,
-        &batches,
-        &chat,
-        &broker,
-    );
-    let hear = Hear::new(&people, &batches, &owner, press_button, &chat, &edition);
+    let hear = Hear::new(&people, &batches, &owner, &chat, &edition);
     let judge_access = JudgeAccess::new(&people, &batches, &chat);
     let ask_waiting = AskAboutWaiting::new(&people, &owner);
     let (said_by_operator, said) = mpsc::channel(16);
@@ -185,7 +174,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         &batches,
         &chat_agent,
     );
-    let send_answers = SendAnswers::new(&answers, tables, &task_showings, &broker, &chat);
+    let send_answers = SendAnswers::new(&answers, tables, &broker, &chat);
     let answering = Answering::new(take_turn, send_answers, &bell, operator);
 
     let scheduler = TaskScheduler {

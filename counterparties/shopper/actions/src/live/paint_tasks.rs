@@ -5,9 +5,7 @@ use tokio::sync::Mutex;
 use tracing::warn;
 
 use crate::chat::{Chat, ChatError, TaskLive};
-use crate::repositories::{
-    ListingRepository, StoreError, TaskLiveMessageRepository, TaskRepository, TaskSearchRepository,
-};
+use crate::repositories::{StoreError, TaskLiveMessageRepository, TaskRepository};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PaintError {
@@ -19,8 +17,6 @@ pub enum PaintError {
 
 pub struct PaintTasks<'a> {
     tasks: &'a dyn TaskRepository,
-    searches: &'a dyn TaskSearchRepository,
-    listings: &'a dyn ListingRepository,
     live_messages: &'a dyn TaskLiveMessageRepository,
     chat: &'a dyn Chat,
     // what each open task's message shows by now
@@ -30,15 +26,11 @@ pub struct PaintTasks<'a> {
 impl<'a> PaintTasks<'a> {
     pub fn new(
         tasks: &'a dyn TaskRepository,
-        searches: &'a dyn TaskSearchRepository,
-        listings: &'a dyn ListingRepository,
         live_messages: &'a dyn TaskLiveMessageRepository,
         chat: &'a dyn Chat,
     ) -> Self {
         Self {
             tasks,
-            searches,
-            listings,
             live_messages,
             chat,
             drawn: Mutex::new(HashMap::new()),
@@ -70,7 +62,7 @@ impl<'a> PaintTasks<'a> {
             }
 
             if let Some(task) = task {
-                let live = self.view(task).await?;
+                let live = TaskLive::new(&task);
                 match self.chat.redraw_task_live(&message, &live).await {
                     Ok(()) => painted += 1,
                     Err(error @ ChatError::Refused { .. }) => {
@@ -93,7 +85,7 @@ impl<'a> PaintTasks<'a> {
     // drawn only when there is something else to show: Telegram shuts out a bot that redraws all the time, and its people's
     // answers with it. Kept anew each time, so a message settled at a report is drawn on once its task goes on
     async fn paint(&self, task: &Task) -> Result<bool, PaintError> {
-        let live = self.view(task.clone()).await?;
+        let live = TaskLive::new(task);
         if self.drawn.lock().await.get(&task.id()) == Some(&live) {
             return Ok(false);
         }
@@ -122,21 +114,6 @@ impl<'a> PaintTasks<'a> {
 
         Ok(true)
     }
-
-    async fn view(&self, task: Task) -> Result<TaskLive, StoreError> {
-        let searches = self.searches.by_task(task.id()).await?;
-        let mut counts = Vec::new();
-        for search in &searches {
-            for (counterparty, count) in self.listings.count_by_order(search.order()).await? {
-                counts.push((search.order(), counterparty, count));
-            }
-        }
-        Ok(TaskLive {
-            task,
-            searches,
-            counts,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -144,6 +121,7 @@ mod tests {
     use shopper_domain::batch::{Batch, Write};
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::TelegramId;
+    use shopper_domain::task::{Plan, PlanMark, PlanStep};
     use uuid::Uuid;
 
     use super::*;
@@ -162,12 +140,13 @@ mod tests {
         batch.write(Write::NewTask(task.clone()));
         store.commit(&batch).await.unwrap();
 
-        let paint = PaintTasks::new(&store, &store, &store, &store, &chat);
+        let paint = PaintTasks::new(&store, &store, &chat);
         let shown = [paint.run().await.unwrap(), paint.run().await.unwrap()];
         assert_eq!(shown, [1, 0]);
 
         let mut batch = Batch::new();
-        batch.write(Write::ChangedTask(task.waiting()));
+        let looking = PlanStep::new("Look for sofas", PlanMark::Doing);
+        batch.write(Write::ChangedTask(task.with_plan(Plan::new(vec![looking]))));
         store.commit(&batch).await.unwrap();
         let flooded = ChatError::Flooded {
             doing: "redraw how a task goes".to_owned(),

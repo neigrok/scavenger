@@ -256,7 +256,11 @@ mod tests {
         let folder = skill_folder();
         let john = Person::new("John Doe", TelegramId::new(100));
         let session = Session::new_chat(john.telegram(), "edition");
-        let entries = vec![text_entry(1, EntryRole::User, "How much is a BYD Han?")];
+        let entries = vec![text_entry(
+            1,
+            EntryRole::User,
+            "How much is a BYD Han? Look at https://example.com/han",
+        )];
         let (agent, scripted) = chat_agent(
             vec![reply_text(
                 "From 180,000 AED, as their site says today: https://example.com/han",
@@ -346,7 +350,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn markdown_in_the_last_words_sends_the_agent_back_once_told_what_broke() {
+    async fn formatting_in_the_last_words_sends_the_agent_back_once_told_what_broke() {
         let store = FakeErrands::new();
         let folder = skill_folder();
         let john = Person::new("John Doe", TelegramId::new(100));
@@ -371,7 +375,9 @@ mod tests {
         assert_eq!(said.words(), "It is great.");
         assert_eq!(scripted.asked.lock().unwrap().len(), 2);
         let journal = journal.0.lock().unwrap();
-        assert!(journal[1].starts_with("user: (Not from John Doe: line 1 has a Markdown heading"));
+        assert!(
+            journal[1].starts_with("user: (Not from John Doe: \"# It is great.\" has a heading")
+        );
         assert_eq!(journal[2], "model: It is great.");
     }
 

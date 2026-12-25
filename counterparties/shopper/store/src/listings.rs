@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use shopper_actions::repositories::{CommitError, ListingRepository, StoreError};
 use shopper_domain::buying::offer::Offer;
-use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber, Mark};
+use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::task::TaskId;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -19,14 +19,14 @@ impl ListingStore {
         Self { pool }
     }
 
-    // a thing found again is kept as it is now, under its number and with its person's mark
+    // a thing found again is kept as it is now, under its number
     pub async fn put(
         connection: &mut SqliteConnection,
         listing: &Listing,
     ) -> Result<(), CommitError> {
         sqlx::query(
-            "INSERT INTO listings (task, number, item_key, counterparty, order_id, slot, title, url, offer, mark) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, item_key) DO UPDATE SET \
+            "INSERT INTO listings (task, number, item_key, counterparty, order_id, slot, title, url, offer) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (task, item_key) DO UPDATE SET \
              order_id = excluded.order_id, slot = excluded.slot, title = excluded.title, url = excluded.url, \
              offer = excluded.offer",
         )
@@ -39,10 +39,6 @@ impl ListingStore {
         .bind(listing.title())
         .bind(listing.url())
         .bind(written(&OfferDocument::from(listing.offer()))?)
-        .bind(listing.mark().map(|mark| match mark {
-            Mark::Liked => "liked",
-            Mark::Disliked => "disliked",
-        }))
         .execute(connection)
         .await
         .map_err(|error| StoreError::new("keep a listing", &error.to_string()))?;
@@ -61,7 +57,6 @@ struct ListingRow {
     title: String,
     url: Option<String>,
     offer: String,
-    mark: Option<String>,
 }
 
 impl ListingRow {
@@ -76,14 +71,8 @@ impl ListingRow {
         let order = Uuid::parse_str(&self.order_id)
             .map(OrderId::new)
             .map_err(|error| unreadable(error.to_string()))?;
-        let mark = match self.mark.as_deref() {
-            None => None,
-            Some("liked") => Some(Mark::Liked),
-            Some("disliked") => Some(Mark::Disliked),
-            Some(other) => return Err(unreadable(format!("its mark {other:?} is none known"))),
-        };
         let number = u32::try_from(self.number).map_err(|error| unreadable(error.to_string()))?;
-        Ok(Listing::restored(
+        Ok(Listing::new(
             task,
             ListingNumber::new(number),
             item,
@@ -91,7 +80,6 @@ impl ListingRow {
             FindingPlace::new(order, self.slot as u64),
             &self.title,
             self.url.as_deref(),
-            mark,
         )
         .with_offer(Offer::from(read::<OfferDocument>(&self.offer)?)))
     }
@@ -149,48 +137,5 @@ impl ListingRepository for ListingStore {
         Ok(ListingNumber::new(
             number.map_or(1, |value| value as u32 + 1),
         ))
-    }
-
-    async fn set_mark(
-        &self,
-        task: TaskId,
-        number: ListingNumber,
-        mark: Option<Mark>,
-    ) -> Result<(), StoreError> {
-        let mark = mark.map(|m| match m {
-            Mark::Liked => "liked",
-            Mark::Disliked => "disliked",
-        });
-        sqlx::query("UPDATE listings SET mark = ? WHERE task = ? AND number = ?")
-            .bind(mark)
-            .bind(task.to_string())
-            .bind(i64::from(number.value()))
-            .execute(&self.pool)
-            .await
-            .map_err(|e| StoreError::new("mark a listing", &e.to_string()))?;
-        Ok(())
-    }
-
-    async fn count_by_order(
-        &self,
-        order: OrderId,
-    ) -> Result<Vec<(CounterpartyId, usize)>, StoreError> {
-        #[derive(sqlx::FromRow)]
-        struct CountRow {
-            counterparty: String,
-            count: i64,
-        }
-        let rows = sqlx::query_as::<_, CountRow>(
-            "SELECT counterparty, COUNT(*) AS count FROM listings WHERE order_id = ? \
-             GROUP BY counterparty ORDER BY counterparty",
-        )
-        .bind(order.uuid().to_string())
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("count a search's listings", &error.to_string()))?;
-        Ok(rows
-            .into_iter()
-            .map(|row| (CounterpartyId::new(&row.counterparty), row.count as usize))
-            .collect())
     }
 }

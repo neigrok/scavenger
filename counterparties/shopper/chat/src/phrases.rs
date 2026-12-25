@@ -2,71 +2,38 @@ use shopper_domain::buying::offer::Money;
 use shopper_domain::buying::value::Number;
 use shopper_domain::watch::WatchCadence;
 
-// the shopper's own words in the messages it lays out, in the language of what they stand beside
+// the shopper's own words in the messages no agent writes, in the language of what they stand beside
 #[derive(Debug, PartialEq, Eq)]
 pub struct Phrases {
-    pub open: &'static str,
-    pub watch: &'static str,
-    pub stop: &'static str,
-    pub stop_watching: &'static str,
     pub starting: &'static str,
     pub stopped: &'static str,
     pub failed: &'static str,
     pub reported: &'static str,
     pub watching: &'static str,
     pub until: &'static str,
-    pub reviews: &'static str,
-    pub asking: &'static str,
-    pub looking: &'static str,
-    pub so_far: &'static str,
-    pub nothing: &'static str,
-    pub read: &'static str,
-    pub trying_again: &'static str,
     thousands: char,
     cadences: [&'static str; 4],
 }
 
 impl Phrases {
     const ENGLISH: Phrases = Phrases {
-        open: "Open",
-        watch: "🔔 Watch for a better one",
-        stop: "Stop",
-        stop_watching: "Stop watching",
         starting: "Getting started…",
-        stopped: "stopped",
-        failed: "I couldn't finish",
-        reported: "done",
-        watching: "watching for a better one",
+        stopped: "I stopped looking.",
+        failed: "I couldn't finish this one.",
+        reported: "Done.",
+        watching: "I'm watching for a better one",
         until: "until",
-        reviews: "What people say of",
-        asking: "asking…",
-        looking: "looking…",
-        so_far: "so far",
-        nothing: "nothing",
-        read: "read",
-        trying_again: "trying again…",
         thousands: ',',
         cadences: ["every hour", "every 6 hours", "every 12 hours", "every day"],
     };
 
     const RUSSIAN: Phrases = Phrases {
-        open: "Открыть",
-        watch: "🔔 Следить, не появится ли лучше",
-        stop: "Остановить",
-        stop_watching: "Больше не следить",
         starting: "Начинаю…",
-        stopped: "остановлено",
-        failed: "не получилось закончить",
-        reported: "готово",
-        watching: "слежу, не появится ли лучше",
+        stopped: "Больше не ищу.",
+        failed: "Не получилось закончить.",
+        reported: "Готово.",
+        watching: "Слежу, не появится ли лучше",
         until: "до",
-        reviews: "Что говорят про",
-        asking: "спрашиваю…",
-        looking: "ищет…",
-        so_far: "пока",
-        nothing: "ничего",
-        read: "прочитано",
-        trying_again: "пробует ещё раз…",
         thousands: '\u{a0}',
         cadences: [
             "каждый час",

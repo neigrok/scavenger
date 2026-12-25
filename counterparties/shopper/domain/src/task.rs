@@ -3,7 +3,6 @@ use std::fmt;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::listing::ListingNumber;
 use crate::message::MessageId;
 use crate::people::TelegramId;
 use crate::watch::WatchCadence;
@@ -506,32 +505,6 @@ impl TaskLiveMessage {
 
     pub fn message(self) -> MessageId {
         self.message
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TaskShowing {
-    task: TaskId,
-    message: MessageId,
-    listings: Vec<ListingNumber>,
-}
-
-impl TaskShowing {
-    pub fn new(task: TaskId, message: MessageId, listings: Vec<ListingNumber>) -> Self {
-        Self {
-            task,
-            message,
-            listings,
-        }
-    }
-    pub fn task(&self) -> TaskId {
-        self.task
-    }
-    pub fn message(&self) -> MessageId {
-        self.message
-    }
-    pub fn listings(&self) -> &[ListingNumber] {
-        &self.listings
     }
 }
 

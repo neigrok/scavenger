@@ -5,7 +5,6 @@ use shopper_domain::people::{Access, Person};
 use shopper_domain::session::{Session, SessionId};
 use time::OffsetDateTime;
 
-use crate::buttons::press_button::{PressButton, PressError, Pressed};
 use crate::chat::{Chat, ChatError, Heard};
 use crate::owner::{Owner, OwnerError};
 use crate::repositories::{Batches, CommitError, PersonRepository, StoreError};
@@ -16,8 +15,6 @@ pub enum HearError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Chat(#[from] ChatError),
-    #[error(transparent)]
-    Press(#[from] PressError),
 }
 
 // what the shopper did with what the bot heard
@@ -26,7 +23,6 @@ pub enum Hearing {
     // a person's words wait for their answer
     Kept(MessageId),
     AskedForWords,
-    Pressed(Pressed),
     // someone off the list waits for the owner to let them in, and what they wrote waits with them
     AskedOwner,
     OwnerUnreachable(OwnerError),
@@ -35,13 +31,12 @@ pub enum Hearing {
     LeftGroup,
 }
 
-// takes what the bot heard: a person's words wait for their answer, a press is done at once, someone off the list
+// takes what the bot heard: a person's words wait for their answer, someone off the list
 // asks the owner to be let in, a group is left
 pub struct Hear<'a> {
     people: &'a dyn PersonRepository,
     batches: &'a dyn Batches,
     owner: &'a dyn Owner,
-    press_button: PressButton<'a>,
     chat: &'a dyn Chat,
     edition: String,
 }
@@ -51,7 +46,6 @@ impl<'a> Hear<'a> {
         people: &'a dyn PersonRepository,
         batches: &'a dyn Batches,
         owner: &'a dyn Owner,
-        press_button: PressButton<'a>,
         chat: &'a dyn Chat,
         edition: &str,
     ) -> Self {
@@ -59,7 +53,6 @@ impl<'a> Hear<'a> {
             people,
             batches,
             owner,
-            press_button,
             chat,
             edition: edition.to_owned(),
         }
@@ -80,14 +73,6 @@ impl<'a> Hear<'a> {
                 words.as_deref(),
                 *replying_to,
             ),
-            Heard::Press {
-                id,
-                message,
-                button,
-            } => {
-                let pressed = self.press_button.run(id, *message, *button, now).await?;
-                return Ok(Hearing::Pressed(pressed));
-            }
             Heard::Group(group) => {
                 self.chat.leave(*group).await?;
                 return Ok(Hearing::LeftGroup);
@@ -195,21 +180,7 @@ mod tests {
         ));
         store.commit(&kept).await.unwrap();
 
-        let connection = counterparty::placing::port::Connection::new(
-            "http://broker.test/".parse().unwrap(),
-            counterparty::placing::ids::ClientId::new("shopper".to_owned()),
-        );
-        let broker = counterparty::placing::testing::FakeBroker::new(connection, Vec::new());
-        let press_button = PressButton::new(
-            store.tables(),
-            &store,
-            &store,
-            &store,
-            &store,
-            &chat,
-            &broker,
-        );
-        let hear = Hear::new(&store, &store, &owner, press_button, &chat, "edition");
+        let hear = Hear::new(&store, &store, &owner, &chat, "edition");
 
         let message = |person, number| {
             MessageId::new(

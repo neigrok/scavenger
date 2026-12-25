@@ -5,7 +5,7 @@ use tracing::warn;
 
 use crate::chat::{Chat, ChatError};
 use crate::findings::Findings;
-use crate::repositories::{AnswerRepository, StoreError, TaskShowingRepository};
+use crate::repositories::{AnswerRepository, StoreError};
 use crate::tasks::TaskTables;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,7 +22,6 @@ pub enum SendAnswersError {
 pub struct SendAnswers<'a> {
     answers: &'a dyn AnswerRepository,
     tables: TaskTables<'a>,
-    showings: &'a dyn TaskShowingRepository,
     broker: &'a dyn Broker,
     chat: &'a dyn Chat,
 }
@@ -31,14 +30,12 @@ impl<'a> SendAnswers<'a> {
     pub fn new(
         answers: &'a dyn AnswerRepository,
         tables: TaskTables<'a>,
-        showings: &'a dyn TaskShowingRepository,
         broker: &'a dyn Broker,
         chat: &'a dyn Chat,
     ) -> Self {
         Self {
             answers,
             tables,
-            showings,
             broker,
             chat,
         }
@@ -124,7 +121,7 @@ impl<'a> SendAnswers<'a> {
         };
 
         match self.chat.show_task_listing(&task, &listing, photo.as_ref()).await {
-            Ok(shown) => Ok(self.showings.put(&shown).await?),
+            Ok(()) => Ok(()),
             Err(error @ ChatError::Refused { .. }) => {
                 warn!(person = person.name(), %error, "a listing is given up, and the next one is shown");
                 Ok(())
@@ -166,7 +163,7 @@ mod tests {
         );
         let broker = FakeBroker::new(connection, Vec::new());
         let tables = store.tables();
-        let send = SendAnswers::new(&store, tables, &store, &broker, &chat);
+        let send = SendAnswers::new(&store, tables, &broker, &chat);
         let message = |number| {
             MessageId::new(
                 TelegramId::new(1),

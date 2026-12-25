@@ -117,7 +117,7 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "show_listings",
-                "Shows this person a few listings a task found, at most five, each as a message of its own after your words, with its photo, its price and a button to its ad.",
+                "Shows this person a few listings a task found, at most five, each as a message of its own after your words, its photo with the price and the address of its ad.",
                 ShowListingsIn::schema(),
             ),
         ];

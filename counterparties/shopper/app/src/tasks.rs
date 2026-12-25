@@ -205,13 +205,7 @@ impl<'a> TaskScheduler<'a> {
     }
 
     pub async fn paint(&self, bell: &Bell<'_>) -> Result<(), Error> {
-        let paint = PaintTasks::new(
-            self.tables.tasks,
-            self.tables.searches,
-            self.tables.listings,
-            self.live_messages,
-            self.chat,
-        );
+        let paint = PaintTasks::new(self.tables.tasks, self.live_messages, self.chat);
         while !bell.is_stopping() {
             match paint.run().await {
                 Ok(_) => {}

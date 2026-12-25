@@ -40,23 +40,6 @@ impl Row {
 
 #[async_trait]
 impl TaskLiveMessageRepository for TaskLiveMessageStore {
-    async fn find_by_message(
-        &self,
-        message: MessageId,
-    ) -> Result<Option<TaskLiveMessage>, StoreError> {
-        let row = sqlx::query_as::<_, Row>(
-            "SELECT errand, bot, person, message FROM live_messages \
-             WHERE bot = ? AND person = ? AND message = ?",
-        )
-        .bind(message.bot().value())
-        .bind(message.person().value())
-        .bind(message.number().value())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| StoreError::new("find a task's live message", &error.to_string()))?;
-        row.map(Row::live).transpose()
-    }
-
     async fn by_task(&self, task: TaskId) -> Result<Option<TaskLiveMessage>, StoreError> {
         let row = sqlx::query_as::<_, Row>(
             "SELECT errand, bot, person, message FROM live_messages WHERE errand = ?",

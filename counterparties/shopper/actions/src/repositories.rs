@@ -4,14 +4,14 @@ use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
 use shopper_domain::choosing::choice::Choice;
 use shopper_domain::entry::{Entry, EntryNumber};
-use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
+use shopper_domain::listing::{ItemId, Listing, ListingNumber};
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId};
 use shopper_domain::notice::Notice;
 use shopper_domain::people::{Person, TelegramId};
-use shopper_domain::search::{CounterpartyId, OrderId};
+use shopper_domain::search::OrderId;
 use shopper_domain::session::{Session, SessionId};
-use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing};
+use shopper_domain::task::{Task, TaskId, TaskLiveMessage};
 use shopper_domain::task_report::{ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::{WatchId, WatchSchedule};
@@ -125,16 +125,6 @@ pub trait ListingRepository: Send + Sync {
     ) -> Result<Option<Listing>, StoreError>;
     async fn find_item(&self, task: TaskId, item: ItemId) -> Result<Option<Listing>, StoreError>;
     async fn next_number(&self, task: TaskId) -> Result<ListingNumber, StoreError>;
-    async fn count_by_order(
-        &self,
-        order: OrderId,
-    ) -> Result<Vec<(CounterpartyId, usize)>, StoreError>;
-    async fn set_mark(
-        &self,
-        task: TaskId,
-        number: ListingNumber,
-        mark: Option<Mark>,
-    ) -> Result<(), StoreError>;
 }
 
 #[async_trait]
@@ -150,20 +140,10 @@ pub trait TaskReportRepository: Send + Sync {
 
 #[async_trait]
 pub trait TaskLiveMessageRepository: Send + Sync {
-    async fn find_by_message(
-        &self,
-        message: MessageId,
-    ) -> Result<Option<TaskLiveMessage>, StoreError>;
     async fn by_task(&self, task: TaskId) -> Result<Option<TaskLiveMessage>, StoreError>;
     async fn put(&self, live: &TaskLiveMessage) -> Result<(), StoreError>;
     async fn unsettled(&self) -> Result<Vec<TaskLiveMessage>, StoreError>;
     async fn settle(&self, task: TaskId) -> Result<(), StoreError>;
-}
-
-#[async_trait]
-pub trait TaskShowingRepository: Send + Sync {
-    async fn put(&self, showing: &TaskShowing) -> Result<(), StoreError>;
-    async fn find(&self, message: MessageId) -> Result<Option<TaskShowing>, StoreError>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

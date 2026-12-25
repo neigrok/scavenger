@@ -2,11 +2,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use shopper_domain::answer::Reaction;
-use shopper_domain::listing::{Listing, ListingNumber, Mark};
+use shopper_domain::listing::Listing;
 use shopper_domain::message::MessageId;
 use shopper_domain::people::TelegramId;
-use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
-use shopper_domain::task_search::TaskSearch;
+use shopper_domain::task::{PlanMark, Task, TaskLiveMessage, TaskState};
+use shopper_domain::watch::WatchCadence;
+use time::OffsetDateTime;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ChatError {
@@ -31,26 +32,6 @@ impl GroupId {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PressId(String);
-
-impl PressId {
-    pub fn new(id: &str) -> Self {
-        Self(id.to_owned())
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Stop,
-    Watch,
-    Unwatch,
-    Mark { listing: ListingNumber, mark: Mark },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     Message {
         message: MessageId,
@@ -58,11 +39,6 @@ pub enum Heard {
         username: Option<String>,
         words: Option<String>,
         replying_to: Option<MessageId>,
-    },
-    Press {
-        id: PressId,
-        message: MessageId,
-        button: Button,
     },
     Group(GroupId),
 }
@@ -93,15 +69,56 @@ impl Photo {
     }
 }
 
+// how far a task is, as its person is told while it goes on
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Progress {
+    // the step of its plan it is on, once it has one
+    Doing(Option<String>),
+    Watching {
+        cadence: Option<WatchCadence>,
+        until: Option<OffsetDateTime>,
+    },
+    Reported,
+    Stopped,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskLive {
-    pub task: Task,
-    pub searches: Vec<TaskSearch>,
-    pub counts: Vec<(
-        shopper_domain::search::OrderId,
-        shopper_domain::search::CounterpartyId,
-        usize,
-    )>,
+    title: String,
+    progress: Progress,
+}
+
+impl TaskLive {
+    pub fn new(task: &Task) -> Self {
+        let progress = match task.state() {
+            TaskState::Working | TaskState::Waiting => {
+                let mut steps = task.plan().steps().iter();
+                let doing = steps.find(|step| step.mark() == PlanMark::Doing);
+                Progress::Doing(doing.map(|step| step.text().to_owned()))
+            }
+            TaskState::Watching => Progress::Watching {
+                cadence: task.watch_cadence(),
+                until: task.watch_until(),
+            },
+            TaskState::Reported => Progress::Reported,
+            TaskState::Stopped => Progress::Stopped,
+            TaskState::Failed => Progress::Failed,
+        };
+
+        Self {
+            title: task.title().to_owned(),
+            progress,
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn progress(&self) -> &Progress {
+        &self.progress
+    }
 }
 
 #[async_trait]
@@ -131,7 +148,6 @@ pub trait Chat: Send + Sync {
         task: &Task,
         listing: &Listing,
         photo: Option<&Photo>,
-    ) -> Result<TaskShowing, ChatError>;
-    async fn answer_press(&self, press: &PressId, notice: &str) -> Result<(), ChatError>;
+    ) -> Result<(), ChatError>;
     async fn leave(&self, group: GroupId) -> Result<(), ChatError>;
 }
