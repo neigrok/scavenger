@@ -22,8 +22,8 @@ api_hash = "<32 hex characters>"
 # The Claude API key, and the models that read posts and orders.
 llm_key = "<sk-ant-...>"
 # ad_model = "claude-haiku-5-5"
-# order_model = "claude-opus-5-5"
-# fallback_model = "claude-sonnet-5-5"
+# order_model = "claude-opus-5-6"
+# fallback_model = "claude-sonnet-5-6"
 
 # The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and
 # BROKER_CLIENTS stand over these.

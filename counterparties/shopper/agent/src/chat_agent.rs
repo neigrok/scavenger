@@ -235,7 +235,7 @@ mod tests {
             task_edition: "task-edition".to_owned(),
             broker,
         };
-        let agent = LlmChat::new(talk, backend, "claude-opus-5-5", "low");
+        let agent = LlmChat::new(talk, backend, "claude-opus-5-6", "low");
         (agent, scripted)
     }
 
@@ -622,7 +622,7 @@ mod tests {
                 20,
             ),
             backend,
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "low",
         );
 

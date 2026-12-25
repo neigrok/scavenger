@@ -19,7 +19,7 @@ use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
-use tracing::{info, warn};
+use tracing::{Instrument, info, info_span, warn};
 
 use crate::error::Error;
 use crate::timing::Bell;
@@ -163,7 +163,9 @@ impl<'a> TaskScheduler<'a> {
                 continue;
             };
 
-            let outcome = take.run(id, bell.now()).await;
+            // its id is on every line its turn logs, so what a task cost can be read from the log
+            let turn = info_span!("task", id = %id);
+            let outcome = take.run(id, bell.now()).instrument(turn).await;
             let is_failing = match outcome {
                 Ok(TaskTurnOutcome::Unkept(reason)) => {
                     warn!(task = %id, %reason, "a task's turn stopped at a step it couldn't keep");

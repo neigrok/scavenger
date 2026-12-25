@@ -178,7 +178,7 @@ mod tests {
     async fn the_models_answers_are_remembered_in_the_same_file() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(&folder.path().join("amazon.db")).await.unwrap();
-        let answers = store.remembered_answers("claude-opus-5-5 at high effort");
+        let answers = store.remembered_answers("claude-opus-5-6 at high effort");
         let lamp = Prompt::new(
             "read the order".to_owned(),
             "the reference".to_owned(),

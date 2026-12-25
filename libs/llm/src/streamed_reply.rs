@@ -368,7 +368,7 @@ mod tests {
     fn a_stream_is_put_together_into_the_message_it_would_have_been_whole_and_a_fallback_names_its_model()
      {
         let message = read(&[
-            r#"{"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":null,"usage":{"input_tokens":100,"output_tokens":1}}}"#,
+            r#"{"type":"message_start","message":{"id":"m1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"stop_reason":null,"usage":{"input_tokens":100,"output_tokens":1}}}"#,
             r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}"#,
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"s1"}}"#,
@@ -379,7 +379,7 @@ mod tests {
             r#"{"type":"content_block_delta","index":1,"delta":{"type":"citations_delta","citation":{"type":"char_location","cited_text":"Blue sofa"}}}"#,
             r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"sofa."}}"#,
             r#"{"type":"content_block_stop","index":1}"#,
-            r#"{"type":"content_block_start","index":2,"content_block":{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}}}"#,
+            r#"{"type":"content_block_start","index":2,"content_block":{"type":"fallback","from":{"model":"claude-opus-5-6"},"to":{"model":"claude-opus-5"}}}"#,
             r#"{"type":"content_block_stop","index":2}"#,
             r#"{"type":"content_block_start","index":3,"content_block":{"type":"tool_use","id":"c1","name":"price","input":{}}}"#,
             r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":""}}"#,
@@ -395,14 +395,14 @@ mod tests {
 
         assert_eq!(
             message.unwrap(),
-            r#"{"id":"m1","type":"message","role":"assistant","model":"claude-opus-5","stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":50},"stop_sequence":null,"content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"The blue sofa.","citations":[{"type":"char_location","cited_text":"Blue sofa"}]},{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}},{"type":"tool_use","id":"c1","name":"price","input":{"item": "Blue sofa", "colour": "blue"}},{"type":"tool_use","id":"c2","name":"basket","input":{}}]}"#
+            r#"{"id":"m1","type":"message","role":"assistant","model":"claude-opus-5","stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":50},"stop_sequence":null,"content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"The blue sofa.","citations":[{"type":"char_location","cited_text":"Blue sofa"}]},{"type":"fallback","from":{"model":"claude-opus-5-6"},"to":{"model":"claude-opus-5"}},{"type":"tool_use","id":"c1","name":"price","input":{"item": "Blue sofa", "colour": "blue"}},{"type":"tool_use","id":"c2","name":"basket","input":{}}]}"#
         );
     }
 
     #[test]
     fn a_reply_cut_in_the_middle_of_a_call_is_put_together_with_that_call_as_it_began() {
         let message = read(&[
-            r#"{"type":"message_start","message":{"model":"claude-opus-5-5","content":[]}}"#,
+            r#"{"type":"message_start","message":{"model":"claude-opus-5-6","content":[]}}"#,
             r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"price","input":{}}}"#,
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"item\": \"Blue"}}"#,
             r#"{"type":"content_block_stop","index":0}"#,
@@ -412,7 +412,7 @@ mod tests {
 
         assert_eq!(
             message.unwrap(),
-            r#"{"model":"claude-opus-5-5","stop_reason":"max_tokens","usage":{},"content":[{"type":"tool_use","id":"c1","name":"price","input":{}}]}"#
+            r#"{"model":"claude-opus-5-6","stop_reason":"max_tokens","usage":{},"content":[{"type":"tool_use","id":"c1","name":"price","input":{}}]}"#
         );
     }
 
@@ -420,7 +420,7 @@ mod tests {
     fn an_answer_that_runs_into_padding_is_given_up_as_soon_as_it_shows() {
         let padding = r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" ,  ,  ,  ,  ,  ,  ,  ,  ,  ,"}}"#;
         let mut events = vec![
-            r#"{"type":"message_start","message":{"model":"claude-opus-5-5","content":[]}}"#,
+            r#"{"type":"message_start","message":{"model":"claude-opus-5-6","content":[]}}"#,
             r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
             r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"want\":\"infant car seat, any brand, new or used, in the UAE"}}"#,
         ];
@@ -438,7 +438,7 @@ mod tests {
     fn a_stream_cut_off_or_ended_in_an_error_is_broken_off_and_a_delta_of_an_unknown_kind_unreadable()
      {
         let start =
-            r#"{"type":"message_start","message":{"model":"claude-opus-5-5","content":[]}}"#;
+            r#"{"type":"message_start","message":{"model":"claude-opus-5-6","content":[]}}"#;
         let text =
             r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#;
 

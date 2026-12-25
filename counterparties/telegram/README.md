@@ -112,7 +112,7 @@ call (see `Remembering` in the CarSwitch README).
 ## 7. Answering an order
 
 ```
-order ─► reader (Opus 5.5) ─► reading ─► rules ─► answer (+ query) ─► kept ─► sent
+order ─► reader (Opus 5.6) ─► reading ─► rules ─► answer (+ query) ─► kept ─► sent
 ```
 
 The reader proposes `search` (categories, phrases, a top price, caveats) or `unservable` (with a reason).

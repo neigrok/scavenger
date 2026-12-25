@@ -171,7 +171,7 @@ impl Settings {
     }
 
     pub fn chat_model(&self) -> String {
-        self.file.chat.model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
+        self.file.chat.model.clone().unwrap_or_else(|| "claude-opus-5-6".to_owned())
     }
 
     pub fn chat_effort(&self) -> String {
@@ -179,7 +179,7 @@ impl Settings {
     }
 
     pub fn task_model(&self) -> String {
-        self.file.task.model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
+        self.file.task.model.clone().unwrap_or_else(|| "claude-opus-5-6".to_owned())
     }
 
     pub fn task_effort(&self) -> String {

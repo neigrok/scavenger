@@ -96,7 +96,7 @@ pub enum LlmError {
   model refused. `Unusable`: the answer was cut short or doesn't meet the schema.
 
 **The Claude implementation** calls the Messages API over HTTP, as there is no official Rust SDK. The model is
-a config value, `claude-opus-5-5` by default, with its effort set explicitly. `instructions` and `reference`
+a config value, `claude-opus-5-6` by default, with its effort set explicitly. `instructions` and `reference`
 are the system prompt, with the cache mark on `reference`; `input` is the user message; `answer_schema` is
 the structured output format. A refusal first falls back to another model on the provider's side; one that
 still refuses is `Declined`.

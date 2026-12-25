@@ -3,7 +3,7 @@
 
 # The Claude API key, and the models that choose the searches and read the transcripts.
 llm_key = "<sk-ant-...>"
-# model = "claude-sonnet-5-5"
+# model = "claude-sonnet-5-6"
 # fallback_model = "claude-sonnet-5"
 
 # yt-dlp, by its path or by its name on PATH. The image has its own.

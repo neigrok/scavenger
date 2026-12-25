@@ -8,7 +8,7 @@ finds nothing to buy: the other counterparties do.
  broker log ──follow──► a report order is offered ──read by its fields──► no, with a reason
                                                                     └──► yes
                                                                           │
- the open web ◄── up to five searches at once (Sonnet 5.5) ◄──────────────┘
+ the open web ◄── up to five searches at once (Sonnet 5.6) ◄──────────────┘
        │
        └──► claims ──► those on pages the searches brought ──► report.json ──► the order's one slot
 ```

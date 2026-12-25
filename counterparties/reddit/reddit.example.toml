@@ -3,7 +3,7 @@
 
 # The Claude API key, and the models that choose the searches and read the threads.
 llm_key = "<sk-ant-...>"
-# model = "claude-sonnet-5-5"
+# model = "claude-sonnet-5-6"
 # fallback_model = "claude-sonnet-5"
 
 # Reddit's archives, where they are: Arctic Shift is read first, PullPush when it fails.

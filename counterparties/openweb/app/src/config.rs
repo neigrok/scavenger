@@ -90,7 +90,7 @@ impl Settings {
     }
 
     pub fn model(&self) -> String {
-        self.file.model.clone().unwrap_or_else(|| "claude-sonnet-5-5".to_owned())
+        self.file.model.clone().unwrap_or_else(|| "claude-sonnet-5-6".to_owned())
     }
 
     pub fn fallback_model(&self) -> String {

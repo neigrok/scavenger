@@ -45,7 +45,7 @@ use crate::people::{Turns, ask_about_waiting, judge, serve_people};
 use crate::tasks::TaskScheduler;
 use crate::timing::{Bell, SystemClock};
 
-const FALLBACK: &str = "claude-sonnet-5-5";
+const FALLBACK: &str = "claude-sonnet-5-6";
 const MOST_CALLS: usize = 20;
 const TASK_MOST_CALLS: usize = 60;
 const TASK_WORKERS: usize = 4;

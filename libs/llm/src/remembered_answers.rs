@@ -79,8 +79,8 @@ mod tests {
         .await
         .unwrap();
 
-        let opus = RememberedAnswers::new(pool.clone(), "claude-opus-5-5 at high effort");
-        let sonnet = RememberedAnswers::new(pool, "claude-sonnet-5-5 at high effort");
+        let opus = RememberedAnswers::new(pool.clone(), "claude-opus-5-6 at high effort");
+        let sonnet = RememberedAnswers::new(pool, "claude-sonnet-5-6 at high effort");
 
         let sofa = Prompt::new(
             "read the order".to_owned(),

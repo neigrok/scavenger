@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
-use tracing::{info, warn};
+use tracing::{Span, info, warn};
 
 use crate::conversation::{
     Block, Calls, Conversation, Message, Reply, ServerTool, Talker, Tool, ToolAnswer, ToolOutcome,
@@ -20,6 +20,7 @@ const VERSION: &str = "2023-06-01";
 const FALLBACKS: &str = "server-side-fallback-2026-07-01";
 const CLEAR_AT: &str = "mid-conversation-system-clear-at-2026-08-21";
 const TRIES: u32 = 3;
+const OFF_SCHEMA: &str = "schema_enforcement_failed";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -137,14 +138,23 @@ impl Claude {
     async fn ask(&self, prompt: &Prompt, tools: Vec<Value>) -> Result<Reply, LlmError> {
         let config = self.config.clone();
         let prompt = prompt.clone();
+        let span = Span::current();
 
         tokio::task::spawn_blocking(move || {
+            let _entered = span.entered();
             let claude = Claude::new(config);
             let ask = |model: &str| {
                 let body = PromptOut::new(&prompt, &tools, &claude.config, model);
                 let answered = claude.post(model, &[], &body)?;
+                if !is_off_schema(&answered) {
+                    return read_reply(&answered);
+                }
 
-                read_reply(&answered)
+                warn!(
+                    model,
+                    "the answer never fit its schema, and is asked for again"
+                );
+                read_reply(&claude.post(model, &[], &body)?)
             };
 
             match ask(&claude.config.model) {
@@ -201,8 +211,10 @@ impl Talker for Claude {
         let conversation = conversation.clone();
         let tools = tools.to_vec();
         let server_tools = server_tools.to_vec();
+        let span = Span::current();
 
         tokio::task::spawn_blocking(move || {
+            let _entered = span.entered();
             let claude = Claude::new(config);
             let model = &claude.config.model;
             let body = ConversationOut::new(
@@ -345,6 +357,12 @@ fn collect_addresses(block: &Value, addresses: &mut BTreeSet<String>) {
     }
 }
 
+// whether the model gave up on fitting its answer to the schema: nothing of such a reply is to be read
+fn is_off_schema(answered: &str) -> bool {
+    serde_json::from_str::<ReplyIn>(answered)
+        .is_ok_and(|replied| replied.stop_reason.as_deref() == Some(OFF_SCHEMA))
+}
+
 // a refused or cut reply runs none of its calls: a call cut short may be missing the end of its input
 pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
     let replied: ReplyIn = serde_json::from_str(answered).map_err(|error| LlmError::Unusable {
@@ -358,7 +376,9 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
             stop = replied.stop_reason.as_deref().unwrap_or("none"),
             input = usage.input_tokens,
             cached = usage.cache_read_input_tokens,
+            written = usage.cache_creation_input_tokens,
             output = usage.output_tokens,
+            searched = usage.server_tool_use.web_search_requests,
             "the model replied"
         );
     }
@@ -414,6 +434,11 @@ pub fn read_reply(answered: &str) -> Result<Reply, LlmError> {
             });
         }
         Some("pause_turn") => {}
+        Some(OFF_SCHEMA) => {
+            return Err(LlmError::Unusable {
+                reason: "the answer never fit the schema it was asked for in".to_owned(),
+            });
+        }
         Some(other) => {
             return Err(LlmError::Unusable {
                 reason: format!("the reply stopped at {other}, which is not read here"),
@@ -446,6 +471,16 @@ struct UsageIn {
     output_tokens: u64,
     #[serde(default)]
     cache_read_input_tokens: u64,
+    #[serde(default)]
+    cache_creation_input_tokens: u64,
+    #[serde(default)]
+    server_tool_use: ServerToolUsageIn,
+}
+
+#[derive(Deserialize, Default)]
+struct ServerToolUsageIn {
+    #[serde(default)]
+    web_search_requests: u64,
 }
 
 #[derive(Deserialize)]
@@ -717,7 +752,7 @@ mod tests {
     use crate::conversation::{Ending, Talk, ToolCall, Toolbox};
 
     fn config() -> Config {
-        Config::new("key", "claude-opus-5-5", "claude-sonnet-5-5", "high", 8000)
+        Config::new("key", "claude-opus-5-6", "claude-sonnet-5-6", "high", 8000)
     }
 
     fn raw(json: &str) -> Box<RawValue> {
@@ -733,7 +768,7 @@ mod tests {
             json!({ "properties": { "variable": {}, "says": {}, "value": {} } }),
         );
 
-        let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-5");
+        let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-6");
 
         assert_eq!(
             body.output_config.to_string(),
@@ -757,13 +792,13 @@ mod tests {
             json!({ "type": "object" }),
         );
 
-        let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-5");
-        let without = PromptOut::new(&without_reference, &[], &config(), "claude-opus-5-5");
+        let body = PromptOut::new(&prompt, &[], &config(), "claude-opus-5-6");
+        let without = PromptOut::new(&without_reference, &[], &config(), "claude-opus-5-6");
 
         assert_eq!(
             serde_json::to_value(&body).unwrap(),
             json!({
-                "model": "claude-opus-5-5",
+                "model": "claude-opus-5-6",
                 "max_tokens": 8000,
                 "stream": true,
                 "output_config": {
@@ -832,7 +867,7 @@ mod tests {
             &[],
             Calls::Left,
             &config,
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         );
         let spent = ConversationOut::new(
             &conversation,
@@ -840,7 +875,7 @@ mod tests {
             &[],
             Calls::Spent,
             &config,
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         );
         let toolless = ConversationOut::new(
             &conversation,
@@ -848,11 +883,11 @@ mod tests {
             &[],
             Calls::Left,
             &config,
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         );
 
         let mut expected = json!({
-            "model": "claude-sonnet-5-5",
+            "model": "claude-sonnet-5-6",
             "max_tokens": 8000,
             "stream": true,
             "output_config": { "effort": "high" },
@@ -965,6 +1000,7 @@ mod tests {
             r#"{"stop_reason":"max_tokens","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"text","text":"{\"notes\": \"Big   \n\n"}]}"#,
             r#"{"stop_reason":"max_tokens","content":[{"type":"text","text":"Looking."},{"type":"tool_use","id":"c1","name":"price","input":{}}]}"#,
             r#"{"stop_reason":"model_context_window_exceeded","content":[]}"#,
+            r#"{"stop_reason":"schema_enforcement_failed","content":[{"type":"text","text":"{\"notes\": \"Big"}]}"#,
         ];
 
         let errors = answered.map(|answered| read_reply(answered).unwrap_err().to_string());
@@ -978,6 +1014,7 @@ mod tests {
                 "the model's answer is unusable: the reply was cut short at max_tokens with 19 characters of its answer written, 6 of them blank",
                 "the model's answer is unusable: the reply was cut short at max_tokens in the middle of a call to price",
                 "the model's answer is unusable: the reply was cut short at model_context_window_exceeded while thinking, before its answer began",
+                "the model's answer is unusable: the answer never fit the schema it was asked for in",
             ]
         );
         assert!(paused.is_paused());
@@ -1067,7 +1104,7 @@ mod tests {
         let key = std::env::var("ANTHROPIC_API_KEY").unwrap();
         let claude = Claude::new(Config::new(
             &key,
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5",
             "low",
             4000,
@@ -1144,7 +1181,7 @@ mod tests {
             &server_tools,
             Calls::Left,
             &config(),
-            "claude-opus-5-5",
+            "claude-opus-5-6",
         );
         let body = serde_json::to_value(&body).unwrap();
 

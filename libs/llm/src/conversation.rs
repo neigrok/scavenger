@@ -849,7 +849,7 @@ mod tests {
         let replies = vec![
             Ok(Reply::new(vec![price_call("c1", "Blue sofa")])),
             Err(LlmError::Unavailable {
-                reason: "claude-sonnet-5-5 answered 529".to_owned(),
+                reason: "claude-sonnet-5-6 answered 529".to_owned(),
             }),
         ];
         let (talk, _) = talk(replies, 5);
@@ -866,7 +866,7 @@ mod tests {
         );
         assert_eq!(
             ending(&turn),
-            "failed: the model could not be reached: claude-sonnet-5-5 answered 529"
+            "failed: the model could not be reached: claude-sonnet-5-6 answered 529"
         );
     }
 

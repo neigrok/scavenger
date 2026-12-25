@@ -39,7 +39,7 @@ Judging the products it delivers is the owner's job.
 ## 2. Answering an order
 
 ```
-order ─► rules ─► reader (Opus 5.5) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
+order ─► rules ─► reader (Opus 5.6) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
 ```
 
 What no reading could change is answered first, without the model: an order for anything but things on offer is a no,

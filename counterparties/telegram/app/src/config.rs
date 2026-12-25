@@ -185,11 +185,11 @@ impl Settings {
     }
 
     pub fn order_model(&self) -> String {
-        self.file.order_model.clone().unwrap_or_else(|| "claude-opus-5-5".to_owned())
+        self.file.order_model.clone().unwrap_or_else(|| "claude-opus-5-6".to_owned())
     }
 
     pub fn fallback_model(&self) -> String {
-        self.file.fallback_model.clone().unwrap_or_else(|| "claude-sonnet-5-5".to_owned())
+        self.file.fallback_model.clone().unwrap_or_else(|| "claude-sonnet-5-6".to_owned())
     }
 
     fn missing(&self, key: &'static str) -> Error {

@@ -4,7 +4,7 @@
 # The Claude API key, and the models that search the web and write the reports. The key's organization has to
 # allow web search, which its admin sets in the Claude Console.
 llm_key = "<sk-ant-...>"
-# model = "claude-sonnet-5-5"
+# model = "claude-sonnet-5-6"
 # fallback_model = "claude-sonnet-5"
 
 # The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and

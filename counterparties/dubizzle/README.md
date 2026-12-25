@@ -36,7 +36,7 @@ prices in AED, and the counterparty doesn't convert). Judging the listings it de
 ## 2. Answering an order
 
 ```
-order ─► reader (Opus 5.5) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
+order ─► reader (Opus 5.6) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
 ```
 
 The reader proposes `search`, one or more searches, each a section, the words to type, the most it may
