@@ -1,4 +1,4 @@
-use counterparty::placing::ids::ScheduleId;
+use counterparty::placing::ids::{OrderId as BrokerOrderId, ScheduleId};
 use counterparty::placing::port::Broker;
 use counterparty::placing::schedules::{Schedule, ScheduleState};
 use shopper_domain::batch::{Batch, Write};
@@ -13,6 +13,7 @@ use time::OffsetDateTime;
 use crate::repositories::{
     Batches, StoreError, TaskRepository, TaskSearchRepository, WatchScheduleRepository,
 };
+use crate::searches::read_sources::ReadSources;
 use crate::watches::first_order_id;
 
 #[derive(Debug, thiserror::Error)]
@@ -131,14 +132,12 @@ impl<'a> RecordSchedule<'a> {
                 && local.state().is_active()
                 && self.searches.find(order).await?.is_none()
             {
-                batch.write(Write::NewSearch(TaskSearch::scheduled(
-                    order,
-                    task.id(),
-                    local.name(),
-                    local.terms(),
-                    id,
-                    now,
-                )));
+                // the broker placed the order, so it is the one to say who was asked: those it doesn't name aren't waited for
+                let placed = self.broker.order(BrokerOrderId::new(order.uuid())).await?;
+                let offered = ReadSources::new(self.broker).run(&placed).await;
+                let search =
+                    TaskSearch::scheduled(order, task.id(), local.name(), local.terms(), id, now);
+                batch.write(Write::NewSearch(search.asked(&offered)));
             }
 
             if batch.writes().is_empty() {
@@ -152,5 +151,100 @@ impl<'a> RecordSchedule<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use counterparty::placing::counterparties::{Counterparty, CounterpartyState};
+    use counterparty::placing::ids::ClientId;
+    use counterparty::placing::orders::{Answer, Answered};
+    use counterparty::placing::port::Connection;
+    use counterparty::placing::testing::FakeBroker;
+    use shopper_domain::message::{MessageId, MessageNumber};
+    use shopper_domain::people::TelegramId;
+    use shopper_domain::task::TaskId;
+    use shopper_domain::watch::WatchCadence;
+    use time::Duration;
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::searches::close_searches::CloseSearches;
+    use crate::testing::FakeErrands;
+    use crate::watches::place::PlaceWatch;
+    use crate::watches::settle::SettleWatches;
+
+    #[tokio::test]
+    async fn a_watched_search_waits_for_all_it_went_to_and_not_only_for_the_first_to_pass() {
+        let now = datetime!(2026-01-01 10:00 UTC);
+        let connection = Connection::new(
+            "http://broker.test/".parse().unwrap(),
+            ClientId::new("shopper".to_owned()),
+        );
+        let registered = |id: &str, title: &str| {
+            Counterparty::new(
+                ClientId::new(id.to_owned()),
+                title.to_owned(),
+                None,
+                now,
+                CounterpartyState::Registered,
+            )
+        };
+        let passed = Answered::new(Answer::No, Some("only reports".to_owned()), now);
+        let broker = FakeBroker::new(
+            connection,
+            vec![
+                (registered("big-shop", "Big shop"), None),
+                (registered("forum", "Forum"), Some(passed)),
+            ],
+        );
+
+        let store = FakeErrands::new();
+        let tables = store.tables();
+        let john = TelegramId::new(100);
+        let asked = MessageId::new(TelegramId::new(1), john, MessageNumber::new(4));
+        let task = Task::new(
+            TaskId::new(Uuid::from_u128(1)),
+            john,
+            "A pram",
+            "Any",
+            asked,
+        )
+        .watched(WatchCadence::Every6Hours, now + Duration::days(30), 0)
+        .unwrap();
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(task.clone()));
+        store.commit(&batch).await.unwrap();
+
+        PlaceWatch::new(tables.tasks, tables.schedules, &store)
+            .run(task.id(), "call-1", "Prams", r#"{"want":"pram"}"#)
+            .await
+            .unwrap();
+        SettleWatches::new(
+            &broker,
+            tables.tasks,
+            tables.schedules,
+            tables.searches,
+            &store,
+        )
+        .run(now)
+        .await
+        .unwrap();
+        let close = CloseSearches::new(tables, &store, &store);
+        let closed_at_once = close.run(now + Duration::seconds(1)).await.unwrap();
+
+        let placed = tables.searches.by_task(task.id()).await.unwrap().remove(0);
+        let sources = placed.sources().iter();
+        let stand = sources.map(|source| (source.title(), source.state().words()));
+        assert_eq!(
+            stand.collect::<Vec<_>>(),
+            [
+                ("Big shop", "asked".to_owned()),
+                ("Forum", "not for this: only reports".to_owned())
+            ]
+        );
+        assert_eq!(closed_at_once, 0);
+        assert_eq!(close.run(now + Duration::minutes(4)).await.unwrap(), 1);
     }
 }

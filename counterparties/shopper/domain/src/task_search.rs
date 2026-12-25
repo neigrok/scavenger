@@ -164,16 +164,15 @@ impl TaskSearch {
         self.schedule.is_some()
     }
 
-    pub fn asked(self, counterparties: &[(CounterpartyId, String)]) -> Self {
+    // who the order went to. One already heard from is known better by what it said than by what the broker told then
+    pub fn asked(self, offered: &[Source]) -> Self {
         let mut sources = self.sources;
-        for (counterparty, title) in counterparties {
-            match sources.iter_mut().find(|source| source.counterparty() == counterparty) {
+        for asked in offered {
+            match sources.iter_mut().find(|source| source.counterparty() == asked.counterparty()) {
                 Some(source) => {
-                    *source = source.clone().with_title(title);
+                    *source = source.clone().with_title(asked.title());
                 }
-                None => {
-                    sources.push(Source::new(counterparty.clone(), title, SourceState::Asked));
-                }
+                None => sources.push(asked.clone()),
             }
         }
         let state = match self.state {
@@ -328,8 +327,8 @@ mod tests {
             placed_at,
         )
         .asked(&[
-            (big_shop.clone(), "Big shop".to_owned()),
-            (small_shop.clone(), "Small shop".to_owned()),
+            Source::new(big_shop.clone(), "Big shop", SourceState::Asked),
+            Source::new(small_shop.clone(), "Small shop", SourceState::Asked),
         ]);
 
         let half_done = asked.clone().heard_from(&big_shop, SourceState::Done);
@@ -366,7 +365,11 @@ mod tests {
         );
 
         let done = search
-            .asked(&[(big_shop.clone(), "Big shop".to_owned())])
+            .asked(&[Source::new(
+                big_shop.clone(),
+                "Big shop",
+                SourceState::Asked,
+            )])
             .taken_by(&big_shop, Some("Only the newest 100".to_owned()))
             .heard_from(&big_shop, SourceState::Done);
 

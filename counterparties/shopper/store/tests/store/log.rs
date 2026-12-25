@@ -9,7 +9,7 @@ use shopper_actions::repositories::{
 use shopper_actions::searches::close_searches::CloseSearches;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::listing::Listing;
-use shopper_domain::search::{CounterpartyId, OrderId, SearchState, SourceState};
+use shopper_domain::search::{CounterpartyId, OrderId, SearchState, Source, SourceState};
 use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use time::macros::datetime;
@@ -85,7 +85,11 @@ async fn a_listing_that_comes_as_its_search_closes_is_kept_and_the_log_is_follow
         reason: "timeout".to_owned(),
     };
     let search = camry_search(&seeded, now)
-        .asked(&[(dubizzle.clone(), "Dubizzle".to_owned())])
+        .asked(&[Source::new(
+            dubizzle.clone(),
+            "Dubizzle",
+            SourceState::Asked,
+        )])
         .heard_from(&dubizzle, failing);
     seeded.write(Write::NewSearch(search.clone())).await;
 

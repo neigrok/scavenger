@@ -1,18 +1,15 @@
-use std::collections::HashMap;
-
-use counterparty::placing::counterparties::CounterpartyState;
 use counterparty::placing::ids::OrderId as BrokerOrderId;
 use counterparty::placing::orders::{Content, NewOrder};
-use counterparty::placing::port::{Broker, Window};
+use counterparty::placing::port::Broker;
 use serde_json::json;
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::search::{CounterpartyId, SearchState};
+use shopper_domain::search::SearchState;
 use shopper_domain::task::TaskId;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use time::{Duration, OffsetDateTime};
-use tracing::warn;
 
 use crate::repositories::{Batches, StoreError, TaskSearchRepository};
+use crate::searches::read_sources::ReadSources;
 use crate::tasks::order_id;
 
 #[derive(Debug, thiserror::Error)]
@@ -126,31 +123,7 @@ impl<'a> PlaceSearch<'a> {
             }
         };
 
-        // the order is out whether or not the broker names who it went to
-        let registered = self
-            .broker
-            .counterparties(Some(CounterpartyState::Registered), Window::new(0, 100))
-            .await;
-        let titles = match &registered {
-            Ok(registered) => registered
-                .items()
-                .iter()
-                .map(|counterparty| (counterparty.id().as_str(), counterparty.title()))
-                .collect(),
-            Err(error) => {
-                warn!(%error, "a search's counterparties go by their ids");
-                HashMap::new()
-            }
-        };
-        let offered = published
-            .offers()
-            .iter()
-            .map(|offer| {
-                let counterparty = offer.counterparty().as_str();
-                let title = titles.get(counterparty).copied().unwrap_or(counterparty);
-                (CounterpartyId::new(counterparty), title.to_owned())
-            })
-            .collect::<Vec<_>>();
+        let offered = ReadSources::new(self.broker).run(&published).await;
 
         Ok(self.keep(search, |search| search.asked(&offered)).await?)
     }

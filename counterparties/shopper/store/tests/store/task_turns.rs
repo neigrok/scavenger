@@ -15,7 +15,7 @@ use shopper_domain::batch::Write;
 use shopper_domain::entry::Entry;
 use shopper_domain::notice::NewNotice;
 use shopper_domain::people::Person;
-use shopper_domain::search::{CounterpartyId, OrderId};
+use shopper_domain::search::{CounterpartyId, OrderId, Source, SourceState};
 use shopper_domain::task_report::ReportBody;
 use shopper_domain::task_search::{Sought, TaskSearch};
 use shopper_store::Database;
@@ -139,7 +139,7 @@ async fn a_search_over_during_a_turn_that_waits_for_it_is_read_and_not_taken_for
         questions: Vec::new(),
         reports: Vec::new(),
     };
-    let reddit = (CounterpartyId::new("reddit"), "Reddit".to_owned());
+    let reddit = Source::new(CounterpartyId::new("reddit"), "Reddit", SourceState::Asked);
     let search = TaskSearch::new(
         OrderId::new(Uuid::from_u128(7)),
         seeded.task.id(),

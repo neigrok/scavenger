@@ -138,7 +138,7 @@ mod tests {
     use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::{Person, TelegramId};
-    use shopper_domain::search::{CounterpartyId, SourceState};
+    use shopper_domain::search::{CounterpartyId, Source, SourceState};
     use shopper_domain::task::TaskId;
     use time::Duration;
     use time::macros::datetime;
@@ -171,8 +171,8 @@ mod tests {
         };
         let search = TaskSearch::new(order, task.id(), sought, placed_at)
             .asked(&[
-                (big_shop.clone(), "Big shop".to_owned()),
-                (small_shop.clone(), "Small shop".to_owned()),
+                Source::new(big_shop.clone(), "Big shop", SourceState::Asked),
+                Source::new(small_shop.clone(), "Small shop", SourceState::Asked),
             ])
             .heard_from(&big_shop, SourceState::Done)
             .heard_from(&small_shop, SourceState::Looking);
