@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::slice::from_ref;
 
 use counterparty::placing::ids::ClientId;
 use counterparty::placing::port::Connection;
@@ -12,7 +11,7 @@ use shopper_domain::batch::Write;
 use shopper_domain::buying::offer::{Currency, Money, Offer};
 use shopper_domain::buying::value::{Number, Value, Variable};
 use shopper_domain::choosing::choice::Choice;
-use shopper_domain::choosing::pick::{Pick, Picked, Role};
+use shopper_domain::choosing::pick::Pick;
 use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::task::TaskId;
@@ -61,23 +60,14 @@ async fn an_agents_own_pick_is_kept_and_its_query_alone_wakes_it_for_what_comes_
     let broker = FakeBroker::new(connection, Vec::new());
     let first = ListingNumber::new(1);
     let ads = ReadAds::new(stores.tables(), &broker, &batches).run(id, &[first]).await.unwrap();
-    let picked = Picked::new(first, Role::Take, "Big sofa")
-        .estimated_at(Some(Number::new(1200.0)), None)
-        .argued(
-            vec!["It seats three".to_owned()],
-            Vec::new(),
-            vec!["Is it clean".to_owned()],
-        );
     let cheaper = "SELECT number FROM offers WHERE seats >= 3 AND price < 1000";
     let advise = AdvisePick::new(stores.tables(), &queries, &batches);
-    let unread = Picked::new(ListingNumber::new(2), Role::Take, "Small sofa");
-    let unread = advise.run(id, "Take it.", &[unread], cheaper, now).await;
+    let unread = advise.run(id, "Take it.", &[ListingNumber::new(2)], cheaper, now).await;
     let nameless = "SELECT title FROM offers";
-    let nameless = advise.run(id, "Take it.", from_ref(&picked), nameless, now).await;
-    advise.run(id, "Take it.", from_ref(&picked), cheaper, now).await.unwrap();
+    let nameless = advise.run(id, "Take it.", &[first], nameless, now).await;
+    advise.run(id, "Take it.", &[first], cheaper, now).await.unwrap();
 
-    let price = Money::new(Number::new(1000.0), Currency::new("AED"));
-    let pick = Pick::new("Take it.", vec![picked.priced(Some(price))], 2, Vec::new());
+    let pick = Pick::new("Take it.", vec![first], 2, Vec::new());
     let reports = stores.reports.by_task(id).await.unwrap();
     assert_eq!(
         ads,

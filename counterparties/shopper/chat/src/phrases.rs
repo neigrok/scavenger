@@ -5,19 +5,6 @@ use shopper_domain::watch::WatchCadence;
 // the shopper's own words in the messages it lays out, in the language of what they stand beside
 #[derive(Debug, PartialEq, Eq)]
 pub struct Phrases {
-    pub take: &'static str,
-    pub next: &'static str,
-    pub ask_first: &'static str,
-    pub nearest: &'static str,
-    pub no_price: &'static str,
-    pub such_ask: &'static str,
-    pub a_year: &'static str,
-    pub pros: &'static str,
-    pub cons: &'static str,
-    pub to_ask: &'static str,
-    pub how_chosen: &'static str,
-    pub seen: &'static str,
-    pub unfinished: &'static str,
     pub open: &'static str,
     pub watch: &'static str,
     pub stop: &'static str,
@@ -41,19 +28,6 @@ pub struct Phrases {
 
 impl Phrases {
     const ENGLISH: Phrases = Phrases {
-        take: "Take it",
-        next: "Next best",
-        ask_first: "Ask about it first",
-        nearest: "Nearest, not good enough yet",
-        no_price: "no price given",
-        such_ask: "Such offers ask",
-        a_year: "A year with it",
-        pros: "Why this one",
-        cons: "What you give up",
-        to_ask: "Ask before paying",
-        how_chosen: "How it was chosen",
-        seen: "Offers looked at",
-        unfinished: "Not looked through to the end",
         open: "Open",
         watch: "🔔 Watch for a better one",
         stop: "Stop",
@@ -76,19 +50,6 @@ impl Phrases {
     };
 
     const RUSSIAN: Phrases = Phrases {
-        take: "Берите",
-        next: "Следующий вариант",
-        ask_first: "Сначала спросите про этот",
-        nearest: "Ближе всего, но пока не то",
-        no_price: "цена не указана",
-        such_ask: "Обычно просят",
-        a_year: "Год обойдётся в",
-        pros: "Почему этот",
-        cons: "Чем придётся поступиться",
-        to_ask: "Спросить до оплаты",
-        how_chosen: "Как выбирал",
-        seen: "Просмотрено",
-        unfinished: "Просмотрены не до конца",
         open: "Открыть",
         watch: "🔔 Следить, не появится ли лучше",
         stop: "Остановить",

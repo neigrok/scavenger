@@ -32,14 +32,14 @@ beside it on the same requests: it led with the same car, offered a few more bes
   currency, and one for each thing the ads say of themselves. An ad that doesn't say leaves its cell empty.
 - **Queries** are the agent's own SQL over that table, one `SELECT` each, run on a copy in memory that holds nothing
   else, for five seconds at most. It gets forty rows back, so counting and comparing are the query's work.
-- **Pick**: one offer to take, or the nearest to one, and at most one beside it: to ask about first, or the next
-  best. When its person asks for more to choose from, up to three. The agent argues it and estimates what such offers
-  ask and what a year costs; the price is the ad's own.
+- **Pick**: the agent's advice in its own words, and the numbers of the offers it tells of, as many as it finds worth
+  their money. The chat agent tells them in one message, laid out as it sees fit; it has the price and the address of each
+  from the ad.
 - **Ads** are read six at a time, and each thing an ad says is told once: a shop's record repeats most of what its offer
   says in typed values, and the agent pays for every letter it reads. What contradicts the offer stays.
 - **Choice** is what is kept of it between turns: which ads were read whole, and the query that is to wake it.
-- **What code still holds it to**: an offer is picked only when its ad was read whole; the first is one to take or the
-  nearest, and those beside it are not; lines are short; the waking query runs and selects numbers.
+- **What code still holds it to**: an offer is advised only when its ad was read whole; every link stands in something
+  that was read; the waking query runs and selects numbers.
 - **Watching** costs no model until something matches: the query is asked again after each look, and the agent is woken
   only by what it finds and didn't before.
 
@@ -57,7 +57,7 @@ own words says why.
   turn, and the task was not stopped or given up. What comes while a turn runs is read in the next one. Once a task has
   reported, only what it is told wakes it: what its late searches bring does not.
 - **Chat sessions** belong to a person. They answer questions from the web, remember facts about the person, start and
-  manage tasks, react, and show advice or listings. An answer goes out as a reaction, then its words, then each listing it
+  manage tasks, react, tell what a task advises and show listings. An answer goes out as a reaction, then its words, then each listing it
   shows, and what went out is kept as it goes. Their instructions stay short and general.
 - **Tasks** are started by the chat agent with a title and brief, and run in a worker pool, the person with the fewest
   open tasks first. Each has a plan shown in a live Telegram message, places searches and waits to be woken. A task
@@ -79,16 +79,13 @@ own words says why.
 
 ## Rules held in code
 
-- **Advice.** `advise` takes only offers whose ads the task read whole, the one to take first, and fills in their prices from
-  the ads.
+- **Advice.** `advise` takes only offers whose ads the task read whole. How many, and how they are told, is the agents' to
+  judge.
 - **One task for one purchase.** `start_task` for something to buy is refused while the person has another such task,
   until the chat agent tells that task instead or says it is yet another thing.
-- **Laid out to be read at a glance.** The chat agent's words may have bold and points, which are drawn as Telegram draws
-  them; any other Markdown breaks a stop check, and it writes them once more. What speaks for and against an advised
-  offer, and what to ask, are lines, four of each at most and none past 120 characters. The shopper's own labels are in
-  the language of the advice, English or Russian; what it was chosen from is folded under the last offer.
-- **No advice without a word.** What the model writes before a tool call isn't an answer, so an answer that shows an
-  advice and says nothing is sent back for its words once.
+- **Laid out to be read at a glance.** The chat agent's words may have bold, links and points, which are drawn as Telegram
+  draws them. Any other Markdown breaks a stop check, and so does a link to an address nothing it read has: it writes them
+  once more. There is no template: the shopper's own labels stand only on a task's live message and on buttons.
 - **Nothing left hanging.** A task that ends a turn with nothing open and nothing reported is sent back once; if it
   fails again, its last words are reported for it.
 - **Limits.** A chat turn has 120 s and 20 tool calls. A task has 40 tool calls and an hour to each report, counted from
@@ -116,7 +113,7 @@ own words says why.
 ## Tool surface
 
 **Chat agent:** `web_search`, `web_fetch`, `start_task`, `tell_task`, `stop_task`, `watch_task`, `list_tasks`,
-`read_task`, `show_advice`, `show_listings`, `react`, `remember`, `forget`, `read_skill`.
+`read_task`, `show_listings`, `react`, `remember`, `forget`, `read_skill`.
 
 **Task agent:** `web_search`, `web_fetch`, `plan`, `search_listings`, `report`, `read_skill`; to buy, `read_columns`,
 `query_offers`, `read_ads`, `advise`; to find something out, `ask_around`, `read_reports`.
@@ -180,7 +177,7 @@ counterparties/shopper/
   skills/    one page per skill  (cars-in-the-uae, choosing-what-to-buy, judging-a-listing,
              things-for-babies, prices)
   store/     SQLite repositories, the batch that commits them together, offer_sheets (queries), and migrations
-  chat/      Telegram: inbox, pages, advice and listings messages
+  chat/      Telegram: inbox, pages and listings messages
   app/       config, wiring, and the loops: listen, chat turns, task pool, log follow, close/cancel, paint
 ```
 

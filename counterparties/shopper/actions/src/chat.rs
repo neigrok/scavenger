@@ -6,7 +6,6 @@ use shopper_domain::listing::{Listing, ListingNumber, Mark};
 use shopper_domain::message::MessageId;
 use shopper_domain::people::TelegramId;
 use shopper_domain::task::{Task, TaskLiveMessage, TaskShowing};
-use shopper_domain::task_report::ReportBody;
 use shopper_domain::task_search::TaskSearch;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -127,13 +126,6 @@ pub trait Chat: Send + Sync {
         message: &TaskLiveMessage,
         live: &TaskLive,
     ) -> Result<(), ChatError>;
-    async fn show_advised(
-        &self,
-        task: &Task,
-        body: &ReportBody,
-        listing: &Listing,
-        photo: Option<&Photo>,
-    ) -> Result<TaskShowing, ChatError>;
     async fn show_task_listing(
         &self,
         task: &Task,

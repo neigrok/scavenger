@@ -1,8 +1,8 @@
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::choosing::choice::PickError;
-use shopper_domain::choosing::pick::Picked;
 use shopper_domain::choosing::sheet::Sheet;
 use shopper_domain::coverage::Coverage;
+use shopper_domain::listing::ListingNumber;
 use shopper_domain::task::TaskId;
 use shopper_domain::task_report::ReportBody;
 use time::OffsetDateTime;
@@ -28,7 +28,7 @@ pub enum AdvisePickError {
     Store(#[from] StoreError),
 }
 
-// reports the offer its agent chose, and keeps what is worth waking it for while it watches
+// reports what its agent advises, and keeps what is worth waking it for while it watches
 pub struct AdvisePick<'a> {
     tables: TaskTables<'a>,
     queries: &'a dyn OfferQueries,
@@ -52,7 +52,7 @@ impl<'a> AdvisePick<'a> {
         &self,
         task: TaskId,
         words: &str,
-        offers: &[Picked],
+        offers: &[ListingNumber],
         wakes_on: &str,
         now: OffsetDateTime,
     ) -> Result<(), AdvisePickError> {
@@ -64,7 +64,7 @@ impl<'a> AdvisePick<'a> {
             let searches = self.tables.searches.by_task(task).await?;
 
             let unfinished = Coverage::new(&searches, &listings).unfinished();
-            let pick = choice.pick(words, offers.to_vec(), &listings, unfinished)?;
+            let pick = choice.pick(words, offers, &listings, unfinished)?;
 
             let found = self.queries.ask(&Sheet::offers(&listings), wakes_on).await?;
             let Some(found) = found.numbers() else {

@@ -46,37 +46,26 @@ impl AnswerStore {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "as", rename_all = "snake_case")]
-enum ShowingDocument {
-    Advised { task: Uuid, listing: u32 },
-    Listing { task: Uuid, listing: u32 },
+struct ShowingDocument {
+    task: Uuid,
+    listing: u32,
 }
 
 impl From<Showing> for ShowingDocument {
     fn from(showing: Showing) -> Self {
-        match showing {
-            Showing::Advised(task, listing) => Self::Advised {
-                task: task.uuid(),
-                listing: listing.value(),
-            },
-            Showing::Listing(task, listing) => Self::Listing {
-                task: task.uuid(),
-                listing: listing.value(),
-            },
+        Self {
+            task: showing.task().uuid(),
+            listing: showing.listing().value(),
         }
     }
 }
 
 impl From<ShowingDocument> for Showing {
     fn from(document: ShowingDocument) -> Self {
-        match document {
-            ShowingDocument::Advised { task, listing } => {
-                Showing::Advised(TaskId::new(task), ListingNumber::new(listing))
-            }
-            ShowingDocument::Listing { task, listing } => {
-                Showing::Listing(TaskId::new(task), ListingNumber::new(listing))
-            }
-        }
+        Showing::new(
+            TaskId::new(document.task),
+            ListingNumber::new(document.listing),
+        )
     }
 }
 
@@ -251,8 +240,8 @@ mod tests {
         };
 
         let task = TaskId::new(Uuid::from_u128(1));
-        let advised = Showing::Advised(task, ListingNumber::new(3));
-        let listing = Showing::Listing(task, ListingNumber::new(4));
+        let advised = Showing::new(task, ListingNumber::new(3));
+        let listing = Showing::new(task, ListingNumber::new(4));
         let mut batch = Batch::new();
         for answer in [
             Answer::new(message(111, john, 2), "Which colour?"),

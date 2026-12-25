@@ -116,13 +116,8 @@ impl<'a> ChatTools<'a> {
                 WatchTaskIn::schema(),
             ),
             Tool::new(
-                "show_advice",
-                "Shows this person the offer a task last advised, and those beside it if there are any, each as a message of its own after your words. Call it before you write them.",
-                TaskIn::schema(),
-            ),
-            Tool::new(
                 "show_listings",
-                "Shows this person a few listings a task found, at most five, each as a message of its own after your words.",
+                "Shows this person a few listings a task found, at most five, each as a message of its own after your words, with its photo, its price and a button to its ad.",
                 ShowListingsIn::schema(),
             ),
         ];
@@ -340,14 +335,6 @@ impl ChatTurnTools<'_> {
                     task.state().name()
                 ))
             }
-            "show_advice" => {
-                let offers = self.showings(call).await?.len();
-
-                Ok(format!(
-                    "What it advised, {offers} in all, goes out after your words, each a message of its own. Now write \
-                     those words: nothing you wrote before this reaches them."
-                ))
-            }
             "show_listings" => {
                 let listings = self.showings(call).await?.len();
 
@@ -365,13 +352,9 @@ impl ChatTurnTools<'_> {
         let input = call.input().get();
 
         match call.name() {
-            "show_advice" => {
-                let advice = serde_json::from_str::<TaskIn>(input)?;
-                Ok(show.advised(person, advice.task()).await?)
-            }
             "show_listings" => {
                 let listings = serde_json::from_str::<ShowListingsIn>(input)?;
-                Ok(show.listings(person, listings.task(), &listings.numbers()).await?)
+                Ok(show.run(person, listings.task(), &listings.numbers()).await?)
             }
             _ => Ok(Vec::new()),
         }

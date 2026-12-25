@@ -1,27 +1,31 @@
+use llm::conversation::Message;
 use shopper_actions::agent::Said;
-use shopper_domain::answer::Showing;
+use shopper_actions::sessions::journal::recorded;
 
-// what the chat agent's answer lacks or breaks in the harness's own rules, and why, from the answer itself
-pub fn chat_answer(said: &Said) -> Option<String> {
-    let is_advised = |showing: &Showing| match showing {
-        Showing::Advised(..) => true,
-        Showing::Listing(..) => false,
-    };
+// what the chat agent's answer breaks in the harness's own rules, and why, from the answer and all it was made from
+pub fn chat_answer(said: &Said, messages: &[Message]) -> Option<String> {
+    let heard = messages.iter().filter_map(|message| recorded(message).ok());
+    let heard = heard.map(|(_, _, blocks)| blocks).collect::<Vec<_>>().join("\n");
 
-    if said.words().trim().is_empty() && said.showings().iter().any(is_advised) {
-        return Some(
-            "you show what was advised and say nothing of it. What you wrote before a tool call never reached them: only \
-             what you write after your last one does. Tell them now what to take and why, without calling a tool."
-                .to_owned(),
-        );
-    }
+    chat_words(said.words()).or_else(|| made_up_link(said.words(), &heard))
+}
 
-    chat_words(said.words())
+// an address the agent links to that stands nowhere but in its own words. What it heard holds those words too
+fn made_up_link(words: &str, heard: &str) -> Option<String> {
+    let addresses = words.split("](").skip(1).filter_map(|rest| rest.split_once(')'));
+    let made_up = addresses
+        .map(|(address, _)| address)
+        .find(|address| heard.matches(address).count() <= words.matches(address).count())?;
+
+    Some(format!(
+        "you link to {made_up}, which none of what you read has. Take each address as it was given to you, or leave the \
+         link out, and write the message again."
+    ))
 }
 
 fn chat_words(words: &str) -> Option<String> {
-    const LAID_OUT: &str = "A message is laid out with **bold** and with lines that start with \"- \", and with nothing \
-                            else of Markdown.";
+    const LAID_OUT: &str = "A message is laid out with **bold**, [links](address) and lines that start with \"- \", and with \
+                            nothing else of Markdown.";
 
     for (number, line) in words.lines().enumerate() {
         let number = number + 1;
@@ -79,10 +83,24 @@ mod tests {
         assert_eq!(chat_words(laid_out), None);
         assert_eq!(
             chat_words(half_bold).unwrap(),
-            "line 1 has bold written as it can't be shown: \"It is **great.\". A message is laid out with **bold** and \
-             with lines that start with \"- \", and with nothing else of Markdown. Write the message again."
+            "line 1 has bold written as it can't be shown: \"It is **great.\". A message is laid out with **bold**, \
+             [links](address) and lines that start with \"- \", and with nothing else of Markdown. Write the message again."
         );
         assert!(chat_words(heading).unwrap().starts_with("line 2 has a Markdown heading"));
         assert!(chat_words(table).unwrap().contains("Markdown table"));
+    }
+
+    #[test]
+    fn a_link_to_an_address_that_nothing_read_has_is_sent_back() {
+        let words = "Take [Alpha](https://shop.test/1) or [Beta](https://shop.test/2).";
+        let read = "#1 Alpha, https://shop.test/1\n#2 Beta, https://shop.test/2\n";
+        let half_read = "#1 Alpha, https://shop.test/1\n";
+
+        assert_eq!(made_up_link(words, &format!("{read}{words}")), None);
+        assert!(
+            made_up_link(words, &format!("{half_read}{words}"))
+                .unwrap()
+                .starts_with("you link to https://shop.test/2, which none of what you read has.")
+        );
     }
 }

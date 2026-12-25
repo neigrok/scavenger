@@ -1,7 +1,6 @@
 use counterparty::placing::port::Broker;
 use shopper_domain::answer::{Answer, Delivery, Showing};
 use shopper_domain::people::Person;
-use shopper_domain::task_report::TaskReport;
 use tracing::warn;
 
 use crate::chat::{Chat, ChatError};
@@ -107,9 +106,8 @@ impl<'a> SendAnswers<'a> {
 
     // a listing that can't be shown any more is passed, and one whose photo can't be had goes without it
     async fn show(&self, person: &Person, showing: Showing) -> Result<(), SendAnswersError> {
-        let (id, number) = match showing {
-            Showing::Advised(id, number) | Showing::Listing(id, number) => (id, number),
-        };
+        let id = showing.task();
+        let number = showing.listing();
         let task = self.tables.tasks.find(id).await?;
         let listing = self.tables.listings.find(id, number).await?;
         let (Some(task), Some(listing)) = (task, listing) else {
@@ -125,23 +123,7 @@ impl<'a> SendAnswers<'a> {
             }
         };
 
-        let shown = match showing {
-            Showing::Advised(..) => {
-                let reports = self.tables.reports.by_task(id).await?;
-                let mut bodies = reports.iter().rev().map(TaskReport::body);
-                let Some(body) = bodies.find(|body| body.advised().contains(&number)) else {
-                    warn!(task = %id, listing = number.value(), "an offer to show was never advised");
-                    return Ok(());
-                };
-
-                self.chat.show_advised(&task, body, &listing, photo.as_ref()).await
-            }
-            Showing::Listing(..) => {
-                self.chat.show_task_listing(&task, &listing, photo.as_ref()).await
-            }
-        };
-
-        match shown {
+        match self.chat.show_task_listing(&task, &listing, photo.as_ref()).await {
             Ok(shown) => Ok(self.showings.put(&shown).await?),
             Err(error @ ChatError::Refused { .. }) => {
                 warn!(person = person.name(), %error, "a listing is given up, and the next one is shown");
@@ -216,7 +198,7 @@ mod tests {
                 None,
             )));
         }
-        let shown = |number| Showing::Listing(task.id(), ListingNumber::new(number));
+        let shown = |number| Showing::new(task.id(), ListingNumber::new(number));
         batch.write(Write::Answer(Answer::new(message(1), "Which sofa?")));
         batch.write(Write::Answer(
             Answer::new(message(2), "").with_reaction(Some(Reaction::Glad)),

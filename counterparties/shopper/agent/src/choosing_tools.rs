@@ -63,8 +63,8 @@ impl<'a> ChoosingTools<'a> {
             ),
             Tool::new(
                 "advise",
-                "Tells the chat agent what to buy, and ends your work until you are told something or woken. Prices \
-                 are filled in from the ads.",
+                "Tells the chat agent what to buy, and ends your work until you are told something or woken. It is \
+                 given the price and the address of each offer from its ad.",
                 PickIn::schema(),
             ),
         ];
@@ -166,7 +166,6 @@ mod tests {
     use shopper_domain::buying::offer::{Currency, Money, Offer};
     use shopper_domain::buying::value::Number;
     use shopper_domain::choosing::choice::Choice;
-    use shopper_domain::choosing::pick::Role;
     use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::message::{MessageId, MessageNumber};
     use shopper_domain::people::{Person, TelegramId};
@@ -225,7 +224,7 @@ mod tests {
             skills: Arc::new(Skills::load(folder.path()).unwrap()),
         };
         let tools = ChoosingTools::new(backend, &queries);
-        let advice = r#"{"words":"Take the Camry.","offers":[{"number":1,"told_as":"take","name":"Camry 2019","usual_price":65000,"speaks_for":["It is cheap"],"speaks_against":[],"to_ask":["For more photos"]}],"wakes_on":"SELECT number FROM offers WHERE price < 60000"}"#;
+        let advice = r#"{"words":"Take the Camry.","offers":[1],"wakes_on":"SELECT number FROM offers WHERE price < 60000"}"#;
         let calls = [
             ("query_offers", r#"{"query":"SELECT number FROM offers"}"#),
             ("advise", advice),
@@ -255,9 +254,9 @@ mod tests {
             ]
         );
         let reports = store.reports().await;
-        let picked = &reports[0].body().pick().unwrap().offers()[0];
+        let pick = reports[0].body().pick().unwrap();
         assert_eq!(reports.len(), 1);
-        assert_eq!((picked.role(), picked.name()), (Role::Take, "Camry 2019"));
+        assert_eq!(pick.offers(), [ListingNumber::new(1)]);
         assert_eq!(store.tasks().await[0].state(), TaskState::Reported);
     }
 }

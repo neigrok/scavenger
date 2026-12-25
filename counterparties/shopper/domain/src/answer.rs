@@ -81,12 +81,25 @@ pub enum Delivery {
     Refused,
 }
 
-// one listing of a task shown as a message of its own, after an answer's words: as it was advised, with how it was judged,
-// or as it was found
+// one listing of a task shown as a message of its own, after an answer's words
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Showing {
-    Advised(TaskId, ListingNumber),
-    Listing(TaskId, ListingNumber),
+pub struct Showing {
+    task: TaskId,
+    listing: ListingNumber,
+}
+
+impl Showing {
+    pub fn new(task: TaskId, listing: ListingNumber) -> Self {
+        Self { task, listing }
+    }
+
+    pub fn task(self) -> TaskId {
+        self.task
+    }
+
+    pub fn listing(self) -> ListingNumber {
+        self.listing
+    }
 }
 
 // what the shopper answered a person, to everything they wrote up to the message it names: words, a reaction on that

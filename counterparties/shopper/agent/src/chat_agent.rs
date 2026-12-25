@@ -64,7 +64,7 @@ impl ChatAgent for LlmChat<'_> {
         let (mut messages, mut words) = self.talk.take(kept, &toolbox, journal, until).await?;
 
         let mut said = toolbox.said(&words, &messages).await;
-        if let Some(reason) = stop_checks::chat_answer(&said) {
+        if let Some(reason) = stop_checks::chat_answer(&said, &messages) {
             let sent_back = Message::User(format!("(Not from {}: {reason})", turn.person().name()));
             journal
                 .keep(&sent_back)
@@ -108,7 +108,6 @@ mod tests {
     use shopper_actions::testing::FakeErrands;
     use shopper_domain::answer::{Reaction, Showing};
     use shopper_domain::batch::{Batch, Write};
-    use shopper_domain::choosing::pick::{Pick, Picked, Role};
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
     use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::memory::Fact;
@@ -117,7 +116,6 @@ mod tests {
     use shopper_domain::search::{CounterpartyId, OrderId};
     use shopper_domain::session::{Session, SessionId};
     use shopper_domain::task::TaskId;
-    use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -507,62 +505,8 @@ mod tests {
             said,
             Said::new("")
                 .with_reaction(Some(Reaction::Done))
-                .with_showings(vec![Showing::Listing(task.id(), ListingNumber::new(1))])
+                .with_showings(vec![Showing::new(task.id(), ListingNumber::new(1))])
         );
-    }
-
-    #[tokio::test]
-    async fn an_advice_shown_without_a_word_sends_the_agent_back_for_its_words() {
-        let store = FakeErrands::new();
-        let folder = skill_folder();
-        let john = Person::new("John Doe", TelegramId::new(100));
-        let session = Session::new_chat(john.telegram(), "edition");
-        let entries = vec![text_entry(1, EntryRole::User, "What did you find?")];
-
-        let task = Task::new(
-            TaskId::new(Uuid::from_u128(1)),
-            john.telegram(),
-            "A car",
-            "Under 80k",
-            asked(&john),
-        );
-        let camry = ListingNumber::new(1);
-        let nearest = Picked::new(camry, Role::Nearest, "Camry 2019");
-        let body = ReportBody::Pick(Pick::new("Nothing yet", vec![nearest], 1, Vec::new()));
-        let mut batch = Batch::new();
-        batch.write(Write::NewTask(task.clone()));
-        batch.write(Write::TaskReport(TaskReport::new(
-            task.id(),
-            ReportNumber::new(1),
-            body,
-        )));
-        store.commit(&batch).await.unwrap();
-
-        let show = json!({ "task": task.id().to_string() }).to_string();
-        let call = ToolCall::new("c1", "show_advice", raw(&show));
-        let (agent, _) = chat_agent(
-            vec![
-                Ok(Reply::new(vec![Block::Call(call)])),
-                Ok(Reply::new(Vec::new())),
-                reply_text("Take the **Camry**."),
-            ],
-            &store,
-            folder.path(),
-        );
-        let journal = RecordingJournal(Mutex::new(Vec::new()));
-        let now = datetime!(2026-12-22 10:00 UTC);
-        let turn = ChatTurn::new(&john, &session, &entries, now, asked(&john));
-
-        let said = agent.answer(&turn, &journal).await.unwrap();
-
-        let advised = Showing::Advised(task.id(), camry);
-        assert_eq!(
-            said,
-            Said::new("Take the **Camry**.").with_showings(vec![advised])
-        );
-        let sent_back =
-            "user: (Not from John Doe: you show what was advised and say nothing of it.";
-        assert!(journal.0.lock().unwrap()[2].starts_with(sent_back));
     }
 
     #[test]

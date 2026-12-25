@@ -1,4 +1,3 @@
-use shopper_domain::choosing::pick::{Picked, Role};
 use shopper_domain::listing::Listing;
 use shopper_domain::task::{PlanMark, Task, TaskId};
 use shopper_domain::task_report::TaskReport;
@@ -75,11 +74,19 @@ impl TaskReading {
                 }
                 if let Some(pick) = report.body().pick() {
                     out.push_str(&format!("\nAdvice: {}", pick.words()));
-                    if pick.offers().is_empty() {
-                        out.push_str("\nNothing is good enough yet");
-                    }
-                    for offer in pick.offers() {
-                        out.push_str(&format!("\n{}", picked_words(offer)));
+                    let told = self
+                        .listings
+                        .iter()
+                        .filter(|listing| pick.offers().contains(&listing.number()));
+                    for listing in told {
+                        let price = listing.offer().price();
+                        out.push_str(&format!(
+                            "\n#{} \"{}\", {}, {}",
+                            listing.number().value(),
+                            listing.title(),
+                            price.map_or("no price".to_owned(), ToString::to_string),
+                            listing.url().unwrap_or("no address"),
+                        ));
                     }
                     out.push_str(&format!("\nChosen from {} offers.", pick.seen()));
                     if !pick.unfinished().is_empty() {
@@ -93,43 +100,6 @@ impl TaskReading {
         }
         out
     }
-}
-
-fn picked_words(offer: &Picked) -> String {
-    let role = match offer.role() {
-        Role::Take => "Take",
-        Role::Nearest => "Nothing is good enough yet; the nearest is",
-        Role::Next => "Next to it",
-        Role::AskFirst => {
-            "To ask about first, as it would be the better buy if its seller answers well:"
-        }
-    };
-    let said = |name: &str, money: Option<String>| money.map(|money| format!("{name} {money}"));
-    let figures = [
-        said("asks", offer.price().map(ToString::to_string)),
-        said(
-            "such offers ask",
-            offer.usual_price().map(|price| price.to_string()),
-        ),
-        said(
-            "costs in a year",
-            offer.cost_a_year().map(|cost| cost.to_string()),
-        ),
-    ];
-    let told = |heading: &str, lines: &[String]| match lines {
-        [] => String::new(),
-        lines => format!(" {heading}: {}.", lines.join("; ")),
-    };
-
-    format!(
-        "{role} #{} \"{}\": {}.{}{}{}",
-        offer.listing().value(),
-        offer.name(),
-        figures.into_iter().flatten().collect::<Vec<_>>().join(", "),
-        told("For it", offer.speaks_for()),
-        told("Against it", offer.speaks_against()),
-        told("To ask its seller", offer.to_ask())
-    )
 }
 
 pub struct ReadTask<'a> {

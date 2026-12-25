@@ -10,8 +10,6 @@ use crate::tasks::TaskTables;
 pub enum ShowError {
     #[error("this person has no task {0}")]
     Unknown(TaskId),
-    #[error("task {0} has advised no offer")]
-    NoAdvice(TaskId),
     #[error("task {task} has no listing #{number}, it found {found}")]
     UnknownListing {
         task: TaskId,
@@ -24,7 +22,7 @@ pub enum ShowError {
     Store(#[from] StoreError),
 }
 
-// what an answer is to show after its words: the offers a task last advised, or listings it found
+// what an answer is to show after its words: listings a task found
 pub struct ShowOffers<'a> {
     tables: TaskTables<'a>,
 }
@@ -36,23 +34,7 @@ impl<'a> ShowOffers<'a> {
         Self { tables }
     }
 
-    pub async fn advised(&self, person: TelegramId, id: TaskId) -> Result<Vec<Showing>, ShowError> {
-        let task = self.tables.tasks.find(id).await?;
-        if task.is_none_or(|task| task.person() != person) {
-            return Err(ShowError::Unknown(id));
-        }
-
-        let reports = self.tables.reports.by_task(id).await?;
-        let mut told = reports.iter().rev().filter(|report| report.body().words().is_none());
-        let offers = told.next().map(|report| report.body().advised()).unwrap_or_default();
-        if offers.is_empty() {
-            return Err(ShowError::NoAdvice(id));
-        }
-
-        Ok(offers.into_iter().map(|offer| Showing::Advised(id, offer)).collect())
-    }
-
-    pub async fn listings(
+    pub async fn run(
         &self,
         person: TelegramId,
         id: TaskId,
@@ -80,6 +62,6 @@ impl<'a> ShowOffers<'a> {
             });
         }
 
-        Ok(numbers.iter().map(|number| Showing::Listing(id, *number)).collect())
+        Ok(numbers.iter().map(|number| Showing::new(id, *number)).collect())
     }
 }

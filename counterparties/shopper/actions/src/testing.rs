@@ -8,7 +8,6 @@ use shopper_domain::answer::{Answer, AnswerId, Reaction};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::buying::value::Value;
 use shopper_domain::choosing::choice::Choice;
-use shopper_domain::choosing::pick::Picked;
 use shopper_domain::choosing::sheet::Sheet;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
@@ -19,7 +18,7 @@ use shopper_domain::people::{Access, Person, TelegramId};
 use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId, SessionState};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskShowing, TaskState};
-use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
+use shopper_domain::task_report::{ReportNumber, TaskReport};
 use shopper_domain::task_search::TaskSearch;
 use shopper_domain::watch::{WatchId, WatchSchedule, WatchState};
 use time::OffsetDateTime;
@@ -922,21 +921,6 @@ impl Chat for FakeChat {
             live.searches.len()
         ))
         .await
-    }
-    async fn show_advised(
-        &self,
-        task: &Task,
-        body: &ReportBody,
-        listing: &Listing,
-        photo: Option<&Photo>,
-    ) -> Result<TaskShowing, ChatError> {
-        let number = listing.number();
-        let picked = body.pick().and_then(|pick| pick.offer(number)).map(Picked::name);
-        let named = picked.unwrap_or("not advised");
-        let photo = photo.map_or("no photo", Photo::name);
-        let said = format!("to {}: advised {named} ({photo})", task.person());
-        let message = self.send(task.person(), said).await?;
-        Ok(TaskShowing::new(task.id(), message, vec![listing.number()]))
     }
     async fn show_task_listing(
         &self,

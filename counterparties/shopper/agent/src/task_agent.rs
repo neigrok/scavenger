@@ -195,7 +195,7 @@ mod tests {
                 "c3",
                 "advise",
                 raw(
-                    r#"{"words":"Take the Camry.","offers":[{"number":1,"told_as":"take","name":"Camry 2019","speaks_for":["It is cheap"],"speaks_against":[],"to_ask":[]}],"wakes_on":"SELECT number FROM offers"}"#,
+                    r#"{"words":"Take the Camry.","offers":[1],"wakes_on":"SELECT number FROM offers"}"#,
                 ),
             ),
         ];
@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(reports.len(), 1);
         let pick = reports[0].body().pick().unwrap();
         assert_eq!(pick.words(), "Take the Camry.");
-        assert_eq!(pick.offers()[0].name(), "Camry 2019");
+        assert_eq!(pick.offers(), [ListingNumber::new(1)]);
 
         let notices = store.notices().await;
         assert_eq!(notices.len(), 1);
