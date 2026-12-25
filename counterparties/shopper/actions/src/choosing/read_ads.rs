@@ -1,8 +1,10 @@
 use counterparty::placing::port::{Broker, BrokerError};
 use shopper_domain::batch::{Batch, Write};
+use shopper_domain::buying::value::Value;
 use shopper_domain::listing::{Listing, ListingNumber};
 use shopper_domain::task::TaskId;
 
+use crate::choosing::ad_text::AdText;
 use crate::findings::Findings;
 use crate::repositories::{Batches, StoreError};
 use crate::tasks::TaskTables;
@@ -74,15 +76,20 @@ impl<'a> ReadAds<'a> {
     async fn ad(&self, listing: &Listing) -> Result<String, ReadAdsError> {
         let offer = listing.offer();
         let price = offer.price().map_or("no price".to_owned(), ToString::to_string);
-        let said =
-            offer.attributes().iter().map(|(variable, value)| format!("{variable}: {value}"));
-        let said = match said.collect::<Vec<_>>().join(", ").as_str() {
+        let (has, figures) = offer
+            .attributes()
+            .iter()
+            .partition::<Vec<_>, _>(|(_, value)| **value == Value::Flag(true));
+        let figures = figures.iter().map(|(variable, value)| format!("{variable}: {value}"));
+        let has = has.iter().map(|(variable, _)| variable.as_str()).collect::<Vec<_>>();
+        let has = (!has.is_empty()).then(|| format!("ticked: {}", has.join(" ")));
+        let said = match figures.chain(has).collect::<Vec<_>>().join(", ").as_str() {
             "" => "nothing in figures".to_owned(),
             said => said.to_owned(),
         };
 
         let text = Findings::new(self.broker).text(listing.place()).await?;
-        let text = match text.trim() {
+        let text = match AdText::new(offer, &text).words().as_str() {
             "" => "nothing more than its title".to_owned(),
             text if text.chars().count() > Self::MOST_LETTERS => {
                 format!(

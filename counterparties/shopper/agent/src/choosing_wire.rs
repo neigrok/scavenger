@@ -101,12 +101,12 @@ impl PickIn {
                 "words": { "type": "string", "description": "The decision and what it rests on, in their language, three sentences at most: what to take and why it and not the next, or why nothing yet and what would change that." },
                 "offers": {
                     "type": "array",
-                    "description": "The one to buy, and at most one beside it. Empty when nothing comes near.",
+                    "description": "The one to buy, and at most one beside it; up to three beside it when they asked for more to choose from. Empty when nothing comes near.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "number": { "type": "integer", "description": "The offer's number." },
-                            "told_as": { "type": "string", "enum": Role::all().map(Role::name), "description": "take: buy this one. nearest: the best there is, when none is good enough. Beside it, ask_first: it would be the better buy if its seller answers to_ask well; next: what to take if the first is gone." },
+                            "told_as": { "type": "string", "enum": Role::all().map(Role::name), "description": "take: buy this one. nearest: the best there is, when none is good enough. Beside it, ask_first: it would be the better buy if its seller answers to_ask well; next: what to take if those before it are gone." },
                             "name": { "type": "string", "description": "What it is, in two to five words, as they would tell it apart: no price, no place." },
                             "usual_price": { "type": "number", "description": "What others of its kind, age and use ask, in the ad's currency, when you worked it out." },
                             "cost_a_year": { "type": "number", "description": "What a year with it costs them, with what it loses in price, in the ad's currency, when you worked it out." },

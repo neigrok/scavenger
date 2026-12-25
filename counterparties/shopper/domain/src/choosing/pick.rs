@@ -138,7 +138,7 @@ impl Picked {
     }
 }
 
-// what an agent came to by its own judgement: one offer and at most one beside it, and why in words
+// what an agent came to by its own judgement: one offer, a few beside it at most, and why in words
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
     words: String,

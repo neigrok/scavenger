@@ -8,9 +8,9 @@ use crate::task::TaskId;
 pub enum PickError {
     #[error("say in words what to take and why, or what stands in the way")]
     Blank,
-    #[error("one offer and at most one beside it are told, not {0}")]
+    #[error("one offer and at most three beside it are told, not {0}")]
     TooMany(usize),
-    #[error("the first offer is told as take or nearest, and one beside it as next or ask_first")]
+    #[error("the first offer is told as take or nearest, and those beside it as next or ask_first")]
     OutOfPlace,
     #[error("#{0} is told twice")]
     Twice(u32),
@@ -58,7 +58,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    const MOST_OFFERS: usize = 2;
+    const MOST_OFFERS: usize = 4;
 
     pub fn new(task: TaskId) -> Self {
         Self {
@@ -147,10 +147,9 @@ impl Choice {
         if offers.iter().enumerate().any(|(index, offer)| offer.role().is_first() != (index == 0)) {
             return Err(PickError::OutOfPlace);
         }
-        if let [one, another] = offers.as_slice()
-            && one.listing() == another.listing()
-        {
-            return Err(PickError::Twice(one.listing().value()));
+        let mut told = BTreeSet::new();
+        if let Some(again) = offers.iter().find(|offer| !told.insert(offer.listing())) {
+            return Err(PickError::Twice(again.listing().value()));
         }
 
         let mut priced = Vec::new();
@@ -227,7 +226,7 @@ mod tests {
             told(&[(1, Role::Next)]),
             told(&[(1, Role::Take), (2, Role::Take)]),
             told(&[(1, Role::Take), (1, Role::Next)]),
-            told(&[(1, Role::Take), (2, Role::Next), (3, Role::Next)]),
+            told(&[1, 2, 3, 4, 5].map(|number| (number, Role::Next))),
             told(&[(3, Role::Take)]),
             told(&[(4, Role::Take)]),
             told(&[(2, Role::Take)]),
@@ -244,7 +243,7 @@ mod tests {
                 PickError::OutOfPlace,
                 PickError::OutOfPlace,
                 PickError::Twice(1),
-                PickError::TooMany(3),
+                PickError::TooMany(5),
                 PickError::Unread(3),
                 PickError::Unknown(4),
                 PickError::Unpriced(2),

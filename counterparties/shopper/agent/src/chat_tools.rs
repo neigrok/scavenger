@@ -117,7 +117,7 @@ impl<'a> ChatTools<'a> {
             ),
             Tool::new(
                 "show_advice",
-                "Shows this person the offer a task last advised, and the one beside it if there is one, each as a message of its own after your words. Call it before you write them.",
+                "Shows this person the offer a task last advised, and those beside it if there are any, each as a message of its own after your words. Call it before you write them.",
                 TaskIn::schema(),
             ),
             Tool::new(

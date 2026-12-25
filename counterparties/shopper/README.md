@@ -93,11 +93,11 @@ With `buyer = "choosing"`, one agent holds the whole purchase in its head, and c
   currency, and one for each thing the ads say of themselves. An ad that doesn't say leaves its cell empty.
 - **Queries** are the agent's own SQL over that table, one `SELECT` each, run on a copy in memory that holds nothing
   else, for five seconds at most. It gets forty rows back, so counting and comparing are the query's work.
-- **Pick**: one offer to take, or the nearest to one, and at most one beside it: to ask about first, or the next best.
-  The agent argues it and estimates what such offers ask and what a year costs; the price is the ad's own.
+- **Pick**: one offer to take, or the nearest to one, and at most one beside it: to ask about first, or the next
+  best. When its person asks for more to choose from, up to three. The agent argues it and estimates what such offers ask and what a year costs; the price is the ad's own.
 - **Choice** is what is kept of it between turns: which ads were read whole, and the query that is to wake it.
 - **What code still holds it to**: an offer is picked only when its ad was read whole; the first is one to take or the
-  nearest, and the one beside it is not; lines are short; the waking query runs and selects numbers.
+  nearest, and those beside it are not; lines are short; the waking query runs and selects numbers.
 - **Watching** costs no model until something matches: the query is asked again after each look, and the agent is woken
   only by what it finds and didn't before.
 
