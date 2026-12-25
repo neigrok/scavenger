@@ -205,29 +205,6 @@ impl ReadReportsIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReadOfferIn {
-    number: u32,
-}
-
-impl ReadOfferIn {
-    pub fn schema() -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "number": { "type": "integer", "description": "The offer's number in this task." }
-            },
-            "required": ["number"],
-            "additionalProperties": false
-        })
-    }
-
-    pub fn number(&self) -> shopper_domain::listing::ListingNumber {
-        shopper_domain::listing::ListingNumber::new(self.number)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlanIn {
     steps: Vec<PlanStepIn>,
 }

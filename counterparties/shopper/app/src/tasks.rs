@@ -16,7 +16,7 @@ use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::due::DueTasks;
 use shopper_actions::tasks::end_watches::EndWatches;
 use shopper_actions::tasks::take_turn::{TakeTaskTurn, TaskTurnOutcome};
-use shopper_actions::tasks::task_agent::TaskAgents;
+use shopper_actions::tasks::task_agent::TaskAgent;
 use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
@@ -38,7 +38,7 @@ pub struct TaskScheduler<'a> {
     pub batches: &'a dyn Batches,
     pub chat: &'a dyn Chat,
     pub queries: &'a dyn OfferQueries,
-    pub agents: TaskAgents<'a>,
+    pub agent: &'a dyn TaskAgent,
 }
 
 impl<'a> TaskScheduler<'a> {
@@ -145,7 +145,7 @@ impl<'a> TaskScheduler<'a> {
             self.tables,
             self.people,
             self.batches,
-            self.agents,
+            self.agent,
         );
         while !bell.is_stopping() {
             let candidates = match due.run().await {

@@ -1,5 +1,4 @@
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::buying::purchase::Purchase;
 use shopper_domain::choosing::choice::Choice;
 use shopper_domain::message::MessageId;
 use shopper_domain::notice::NewNotice;
@@ -10,7 +9,6 @@ use time::OffsetDateTime;
 
 use crate::repositories::{Batches, StoreError};
 use crate::tasks::TaskTables;
-use crate::tasks::task_agent::Buyer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartTaskError {
@@ -42,43 +40,19 @@ pub enum Started {
     Before(Task),
 }
 
-// who buys what is asked for now, and the edition of each agent there is
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Buyers {
-    buying: Buyer,
-    ranking_edition: String,
-    choosing_edition: String,
-}
-
-impl Buyers {
-    pub fn new(buying: Buyer, ranking_edition: &str, choosing_edition: &str) -> Self {
-        Self {
-            buying,
-            ranking_edition: ranking_edition.to_owned(),
-            choosing_edition: choosing_edition.to_owned(),
-        }
-    }
-
-    fn edition(&self, buyer: Option<Buyer>) -> &str {
-        match buyer {
-            None | Some(Buyer::Ranking) => &self.ranking_edition,
-            Some(Buyer::Choosing) => &self.choosing_edition,
-        }
-    }
-}
-
 pub struct StartTask<'a> {
     tables: TaskTables<'a>,
     batches: &'a dyn Batches,
-    buyers: &'a Buyers,
+    // the edition of the agent that works tasks
+    edition: &'a str,
 }
 
 impl<'a> StartTask<'a> {
-    pub fn new(tables: TaskTables<'a>, batches: &'a dyn Batches, buyers: &'a Buyers) -> Self {
+    pub fn new(tables: TaskTables<'a>, batches: &'a dyn Batches, edition: &'a str) -> Self {
         Self {
             tables,
             batches,
-            buyers,
+            edition,
         }
     }
 
@@ -103,10 +77,6 @@ impl<'a> StartTask<'a> {
             return Err(StartTaskError::BlankBrief);
         }
 
-        let buyer = match aim {
-            Aim::FindOut => None,
-            Aim::Buy { .. } => Some(self.buyers.buying),
-        };
         let id = super::task_id(chat, call_id);
         if let Some(before) = self.tables.tasks.find(id).await? {
             return Ok(Started::Before(before));
@@ -124,17 +94,16 @@ impl<'a> StartTask<'a> {
         }
 
         let task = Task::new(id, person.telegram(), title, brief, asked).asked_at(now);
-        let edition = self.buyers.edition(buyer);
-        let session = Session::new_task(SessionId::task(id.uuid()), person.telegram(), edition);
+        let session =
+            Session::new_task(SessionId::task(id.uuid()), person.telegram(), self.edition);
         let notice = NewNotice::new(session.id(), brief, true, now);
         let mut batch = Batch::new();
         batch.write(Write::NewTask(task.clone()));
         batch.write(Write::NewSession(session));
         batch.write(Write::Notice(notice));
-        match buyer {
-            None => {}
-            Some(Buyer::Ranking) => batch.write(Write::NewPurchase(Purchase::new(id))),
-            Some(Buyer::Choosing) => batch.write(Write::NewChoice(Choice::new(id))),
+        match aim {
+            Aim::FindOut => {}
+            Aim::Buy { .. } => batch.write(Write::NewChoice(Choice::new(id))),
         }
         self.batches
             .commit(&batch)
@@ -148,7 +117,7 @@ impl<'a> StartTask<'a> {
         let mut buying = Vec::new();
 
         for task in self.tables.tasks.of_person(person.telegram(), true).await? {
-            let is_bought = self.tables.bought.buyer(task.id()).await?.is_some();
+            let is_bought = self.tables.choices.find(task.id()).await?.is_some();
             if is_bought && !task.state().is_over() {
                 buying.push(task);
             }
@@ -177,8 +146,7 @@ mod tests {
         let john = Person::new("John Doe", TelegramId::new(100));
         let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
         let now = datetime!(2026-12-22 10:00 UTC);
-        let buyers = Buyers::new(Buyer::Ranking, "edition", "other edition");
-        let start = StartTask::new(store.tables(), &store, &buyers);
+        let start = StartTask::new(store.tables(), &store, "edition");
         let chat = SessionId::chat(john.telegram());
 
         let aim = Aim::Buy {
@@ -238,8 +206,7 @@ mod tests {
         let john = Person::new("John Doe", TelegramId::new(100));
         let asked = MessageId::new(TelegramId::new(1), john.telegram(), MessageNumber::new(4));
         let now = datetime!(2026-12-22 10:00 UTC);
-        let buyers = Buyers::new(Buyer::Ranking, "edition", "other edition");
-        let start = StartTask::new(store.tables(), &store, &buyers);
+        let start = StartTask::new(store.tables(), &store, "edition");
         let chat = SessionId::chat(john.telegram());
         let buying = |apart_from: Vec<TaskId>| Aim::Buy { apart_from };
 

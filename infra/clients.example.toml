@@ -74,10 +74,6 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "shopper"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-[[client]]
-id = "shopper-b"
-token = "<64 hex characters from openssl rand -hex 32>"
-
 # `cargo run -p contract -- play` plays these five.
 
 [[client]]

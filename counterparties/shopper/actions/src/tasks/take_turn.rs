@@ -17,7 +17,7 @@ use crate::sessions::journal::SessionWriter;
 use super::TaskTables;
 use super::read_task::ReadTask;
 use super::report::{ReportError, ReportTask};
-use super::task_agent::{TaskAgent, TaskAgents, TaskTurn};
+use super::task_agent::{TaskAgent, TaskTurn};
 
 // how a task stands once its turn is over
 #[derive(Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub struct TakeTaskTurn<'a> {
     tables: TaskTables<'a>,
     people: &'a dyn PersonRepository,
     batches: &'a dyn Batches,
-    agents: TaskAgents<'a>,
+    agent: &'a dyn TaskAgent,
 }
 
 impl<'a> TakeTaskTurn<'a> {
@@ -50,14 +50,14 @@ impl<'a> TakeTaskTurn<'a> {
         tables: TaskTables<'a>,
         people: &'a dyn PersonRepository,
         batches: &'a dyn Batches,
-        agents: TaskAgents<'a>,
+        agent: &'a dyn TaskAgent,
     ) -> Self {
         Self {
             sessions,
             tables,
             people,
             batches,
-            agents,
+            agent,
         }
     }
 
@@ -76,7 +76,7 @@ impl<'a> TakeTaskTurn<'a> {
             return Ok(TaskTurnOutcome::Idle);
         };
 
-        let agent = self.agents.working_for(self.tables.bought.buyer(id).await?);
+        let agent = self.agent;
         let chapter = match session.state() {
             SessionState::Idle => {
                 let claimed = self.claim(agent, &person, task, session, now).await?;
@@ -430,16 +430,10 @@ mod tests {
         };
         let tables = store.tables();
         let sessions = SessionTables::new(&store, &store, &store, &store);
-        let outcome = TakeTaskTurn::new(
-            sessions,
-            tables,
-            &store,
-            &store,
-            TaskAgents::new(&agent, &agent),
-        )
-        .run(task.id(), datetime!(2026-12-22 10:00 UTC))
-        .await
-        .unwrap();
+        let outcome = TakeTaskTurn::new(sessions, tables, &store, &store, &agent)
+            .run(task.id(), datetime!(2026-12-22 10:00 UTC))
+            .await
+            .unwrap();
 
         assert!(matches!(outcome, TaskTurnOutcome::Reported));
         assert_eq!(agent.seen.lock().unwrap().len(), 2);

@@ -123,3 +123,22 @@ async fn a_message_goes_to_all_shoppers_and_a_reply_or_a_press_only_to_the_one_i
     );
     assert!(stranger.is_err());
 }
+
+#[tokio::test]
+async fn a_shopper_alone_speaks_without_a_mark() {
+    let folder = tempfile::tempdir().unwrap();
+    let telegram = FakeTelegram::start().await;
+    let coordinator = Arc::new(Coordinator {
+        shoppers: Shoppers::new(vec![Shopper::new("a", "1:first")]).unwrap(),
+        store: Store::open(&folder.path().join("coordinator.db")).await.unwrap(),
+        telegram: Telegram::new(telegram.address(), "1:real"),
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router(coordinator)).await.unwrap() });
+    let alone = Bot::new("1:first").with_api(&address);
+
+    alone.send_text(ChatId::new(100), &Text::new("Looking")).await.unwrap();
+
+    assert_eq!(telegram.said().await, ["Looking"]);
+}

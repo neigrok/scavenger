@@ -58,6 +58,11 @@ impl Shoppers {
         self.shoppers.iter().find(|shopper| shopper.token.as_bytes().ct_eq(token.as_bytes()).into())
     }
 
+    // one alone needs no mark to be told by
+    pub fn are_several(&self) -> bool {
+        self.shoppers.len() > 1
+    }
+
     // the one a message is part of the talk with, or all of them when it is with none in particular
     pub fn addressed(&self, owner: Option<&str>) -> Vec<&Shopper> {
         match self.shoppers.iter().find(|shopper| Some(shopper.name.as_str()) == owner) {

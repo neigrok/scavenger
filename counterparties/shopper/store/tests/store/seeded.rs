@@ -1,4 +1,3 @@
-use shopper_actions::purchases::PurchaseTables;
 use shopper_actions::repositories::Batches;
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::due::DueTasks;
@@ -9,12 +8,8 @@ use shopper_domain::people::{Person, TelegramId};
 use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId};
 use shopper_store::Database;
-use shopper_store::checks::CheckStore;
 use shopper_store::choices::ChoiceStore;
-use shopper_store::kinds::KindStore;
 use shopper_store::listings::ListingStore;
-use shopper_store::purchases::PurchaseStore;
-use shopper_store::seller_answers::SellerAnswerStore;
 use shopper_store::task_reports::TaskReportStore;
 use shopper_store::task_searches::TaskSearchStore;
 use shopper_store::tasks::TaskStore;
@@ -30,11 +25,7 @@ pub struct TaskStores {
     pub listings: ListingStore,
     pub reports: TaskReportStore,
     pub schedules: WatchScheduleStore,
-    pub purchases: PurchaseStore,
     pub choices: ChoiceStore,
-    pub kinds: KindStore,
-    pub checks: CheckStore,
-    pub seller_answers: SellerAnswerStore,
 }
 
 impl TaskStores {
@@ -45,11 +36,7 @@ impl TaskStores {
             listings: database.listings(),
             reports: database.task_reports(),
             schedules: database.watch_schedules(),
-            purchases: database.purchases(),
             choices: database.choices(),
-            kinds: database.kinds(),
-            checks: database.checks(),
-            seller_answers: database.seller_answers(),
         }
     }
 
@@ -60,13 +47,7 @@ impl TaskStores {
             &self.listings,
             &self.reports,
             &self.schedules,
-            PurchaseTables::new(
-                &self.purchases,
-                &self.choices,
-                &self.kinds,
-                &self.checks,
-                &self.seller_answers,
-            ),
+            &self.choices,
         )
     }
 }

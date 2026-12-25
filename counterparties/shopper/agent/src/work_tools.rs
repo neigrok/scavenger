@@ -4,6 +4,7 @@ use counterparty::placing::port::Broker;
 use llm::conversation::{Tool, ToolCall};
 use shopper_actions::repositories::{Batches, StoreError};
 use shopper_actions::searches::place_search::{PlaceError, PlaceSearch};
+use shopper_actions::searches::read_reports::{ReadReports, ReadReportsError};
 use shopper_actions::tasks::TaskTables;
 use shopper_actions::tasks::plan::{PlanError, PlanTask};
 use shopper_actions::tasks::report::{ReportError, ReportTask};
@@ -15,7 +16,7 @@ use time::OffsetDateTime;
 use tracing::warn;
 
 use crate::skills::Skills;
-use crate::wire::{PlanIn, ReportIn, SearchListingsIn, SkillIn};
+use crate::wire::{AskAroundIn, PlanIn, ReadReportsIn, ReportIn, SearchListingsIn, SkillIn};
 
 // what a task is worked with
 #[derive(Clone)]
@@ -44,28 +45,13 @@ pub enum WorkToolError {
     Report(#[from] ReportError),
     #[error(transparent)]
     Place(#[from] PlaceError),
+    #[error(transparent)]
+    Reports(#[from] ReadReportsError),
     #[error("{0}")]
     Watch(String),
 }
 
-impl WorkToolError {
-    // whether the call itself is wrong, and nothing but the agent is to do better
-    pub fn is_misread(&self) -> bool {
-        match self {
-            WorkToolError::Unknown(_)
-            | WorkToolError::Json(_)
-            | WorkToolError::Text(_)
-            | WorkToolError::UnknownSkill { .. } => true,
-            WorkToolError::Store(_)
-            | WorkToolError::Plan(_)
-            | WorkToolError::Report(_)
-            | WorkToolError::Place(_)
-            | WorkToolError::Watch(_) => false,
-        }
-    }
-}
-
-// the tools of every agent that works tasks, whatever it decides by
+// the tools of any agent that works tasks, whether it buys or finds something out
 pub struct WorkTools<'a> {
     backend: TaskBackend<'a>,
 }
@@ -75,13 +61,26 @@ impl<'a> WorkTools<'a> {
         Self { backend }
     }
 
-    pub fn tools() -> [Tool; 4] {
+    pub fn tools() -> [Tool; 6] {
         [
             Tool::new(
                 "search_listings",
                 "Places a search for things on offer; you are woken when it is over. Give a name, and terms as an \
                  order's content.",
                 SearchListingsIn::schema(),
+            ),
+            Tool::new(
+                "ask_around",
+                "Places a report order: what owners, testers and authorities say, on the web, Reddit, YouTube and \
+                 the Telegram chats. You are woken when the reports are in. It costs more than all else you do: only \
+                 for a brief that asks to find something out, never for a purchase.",
+                AskAroundIn::schema(),
+            ),
+            Tool::new(
+                "read_reports",
+                "Reads the reports that came in for something you asked around about: what each source says, who \
+                 said it, when and where.",
+                ReadReportsIn::schema(),
             ),
             Tool::new(
                 "plan",
@@ -116,14 +115,28 @@ impl<'a> WorkTools<'a> {
         let TaskBackend {
             tables,
             batches,
+            broker,
             skills,
-            ..
         } = &self.backend;
 
         match call.name() {
             "search_listings" => {
                 let ask = serde_json::from_str::<SearchListingsIn>(input)?;
                 self.search(task, call.id(), &ask, now).await
+            }
+            "ask_around" => {
+                let ask = serde_json::from_str::<AskAroundIn>(input)?;
+                PlaceSearch::new(tables.searches, *batches, *broker)
+                    .report(task, call.id(), ask.about(), &ask.questions(), now)
+                    .await?;
+                Ok(format!(
+                    "Asked around about {}; you will be woken when the reports are in.",
+                    ask.about()
+                ))
+            }
+            "read_reports" => {
+                let read = serde_json::from_str::<ReadReportsIn>(input)?;
+                Ok(ReadReports::new(tables.searches).run(task, read.about()).await?)
             }
             "plan" => {
                 let plan = serde_json::from_str::<PlanIn>(input)?;

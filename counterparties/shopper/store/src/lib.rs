@@ -1,21 +1,17 @@
 pub mod answers;
 pub mod batches;
 pub mod buying_documents;
-pub mod checks;
 pub mod choices;
 pub mod choosing_documents;
 pub mod cursor;
 pub mod documents;
 pub mod entries;
 pub mod facts;
-pub mod kinds;
 pub mod listings;
 pub mod messages;
 pub mod notices;
 pub mod offer_sheets;
 pub mod people;
-pub mod purchases;
-pub mod seller_answers;
 pub mod sessions;
 pub mod task_live_messages;
 pub mod task_reports;
@@ -35,18 +31,14 @@ use std::time::Duration;
 
 use crate::answers::AnswerStore;
 use crate::batches::BatchStore;
-use crate::checks::CheckStore;
 use crate::choices::ChoiceStore;
 use crate::cursor::CursorStore;
 use crate::entries::EntryStore;
 use crate::facts::FactStore;
-use crate::kinds::KindStore;
 use crate::listings::ListingStore;
 use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
-use crate::purchases::PurchaseStore;
-use crate::seller_answers::SellerAnswerStore;
 use crate::sessions::SessionStore;
 use crate::task_live_messages::TaskLiveMessageStore;
 use crate::task_reports::TaskReportStore;
@@ -103,22 +95,6 @@ impl Database {
 
     pub fn choices(&self) -> ChoiceStore {
         ChoiceStore::new(self.pool.clone())
-    }
-
-    pub fn purchases(&self) -> PurchaseStore {
-        PurchaseStore::new(self.pool.clone())
-    }
-
-    pub fn kinds(&self) -> KindStore {
-        KindStore::new(self.pool.clone())
-    }
-
-    pub fn checks(&self) -> CheckStore {
-        CheckStore::new(self.pool.clone())
-    }
-
-    pub fn seller_answers(&self) -> SellerAnswerStore {
-        SellerAnswerStore::new(self.pool.clone())
     }
 
     pub fn batches(&self) -> BatchStore {

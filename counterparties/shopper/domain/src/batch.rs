@@ -1,8 +1,4 @@
 use crate::answer::Answer;
-use crate::buying::check::Check;
-use crate::buying::kind::Kind;
-use crate::buying::purchase::Purchase;
-use crate::buying::seller_answer::SellerAnswer;
 use crate::choosing::choice::Choice;
 use crate::entry::Entry;
 use crate::listing::Listing;
@@ -37,14 +33,8 @@ pub enum Write {
     ChangedWatch(WatchSchedule),
     // as it is now, whether it was found before or not
     Listing(Listing),
-    NewPurchase(Purchase),
-    ChangedPurchase(Purchase),
     NewChoice(Choice),
     ChangedChoice(Choice),
-    NewKind(Kind),
-    ChangedKind(Kind),
-    Check(Check),
-    SellerAnswer(SellerAnswer),
     TaskReport(TaskReport),
 }
 

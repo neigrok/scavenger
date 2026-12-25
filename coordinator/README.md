@@ -1,6 +1,7 @@
 # Coordinator
 
-Lets several shoppers talk to the same people through one Telegram bot, to compare them side by side.
+Stands between the bot people write to and the shopper that answers them, so that several shoppers can talk to the same
+people through one Telegram bot and be compared side by side. One works behind it now.
 
 ```
               ┌──────────────┐ ──► shopper a ─┐
@@ -21,6 +22,7 @@ service in compose; none of the code changes.
 
 ## Who says what
 
+- While there is one shopper, what it says goes out as it is. The rest is for several.
 - Every message opens with its shopper's letter: `(a) …`. On a card it opens the heading, under the photo.
 - A bot has one reaction per message, which can't say whose it is, so a shopper's reaction goes out as a short marked
   reply: `(a) 👍`.

@@ -2,10 +2,6 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::Answer;
 use shopper_domain::batch::Batch;
-use shopper_domain::buying::check::Check;
-use shopper_domain::buying::kind::{Kind, KindName};
-use shopper_domain::buying::purchase::Purchase;
-use shopper_domain::buying::seller_answer::SellerAnswer;
 use shopper_domain::choosing::choice::Choice;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber, Mark};
@@ -142,30 +138,8 @@ pub trait ListingRepository: Send + Sync {
 }
 
 #[async_trait]
-pub trait PurchaseRepository: Send + Sync {
-    async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError>;
-}
-
-#[async_trait]
 pub trait ChoiceRepository: Send + Sync {
     async fn find(&self, task: TaskId) -> Result<Option<Choice>, StoreError>;
-}
-
-// kinds are looked up once for everybody: they belong to no task
-#[async_trait]
-pub trait KindRepository: Send + Sync {
-    async fn find(&self, name: &KindName) -> Result<Option<Kind>, StoreError>;
-    async fn all(&self) -> Result<Vec<Kind>, StoreError>;
-}
-
-#[async_trait]
-pub trait CheckRepository: Send + Sync {
-    async fn by_task(&self, task: TaskId) -> Result<Vec<Check>, StoreError>;
-}
-
-#[async_trait]
-pub trait SellerAnswerRepository: Send + Sync {
-    async fn by_task(&self, task: TaskId) -> Result<Vec<SellerAnswer>, StoreError>;
 }
 
 #[async_trait]
@@ -204,12 +178,8 @@ pub enum CommitError {
     OutdatedSearch(OrderId),
     #[error("watch {0} was changed by someone else since it was read")]
     OutdatedWatch(WatchId),
-    #[error("the purchase of task {0} was changed by someone else since it was read")]
-    OutdatedPurchase(TaskId),
     #[error("the choice of task {0} was changed by someone else since it was read")]
     OutdatedChoice(TaskId),
-    #[error("what is known of a {} was changed by someone else since it was read", .0.as_str())]
-    OutdatedKind(KindName),
     #[error("message {} is kept already", .0.number().value())]
     KeptMessage(MessageId),
     #[error(transparent)]
@@ -225,9 +195,7 @@ impl CommitError {
             | CommitError::OutdatedTask(_)
             | CommitError::OutdatedSearch(_)
             | CommitError::OutdatedWatch(_)
-            | CommitError::OutdatedPurchase(_)
-            | CommitError::OutdatedChoice(_)
-            | CommitError::OutdatedKind(_) => true,
+            | CommitError::OutdatedChoice(_) => true,
             CommitError::KeptMessage(_) | CommitError::Store(_) => false,
         }
     }

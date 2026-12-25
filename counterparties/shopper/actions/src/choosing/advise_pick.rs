@@ -57,7 +57,7 @@ impl<'a> AdvisePick<'a> {
         now: OffsetDateTime,
     ) -> Result<(), AdvisePickError> {
         let pick = loop {
-            let Some(choice) = self.tables.bought.choices.find(task).await? else {
+            let Some(choice) = self.tables.choices.find(task).await? else {
                 return Err(AdvisePickError::NotChosen);
             };
             let listings = self.tables.listings.by_task(task).await?;

@@ -27,21 +27,6 @@ impl fmt::Display for Number {
 pub struct Variable(String);
 
 impl Variable {
-    pub const KIND: &str = "kind";
-    pub const PRICE: &str = "price";
-    pub const FAIR_PRICE: &str = "fair_price";
-    pub const BELOW_FAIR: &str = "below_fair_percent";
-    pub const LOSS_A_YEAR: &str = "loss_a_year";
-    pub const COST_A_YEAR: &str = "cost_a_year";
-
-    // those the shopper works out itself, which nobody may state
-    pub const WORKED_OUT: [&str; 4] = [
-        Self::FAIR_PRICE,
-        Self::BELOW_FAIR,
-        Self::LOSS_A_YEAR,
-        Self::COST_A_YEAR,
-    ];
-
     pub fn new(name: &str) -> Self {
         let words = name
             .split(|letter: char| !letter.is_alphanumeric())
@@ -60,36 +45,11 @@ impl Variable {
     pub fn words(&self) -> String {
         self.0.replace('_', " ")
     }
-
-    pub fn is_worked_out(&self) -> bool {
-        Self::WORKED_OUT.contains(&self.as_str())
-    }
 }
 
 impl fmt::Display for Variable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
-    }
-}
-
-// words copied from what somebody said or wrote
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Quote(String);
-
-impl Quote {
-    pub fn new(words: &str) -> Self {
-        Self(words.trim().to_owned())
-    }
-
-    // whether the text holds them, however either is spaced and punctuated
-    pub fn is_from(&self, text: &str) -> bool {
-        let quoted = Variable::new(&self.0);
-
-        !quoted.as_str().is_empty() && Variable::new(text).as_str().contains(quoted.as_str())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 

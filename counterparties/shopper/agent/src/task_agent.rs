@@ -74,19 +74,20 @@ mod tests {
     use counterparty::placing::ids::ClientId;
     use counterparty::placing::port::Connection;
     use counterparty::placing::testing::FakeBroker;
+    use llm::LlmError;
     use llm::conversation::{
         Block, Calls, Conversation, JournalError, Message, Reply, ServerTool, Talker, Tool,
         ToolCall,
     };
-    use llm::{Llm, LlmError, Prompt};
     use serde_json::json;
     use serde_json::value::RawValue;
     use shopper_actions::repositories::{Batches, TaskRepository};
     use shopper_actions::tasks::task_agent::TaskAgent;
-    use shopper_actions::testing::FakeErrands;
+    use shopper_actions::testing::{FakeErrands, FakeOfferQueries};
     use shopper_domain::batch::{Batch, Write};
     use shopper_domain::buying::offer::{Currency, Money, Offer};
     use shopper_domain::buying::value::Number;
+    use shopper_domain::choosing::choice::Choice;
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
     use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::message::{MessageId, MessageNumber};
@@ -97,9 +98,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::llm_checker::LlmChecker;
-    use crate::llm_critic::LlmCritic;
-    use crate::ranking_tools::RankingTools;
+    use crate::choosing_tools::ChoosingTools;
     use crate::skills::Skills;
     use crate::work_tools::TaskBackend;
 
@@ -129,21 +128,12 @@ mod tests {
         }
     }
 
-    struct Answers(&'static str);
-
-    #[async_trait]
-    impl Llm for Answers {
-        async fn answer(&self, _: &Prompt) -> Result<String, LlmError> {
-            Ok(self.0.to_owned())
-        }
-    }
-
     fn raw(json: &str) -> Box<RawValue> {
         RawValue::from_string(json.to_owned()).unwrap()
     }
 
     #[tokio::test]
-    async fn a_task_that_buys_plans_sets_criteria_has_the_lead_read_whole_and_advises_it() {
+    async fn a_task_that_buys_plans_reads_the_ad_in_front_whole_and_advises_it() {
         let store = FakeErrands::new();
         let folder = tempfile::tempdir().unwrap();
         let skills = Arc::new(Skills::load(folder.path()).unwrap());
@@ -182,6 +172,7 @@ mod tests {
         .with_offer(Offer::new(Some(price), BTreeMap::new()));
         let mut batch = Batch::new();
         batch.write(Write::NewTask(task.clone()));
+        batch.write(Write::NewChoice(Choice::new(task.id())));
         batch.write(Write::Listing(camry));
         store.commit(&batch).await.unwrap();
 
@@ -199,19 +190,12 @@ mod tests {
                 "plan",
                 raw(r#"{"steps":[{"text":"Look for Camrys","mark":"done"}]}"#),
             ),
+            ToolCall::new("c2", "read_ads", raw(r#"{"numbers":[1]}"#)),
             ToolCall::new(
-                "c2",
-                "set_criteria",
-                raw(
-                    r#"{"currency":"AED","limits":[],"wishes":[{"concern":"cost","variable":"price","weight":10,"nothing":80000,"full":40000,"name":"price","why":"to spend less"}],"alike":["kind"],"price_drivers":[],"yearly_costs":[],"held_years":1,"bar":50,"set_aside":[{"variable":"harm","why":"-"},{"variable":"failure","why":"-"},{"variable":"fit","why":"-"},{"variable":"parting","why":"-"},{"variable":"past","why":"-"}]}"#,
-                ),
-            ),
-            ToolCall::new("c3", "check_finalists", raw("{}")),
-            ToolCall::new(
-                "c4",
+                "c3",
                 "advise",
                 raw(
-                    r#"{"words":"Take the Camry.","lead":{"listing":1,"name":"Camry 2019","speaks_for":["It is cheap"],"to_ask":["For more photos"]}}"#,
+                    r#"{"words":"Take the Camry.","offers":[{"number":1,"told_as":"take","name":"Camry 2019","speaks_for":["It is cheap"],"speaks_against":[],"to_ask":[]}],"wakes_on":"SELECT number FROM offers"}"#,
                 ),
             ),
         ];
@@ -225,19 +209,14 @@ mod tests {
             }),
             20,
         );
-        let one_doubt = Answers(r#"{"corrections":[],"doubts":["Only one photo"]}"#);
-        let nothing_left_out = Answers(r#"{"omissions":[]}"#);
-        let checker = LlmChecker::new(&one_doubt);
-        let critic = LlmCritic::new(&nothing_left_out);
         let backend = TaskBackend {
             tables: store.tables(),
             batches: &store,
             broker: &broker,
             skills,
         };
-        let sessions =
-            shopper_actions::sessions::SessionTables::new(&store, &store, &store, &store);
-        let tools = RankingTools::new(backend, sessions, &checker, &critic);
+        let queries = FakeOfferQueries::finding(&[1]);
+        let tools = ChoosingTools::new(backend, &queries);
         let agent = LlmTask::new(talk, &tools, "claude-opus-5-6", "medium");
         let turn = TaskTurn::new(&task, &session, &entries, datetime!(2026-12-22 10:00 UTC));
 
@@ -249,11 +228,9 @@ mod tests {
         assert_eq!(kept.plan().steps()[0].mark(), PlanMark::Done);
         let reports = store.reports().await;
         assert_eq!(reports.len(), 1);
-        let advice = reports[0].body().advice().unwrap();
-        let lead = advice.offers()[0];
-        assert_eq!(advice.words(), "Take the Camry.");
-        assert_eq!((lead.name(), lead.score().value()), ("Camry 2019", 50));
-        assert_eq!(lead.place().doubts(), ["Only one photo"]);
+        let pick = reports[0].body().pick().unwrap();
+        assert_eq!(pick.words(), "Take the Camry.");
+        assert_eq!(pick.offers()[0].name(), "Camry 2019");
 
         let notices = store.notices().await;
         assert_eq!(notices.len(), 1);

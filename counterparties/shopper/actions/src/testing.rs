@@ -6,11 +6,6 @@ use async_trait::async_trait;
 use counterparty::placing::log::Cursor;
 use shopper_domain::answer::{Answer, AnswerId, Reaction};
 use shopper_domain::batch::{Batch, Write};
-use shopper_domain::buying::advice::Advised;
-use shopper_domain::buying::check::Check;
-use shopper_domain::buying::kind::{Kind, KindName};
-use shopper_domain::buying::purchase::Purchase;
-use shopper_domain::buying::seller_answer::SellerAnswer;
 use shopper_domain::buying::value::Value;
 use shopper_domain::choosing::choice::Choice;
 use shopper_domain::choosing::pick::Picked;
@@ -33,17 +28,12 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::chat::{Chat, ChatError, GroupId, Photo, PressId, TaskLive};
 use crate::choosing::offer_queries::{OfferQueries, QueryError};
 use crate::owner::{Owner, OwnerError};
-use crate::purchases::PurchaseTables;
 use crate::repositories::*;
 use crate::tasks::TaskTables;
 
 #[derive(Default)]
 struct Kept {
-    purchases: Vec<Purchase>,
     choices: Vec<Choice>,
-    kinds: Vec<Kind>,
-    checks: Vec<Check>,
-    seller_answers: Vec<SellerAnswer>,
     people: Vec<Person>,
     sessions: Vec<Session>,
     entries: Vec<Entry>,
@@ -74,9 +64,7 @@ impl FakeErrands {
     }
 
     pub fn tables(&self) -> TaskTables<'_> {
-        let bought = PurchaseTables::new(self, self, self, self, self);
-
-        TaskTables::new(self, self, self, self, self, bought)
+        TaskTables::new(self, self, self, self, self, self)
     }
 
     // another's batch that is kept right before the next one of these
@@ -110,14 +98,6 @@ impl FakeErrands {
 
     pub async fn listings(&self) -> Vec<Listing> {
         self.kept.lock().unwrap().listings.clone()
-    }
-
-    pub async fn kinds(&self) -> Vec<Kind> {
-        self.kept.lock().unwrap().kinds.clone()
-    }
-
-    pub async fn checks(&self) -> Vec<Check> {
-        self.kept.lock().unwrap().checks.clone()
     }
 
     pub async fn reports(&self) -> Vec<TaskReport> {
@@ -178,22 +158,10 @@ impl Kept {
                         return Err(CommitError::OutdatedWatch(watch.id()));
                     }
                 }
-                Write::ChangedPurchase(purchase) => {
-                    let kept = self.purchases.iter().find(|p| p.task() == purchase.task());
-                    if kept.is_none_or(|k| k.version() + 1 != purchase.version()) {
-                        return Err(CommitError::OutdatedPurchase(purchase.task()));
-                    }
-                }
                 Write::ChangedChoice(choice) => {
                     let kept = self.choices.iter().find(|c| c.task() == choice.task());
                     if kept.is_none_or(|k| k.version() + 1 != choice.version()) {
                         return Err(CommitError::OutdatedChoice(choice.task()));
-                    }
-                }
-                Write::ChangedKind(kind) => {
-                    let kept = self.kinds.iter().find(|k| k.name().key() == kind.name().key());
-                    if kept.is_none_or(|k| k.version() + 1 != kind.version()) {
-                        return Err(CommitError::OutdatedKind(kind.name().clone()));
                     }
                 }
                 Write::Message(message) => {
@@ -213,27 +181,12 @@ impl Kept {
                 | Write::NewSearch(_)
                 | Write::NewWatch(_)
                 | Write::Listing(_)
-                | Write::NewPurchase(_)
                 | Write::NewChoice(_)
-                | Write::NewKind(_)
-                | Write::Check(_)
-                | Write::SellerAnswer(_)
                 | Write::TaskReport(_) => {}
             }
         }
         for write in batch.writes() {
             match write {
-                Write::NewPurchase(purchase) => {
-                    if self.purchases.iter().all(|p| p.task() != purchase.task()) {
-                        self.purchases.push(purchase.clone());
-                    }
-                }
-                Write::ChangedPurchase(purchase) => {
-                    self.purchases
-                        .iter_mut()
-                        .filter(|p| p.task() == purchase.task())
-                        .for_each(|p| *p = purchase.clone());
-                }
                 Write::NewChoice(choice) => {
                     if self.choices.iter().all(|c| c.task() != choice.task()) {
                         self.choices.push(choice.clone());
@@ -244,30 +197,6 @@ impl Kept {
                         .iter_mut()
                         .filter(|c| c.task() == choice.task())
                         .for_each(|c| *c = choice.clone());
-                }
-                Write::NewKind(kind) => {
-                    if self.kinds.iter().all(|k| k.name().key() != kind.name().key()) {
-                        self.kinds.push(kind.clone());
-                    }
-                }
-                Write::ChangedKind(kind) => {
-                    self.kinds
-                        .iter_mut()
-                        .filter(|k| k.name().key() == kind.name().key())
-                        .for_each(|k| *k = kind.clone());
-                }
-                Write::Check(check) => {
-                    self.checks
-                        .retain(|c| !(c.task() == check.task() && c.listing() == check.listing()));
-                    self.checks.push(check.clone());
-                }
-                Write::SellerAnswer(answer) => {
-                    self.seller_answers.retain(|a| {
-                        !(a.task() == answer.task()
-                            && a.listing() == answer.listing()
-                            && a.variable() == answer.variable())
-                    });
-                    self.seller_answers.push(answer.clone());
                 }
                 Write::NewPerson(person) => {
                     if self.people.iter().all(|p| p.telegram() != person.telegram()) {
@@ -539,43 +468,9 @@ impl AnswerRepository for FakeErrands {
 }
 
 #[async_trait]
-impl PurchaseRepository for FakeErrands {
-    async fn find(&self, task: TaskId) -> Result<Option<Purchase>, StoreError> {
-        Ok(self.kept.lock().unwrap().purchases.iter().find(|p| p.task() == task).cloned())
-    }
-}
-
-#[async_trait]
 impl ChoiceRepository for FakeErrands {
     async fn find(&self, task: TaskId) -> Result<Option<Choice>, StoreError> {
         Ok(self.kept.lock().unwrap().choices.iter().find(|c| c.task() == task).cloned())
-    }
-}
-
-#[async_trait]
-impl KindRepository for FakeErrands {
-    async fn find(&self, name: &KindName) -> Result<Option<Kind>, StoreError> {
-        let kept = self.kept.lock().unwrap();
-        Ok(kept.kinds.iter().find(|k| k.name().key() == name.key()).cloned())
-    }
-    async fn all(&self) -> Result<Vec<Kind>, StoreError> {
-        Ok(self.kept.lock().unwrap().kinds.clone())
-    }
-}
-
-#[async_trait]
-impl CheckRepository for FakeErrands {
-    async fn by_task(&self, task: TaskId) -> Result<Vec<Check>, StoreError> {
-        let kept = self.kept.lock().unwrap();
-        Ok(kept.checks.iter().filter(|c| c.task() == task).cloned().collect())
-    }
-}
-
-#[async_trait]
-impl SellerAnswerRepository for FakeErrands {
-    async fn by_task(&self, task: TaskId) -> Result<Vec<SellerAnswer>, StoreError> {
-        let kept = self.kept.lock().unwrap();
-        Ok(kept.seller_answers.iter().filter(|a| a.task() == task).cloned().collect())
     }
 }
 
@@ -1036,9 +931,8 @@ impl Chat for FakeChat {
         photo: Option<&Photo>,
     ) -> Result<TaskShowing, ChatError> {
         let number = listing.number();
-        let advised = body.advice().and_then(|advice| advice.offer(number)).map(Advised::name);
         let picked = body.pick().and_then(|pick| pick.offer(number)).map(Picked::name);
-        let named = advised.or(picked).unwrap_or("not advised");
+        let named = picked.unwrap_or("not advised");
         let photo = photo.map_or("no photo", Photo::name);
         let said = format!("to {}: advised {named} ({photo})", task.person());
         let message = self.send(task.person(), said).await?;

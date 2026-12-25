@@ -4,7 +4,6 @@ use clap::Parser;
 use clients::clients_file::ClientsFile;
 use reqwest::Url;
 use serde::Deserialize;
-use shopper_actions::tasks::task_agent::Buyer;
 use shopper_domain::people::{People, Person, TelegramId};
 use telegram_bot::bot::Bot;
 
@@ -56,16 +55,6 @@ struct AgentIn {
 struct TaskIn {
     model: Option<String>,
     effort: Option<String>,
-    #[serde(default)]
-    buyer: BuyerIn,
-}
-
-#[derive(Clone, Copy, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-enum BuyerIn {
-    #[default]
-    Ranking,
-    Choosing,
 }
 
 #[derive(Deserialize)]
@@ -210,14 +199,6 @@ impl Settings {
 
     pub fn task_effort(&self) -> String {
         self.file.task.effort.clone().unwrap_or_else(|| "medium".to_owned())
-    }
-
-    // who buys what is asked for from now on. A task goes on with whoever began it
-    pub fn buyer(&self) -> Buyer {
-        match self.file.task.buyer {
-            BuyerIn::Ranking => Buyer::Ranking,
-            BuyerIn::Choosing => Buyer::Choosing,
-        }
     }
 
     // the skills live beside the config: a page each, its first line a description

@@ -4,17 +4,13 @@ use shopper_domain::batch::{Batch, Write};
 use sqlx::SqlitePool;
 
 use crate::answers::AnswerStore;
-use crate::checks::CheckStore;
 use crate::choices::ChoiceStore;
 use crate::entries::EntryStore;
 use crate::facts::FactStore;
-use crate::kinds::KindStore;
 use crate::listings::ListingStore;
 use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
-use crate::purchases::PurchaseStore;
-use crate::seller_answers::SellerAnswerStore;
 use crate::sessions::SessionStore;
 use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
@@ -69,21 +65,9 @@ impl Batches for BatchStore {
                     TaskSearchStore::replace(&mut transaction, search).await?
                 }
                 Write::Listing(listing) => ListingStore::put(&mut transaction, listing).await?,
-                Write::NewPurchase(purchase) => {
-                    PurchaseStore::insert(&mut transaction, purchase).await?
-                }
-                Write::ChangedPurchase(purchase) => {
-                    PurchaseStore::replace(&mut transaction, purchase).await?
-                }
                 Write::NewChoice(choice) => ChoiceStore::insert(&mut transaction, choice).await?,
                 Write::ChangedChoice(choice) => {
                     ChoiceStore::replace(&mut transaction, choice).await?
-                }
-                Write::NewKind(kind) => KindStore::insert(&mut transaction, kind).await?,
-                Write::ChangedKind(kind) => KindStore::replace(&mut transaction, kind).await?,
-                Write::Check(check) => CheckStore::put(&mut transaction, check).await?,
-                Write::SellerAnswer(answer) => {
-                    SellerAnswerStore::put(&mut transaction, answer).await?
                 }
                 Write::TaskReport(report) => {
                     TaskReportStore::insert(&mut transaction, report).await?

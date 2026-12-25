@@ -1,17 +1,2 @@
-pub mod advice;
-pub mod check;
-pub mod condition;
-pub mod criteria;
-pub mod dossier;
-pub mod fair_price;
-pub mod kind;
 pub mod offer;
-pub mod offer_table;
-pub mod omission;
-pub mod prospects;
-pub mod purchase;
-pub mod ranking;
-pub mod ridge;
-pub mod seller_answer;
 pub mod value;
-pub mod vocabulary;

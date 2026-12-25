@@ -110,9 +110,13 @@ async fn pass_on(
     shopper: &Shopper,
     call: BotCall,
 ) -> Result<Response, Refusal> {
-    let call = call
-        .marked(shopper)
-        .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error.to_string()))?;
+    let call = if coordinator.shoppers.are_several() {
+        call.marked(shopper)
+            .map_err(|error| Refusal::new(StatusCode::BAD_REQUEST, &error.to_string()))?
+    } else {
+        call
+    };
+
     let answer = coordinator.telegram.send(&call).await.map_err(|error| {
         warn!(%error, shopper = shopper.name(), method = call.method(), "a call didn't reach Telegram");
         Refusal::new(StatusCode::BAD_GATEWAY, &error.to_string())

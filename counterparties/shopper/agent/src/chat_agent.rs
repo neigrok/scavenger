@@ -105,14 +105,10 @@ mod tests {
     use shopper_actions::repositories::Batches;
     use shopper_actions::sessions::chat_agent::{ChatAgent, ChatTurn};
     use shopper_actions::sessions::journal::recorded;
-    use shopper_actions::tasks::start_task::Buyers;
-    use shopper_actions::tasks::task_agent::Buyer;
     use shopper_actions::testing::FakeErrands;
     use shopper_domain::answer::{Reaction, Showing};
     use shopper_domain::batch::{Batch, Write};
-    use shopper_domain::buying::advice::{Advice, Advised, Verdict};
-    use shopper_domain::buying::criteria::Score;
-    use shopper_domain::buying::ranking::Place;
+    use shopper_domain::choosing::pick::{Pick, Picked, Role};
     use shopper_domain::entry::{Entry, EntryNumber, EntryRole};
     use shopper_domain::listing::{FindingPlace, ItemId, Listing, ListingNumber};
     use shopper_domain::memory::Fact;
@@ -234,7 +230,7 @@ mod tests {
             sessions: store,
             tasks: store.tables(),
             skills,
-            buyers: Buyers::new(Buyer::Ranking, "task-edition", "other-edition"),
+            task_edition: "task-edition".to_owned(),
             broker,
         };
         let agent = LlmChat::new(talk, backend, "claude-opus-5-6", "low");
@@ -531,33 +527,8 @@ mod tests {
             asked(&john),
         );
         let camry = ListingNumber::new(1);
-        let nearest = Advised::restored(
-            "Camry 2019",
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-            None,
-            None,
-            None,
-            Place::restored(camry, Vec::new(), Vec::new(), Vec::new(), true),
-            Vec::new(),
-        );
-        let advice = Advice::restored(
-            "Nothing yet",
-            Verdict::NothingYet {
-                nearest: Some(nearest),
-            },
-            None,
-            Vec::new(),
-            Score::new(70),
-            Vec::new(),
-            1,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        );
-        let body = ReportBody::Advice(Box::new(advice));
+        let nearest = Picked::new(camry, Role::Nearest, "Camry 2019");
+        let body = ReportBody::Pick(Pick::new("Nothing yet", vec![nearest], 1, Vec::new()));
         let mut batch = Batch::new();
         batch.write(Write::NewTask(task.clone()));
         batch.write(Write::TaskReport(TaskReport::new(
@@ -612,7 +583,7 @@ mod tests {
             sessions: &store,
             tasks: store.tables(),
             skills,
-            buyers: Buyers::new(Buyer::Ranking, "task-edition", "other-edition"),
+            task_edition: "task-edition".to_owned(),
             broker,
         };
         let other = LlmChat::new(

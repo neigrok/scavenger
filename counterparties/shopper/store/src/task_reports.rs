@@ -1,15 +1,12 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use shopper_actions::repositories::{CommitError, StoreError, TaskReportRepository};
-use shopper_domain::buying::advice::Advice;
-use shopper_domain::buying::criteria::CriteriaError;
 use shopper_domain::choosing::pick::Pick;
 use shopper_domain::task::TaskId;
 use shopper_domain::task_report::{ReportBody, ReportNumber, TaskReport};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::buying_documents::AdviceDocument;
 use crate::choosing_documents::PickDocument;
 
 pub struct TaskReportStore {
@@ -45,7 +42,6 @@ impl TaskReportStore {
 #[serde(rename_all = "snake_case")]
 enum ReportBodyDocument {
     Words(String),
-    Advice(Box<AdviceDocument>),
     Pick(PickDocument),
 }
 
@@ -53,24 +49,16 @@ impl From<&ReportBody> for ReportBodyDocument {
     fn from(body: &ReportBody) -> Self {
         match body {
             ReportBody::Words(text) => Self::Words(text.clone()),
-            ReportBody::Advice(advice) => {
-                Self::Advice(Box::new(AdviceDocument::from(advice.as_ref())))
-            }
             ReportBody::Pick(pick) => Self::Pick(PickDocument::from(pick)),
         }
     }
 }
 
-impl TryFrom<ReportBodyDocument> for ReportBody {
-    type Error = CriteriaError;
-
-    fn try_from(document: ReportBodyDocument) -> Result<Self, CriteriaError> {
+impl From<ReportBodyDocument> for ReportBody {
+    fn from(document: ReportBodyDocument) -> Self {
         match document {
-            ReportBodyDocument::Words(text) => Ok(ReportBody::Words(text)),
-            ReportBodyDocument::Advice(advice) => {
-                Ok(ReportBody::Advice(Box::new(Advice::try_from(*advice)?)))
-            }
-            ReportBodyDocument::Pick(pick) => Ok(ReportBody::Pick(Pick::from(pick))),
+            ReportBodyDocument::Words(text) => ReportBody::Words(text),
+            ReportBodyDocument::Pick(pick) => ReportBody::Pick(Pick::from(pick)),
         }
     }
 }
@@ -90,10 +78,12 @@ fn report(row: ReportRow) -> Result<TaskReport, StoreError> {
         .map_err(|error| StoreError::new("read a report", &error.to_string()))?;
     let number = u32::try_from(row.number)
         .map_err(|error| StoreError::new("read a report", &error.to_string()))?;
-    let body = ReportBody::try_from(body)
-        .map_err(|error| StoreError::new("read a report", &error.to_string()))?;
 
-    Ok(TaskReport::new(task, ReportNumber::new(number), body))
+    Ok(TaskReport::new(
+        task,
+        ReportNumber::new(number),
+        ReportBody::from(body),
+    ))
 }
 
 #[async_trait]

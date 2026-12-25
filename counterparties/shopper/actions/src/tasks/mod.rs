@@ -13,10 +13,9 @@ pub mod tell_task;
 pub mod wake_watches;
 pub mod watch_task;
 
-use crate::purchases::PurchaseTables;
 use crate::repositories::{
-    ListingRepository, TaskReportRepository, TaskRepository, TaskSearchRepository,
-    WatchScheduleRepository,
+    ChoiceRepository, ListingRepository, TaskReportRepository, TaskRepository,
+    TaskSearchRepository, WatchScheduleRepository,
 };
 
 #[derive(Clone, Copy)]
@@ -26,7 +25,7 @@ pub struct TaskTables<'a> {
     pub listings: &'a dyn ListingRepository,
     pub reports: &'a dyn TaskReportRepository,
     pub schedules: &'a dyn WatchScheduleRepository,
-    pub bought: PurchaseTables<'a>,
+    pub choices: &'a dyn ChoiceRepository,
 }
 
 impl<'a> TaskTables<'a> {
@@ -36,7 +35,7 @@ impl<'a> TaskTables<'a> {
         listings: &'a dyn ListingRepository,
         reports: &'a dyn TaskReportRepository,
         schedules: &'a dyn WatchScheduleRepository,
-        bought: PurchaseTables<'a>,
+        choices: &'a dyn ChoiceRepository,
     ) -> Self {
         Self {
             tasks,
@@ -44,7 +43,7 @@ impl<'a> TaskTables<'a> {
             listings,
             reports,
             schedules,
-            bought,
+            choices,
         }
     }
 }

@@ -111,7 +111,7 @@ impl<'a> ReadAds<'a> {
 
     async fn keep_read(&self, task: TaskId, numbers: &[ListingNumber]) -> Result<(), StoreError> {
         loop {
-            let Some(choice) = self.tables.bought.choices.find(task).await? else {
+            let Some(choice) = self.tables.choices.find(task).await? else {
                 return Ok(());
             };
             let mut batch = Batch::new();

@@ -10,7 +10,6 @@ pub mod memory;
 pub mod messages;
 pub mod owner;
 pub mod people;
-pub mod purchases;
 pub mod repositories;
 pub mod searches;
 pub mod sessions;
