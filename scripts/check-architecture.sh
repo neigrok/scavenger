@@ -20,6 +20,9 @@ rules='{
     "maintenance-docker": ["maintenance-domain"],
     "maintenance": ["maintenance-domain", "maintenance-actions", "maintenance-store", "maintenance-chat", "maintenance-api", "maintenance-docker"]
   },
+  "coordinator": {
+    "coordinator": []
+  },
   "counterparties/amazon": {
     "amazon-domain": [],
     "amazon-actions": ["amazon-domain"],

@@ -1,0 +1,14 @@
+# The coordinator. Copy to coordinator.toml (git ignores it) and fill it in: it holds the bot's token.
+
+# The bot people talk to all the shoppers through, from @BotFather.
+bot_token = "<bot id>:<35 characters>"
+
+# Each shopper behind it: the letter its messages are marked with, and the bot_token in its own settings. That is no
+# token of Telegram's: the bot's id, a colon and any long secret, such as `openssl rand -hex 32` gives.
+[[shopper]]
+name = "a"
+token = "<bot id>:<secret>"
+
+[[shopper]]
+name = "b"
+token = "<bot id>:<another secret>"

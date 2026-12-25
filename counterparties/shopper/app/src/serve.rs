@@ -116,8 +116,9 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let batches = database.batches();
     let broker = HttpBroker::new(connection, broker_token).map_err(Error::Broker)?;
 
-    let inbox = TelegramInbox::new(Bot::new(&token), account);
-    let chat = TelegramChat::new(Bot::new(&token), account);
+    let telegram = settings.telegram();
+    let inbox = TelegramInbox::new(Bot::new(&token).with_api(&telegram), account);
+    let chat = TelegramChat::new(Bot::new(&token).with_api(&telegram), account);
 
     let bought = PurchaseTables::new(&purchases, &choices, &kinds, &checks, &seller_answers);
     let tables = TaskTables::new(
@@ -162,7 +163,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let choosing_tools = ChoosingTools::new(backend, &queries);
     let choosing_agent = LlmTask::new(task_talk(), &choosing_tools, &task_model, &task_effort);
     let buyers = Buyers::new(
-        settings.buyers(),
+        settings.buyer(),
         ranking_agent.edition(),
         choosing_agent.edition(),
     );

@@ -234,7 +234,7 @@ mod tests {
             sessions: store,
             tasks: store.tables(),
             skills,
-            buyers: Buyers::new(vec![Buyer::Ranking], "task-edition", "other-edition"),
+            buyers: Buyers::new(Buyer::Ranking, "task-edition", "other-edition"),
             broker,
         };
         let agent = LlmChat::new(talk, backend, "claude-opus-5-6", "low");
@@ -612,7 +612,7 @@ mod tests {
             sessions: &store,
             tasks: store.tables(),
             skills,
-            buyers: Buyers::new(vec![Buyer::Ranking], "task-edition", "other-edition"),
+            buyers: Buyers::new(Buyer::Ranking, "task-edition", "other-edition"),
             broker,
         };
         let other = LlmChat::new(

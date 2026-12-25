@@ -30,6 +30,7 @@ counterparties/       one folder per counterparty, named after the source it sea
                         purchase, and advises the one to take
   telegram/             flea-market chats on Telegram, mirrored and read
   youtube/              reports from YouTube: what reviewers and owners say in videos, at the moment they say it
+coordinator/          lets several shoppers talk to the same people through one Telegram bot, to compare them
 maintenance/          keeps the operator's chat with the maintenance bot, for every service to tell and ask through
   domain/               pure: questions and their answers, commands, the operator's words read against them, the
                         watch that folds the services' troubles

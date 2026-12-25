@@ -19,8 +19,8 @@ It places orders and never takes them, so it never registers.
 
 There are two ways to choose, side by side while they are compared: a [ranking](#how-a-purchase-is-decided) the domain
 works out from what an agent finds out, and [one agent](#how-one-agent-chooses) that queries the offers and chooses by its
-own judgement. `[task] buyer` says which works what is asked for next; with `both`, a purchase is started twice, as A
-(ranking) and B (choosing), each with its own searches, live message and advice.
+own judgement. `[task] buyer` says which works what is asked for next. To compare them, two shoppers run side
+by side behind one bot, each with its own database: [the coordinator](../../coordinator/README.md).
 
 ## How a purchase is decided
 
@@ -224,10 +224,11 @@ tables were dropped.
 
 | Key | Holds |
 |---|---|
-| `bot_token` | its own bot's token from @BotFather |
+| `bot_token` | its bot's token from @BotFather, or the one the coordinator knows it by |
+| `telegram` | where the Bot API is, Telegram's own by default; `TELEGRAM_API` overrides it |
 | `llm_key` | the model key |
 | `[chat]` / `[task]` | optional `model` and `effort`; defaults are Opus 5.6 at low effort for chat and medium for tasks |
-| `[task] buyer` | who chooses: `ranking` (the default), `choosing`, or `both` to compare them at the cost of both. A task goes on with whoever began it |
+| `[task] buyer` | who chooses: `ranking` (the default), or `choosing`. A task goes on with whoever began it |
 | `broker` · `clients` · `client` | the broker, clients file and the shopper's client entry |
 | `database` | its SQLite file; `SHOPPER_DATABASE` overrides it |
 | `[[person]]` | `name`, `telegram`: let in at every start; anyone else who writes waits for the owner's answer in the maintenance bot, and each start asks again about whoever still waits |

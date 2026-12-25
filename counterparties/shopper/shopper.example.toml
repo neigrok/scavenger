@@ -4,6 +4,10 @@
 # The bot people talk to the shopper through, from @BotFather: its own, not the maintenance bot.
 bot_token = "<bot id>:<35 characters>"
 
+# Where the Bot API is, when not at Telegram: a coordinator that several shoppers share a bot through. bot_token is
+# then the one the coordinator knows this shopper by. TELEGRAM_API stands over it.
+# telegram = "http://127.0.0.1:7703"
+
 # Maintenance, which keeps the operator's chat and hears of the shopper's troubles. MAINTENANCE_URL stands over it.
 # maintenance = "http://127.0.0.1:7702"
 
@@ -23,8 +27,7 @@ llm_key = "sk-ant-..."
 # model = "claude-opus-5-6"
 # effort = "medium"
 # Who chooses what is bought: "ranking" has the agent write criteria and look up facts, and a ranking of all offers
-# choose; "choosing" has one agent query the offers and choose by its own judgement; "both" starts each purchase
-# twice, as A and B, to compare them, and costs both.
+# choose; "choosing" has one agent query the offers and choose by its own judgement.
 # buyer = "ranking"
 
 # The broker, and the clients file whose `shopper` owner the shopper is. BROKER_URL and BROKER_CLIENTS stand

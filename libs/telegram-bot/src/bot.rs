@@ -12,7 +12,6 @@ use crate::messages::{Buttons, Photo, Text, Upload};
 use crate::pages::Page;
 use crate::updates::{Chat, Event, Update};
 
-const API: &str = "https://api.telegram.org";
 // Telegram is given this long to answer, past what a call asks it to wait
 const ANSWER: Duration = Duration::from_secs(30);
 
@@ -37,16 +36,28 @@ pub enum BotError {
 // a bot of one's own, over Telegram's Bot API: Telegram's words stay in here
 pub struct Bot {
     agent: Agent,
+    api: String,
     token: String,
 }
 
 impl Bot {
+    pub const API: &str = "https://api.telegram.org";
+
     pub fn new(token: &str) -> Self {
         let agent = Agent::config_builder().http_status_as_error(false).build().new_agent();
 
         Self {
             agent,
+            api: Self::API.to_owned(),
             token: token.to_owned(),
+        }
+    }
+
+    // another server that speaks the Bot API, in place of Telegram's own
+    pub fn with_api(self, api: &str) -> Self {
+        Self {
+            api: api.trim_end_matches('/').to_owned(),
+            ..self
         }
     }
 
@@ -282,11 +293,12 @@ impl Bot {
 
     async fn call<T: DeserializeOwned + Send + 'static>(&self, call: Call) -> Result<T, BotError> {
         let agent = self.agent.clone();
+        let api = self.api.clone();
         let token = self.token.clone();
         let method = call.method();
 
         let answered = tokio::task::spawn_blocking(move || {
-            let url = format!("{API}/bot{token}/{method}");
+            let url = format!("{api}/bot{token}/{method}");
             let posted =
                 agent.post(&url).config().timeout_global(Some(call.wait() + ANSWER)).build();
             // the token is the bot: it never reaches a log

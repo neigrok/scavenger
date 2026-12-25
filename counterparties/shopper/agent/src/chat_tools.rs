@@ -264,24 +264,17 @@ impl ChatTurnTools<'_> {
                     )
                     .await
                     .map_err(|error| ToolError::Task(error.to_string()))?;
-                let named = |task: &Task| format!("{} \"{}\"", task.id(), task.title());
                 match started {
-                    Started::New(tasks) => Ok(match tasks.as_slice() {
-                        [task] => format!(
-                            "Started task {}. Its live message appears under their message.",
-                            named(task)
-                        ),
-                        tasks => format!(
-                            "Started the same thing in {} ways, so that they can compare them: {}. Each has a live \
-                             message under theirs.",
-                            tasks.len(),
-                            tasks.iter().map(named).collect::<Vec<_>>().join(" and ")
-                        ),
-                    }),
-                    Started::Before(tasks) => Ok(format!(
-                        "Nothing new was started: this turn was cut off and is taken again, and it had started {} \
-                         already. If you meant another, call start_task again.",
-                        tasks.iter().map(named).collect::<Vec<_>>().join(" and ")
+                    Started::New(task) => Ok(format!(
+                        "Started task {} \"{}\". Its live message appears under their message.",
+                        task.id(),
+                        task.title()
+                    )),
+                    Started::Before(task) => Ok(format!(
+                        "Nothing new was started: this turn was cut off and is taken again, and it had started task {} \
+                         \"{}\" already. If you meant another, call start_task again.",
+                        task.id(),
+                        task.title()
                     )),
                 }
             }

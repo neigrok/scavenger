@@ -18,11 +18,14 @@ cp counterparties/noon/noon.example.toml counterparties/noon/noon.toml
 cp counterparties/openweb/openweb.example.toml counterparties/openweb/openweb.toml
 cp counterparties/youtube/youtube.example.toml counterparties/youtube/youtube.toml
 cp counterparties/reddit/reddit.example.toml counterparties/reddit/reddit.toml
+cp coordinator/coordinator.example.toml coordinator/coordinator.toml
 cp counterparties/shopper/shopper.example.toml counterparties/shopper/shopper.toml
+cp counterparties/shopper/shopper.example.toml counterparties/shopper/shopper-b.toml
 openssl rand -hex 32
 ```
 
-Then one command starts everything: Postgres, the broker, the UI, every counterparty and the shopper.
+Then one command starts everything: Postgres, the broker, the UI, every counterparty, the coordinator and
+the two shoppers behind it. Shopper b's settings differ in `bot_token`, `client = "shopper-b"` and its `[task] buyer`.
 
 ```
 docker compose -f infra/compose.yaml up -d --build

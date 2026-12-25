@@ -24,11 +24,12 @@ pub struct Cli {
 }
 
 // shopper.toml: its bot, the broker, the model and its people. The environment says only where things are, as a
-// container's differ: SHOPPER_DATABASE, BROKER_URL, MAINTENANCE_URL and BROKER_CLIENTS
+// container's differ: SHOPPER_DATABASE, TELEGRAM_API, BROKER_URL, MAINTENANCE_URL and BROKER_CLIENTS
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     bot_token: Option<String>,
+    telegram: Option<String>,
     database: Option<PathBuf>,
     broker: Option<String>,
     maintenance: Option<String>,
@@ -65,7 +66,6 @@ enum BuyerIn {
     #[default]
     Ranking,
     Choosing,
-    Both,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +109,13 @@ impl Settings {
             key: "bot_token",
             path: self.path.clone(),
         })
+    }
+
+    // where the Bot API is: Telegram's own, or a coordinator's that several shoppers share one bot through
+    pub fn telegram(&self) -> String {
+        let from_env = std::env::var("TELEGRAM_API").ok();
+
+        from_env.or(self.file.telegram.clone()).unwrap_or_else(|| Bot::API.to_owned())
     }
 
     // the Telegram account that is the bot, as its token names it
@@ -206,11 +213,10 @@ impl Settings {
     }
 
     // who buys what is asked for from now on. A task goes on with whoever began it
-    pub fn buyers(&self) -> Vec<Buyer> {
+    pub fn buyer(&self) -> Buyer {
         match self.file.task.buyer {
-            BuyerIn::Ranking => vec![Buyer::Ranking],
-            BuyerIn::Choosing => vec![Buyer::Choosing],
-            BuyerIn::Both => vec![Buyer::Ranking, Buyer::Choosing],
+            BuyerIn::Ranking => Buyer::Ranking,
+            BuyerIn::Choosing => Buyer::Choosing,
         }
     }
 
