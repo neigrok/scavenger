@@ -15,7 +15,7 @@ struct Cli {
     config: PathBuf,
     #[arg(
         long,
-        help = "Only ask for one page, to see whether the site lets the agreed access in, and save it here"
+        help = "Only ask for one page, to see whether the site lets the client in, and save it here"
     )]
     sample: Option<PathBuf>,
 }
@@ -24,7 +24,7 @@ struct Cli {
 async fn main() -> Result<(), Error> {
     let cli = Cli::parse();
     let settings = Settings::read(&cli.config, MARKET)?;
-    let site = Site::new(settings.access()?);
+    let site = Site::new(settings.access()?)?;
 
     match cli.sample {
         Some(path) => save_sample(&path, &site.sample().await?),

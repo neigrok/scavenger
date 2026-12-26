@@ -197,15 +197,13 @@ services:
         target: /etc/cars24/clients.toml
         read_only: true
 
-  # reads all dubicars.com has for sale, once the site has agreed to it: started only with `--profile agreed` (counterparties/dubicars/README.md)
+  # reads all dubicars.com has for sale over a Chrome-emulated client; no browser (counterparties/dubicars/README.md)
   dubicars:
     build:
       context: ..
       dockerfile: counterparties/dubicars/Dockerfile
     image: scavenger/dubicars
-    # a site that turns us away isn't asked over and over
-    restart: "no"
-    profiles: [agreed]
+    restart: unless-stopped
     depends_on:
       broker:
         condition: service_healthy
@@ -221,6 +219,30 @@ services:
       - type: bind
         source: ./clients.toml
         target: /etc/dubicars/clients.toml
+        read_only: true
+
+  # reads all yallamotor.com has for sale over a Chrome-emulated client; no browser (counterparties/yallamotor/README.md)
+  yallamotor:
+    build:
+      context: ..
+      dockerfile: counterparties/yallamotor/Dockerfile
+    image: scavenger/yallamotor
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/yallamotor/clients.toml
+    volumes:
+      - yallamotor:/data
+      - type: bind
+        source: ../counterparties/yallamotor/yallamotor.toml
+        target: /etc/yallamotor/yallamotor.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/yallamotor/clients.toml
         read_only: true
 
   # reads Dubizzle's Algolia index and listing API; no browser (counterparties/dubizzle/README.md §5)
@@ -479,6 +501,7 @@ volumes:
   automall:
   cars24:
   dubicars:
+  yallamotor:
   dubizzle:
   amazon:
   noon:

@@ -16,7 +16,7 @@ time = { workspace = true, features = ["formatting"] }
 tokio.workspace = true
 used-cars-actions.workspace = true
 used-cars-domain.workspace = true
-web.workspace = true
+web = { workspace = true, features = ["impersonating"] }
 
 [dev-dependencies]
 time = { workspace = true, features = ["macros"] }

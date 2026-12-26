@@ -5927,6 +5927,14 @@ dependencies = [
 name = "yallamotor-site"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "order-content",
+ "scraper",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
  "used-cars-actions",
  "used-cars-domain",
  "web",

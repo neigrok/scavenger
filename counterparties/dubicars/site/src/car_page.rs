@@ -4,14 +4,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use used_cars_actions::ad_page::{AdPage, offer_sheet};
-use used_cars_domain::ad::{Ad, Aed, Car, Kilometres, ListingId, Year};
+use used_cars_domain::ad::{Ad, Aed, Car, Kilometres, Year};
 use used_cars_domain::catalogue::{BodySlug, CitySlug, MakeSlug, ModelSlug};
 use web::Mismatch;
 
 use crate::stock_page::{gearbox, selector};
 
 // what the page's schema.org record of the car is kept of, as found. The seller's name and the photos are left out
-const KEPT: [&str; 14] = [
+const KEPT: [&str; 17] = [
     "name",
     "vehicleConfiguration",
     "vehicleModelDate",
@@ -20,8 +20,11 @@ const KEPT: [&str; 14] = [
     "description",
     "bodyType",
     "color",
+    "vehicleInteriorColor",
     "fuelType",
+    "vehicleEngine",
     "vehicleTransmission",
+    "driveWheelConfiguration",
     "steeringPosition",
     "vehicleSeatingCapacity",
     "numberOfDoors",
@@ -29,12 +32,8 @@ const KEPT: [&str; 14] = [
 ];
 
 // none for a car that is no longer for sale at a price
-pub fn read(
-    html: &str,
-    listing: &ListingId,
-    url: &str,
-    now: OffsetDateTime,
-) -> Result<Option<AdPage>, Mismatch> {
+pub fn read(html: &str, listed: &Ad, now: OffsetDateTime) -> Result<Option<AdPage>, Mismatch> {
+    let url = listed.url();
     let page = Html::parse_document(html);
     let script = selector("script[type='application/ld+json']", url)?;
 
@@ -56,7 +55,7 @@ pub fn read(
         Some(_) | None => return Ok(None),
     };
 
-    let ad = vehicle.ad(listing, price, url)?;
+    let ad = vehicle.ad(listed, price)?;
     let name = format!("{} {} {}", ad.make().title(), ad.model().title(), ad.year());
     let offer = vehicle.offer(offer_sheet(&ad, now));
 
@@ -75,7 +74,8 @@ struct Vehicle {
     model: String,
     vehicle_model_date: String,
     vehicle_configuration: Option<String>,
-    mileage_from_odometer: Mileage,
+    // a new car's page leaves its kilometres out of the record, though its card tells them
+    mileage_from_odometer: Option<Mileage>,
     body_type: Option<String>,
     color: Option<String>,
     fuel_type: Option<String>,
@@ -128,7 +128,8 @@ struct Seller {
 }
 
 impl Vehicle {
-    fn ad(&self, listing: &ListingId, price: i64, url: &str) -> Result<Ad, Mismatch> {
+    fn ad(&self, listed: &Ad, price: i64) -> Result<Ad, Mismatch> {
+        let url = listed.url();
         let unread = |what: String| Mismatch::new(url, what);
 
         let make =
@@ -142,13 +143,17 @@ impl Vehicle {
         let city = self.city().and_then(|city| CitySlug::from_name(city).ok());
         let transmission = self.vehicle_transmission.as_deref().and_then(gearbox);
         let body = self.body_type.as_deref().and_then(|body| BodySlug::from_name(body).ok());
+        let km = self
+            .mileage_from_odometer
+            .as_ref()
+            .map_or(listed.km(), |mileage| Kilometres::new(mileage.value));
 
         Ok(Ad::new(
-            listing.clone(),
+            listed.listing().clone(),
             url,
             city,
             Car::new(make, model, Year::new(year), transmission, body),
-            Kilometres::new(self.mileage_from_odometer.value),
+            km,
             Aed::new(price),
         ))
     }
@@ -203,11 +208,12 @@ impl Vehicle {
 #[cfg(test)]
 mod tests {
     use time::macros::datetime;
+    use used_cars_domain::ad::ListingId;
 
     use super::*;
 
-    fn html(availability: &str) -> String {
-        let graph = json!({
+    fn graph(availability: &str) -> Value {
+        json!({
             "@graph": [
                 { "@type": "Organization", "name": "DubiCars" },
                 {
@@ -221,8 +227,11 @@ mod tests {
                     "mileageFromOdometer": { "value": 60000, "unitCode": "KMT" },
                     "bodyType": "Sedan",
                     "color": "Silver",
+                    "vehicleInteriorColor": "Black",
                     "fuelType": "Petrol",
+                    "vehicleEngine": { "engineDisplacement": { "value": 2.0, "unitCode": "LTR" } },
                     "vehicleTransmission": "Automatic",
+                    "driveWheelConfiguration": "https://schema.org/FrontWheelDriveConfiguration",
                     "additionalProperty": [{ "name": "Regional specs", "value": "GCC" }],
                     "offers": {
                         "price": 50000,
@@ -233,18 +242,35 @@ mod tests {
                     }
                 }
             ]
-        });
+        })
+    }
 
+    fn html(graph: &Value) -> String {
         format!("<html><script type=\"application/ld+json\">{graph}</script></html>")
+    }
+
+    fn listed() -> Ad {
+        Ad::new(
+            ListingId::new("1000"),
+            "https://www.dubicars.com/2020-toyota-corolla-1000.html",
+            None,
+            Car::new(
+                MakeSlug::new("toyota").unwrap(),
+                ModelSlug::new("corolla").unwrap(),
+                Year::new(2020),
+                None,
+                None,
+            ),
+            Kilometres::new(60000),
+            Aed::new(50000),
+        )
     }
 
     #[test]
     fn a_cars_page_tells_the_car_without_its_sellers_name() {
-        let listing = ListingId::new("1000");
-        let url = "https://www.dubicars.com/2020-toyota-corolla-1000.html";
         let now = datetime!(2026-12-26 10:00 UTC);
 
-        let page = read(&html("InStock"), &listing, url, now).unwrap().unwrap();
+        let page = read(&html(&graph("InStock")), &listed(), now).unwrap().unwrap();
 
         let record = serde_json::from_str::<Value>(page.record()).unwrap();
         let offer = serde_json::from_str::<Value>(&page.offer().json()).unwrap();
@@ -261,8 +287,11 @@ mod tests {
                 "description": "One owner",
                 "bodyType": "Sedan",
                 "color": "Silver",
+                "vehicleInteriorColor": "Black",
                 "fuelType": "Petrol",
+                "vehicleEngine": { "engineDisplacement": { "value": 2.0, "unitCode": "LTR" } },
                 "vehicleTransmission": "Automatic",
+                "driveWheelConfiguration": "https://schema.org/FrontWheelDriveConfiguration",
                 "additionalProperty": [{ "name": "Regional specs", "value": "GCC" }]
             })
         );
@@ -289,12 +318,40 @@ mod tests {
     }
 
     #[test]
+    fn a_new_cars_page_whose_record_has_no_mileage_takes_the_listed_ones() {
+        let mut graph = graph("InStock");
+        let vehicle = graph["@graph"][1].as_object_mut().unwrap();
+        vehicle.remove("mileageFromOdometer");
+        vehicle.insert(
+            "itemCondition".to_owned(),
+            json!("https://schema.org/NewCondition"),
+        );
+
+        let listed = Ad::new(
+            ListingId::new("1000"),
+            "https://www.dubicars.com/2020-toyota-corolla-1000.html",
+            None,
+            Car::new(
+                MakeSlug::new("toyota").unwrap(),
+                ModelSlug::new("corolla").unwrap(),
+                Year::new(2020),
+                None,
+                None,
+            ),
+            Kilometres::new(32),
+            Aed::new(50000),
+        );
+
+        let page = read(&html(&graph), &listed, datetime!(2026-12-26 10:00 UTC)).unwrap().unwrap();
+
+        assert_eq!(page.ad().km(), Kilometres::new(32));
+    }
+
+    #[test]
     fn a_sold_car_is_gone() {
-        let listing = ListingId::new("1000");
-        let url = "https://www.dubicars.com/2020-toyota-corolla-1000.html";
         let now = datetime!(2026-12-26 10:00 UTC);
 
-        let page = read(&html("SoldOut"), &listing, url, now).unwrap();
+        let page = read(&html(&graph("SoldOut")), &listed(), now).unwrap();
 
         assert_eq!(page, None);
     }

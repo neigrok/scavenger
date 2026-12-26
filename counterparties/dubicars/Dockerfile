@@ -2,6 +2,10 @@
 #   docker compose -f infra/compose.yaml build dubicars
 FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
+# the road presents Chrome's TLS, which is BoringSSL's: cmake and clang build it, and bindgen reads its headers
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake perl pkg-config libclang-dev clang git \
+    && rm -rf /var/lib/apt/lists/*
 COPY rust-toolchain.toml .
 RUN rustup toolchain install
 COPY . .

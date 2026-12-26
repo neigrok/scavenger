@@ -10,7 +10,8 @@ use used_cars_domain::ad::Ad;
 use used_cars_domain::market::Market;
 use web::Mismatch;
 use web::agreed_access::{AccessError, AgreedAccess};
-use web::client::{Client, Response};
+use web::client::Response;
+use web::impersonating::{Client, Config, Profile};
 use web::limiter::Limiter;
 
 mod car_page;
@@ -62,14 +63,23 @@ pub struct Site {
 }
 
 impl Site {
-    // the headers dubicars.com agreed to know us by
-    pub fn new(headers: Vec<(String, String)>) -> Self {
-        let client = Arc::new(Client::new(Duration::from_secs(30)));
+    // the headers dubicars.com agreed to know us by, presented as Chrome: the site challenges a plain client, and lets
+    // Chrome's TLS, HTTP/2 settings and headers through
+    pub fn new(headers: Vec<(String, String)>) -> Result<Self, SiteError> {
+        let client = Client::new(Config {
+            profile: Profile::Chrome131,
+            timeout: Duration::from_secs(30),
+            proxy: None,
+        })
+        .map_err(|error| SiteError::Unread {
+            site: MARKET.domain(),
+            reason: error.to_string(),
+        })?;
 
-        Self {
-            access: AgreedAccess::new(client, headers),
+        Ok(Self {
+            access: AgreedAccess::new(Arc::new(client), headers),
             limiter: Limiter::new(1, Duration::from_secs(1)),
-        }
+        })
     }
 
     // the first page of the stock as it came, to see whether the site lets us in
@@ -110,8 +120,7 @@ impl Site {
         match response.status() {
             200 => Ok(car_page::read(
                 &String::from_utf8_lossy(response.body()),
-                ad.listing(),
-                ad.url(),
+                ad,
                 OffsetDateTime::now_utc(),
             )?),
             301 | 302 | 307 | 308 | 404 | 410 => Ok(None),
@@ -156,5 +165,27 @@ impl AdPages for Site {
 impl Stock for Site {
     async fn ads(&self) -> Result<Vec<Ad>, SiteError> {
         Ok(self.stock().await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "reads dubicars.com"]
+    async fn the_live_site_reads_a_page_of_stock_and_the_first_cars_page() {
+        let site = Site::new(Vec::new()).unwrap();
+        let url = format!("{STOCK_URL}?page=1");
+
+        let page = site.sample().await.unwrap();
+        let listed = stock_page::read(&page, &url).unwrap();
+        let first = listed.into_ads().into_iter().next().expect("a car");
+
+        assert!(first.price().amount() > 0);
+
+        let car = site.car(&first).await.unwrap().expect("a car's page");
+
+        assert_eq!(car.ad().listing(), first.listing());
     }
 }

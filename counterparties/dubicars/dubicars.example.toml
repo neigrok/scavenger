@@ -18,8 +18,9 @@ llm_key = "<sk-ant-...>"
 # How often all of the site's stock is read.
 # walk_every_minutes = 60
 
-# What the site agreed to know the counterparty by: headers sent with every request. An empty table is an access agreed
-# by address alone. Without the table the counterparty asks the site nothing.
-# [access]
+# What the site agreed to know the counterparty by: headers sent with every request. The client presents Chrome's TLS
+# and headers, which passes the site's challenge; an empty table is an access agreed by address alone. Without the table
+# the counterparty asks the site nothing.
+[access]
 # user-agent = "<the name agreed>"
 # x-partner-token = "<the secret agreed>"

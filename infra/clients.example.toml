@@ -37,10 +37,16 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "cars24"
 token = "<64 hex characters from openssl rand -hex 32>"
 
-# DubiCars takes orders once the site has agreed to it (counterparties/dubicars/README.md).
+# DubiCars takes orders (counterparties/dubicars/README.md).
 
 [[client]]
 id = "dubicars"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+# YallaMotor takes orders (counterparties/yallamotor/README.md).
+
+[[client]]
+id = "yallamotor"
 token = "<64 hex characters from openssl rand -hex 32>"
 
 # Dubizzle takes orders (counterparties/dubizzle/README.md).

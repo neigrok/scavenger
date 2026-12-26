@@ -14,6 +14,8 @@ cp counterparties/telegram/telegram.example.toml counterparties/telegram/telegra
 cp counterparties/carswitch/carswitch.example.toml counterparties/carswitch/carswitch.toml
 cp counterparties/automall/automall.example.toml counterparties/automall/automall.toml
 cp counterparties/cars24/cars24.example.toml counterparties/cars24/cars24.toml
+cp counterparties/dubicars/dubicars.example.toml counterparties/dubicars/dubicars.toml
+cp counterparties/yallamotor/yallamotor.example.toml counterparties/yallamotor/yallamotor.toml
 cp counterparties/dubizzle/dubizzle.example.toml counterparties/dubizzle/dubizzle.toml
 cp counterparties/amazon/amazon.example.toml counterparties/amazon/amazon.toml
 cp counterparties/noon/noon.example.toml counterparties/noon/noon.toml
@@ -46,8 +48,9 @@ every connection without a password.
 
 The counterparties start after the broker is healthy, and each joins the same way:
 
-- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `automall`, `cars24`,
-  `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit`), mounted read-only; it reads its own token from there;
+- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `automall`, `cars24`, `dubicars`,
+  `yallamotor`, `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit`), mounted read-only; it reads its own token
+  from there;
 - **how it runs**: its own `counterparties/<counterparty>/<counterparty>.toml`, mounted read-only, the only place its keys are;
 - **what it keeps**: its own volume (see Data); `openweb`, `youtube`, `reddit` keep nothing.
 
@@ -64,6 +67,11 @@ challenges ([counterparties/amazon/README.md](../counterparties/amazon/README.md
 The noon counterparty reads noon's own catalog answers over a client that presents Chrome's TLS and headers, with a
 jar and a ladder of browser profiles for the challenges Akamai sends. No browser is needed
 ([counterparties/noon/README.md](../counterparties/noon/README.md) §5).
+
+The DubiCars and YallaMotor counterparties read their stock pages and ads over a client that presents Chrome's TLS and
+headers, which passes Cloudflare's challenge; no browser is needed
+([counterparties/dubicars/README.md](../counterparties/dubicars/README.md),
+[counterparties/yallamotor/README.md](../counterparties/yallamotor/README.md)).
 
 The open web counterparty brings reports, not things. It searches with Claude's own web search, so it needs no more than a
 Claude key ([counterparties/openweb/README.md](../counterparties/openweb/README.md) §4).
