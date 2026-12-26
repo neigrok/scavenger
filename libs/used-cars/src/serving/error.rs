@@ -9,6 +9,8 @@ pub enum Error {
     Config { path: String, reason: String },
     #[error("no {key} in {path}")]
     Missing { key: &'static str, path: String },
+    #[error("the sample can't be kept in {path}: {reason}")]
+    Sample { path: String, reason: String },
     #[error(transparent)]
     Clients(#[from] ClientsFileError),
     #[error(transparent)]

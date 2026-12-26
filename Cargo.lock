@@ -1320,6 +1320,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "dubicars"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "dubicars-site",
+ "tokio",
+ "used-cars",
+]
+
+[[package]]
+name = "dubicars-site"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "order-content",
+ "scraper",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "used-cars-actions",
+ "used-cars-domain",
+ "web",
+]
+
+[[package]]
 name = "dubizzle"
 version = "0.1.0"
 dependencies = [
@@ -5885,6 +5912,25 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "yallamotor"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "tokio",
+ "used-cars",
+ "yallamotor-site",
+]
+
+[[package]]
+name = "yallamotor-site"
+version = "0.1.0"
+dependencies = [
+ "used-cars-actions",
+ "used-cars-domain",
+ "web",
+]
 
 [[package]]
 name = "yoke"

@@ -1,0 +1,7 @@
+# YallaMotor. Copy to yallamotor.toml (git ignores it) and fill it in once the site agrees.
+
+# What the site agreed to know the counterparty by: headers sent with every request. An empty table is an access agreed
+# by address alone. Without the table the counterparty asks the site nothing.
+# [access]
+# user-agent = "<the name agreed>"
+# x-partner-token = "<the secret agreed>"

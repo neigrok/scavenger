@@ -21,6 +21,8 @@ members = [
     "counterparties/carswitch/actions",
     "counterparties/carswitch/app",
     "counterparties/carswitch/site",
+    "counterparties/dubicars/app",
+    "counterparties/dubicars/site",
     "counterparties/dubizzle/domain",
     "counterparties/dubizzle/actions",
     "counterparties/dubizzle/site",
@@ -53,6 +55,8 @@ members = [
     "counterparties/youtube/ytdlp",
     "counterparties/youtube/model",
     "counterparties/youtube/app",
+    "counterparties/yallamotor/app",
+    "counterparties/yallamotor/site",
     "maintenance/domain",
     "maintenance/actions",
     "maintenance/store",
@@ -100,6 +104,8 @@ broker-actions = { path = "broker/actions" }
 broker-api = { path = "broker/api" }
 broker-store = { path = "broker/store" }
 broker-files = { path = "broker/files" }
+dubicars-site = { path = "counterparties/dubicars/site" }
+yallamotor-site = { path = "counterparties/yallamotor/site" }
 cars24-site = { path = "counterparties/cars24/site" }
 carswitch-actions = { path = "counterparties/carswitch/actions" }
 carswitch-domain = { path = "counterparties/carswitch/domain" }

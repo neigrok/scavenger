@@ -117,6 +117,7 @@ the site no more than one does, and each gets its share.
 | carswitch.com | 1 | 1 s |
 | automall.ae | 2 | 500 ms |
 | cars24.ae | 2 | 500 ms |
+| dubicars.com | 1 | 1 s |
 
 ## A new counterparty
 

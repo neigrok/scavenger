@@ -39,6 +39,14 @@ rules='{
     "cars24-site": [],
     "cars24": ["cars24-site"]
   },
+  "counterparties/dubicars": {
+    "dubicars-site": [],
+    "dubicars": ["dubicars-site"]
+  },
+  "counterparties/yallamotor": {
+    "yallamotor-site": [],
+    "yallamotor": ["yallamotor-site"]
+  },
   "counterparties/carswitch": {
     "carswitch-domain": [],
     "carswitch-actions": ["carswitch-domain"],

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,6 +22,7 @@ struct SettingsFile {
     order_model: Option<String>,
     fallback_model: Option<String>,
     walk_every_minutes: Option<u64>,
+    access: Option<BTreeMap<String, String>>,
 }
 
 // what the counterparty runs with: a place from the environment first, then its toml, then its default
@@ -99,6 +101,17 @@ impl Settings {
 
     pub fn fallback_model(&self) -> String {
         self.file.fallback_model.clone().unwrap_or_else(|| "claude-sonnet-5-6".to_owned())
+    }
+
+    // the headers a site that challenges strangers agreed to know us by. None are asked for a site let in by its address
+    // alone, but its toml says so with an empty table, so nothing asks a site that agreed to nothing
+    pub fn access(&self) -> Result<Vec<(String, String)>, Error> {
+        let headers = self.file.access.clone().ok_or_else(|| Error::Missing {
+            key: "[access]",
+            path: self.path.display().to_string(),
+        })?;
+
+        Ok(headers.into_iter().collect())
     }
 
     pub fn walk_every(&self) -> Duration {

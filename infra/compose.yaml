@@ -197,6 +197,32 @@ services:
         target: /etc/cars24/clients.toml
         read_only: true
 
+  # reads all dubicars.com has for sale, once the site has agreed to it: started only with `--profile agreed` (counterparties/dubicars/README.md)
+  dubicars:
+    build:
+      context: ..
+      dockerfile: counterparties/dubicars/Dockerfile
+    image: scavenger/dubicars
+    # a site that turns us away isn't asked over and over
+    restart: "no"
+    profiles: [agreed]
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/dubicars/clients.toml
+    volumes:
+      - dubicars:/data
+      - type: bind
+        source: ../counterparties/dubicars/dubicars.toml
+        target: /etc/dubicars/dubicars.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/dubicars/clients.toml
+        read_only: true
+
   # reads Dubizzle's Algolia index and listing API; no browser (counterparties/dubizzle/README.md §5)
   dubizzle:
     build:
@@ -452,6 +478,7 @@ volumes:
   carswitch:
   automall:
   cars24:
+  dubicars:
   dubizzle:
   amazon:
   noon:

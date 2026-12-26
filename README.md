@@ -24,6 +24,7 @@ counterparties/       one folder per counterparty, named after the source it sea
   automall/             used cars on automall.ae, all its stock read each hour
   cars24/               used cars on cars24.ae, all its stock read every other hour
   carswitch/            used cars on carswitch.com
+  dubicars/             used cars on dubicars.com; off until the site agrees to be read
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
   openweb/              reports from the open web: what owners, tests and authorities say about a thing
@@ -31,6 +32,7 @@ counterparties/       one folder per counterparty, named after the source it sea
   shopper/              a personal shopper over Telegram: finds what is on offer, ranks all of it by what decides the
                         purchase, and advises the one to take
   telegram/             flea-market chats on Telegram, mirrored and read
+  yallamotor/           used cars on yallamotor.com; only the way in, until the site agrees to be read
   youtube/              reports from YouTube: what reviewers and owners say in videos, at the moment they say it
 coordinator/          lets several shoppers talk to the same people through one Telegram bot, to compare them
 maintenance/          keeps the operator's chat with the maintenance bot, for every service to tell and ask through
