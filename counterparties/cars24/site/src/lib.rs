@@ -18,8 +18,8 @@ use web::limiter::Limiter;
 pub const MARKET: Market = Market::new(
     "Cars24",
     "cars24.ae",
-    "accidents, its own inspection's faults, service history, warranty, km, year, price, transmission, body, \
-     colour, regional specs, and its equipment",
+    "trim, accidents, its own inspection's faults, service history, warranty, km, year, price, fuel, engine, \
+     transmission, body, colour, regional specs, and its equipment",
 );
 
 const STOCK_URL: &str = "https://www.cars24.ae/buy-used-cars-uae/";
@@ -151,7 +151,12 @@ impl Site {
             .with_header("accept", "text/html,application/xhtml+xml")
             .with_header("accept-language", "en-US,en;q=0.9");
 
-        Ok(self.api.send(request).await?)
+        // a walk is over sixty pages long, so one that is slow once isn't let to lose the rest
+        match self.api.send(request.clone()).await {
+            Ok(response) => Ok(response),
+            Err(ClientError::Unreachable { .. }) => Ok(self.api.send(request).await?),
+            Err(error @ ClientError::Status { .. }) => Err(error.into()),
+        }
     }
 }
 
@@ -170,5 +175,78 @@ impl AdPages for Site {
 impl Stock for Site {
     async fn ads(&self) -> Result<Vec<Ad>, SiteError> {
         Ok(self.stock().await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use serde_json::json;
+
+    use super::*;
+
+    struct StumblingApi {
+        asked: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl Api for StumblingApi {
+        async fn send(&self, request: Request) -> Result<Response, ClientError> {
+            let url = request.url().to_owned();
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(url.clone());
+
+            if asked.len() == 1 {
+                return Err(ClientError::Unreachable {
+                    url,
+                    reason: "timeout".to_owned(),
+                });
+            }
+
+            if url.ends_with("page=2") {
+                return Ok(Response::new(410, "text/html", Vec::new()));
+            }
+
+            let card = json!({
+                "appointmentId": "1000",
+                "cdpBaseUrl": "https://www.cars24.ae/",
+                "cdpRelativeUrl": "1000/",
+                "make": "TOYOTA",
+                "model": "COROLLA",
+                "year": 2020,
+                "odometer": { "value": 60000 },
+                "listingPriceV2": { "value": 50000 }
+            });
+            let stream = json!([1, format!("7f:{card}\n")]);
+            let html = format!("<script>self.__next_f.push({stream})</script>");
+
+            Ok(Response::new(200, "text/html", html.into_bytes()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_walk_asks_a_silent_page_again_and_ends_past_the_last() {
+        let api = Arc::new(StumblingApi {
+            asked: Mutex::new(Vec::new()),
+        });
+        let config = Config {
+            interval: Duration::ZERO,
+            ..Config::default()
+        };
+
+        let ads = Site::with_api(config, api.clone()).ads().await.unwrap();
+
+        let listings = ads.iter().map(|ad| ad.listing().to_string()).collect::<Vec<_>>();
+        let asked = api.asked.lock().unwrap().clone();
+        assert_eq!(listings, ["1000"]);
+        assert_eq!(
+            asked,
+            [
+                "https://www.cars24.ae/buy-used-cars-uae/?page=1",
+                "https://www.cars24.ae/buy-used-cars-uae/?page=1",
+                "https://www.cars24.ae/buy-used-cars-uae/?page=2"
+            ]
+        );
     }
 }

@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use used_cars_actions::ad_page::{AdPage, offer_sheet};
 use used_cars_domain::ad::{Ad, Aed, Car, Kilometres, ListingId, Year};
-use used_cars_domain::catalogue::{BodySlug, MakeSlug, ModelSlug};
+use used_cars_domain::catalogue::{BodySlug, CitySlug, MakeSlug, ModelSlug};
 use web::Mismatch;
 
 use crate::stock_page::gearbox;
@@ -85,7 +85,7 @@ struct Page {
     fuel_type: Option<String>,
     color: Option<String>,
     specs: Option<String>,
-    city: Option<String>,
+    parent_hub_location: Option<Hub>,
     accident_free: Option<String>,
     assortment_category: Option<String>,
     inspected_at: Option<String>,
@@ -96,6 +96,14 @@ struct Page {
     manufacture_warranty: Option<ManufacturerWarranty>,
     inspection_report: Option<Vec<Inspected>>,
     all_features: Option<Vec<FeatureGroup>>,
+}
+
+// where the car can be seen, "Millennium Place Hotel Barsha, Dubai". The page's own `city` may be another: a car Cars24
+// bought in Sharjah stands in Dubai
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hub {
+    location_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +143,12 @@ struct Feature {
 }
 
 impl Page {
+    fn city(&self) -> Option<&str> {
+        let place = self.parent_hub_location.as_ref()?.location_name.as_deref()?;
+
+        place.rsplit(", ").next()
+    }
+
     fn ad(&self, url: &str) -> Result<Ad, Mismatch> {
         let unread = |what: String| Mismatch::new(url, what);
 
@@ -148,10 +162,12 @@ impl Page {
         let transmission = self.transmission_type.as_deref().and_then(gearbox);
         let body = self.body_type.as_deref().and_then(|body| BodySlug::from_name(body).ok());
 
+        let city = self.city().and_then(|city| CitySlug::from_name(city).ok());
+
         Ok(Ad::new(
             ListingId::new(&self.appointment_id),
             url,
-            None,
+            city,
             Car::new(make, model, Year::new(year), transmission, body),
             Kilometres::new(self.odometer_reading),
             Aed::new(self.price),
@@ -198,7 +214,7 @@ impl Page {
             .with_flag("inspected", self.inspected_at.as_ref().map(|_| true))
             .with_flag("manufacturer_warranty", under_warranty)
             .with_flag("coming_soon", self.is_coming_soon.then_some(true))
-            .with_text("location", self.city.as_deref());
+            .with_text("location", self.city());
 
         self.features().iter().fold(sheet, |sheet, feature| sheet.with_flag(feature, Some(true)))
     }
@@ -271,7 +287,8 @@ mod tests {
             "bodyType": "SEDAN",
             "transmissionType": "Automatic",
             "specs": "GCC",
-            "city": "Dubai",
+            "city": "Sharjah",
+            "parentHubLocation": { "locationName": "Test Hotel, Dubai" },
             "accidentFree": "Minor Accident",
             "assortmentCategory": "PRIME",
             "inspectedAt": "2026-11-20T10:00:00Z",

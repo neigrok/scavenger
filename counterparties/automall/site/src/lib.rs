@@ -21,7 +21,7 @@ use web::limiter::Limiter;
 pub const MARKET: Market = Market::new(
     "Automall",
     "automall.ae",
-    "warranty, km, year, price, transmission, body, colour, regional specs, and its equipment",
+    "trim, warranty, km, year, price, fuel, engine, transmission, body, colour, regional specs, and its equipment",
 );
 
 const TOKEN_URL: &str = "https://www.automall.ae/bff/dx/guest-access-token";

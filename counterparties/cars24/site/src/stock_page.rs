@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use used_cars_domain::ad::{Ad, Aed, Car, Kilometres, ListingId, Transmission, Year};
-use used_cars_domain::catalogue::{BodySlug, MakeSlug, ModelSlug};
+use used_cars_domain::catalogue::{BodySlug, CitySlug, MakeSlug, ModelSlug};
 use web::Mismatch;
 use web::flight::Rows;
 
@@ -31,6 +31,7 @@ struct Card {
     #[serde(rename = "listingPriceV2")]
     price: Amount<i64>,
     listing_image: Option<ListingImage>,
+    location: Option<Location>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +43,12 @@ struct Amount<T> {
 #[serde(rename_all = "camelCase")]
 struct ListingImage {
     alt_text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Location {
+    hub_name: Option<String>,
 }
 
 impl Card {
@@ -64,10 +71,16 @@ impl Card {
         };
         let body = body.and_then(|body| BodySlug::from_name(body).ok());
 
+        let city = self
+            .location
+            .as_ref()
+            .and_then(|location| location.hub_name.as_deref())
+            .and_then(|city| CitySlug::from_name(city).ok());
+
         Ok(Ad::new(
             ListingId::new(&self.appointment_id),
             &format!("{}{}", self.cdp_base_url, self.cdp_relative_url),
-            None,
+            city,
             Car::new(make, model, Year::new(self.year), transmission, body),
             Kilometres::new(self.odometer.value),
             Aed::new(self.price.value),
@@ -95,12 +108,13 @@ mod tests {
         let card = json!({
             "appointmentId": "1000",
             "cdpBaseUrl": "https://www.cars24.ae/",
-            "cdpRelativeUrl": "buy-used-land-rover-range-rover-2020-cars-dubai-1000/",
+            "cdpRelativeUrl": "buy-used-land-rover-range-rover-2020-cars-abu-dhabi-1000/",
             "make": "LAND ROVER",
             "model": "RANGE ROVER",
             "year": 2020,
             "odometer": { "value": 80000 },
             "listingPriceV2": "$a1",
+            "location": { "hubName": "Abu Dhabi" },
             "listingImage": { "altText": "2020 - LAND ROVER RANGE ROVER - SUV - Petrol - Automatic" }
         });
         let stream = format!("a1:{price}\n7f:{card}\n");
@@ -122,8 +136,8 @@ mod tests {
             ads,
             [Ad::new(
                 ListingId::new("1000"),
-                "https://www.cars24.ae/buy-used-land-rover-range-rover-2020-cars-dubai-1000/",
-                None,
+                "https://www.cars24.ae/buy-used-land-rover-range-rover-2020-cars-abu-dhabi-1000/",
+                Some(CitySlug::new("abu-dhabi").unwrap()),
                 car,
                 Kilometres::new(80000),
                 Aed::new(50000),
