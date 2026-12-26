@@ -1,7 +1,9 @@
-use carswitch_domain::ad::Ad;
-use carswitch_domain::index::Index;
+use used_cars_domain::ad::Ad;
+use used_cars_domain::index::Index;
 
-use crate::site::{Site, SiteError};
+use used_cars_actions::site::SiteError;
+
+use crate::site::Site;
 
 const MOST_PAGES: u16 = 20;
 
@@ -39,11 +41,13 @@ impl<'a> CheckLatest<'a> {
 
 #[cfg(test)]
 mod tests {
-    use carswitch_domain::index::{Index, Listing, Refresh};
+    use carswitch_domain::listing::Listing;
     use time::macros::datetime;
+    use used_cars_actions::testing::ad;
+    use used_cars_domain::index::{Index, Refresh};
 
     use super::*;
-    use crate::testing::{FakeSite, ad};
+    use crate::testing::FakeSite;
 
     fn now() -> time::OffsetDateTime {
         datetime!(2026-12-13 09:00 +04:00)

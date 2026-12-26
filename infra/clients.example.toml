@@ -25,6 +25,18 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "carswitch"
 token = "<64 hex characters from openssl rand -hex 32>"
 
+# Automall takes orders (counterparties/automall/README.md).
+
+[[client]]
+id = "automall"
+token = "<64 hex characters from openssl rand -hex 32>"
+
+# Cars24 takes orders (counterparties/cars24/README.md).
+
+[[client]]
+id = "cars24"
+token = "<64 hex characters from openssl rand -hex 32>"
+
 # Dubizzle takes orders (counterparties/dubizzle/README.md).
 
 [[client]]

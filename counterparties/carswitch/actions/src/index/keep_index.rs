@@ -1,18 +1,22 @@
 use std::time::Duration;
 
-use carswitch_domain::ad::ListingId;
-use carswitch_domain::catalogue::Catalogue;
 use carswitch_domain::heat::HeatRules;
-use carswitch_domain::index::Refresh;
-use carswitch_domain::query::CarQuery;
 use counterparty::taking::broker::{Broker, BrokerError};
 use counterparty::taking::open_orders::OpenOrders;
 use time::OffsetDateTime;
 use tokio::time::{Instant, interval, interval_at};
 use tracing::{info, warn};
+use used_cars_domain::ad::ListingId;
+use used_cars_domain::catalogue::Catalogue;
+use used_cars_domain::index::Refresh;
+use used_cars_domain::query::CarQuery;
 
-use crate::index::{CheckLatest, RefreshHotAds, SharedIndex, WalkSite};
-use crate::site::{Site, SiteError};
+use used_cars_actions::index::SharedIndex;
+
+use crate::index::{CheckLatest, RefreshHotAds, WalkSite};
+use used_cars_actions::site::SiteError;
+
+use crate::site::Site;
 
 // how often each way of reading carswitch.com is taken
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,12 +81,11 @@ impl<'a> KeepIndex<'a> {
         };
 
         for finding in broker.findings_since(OffsetDateTime::now_utc() - window).await? {
-            let Some(listing) = finding.reference().and_then(|reference| reference.parse().ok())
-            else {
+            let Some(listing) = finding.reference() else {
                 continue;
             };
 
-            self.index.delivered(ListingId::new(listing), finding.closed_at());
+            self.index.delivered(&ListingId::new(listing), finding.closed_at());
         }
 
         Ok(())

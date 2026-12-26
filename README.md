@@ -21,6 +21,8 @@ broker/               the order broker, in Rust
 contract/             plays the broker's contract against a broker of its own, over HTTP, once
 counterparties/       one folder per counterparty, named after the source it searches or the part it plays
   amazon/               what amazon.ae sells, new or cheaper, for as long as an order is active
+  automall/             used cars on automall.ae, all its stock read each hour
+  cars24/               used cars on cars24.ae, all its stock read every other hour
   carswitch/            used cars on carswitch.com
   dubizzle/             cars, property and the rest on dubizzle.com, searched only while an order is fresh
   noon/                 what noon.com sells in the UAE, new or renewed, for as long as an order is active
@@ -52,6 +54,9 @@ libs/                 what every bot shares
   operator/             maintenance from a service's side: tell the operator, show a code, ask, hear commands
   llm/                  Claude, behind a port: one structured answer, asked each prompt once while its answer
                         reads, one answer from the open web, or a conversation whose turns call tools
+  used-cars-domain/     pure: an ad, what a market lists cars by, an order read as a query, the index of what is for sale
+  used-cars-actions/    an order judged and looked for in the index, an ad delivered; the port a cars site answers
+  used-cars/            orders read by the model, answers kept, and the runner of a site that is read whole each time
   web/                  a site read like a person reads it: a plain client, a client that presents a browser's
                         TLS and headers, a real Chromium for its challenges, one session and a polite pace
 ui/                   the web UI: a console that places orders, rendered on its own small server

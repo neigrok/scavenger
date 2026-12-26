@@ -1,8 +1,8 @@
-use carswitch_domain::ad::{Ad, Aed, Car, Kilometres, Transmission};
-use carswitch_domain::catalogue::BodySlug;
-use carswitch_domain::index::Listing;
+use carswitch_domain::listing::Listing;
 use scraper::Html;
 use serde::Deserialize;
+use used_cars_domain::ad::{Ad, Aed, Car, Kilometres, Transmission};
+use used_cars_domain::catalogue::BodySlug;
 
 use crate::names::Names;
 use crate::pages::document::{schema, selector};
@@ -111,6 +111,7 @@ impl Element {
             names.learn_model(&venue.make, &venue.model, name);
         }
 
+        let address = venue.url();
         let car = Car::new(
             venue.make,
             venue.model,
@@ -121,7 +122,8 @@ impl Element {
 
         Ok(Ad::new(
             venue.listing,
-            venue.city,
+            &address,
+            Some(venue.city),
             car,
             Kilometres::new(km),
             Aed::new(price),
@@ -228,6 +230,7 @@ impl Number {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use used_cars_domain::catalogue::CitySlug;
 
     use super::*;
 
@@ -289,8 +292,8 @@ mod tests {
         assert_eq!(listing.ads().len(), 1);
         assert_eq!(listing.total(), Some(2593));
         assert_eq!(listing.last_page(), Some(109));
-        assert_eq!(ad.listing().number(), 912717);
-        assert_eq!(ad.city().as_str(), "dubai");
+        assert_eq!(ad.listing().as_str(), "912717");
+        assert_eq!(ad.city(), Some(&CitySlug::new("dubai").unwrap()));
         assert_eq!(ad.price().amount(), 55000);
         assert_eq!(ad.km().value(), 84000);
         assert_eq!(ad.body(), Some(&BodySlug::new("sedan").unwrap()));

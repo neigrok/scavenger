@@ -1,14 +1,16 @@
-use carswitch_domain::ad::{Ad, Aed, Car, Kilometres, ListingId, Transmission};
-use carswitch_domain::catalogue::BodySlug;
-use carswitch_domain::delivery::AdPage;
 use scraper::Html;
 use serde_json::{Map, Value};
+use used_cars_actions::ad_page::AdPage;
+use used_cars_domain::ad::{Ad, Aed, Car, Kilometres, ListingId, Transmission};
+use used_cars_domain::catalogue::BodySlug;
 
 use crate::names::Names;
 use crate::pages::document::schema;
-use crate::pages::flight::Rows;
+use crate::pages::offer_sheet::offer_sheet;
 use crate::pages::venue::Venue;
+use time::OffsetDateTime;
 use web::Mismatch;
+use web::flight::Rows;
 
 const CAR: [&str; 23] = [
     "makeName",
@@ -66,7 +68,12 @@ const DETAILS: [&str; 25] = [
 
 const FAIR_VALUE: [&str; 3] = ["fairValue", "minFairValue", "maxFairValue"];
 
-pub fn read(html: &str, url: &str, names: &Names) -> Result<Option<AdPage>, Mismatch> {
+pub fn read(
+    html: &str,
+    url: &str,
+    names: &Names,
+    now: OffsetDateTime,
+) -> Result<Option<AdPage>, Mismatch> {
     let page = Html::parse_document(html);
     let car_schema = schema(&page, "id-car-schema", "the car's schema", url)?;
 
@@ -75,7 +82,7 @@ pub fn read(html: &str, url: &str, names: &Names) -> Result<Option<AdPage>, Mism
 
     let venue = Venue::of(url)?;
 
-    let Some(record) = record(&page, venue.listing, url)? else {
+    let Some(record) = record(html, &venue.listing, url)? else {
         return Ok(None);
     };
 
@@ -104,24 +111,23 @@ pub fn read(html: &str, url: &str, names: &Names) -> Result<Option<AdPage>, Mism
 
     let ad = Ad::new(
         venue.listing,
-        venue.city,
+        url,
+        Some(venue.city),
         car,
         Kilometres::new(km),
         Aed::new(price),
     );
 
-    Ok(Some(AdPage::new(
-        ad,
-        url.to_owned(),
-        name.to_owned(),
-        car_schema,
-        record,
-    )))
+    let offer = offer_sheet(&ad, &record, now);
+
+    Ok(Some(
+        AdPage::new(ad, name, record, offer).with_schema(car_schema),
+    ))
 }
 
-fn record(page: &Html, listing: ListingId, url: &str) -> Result<Option<String>, Mismatch> {
-    let rows = Rows::read(page, url)?;
-    let Some(embedded) = rows.container(listing) else {
+fn record(html: &str, listing: &ListingId, url: &str) -> Result<Option<String>, Mismatch> {
+    let rows = Rows::new(html);
+    let Some(embedded) = rows.resolved().find_map(|value| container(&value, listing)) else {
         return Ok(None);
     };
 
@@ -259,9 +265,28 @@ fn text<'a>(car: &'a Value, key: &str) -> Option<&'a str> {
     }
 }
 
+fn container(value: &Value, listing: &ListingId) -> Option<Value> {
+    match value {
+        Value::Object(map) => {
+            if let Some(car) = map.get("car")
+                && number(car.get("id")).is_some_and(|id| id.to_string() == listing.as_str())
+                && map.contains_key("carDetails")
+            {
+                return Some(value.clone());
+            }
+
+            map.values().find_map(|child| container(child, listing))
+        }
+        Value::Array(items) => items.iter().find_map(|item| container(item, listing)),
+        Value::Bool(_) | Value::Null | Value::Number(_) | Value::String(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+
+    use time::macros::datetime;
 
     use super::*;
 
@@ -336,15 +361,19 @@ mod tests {
             .unwrap_or_default()
     }
 
+    fn now() -> OffsetDateTime {
+        datetime!(2026-12-22 10:00 UTC)
+    }
+
     #[test]
     fn a_cars_page_gives_the_car_and_the_record_cut_to_the_keys_the_counterparty_keeps() {
         let car = car();
         let html = page(&car, &record("published", "$2"));
 
-        let page = read(&html, URL, &Names::default()).unwrap().unwrap();
+        let page = read(&html, URL, &Names::default(), now()).unwrap().unwrap();
         let ad = page.ad();
 
-        assert_eq!(page.car(), car.to_string());
+        assert_eq!(page.schema(), Some(car.to_string().as_str()));
         assert_eq!(ad.price().amount(), 101000);
         assert_eq!(ad.km().value(), 163800);
         assert_eq!(ad.body(), Some(&BodySlug::new("suv").unwrap()));
@@ -373,7 +402,7 @@ mod tests {
     fn an_ad_that_is_no_longer_published_is_gone() {
         let html = page(&car(), &record("delisted", "$2"));
 
-        assert!(read(&html, URL, &Names::default()).unwrap().is_none());
+        assert!(read(&html, URL, &Names::default(), now()).unwrap().is_none());
     }
 
     #[test]
@@ -381,7 +410,7 @@ mod tests {
         let mut record = record("published", "$2");
         record["carDetails"] = Value::Null;
 
-        let mismatch = read(&page(&car(), &record), URL, &Names::default()).unwrap_err();
+        let mismatch = read(&page(&car(), &record), URL, &Names::default(), now()).unwrap_err();
 
         assert_eq!(
             mismatch.to_string(),
@@ -393,7 +422,7 @@ mod tests {
     fn a_reference_that_leads_nowhere_names_the_page_and_the_reference() {
         let html = page(&car(), &record("published", "$9"));
 
-        let mismatch = read(&html, URL, &Names::default()).unwrap_err();
+        let mismatch = read(&html, URL, &Names::default(), now()).unwrap_err();
 
         assert_eq!(
             mismatch.to_string(),
@@ -407,7 +436,7 @@ mod tests {
         record["carFeatures"] = Value::Null;
         record["carDetails"]["fairValueObject"] = Value::Null;
 
-        let page = read(&page(&car(), &record), URL, &Names::default()).unwrap().unwrap();
+        let page = read(&page(&car(), &record), URL, &Names::default(), now()).unwrap().unwrap();
         let kept: Value = serde_json::from_str(page.record()).unwrap_or_default();
 
         assert!(kept.get("features").is_none());

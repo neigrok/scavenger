@@ -115,10 +115,13 @@ the site no more than one does, and each gets its share.
 | amazon.ae | 4 | 500 ms |
 | noon.com | 2 | 500 ms |
 | carswitch.com | 1 | 1 s |
+| automall.ae | 2 | 500 ms |
+| cars24.ae | 2 | 500 ms |
 
 ## A new counterparty
 
-A crate for each of `domain`, `actions`, `site`, `reader`, `store` and `app`; noon's is the plainest to start from. Its
+A crate for each of `domain`, `actions`, `site`, `reader`, `store` and `app`; noon's is the plainest to start from. A site of used
+cars that can be read whole needs only `site` and `app`, over `libs/used-cars`, as `cars24` does. Its
 `app/src/serve.rs` puts a `Judge`, a `Look`, the `Answers` and the `Api` into a `Desk` and runs it until it is stopped.
 `counterparty::taking::testing` has a broker in memory for its tests, as `counterparty::placing::testing` has for a
 counterparty that places orders.

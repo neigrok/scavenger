@@ -8,18 +8,15 @@ publish.workspace = true
 [dependencies]
 carswitch-domain.workspace = true
 counterparty.workspace = true
-counterparty-domain.workspace = true
-order-content.workspace = true
-serde_json.workspace = true
 async-trait.workspace = true
-thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+used-cars-actions.workspace = true
+used-cars-domain.workspace = true
 
 [dev-dependencies]
-counterparty = { workspace = true, features = ["testing"] }
-uuid.workspace = true
+used-cars-actions = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

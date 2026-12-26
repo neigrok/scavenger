@@ -1,6 +1,7 @@
-use carswitch_domain::catalogue::Catalogue;
+use used_cars_actions::site::SiteError;
+use used_cars_domain::catalogue::Catalogue;
 
-use crate::site::{Site, SiteError};
+use crate::site::Site;
 
 pub struct ReadCatalogue<'a> {
     site: &'a dyn Site,

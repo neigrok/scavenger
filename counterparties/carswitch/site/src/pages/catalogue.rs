@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use carswitch_domain::catalogue::{BodySlug, Catalogue, CitySlug, Make, MakeSlug, ModelSlug};
 use scraper::Html;
+use serde_json::Value;
+use used_cars_domain::catalogue::{BodySlug, Catalogue, CitySlug, Make, MakeSlug, ModelSlug};
 
 use crate::names::{Names, written};
 use crate::pages::document::selector;
-use crate::pages::flight::Rows;
+use carswitch_domain::market::MARKET;
 use web::Mismatch;
+use web::flight::Rows;
 
 const ALL_CITIES: &str = "uae";
 
@@ -15,7 +17,7 @@ pub fn read(sitemap: &str, search: &str, names: &Names, url: &str) -> Result<Cat
     let page = Html::parse_document(search);
 
     let cities = cities(&page, url)?;
-    let bodies = bodies(&page, &lined.bodies, url)?;
+    let bodies = bodies(search, &lined.bodies);
 
     let makes = lined
         .makes
@@ -37,7 +39,7 @@ pub fn read(sitemap: &str, search: &str, names: &Names, url: &str) -> Result<Cat
         })
         .collect();
 
-    Ok(Catalogue::new(cities, makes, bodies))
+    Ok(Catalogue::new(MARKET, cities, makes, bodies))
 }
 
 struct Landings {
@@ -182,23 +184,35 @@ fn city_of(href: &str) -> Option<CitySlug> {
     CitySlug::new(city).ok()
 }
 
-fn bodies(
-    page: &Html,
-    landings: &BTreeSet<BodySlug>,
-    url: &str,
-) -> Result<BTreeMap<BodySlug, String>, Mismatch> {
-    let labels = Rows::read(page, url)?.labelled("body_types");
+fn bodies(search: &str, landings: &BTreeSet<BodySlug>) -> BTreeMap<BodySlug, String> {
+    let labels = Rows::new(search).resolved().find_map(|value| labelled(&value, "body_types"));
     let mut bodies = BTreeMap::new();
 
     for slug in landings {
-        let Some(name) = labels.get(slug.as_str()) else {
-            continue;
-        };
+        let name = labels.as_ref().and_then(|labels| labels[slug.as_str()].as_str());
 
-        bodies.insert(slug.clone(), name.clone());
+        if let Some(name) = name {
+            bodies.insert(slug.clone(), name.to_owned());
+        }
     }
 
-    Ok(bodies)
+    bodies
+}
+
+fn labelled(value: &Value, key: &str) -> Option<Value> {
+    match value {
+        Value::Object(map) => {
+            if let Some(labelled) = map.get(key).and_then(Value::as_object)
+                && labelled.values().all(Value::is_string)
+            {
+                return Some(Value::Object(labelled.clone()));
+            }
+
+            map.values().find_map(|child| labelled(child, key))
+        }
+        Value::Array(items) => items.iter().find_map(|item| labelled(item, key)),
+        Value::Bool(_) | Value::Null | Value::Number(_) | Value::String(_) => None,
+    }
 }
 
 #[cfg(test)]

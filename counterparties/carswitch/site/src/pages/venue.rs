@@ -1,7 +1,9 @@
-use carswitch_domain::ad::{ListingId, Year};
-use carswitch_domain::catalogue::{CitySlug, MakeSlug, ModelSlug};
+use used_cars_domain::ad::{ListingId, Year};
+use used_cars_domain::catalogue::{CitySlug, MakeSlug, ModelSlug};
 
 use web::Mismatch;
+
+use crate::SITE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Venue {
@@ -43,10 +45,15 @@ impl Venue {
                 year.parse::<u16>()
                     .map_err(|error| Mismatch::new(url, format!("a year {year}: {error}")))?,
             ),
-            listing: ListingId::new(listing.parse::<u64>().map_err(|error| {
-                Mismatch::new(url, format!("a listing number {listing}: {error}"))
-            })?),
+            listing: ListingId::new(listing),
         })
+    }
+
+    pub fn url(&self) -> String {
+        format!(
+            "{SITE}/{}/used-car/{}/{}/{}/{}",
+            self.city, self.make, self.model, self.year, self.listing
+        )
     }
 }
 
@@ -63,7 +70,7 @@ mod tests {
         assert_eq!(venue.make.as_str(), "lexus");
         assert_eq!(venue.model.as_str(), "gx460");
         assert_eq!(venue.year.value(), 2017);
-        assert_eq!(venue.listing.number(), 912717);
+        assert_eq!(venue.listing.as_str(), "912717");
     }
 
     #[test]

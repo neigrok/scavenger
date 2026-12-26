@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use carswitch_domain::catalogue::{MakeSlug, ModelSlug};
+use used_cars_domain::catalogue::{MakeSlug, ModelSlug};
 
 #[derive(Debug, Default)]
 pub struct Names {

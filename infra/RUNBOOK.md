@@ -12,6 +12,8 @@ token, and fill in each counterparty's keys:
 cp infra/clients.example.toml infra/clients.toml
 cp counterparties/telegram/telegram.example.toml counterparties/telegram/telegram.toml
 cp counterparties/carswitch/carswitch.example.toml counterparties/carswitch/carswitch.toml
+cp counterparties/automall/automall.example.toml counterparties/automall/automall.toml
+cp counterparties/cars24/cars24.example.toml counterparties/cars24/cars24.toml
 cp counterparties/dubizzle/dubizzle.example.toml counterparties/dubizzle/dubizzle.toml
 cp counterparties/amazon/amazon.example.toml counterparties/amazon/amazon.toml
 cp counterparties/noon/noon.example.toml counterparties/noon/noon.toml
@@ -44,8 +46,8 @@ every connection without a password.
 
 The counterparties start after the broker is healthy, and each joins the same way:
 
-- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`,
-  `openweb`, `youtube`, `reddit`), mounted read-only; it reads its own token from there;
+- **who it is**: its client in `infra/clients.toml` (`telegram`, `carswitch`, `automall`, `cars24`,
+  `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit`), mounted read-only; it reads its own token from there;
 - **how it runs**: its own `counterparties/<counterparty>/<counterparty>.toml`, mounted read-only, the only place its keys are;
 - **what it keeps**: its own volume (see Data); `openweb`, `youtube`, `reddit` keep nothing.
 
@@ -121,7 +123,7 @@ The broker refuses to start on an id listed twice, a token shared by two clients
 and says which client is wrong. It never logs a token.
 
 Every other app reads its own entry from the same file at start: the UI `ui`, the shopper `shopper`, and
-`telegram`, `carswitch`, `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit`. Each refuses to start if its entry is missing,
+`telegram`, `carswitch`, `automall`, `cars24`, `dubizzle`, `amazon`, `noon`, `openweb`, `youtube`, `reddit`. Each refuses to start if its entry is missing,
 and says which. After changing an entry, restart the broker and that app:
 
 ```
@@ -133,7 +135,7 @@ docker compose -f infra/compose.yaml restart broker ui
 The database lives in the volume `scavenger_postgres`, and the findings' files in `scavenger_data`,
 mounted at the broker's `/data`. Each counterparty keeps its own volume at its `/data`: `scavenger_telegram` holds
 the mirror and the account's session, which is the account itself and as secret as `telegram.toml`;
-`scavenger_carswitch`, `scavenger_dubizzle`, `scavenger_amazon` and `scavenger_noon` hold the answers.
+`scavenger_carswitch`, `scavenger_automall`, `scavenger_cars24`, `scavenger_dubizzle`, `scavenger_amazon` and `scavenger_noon` hold the answers.
 `scavenger_shopper` holds what the shopper keeps: its people's messages. `down` and `up` keep them all; only
 `docker compose -f infra/compose.yaml down --volumes` deletes them. There are no backups.
 
@@ -156,7 +158,7 @@ docker compose -f infra/compose.yaml exec postgres psql --username broker
 
 ```
 docker compose -f infra/compose.yaml logs -f broker
-docker compose -f infra/compose.yaml logs -f telegram carswitch dubizzle amazon noon openweb youtube reddit
+docker compose -f infra/compose.yaml logs -f telegram carswitch automall cars24 dubizzle amazon noon openweb youtube reddit
 ```
 
 One JSON line per event. Every request logs its method, route, status and duration, never a token or a

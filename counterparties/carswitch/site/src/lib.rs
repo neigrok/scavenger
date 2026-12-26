@@ -7,12 +7,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use carswitch_domain::ad::{Ad, ListingId};
-use carswitch_domain::catalogue::{BodySlug, Catalogue};
-use carswitch_domain::delivery::AdPage;
-use carswitch_domain::index::Listing;
+use carswitch_domain::listing::Listing;
+use carswitch_domain::market::MARKET;
 use time::OffsetDateTime;
 use tracing::info;
+use used_cars_actions::ad_page::AdPage;
+use used_cars_actions::site::AdPages;
+use used_cars_domain::ad::{Ad, ListingId};
+use used_cars_domain::catalogue::{BodySlug, Catalogue};
+use used_cars_domain::market::Market;
 use web::Mismatch;
 use web::browser::{Chromium, Door, DoorError, Succeeded};
 use web::client::{Action, Ask, Client, ClientError, Document, Outcome, Road};
@@ -168,7 +171,7 @@ impl Site {
         )?)
     }
 
-    pub async fn find(&self, listing: ListingId) -> Result<Option<Ad>, SiteError> {
+    pub async fn find(&self, listing: &ListingId) -> Result<Option<Ad>, SiteError> {
         let url = format!("{SITE}/uae/used-cars/search?keyword={listing}");
         let document = self.listed(&url, Priority::HotAd).await?;
 
@@ -182,20 +185,16 @@ impl Site {
     }
 
     pub async fn ad_page(&self, ad: &Ad) -> Result<Option<AdPage>, SiteError> {
-        let url = format!(
-            "{SITE}/{}/used-car/{}/{}/{}/{}",
-            ad.city(),
-            ad.make(),
-            ad.model(),
-            ad.year(),
-            ad.listing()
-        );
-
-        let Some(document) = self.document(&url, Priority::Delivery).await? else {
+        let Some(document) = self.document(ad.url(), Priority::Delivery).await? else {
             return Ok(None);
         };
 
-        Ok(pages::ad_page::read(document.html(), &url, &self.names)?)
+        Ok(pages::ad_page::read(
+            document.html(),
+            ad.url(),
+            &self.names,
+            OffsetDateTime::now_utc(),
+        )?)
     }
 
     pub async fn catalogue(&self) -> Result<Catalogue, SiteError> {
@@ -298,15 +297,15 @@ impl Site {
 
 #[async_trait::async_trait]
 impl carswitch_actions::site::Site for Site {
-    async fn catalogue(&self) -> Result<Catalogue, carswitch_actions::site::SiteError> {
+    async fn catalogue(&self) -> Result<Catalogue, used_cars_actions::site::SiteError> {
         Site::catalogue(self).await.map_err(unread)
     }
 
-    async fn search(&self) -> Result<Listing, carswitch_actions::site::SiteError> {
+    async fn search(&self) -> Result<Listing, used_cars_actions::site::SiteError> {
         self.search_listing().await.map_err(unread)
     }
 
-    async fn latest(&self, page: u16) -> Result<Listing, carswitch_actions::site::SiteError> {
+    async fn latest(&self, page: u16) -> Result<Listing, used_cars_actions::site::SiteError> {
         Site::latest(self, page).await.map_err(unread)
     }
 
@@ -314,25 +313,33 @@ impl carswitch_actions::site::Site for Site {
         &self,
         body: &BodySlug,
         page: u16,
-    ) -> Result<Listing, carswitch_actions::site::SiteError> {
+    ) -> Result<Listing, used_cars_actions::site::SiteError> {
         Site::body(self, body, page).await.map_err(unread)
     }
 
     async fn find(
         &self,
-        listing: ListingId,
-    ) -> Result<Option<Ad>, carswitch_actions::site::SiteError> {
+        listing: &ListingId,
+    ) -> Result<Option<Ad>, used_cars_actions::site::SiteError> {
         Site::find(self, listing).await.map_err(unread)
     }
+}
 
-    async fn ad_page(&self, ad: &Ad) -> Result<Option<AdPage>, carswitch_actions::site::SiteError> {
+#[async_trait::async_trait]
+impl AdPages for Site {
+    fn market(&self) -> Market {
+        MARKET
+    }
+
+    async fn ad_page(&self, ad: &Ad) -> Result<Option<AdPage>, used_cars_actions::site::SiteError> {
         Site::ad_page(self, ad).await.map_err(unread)
     }
 }
 
-fn unread(error: SiteError) -> carswitch_actions::site::SiteError {
+fn unread(error: SiteError) -> used_cars_actions::site::SiteError {
     match error {
-        SiteError::Parsed(mismatch) => carswitch_actions::site::SiteError::Changed {
+        SiteError::Parsed(mismatch) => used_cars_actions::site::SiteError::Changed {
+            site: MARKET.domain(),
             reason: mismatch.to_string(),
         },
         other @ (SiteError::Road(_)
@@ -340,7 +347,8 @@ fn unread(error: SiteError) -> carswitch_actions::site::SiteError {
         | SiteError::Solver(_)
         | SiteError::Gone { .. }
         | SiteError::Challenged { .. }
-        | SiteError::Unanswerable { .. }) => carswitch_actions::site::SiteError::Unread {
+        | SiteError::Unanswerable { .. }) => used_cars_actions::site::SiteError::Unread {
+            site: MARKET.domain(),
             reason: other.to_string(),
         },
     }
@@ -506,7 +514,7 @@ mod tests {
         let site = Site::with_roads(config(), road.clone(), door.clone(), solver.clone());
         let listing = site.latest(1).await.unwrap();
 
-        assert_eq!(listing.ads()[0].listing().number(), 912717);
+        assert_eq!(listing.ads()[0].listing().as_str(), "912717");
         assert_eq!(door.reads(), 1);
         assert_eq!(solver.asked().len(), 0);
         assert_eq!(road.asks().len(), 1);
@@ -576,12 +584,12 @@ mod tests {
             Arc::new(FakeSolver::new("aws-waf-token", "bought")),
         );
 
-        let found = site.find(ListingId::new(912717)).await.unwrap();
+        let found = site.find(&ListingId::new("912717")).await.unwrap();
 
         assert_eq!(found.map(|ad| ad.price().amount()), Some(55000));
-        assert_eq!(site.find(ListingId::new(900001)).await.unwrap(), None);
+        assert_eq!(site.find(&ListingId::new("900001")).await.unwrap(), None);
         assert!(matches!(
-            site.find(ListingId::new(900001)).await.unwrap_err(),
+            site.find(&ListingId::new("900001")).await.unwrap_err(),
             SiteError::Parsed(_)
         ));
     }

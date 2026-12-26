@@ -1,0 +1,15 @@
+[package]
+name = "automall"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+automall-site.workspace = true
+clap.workspace = true
+tokio.workspace = true
+used-cars.workspace = true
+
+[lints]
+workspace = true

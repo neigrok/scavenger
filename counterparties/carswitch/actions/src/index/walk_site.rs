@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
-use carswitch_domain::ad::Ad;
-use carswitch_domain::catalogue::BodySlug;
+use used_cars_domain::ad::Ad;
+use used_cars_domain::catalogue::BodySlug;
 
-use crate::site::{Site, SiteError};
+use used_cars_actions::site::SiteError;
+
+use crate::site::Site;
 
 const MOST_PAGES: u16 = 500;
 

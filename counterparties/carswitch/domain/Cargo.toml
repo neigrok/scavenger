@@ -6,9 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-counterparty-domain.workspace = true
-thiserror.workspace = true
 time.workspace = true
+used-cars-domain.workspace = true
 
 [lints]
 workspace = true

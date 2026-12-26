@@ -31,13 +31,19 @@ rules='{
     "amazon-store": ["amazon-domain", "amazon-actions"],
     "amazon": ["amazon-domain", "amazon-actions", "amazon-site", "amazon-reader", "amazon-store"]
   },
+  "counterparties/automall": {
+    "automall-site": [],
+    "automall": ["automall-site"]
+  },
+  "counterparties/cars24": {
+    "cars24-site": [],
+    "cars24": ["cars24-site"]
+  },
   "counterparties/carswitch": {
     "carswitch-domain": [],
     "carswitch-actions": ["carswitch-domain"],
     "carswitch-site": ["carswitch-domain", "carswitch-actions"],
-    "carswitch-reader": ["carswitch-domain", "carswitch-actions"],
-    "carswitch-store": ["carswitch-domain", "carswitch-actions"],
-    "carswitch": ["carswitch-domain", "carswitch-actions", "carswitch-site", "carswitch-reader", "carswitch-store"]
+    "carswitch": ["carswitch-domain", "carswitch-actions", "carswitch-site"]
   },
   "counterparties/dubizzle": {
     "dubizzle-domain": [],
@@ -99,7 +105,7 @@ rules='{
     "youtube": ["youtube-domain", "youtube-actions", "youtube-ytdlp", "youtube-model"]
   },
   "domains": ["broker-domain", "maintenance-domain", "amazon-domain", "carswitch-domain", "dubizzle-domain", "noon-domain", "openweb-domain", "researcher-domain", "telegram-domain", "shopper-domain", "reddit-domain", "youtube-domain"],
-  "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "uuid"]
+  "pure": ["counterparty-domain", "thiserror", "time", "unicode-normalization", "used-cars-domain", "uuid"]
 }'
 
 violations=$(cargo metadata --format-version 1 --no-deps --locked | jq -r --argjson rules "$rules" '

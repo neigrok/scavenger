@@ -8,9 +8,7 @@ publish.workspace = true
 [dependencies]
 carswitch-actions.workspace = true
 carswitch-domain.workspace = true
-carswitch-reader.workspace = true
 carswitch-site.workspace = true
-carswitch-store.workspace = true
 clients.workspace = true
 counterparty.workspace = true
 llm.workspace = true
@@ -21,6 +19,8 @@ time.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing-subscriber.workspace = true
+used-cars.workspace = true
+used-cars-actions.workspace = true
 
 [lints]
 workspace = true

@@ -1,11 +1,13 @@
-use carswitch_domain::ad::{Ad, ListingId};
 use carswitch_domain::heat::HeatRules;
-use carswitch_domain::index::Index;
-use carswitch_domain::query::CarQuery;
 use time::OffsetDateTime;
 use tracing::warn;
+use used_cars_domain::ad::{Ad, ListingId};
+use used_cars_domain::index::Index;
+use used_cars_domain::query::CarQuery;
 
-use crate::site::{Site, SiteError};
+use used_cars_actions::site::SiteError;
+
+use crate::site::Site;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HotRead {
@@ -18,8 +20,8 @@ impl HotRead {
         Self { listing, ad }
     }
 
-    pub fn listing(&self) -> ListingId {
-        self.listing
+    pub fn listing(&self) -> &ListingId {
+        &self.listing
     }
 
     pub fn ad(&self) -> Option<&Ad> {
@@ -70,7 +72,7 @@ impl<'a> RefreshHotAds<'a> {
             .await;
 
             match read {
-                Ok(found) => reads.push(HotRead::new(ad.listing(), found)),
+                Ok(found) => reads.push(HotRead::new(ad.listing().clone(), found)),
                 Err(error @ SiteError::Changed { .. }) => {
                     warn!(%error, ad = %ad.listing(), "a hot ad can't be read");
                 }
@@ -87,12 +89,13 @@ impl<'a> RefreshHotAds<'a> {
 
 #[cfg(test)]
 mod tests {
-    use carswitch_domain::index::{Index, Refresh};
     use time::Duration;
     use time::macros::datetime;
+    use used_cars_domain::index::{Index, Refresh};
 
     use super::*;
-    use crate::testing::{FakeSite, ad, camry, page};
+    use crate::testing::FakeSite;
+    use used_cars_actions::testing::{ad, camry, page};
 
     #[tokio::test]
     async fn an_ad_read_a_moment_ago_is_not_due_but_a_near_miss_is() {
@@ -100,7 +103,7 @@ mod tests {
         let listed = ad(1, 55000);
         let now = datetime!(2026-12-13 09:00 +04:00);
 
-        site.found.lock().unwrap().insert(listed.listing(), Some(listed.clone()));
+        site.found.lock().unwrap().insert(listed.listing().clone(), Some(listed.clone()));
 
         let mut index = Index::new();
         index.apply(Refresh::Walked(std::slice::from_ref(&listed)), now);
@@ -113,7 +116,7 @@ mod tests {
         let hot = action.run(&[&wanted], now + Duration::hours(2)).await;
 
         assert_eq!(quiet, []);
-        assert_eq!(hot, [HotRead::new(listed.listing(), Some(listed))]);
+        assert_eq!(hot, [HotRead::new(listed.listing().clone(), Some(listed))]);
     }
 
     #[tokio::test]
@@ -138,9 +141,9 @@ mod tests {
             now,
         );
 
-        site.unreadable.lock().unwrap().insert(unreadable.listing());
-        site.pages.lock().unwrap().insert(unlisted.listing(), page(unlisted.clone()));
-        site.found.lock().unwrap().insert(cheaper.listing(), Some(ad(4, 52000)));
+        site.unreadable.lock().unwrap().insert(unreadable.listing().clone());
+        site.pages.lock().unwrap().insert(unlisted.listing().clone(), page(unlisted.clone()));
+        site.found.lock().unwrap().insert(cheaper.listing().clone(), Some(ad(4, 52000)));
 
         let rules = HeatRules::default();
         let reads = RefreshHotAds::new(&site, &index, &rules)
@@ -150,9 +153,9 @@ mod tests {
         assert_eq!(
             reads,
             [
-                HotRead::new(sold.listing(), None),
-                HotRead::new(unlisted.listing(), Some(unlisted)),
-                HotRead::new(cheaper.listing(), Some(ad(4, 52000))),
+                HotRead::new(sold.listing().clone(), None),
+                HotRead::new(unlisted.listing().clone(), Some(unlisted)),
+                HotRead::new(cheaper.listing().clone(), Some(ad(4, 52000))),
             ]
         );
     }

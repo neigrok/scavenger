@@ -1,0 +1,19 @@
+# The Automall counterparty. Copy to automall.toml (git ignores it) and fill it in: it holds the model key, so it never leaves
+# this machine.
+
+# The Claude API key, and the models that read orders.
+llm_key = "<sk-ant-...>"
+# order_model = "claude-opus-5-6"
+# fallback_model = "claude-sonnet-5-6"
+
+# The broker, and the client it knows the counterparty as in its clients file. In a container, BROKER_URL and
+# BROKER_CLIENTS stand over these.
+# broker = "http://127.0.0.1:7700"
+# clients = "infra/clients.toml"
+# client = "automall"
+
+# The answers kept; AUTOMALL_DATABASE stands over it in a container.
+# database = "data/automall.db"
+
+# How often all of the site's stock is read.
+# walk_every_minutes = 60

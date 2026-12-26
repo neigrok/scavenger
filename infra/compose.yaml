@@ -149,6 +149,54 @@ services:
         target: /etc/carswitch/clients.toml
         read_only: true
 
+  # reads all automall.ae has for sale over plain HTTP; no browser (counterparties/automall/README.md)
+  automall:
+    build:
+      context: ..
+      dockerfile: counterparties/automall/Dockerfile
+    image: scavenger/automall
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/automall/clients.toml
+    volumes:
+      - automall:/data
+      - type: bind
+        source: ../counterparties/automall/automall.toml
+        target: /etc/automall/automall.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/automall/clients.toml
+        read_only: true
+
+  # reads all cars24.ae has for sale over plain HTTP; no browser (counterparties/cars24/README.md)
+  cars24:
+    build:
+      context: ..
+      dockerfile: counterparties/cars24/Dockerfile
+    image: scavenger/cars24
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      BROKER_URL: http://broker:7700
+      BROKER_CLIENTS: /etc/cars24/clients.toml
+    volumes:
+      - cars24:/data
+      - type: bind
+        source: ../counterparties/cars24/cars24.toml
+        target: /etc/cars24/cars24.toml
+        read_only: true
+      - type: bind
+        source: ./clients.toml
+        target: /etc/cars24/clients.toml
+        read_only: true
+
   # reads Dubizzle's Algolia index and listing API; no browser (counterparties/dubizzle/README.md §5)
   dubizzle:
     build:
@@ -402,6 +450,8 @@ volumes:
   maintenance:
   telegram:
   carswitch:
+  automall:
+  cars24:
   dubizzle:
   amazon:
   noon:

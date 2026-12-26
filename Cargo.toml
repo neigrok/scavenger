@@ -13,10 +13,12 @@ members = [
     "counterparties/amazon/reader",
     "counterparties/amazon/store",
     "counterparties/amazon/app",
+    "counterparties/automall/app",
+    "counterparties/automall/site",
+    "counterparties/cars24/app",
+    "counterparties/cars24/site",
     "counterparties/carswitch/domain",
     "counterparties/carswitch/actions",
-    "counterparties/carswitch/reader",
-    "counterparties/carswitch/store",
     "counterparties/carswitch/app",
     "counterparties/carswitch/site",
     "counterparties/dubizzle/domain",
@@ -71,6 +73,9 @@ members = [
     "libs/operator",
     "libs/order-content",
     "libs/telegram-bot",
+    "libs/used-cars",
+    "libs/used-cars-actions",
+    "libs/used-cars-domain",
     "libs/web",
     "coordinator",
     "contract",
@@ -89,16 +94,16 @@ amazon-domain = { path = "counterparties/amazon/domain" }
 amazon-reader = { path = "counterparties/amazon/reader" }
 amazon-site = { path = "counterparties/amazon/site" }
 amazon-store = { path = "counterparties/amazon/store" }
+automall-site = { path = "counterparties/automall/site" }
 broker-domain = { path = "broker/domain" }
 broker-actions = { path = "broker/actions" }
 broker-api = { path = "broker/api" }
 broker-store = { path = "broker/store" }
 broker-files = { path = "broker/files" }
+cars24-site = { path = "counterparties/cars24/site" }
 carswitch-actions = { path = "counterparties/carswitch/actions" }
 carswitch-domain = { path = "counterparties/carswitch/domain" }
 carswitch-site = { path = "counterparties/carswitch/site" }
-carswitch-store = { path = "counterparties/carswitch/store" }
-carswitch-reader = { path = "counterparties/carswitch/reader" }
 dubizzle-actions = { path = "counterparties/dubizzle/actions" }
 dubizzle-domain = { path = "counterparties/dubizzle/domain" }
 dubizzle-reader = { path = "counterparties/dubizzle/reader" }
@@ -145,6 +150,9 @@ llm = { path = "libs/llm" }
 order-content = { path = "libs/order-content" }
 operator = { path = "libs/operator" }
 telegram-bot = { path = "libs/telegram-bot" }
+used-cars = { path = "libs/used-cars" }
+used-cars-actions = { path = "libs/used-cars-actions" }
+used-cars-domain = { path = "libs/used-cars-domain" }
 web = { path = "libs/web" }
 base64 = "0.22.1"
 axum = "0.8.9"

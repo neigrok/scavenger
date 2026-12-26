@@ -445,21 +445,22 @@ to read it; the counterparty reads its token from there. Its keys, the model's a
 
 ```
 libs/
+  used-cars-domain/   used-cars-domain     pure: ads, the index, the catalogue, readings, queries, answers, delivery keys
+  used-cars-actions/  used-cars-actions    judging an order, looking through the index, delivering an ad; the AdPages port
+  used-cars/          used-cars            the order reader over an Llm, and the answers in SQLite
   llm/                llm                  the Llm port and its Claude implementation; nothing about cars
   web/                web                  a site through one session: the plain client, the Chromium that answers a challenge, the limiter; nothing about cars
   counterparty/             counterparty               the broker, as every counterparty uses it: the Broker port, its API, the desk that sees each order through, the courier, a fake
 counterparties/carswitch/
-  domain/             carswitch-domain     pure: ads, the index, heat, the catalogue, readings, queries, answers
-  actions/            carswitch-actions    one file per action, and the ports: Site, OrderReader, Answers
+  domain/             carswitch-domain     pure: the market, a listing and its heat
+  actions/            carswitch-actions    keeping the index and reading the catalogue, one file per action, and the Site port
   site/               carswitch-site       carswitch.com through one session: the client that takes its pages, the browser that answers a challenge, the solver behind it, the limiter; its listings, its pages and the flight rows they carry, parsed into the domain
-  reader/             carswitch-reader     OrderReader over an Llm: the instructions, the reading's schema, its parsing
-  store/              carswitch-store      SQLite: the answers
   app/                carswitch            the binary: carswitch.toml, and the wiring
   Dockerfile
 ```
 
-Dependencies point as in the broker: `domain` ← `actions` ← `site`, `reader`, `store` ← `app`; `actions`,
-`reader`, `store` and `app` → `counterparty`, and `reader` → `llm`. `domain` does no IO, knows no JSON and no broker:
+Dependencies point as in the broker: `domain` ← `actions` ← `site` ← `app`, each over its `used-cars` counterpart, which
+Automall and Cars24 share. `domain` does no IO, knows no JSON and no broker:
 an order's id and its reservation's are `counterparty`'s, made from the domain's `DeliveryKey`. `llm` and `counterparty`
 depend on nothing of ours. `scripts/check-architecture.sh` gets these rules.
 
@@ -478,31 +479,16 @@ are: they load, the domain decides, and they hand back what changed.
 walk). The adapter holds the limiter, the session, the client and the browser, and serves waiting calls by
 priority, so no action knows another exists, which road a page came by, or that a challenge was paid.
 
-**domain**
+**What is CarSwitch's own**
 
 ```
-ad.rs          Ad, Car, ListingId, Kilometres, Aed
-index.rs       Index: the live ads, what a refresh changed, and the page a listing read gives
-heat.rs        Heat and its rules: which ads are hot, and when each is due
-catalogue.rs   Catalogue, CitySlug, MakeSlug, ModelSlug, BodySlug
-reading.rs     Reading: alternatives proposed in slugs, or why the order can't be served
-query.rs       CarQuery, Alternative, ModelChoice, Bounds: admits(ad), misses only on price
-answer.rs      reading.answer(budget, catalogue): the shared Answer, and the text of its reason; a budget read in dirhams
-delivery.rs    AdPage, the page an ad uploads, and DeliveryKey: an ad at one price, the item a reservation is named by
-```
-
-**actions**
-
-```
-orders/judge_order.rs        an order read against the catalogue, its budget capping the yes: what libs/counterparty keeps and sends
-index/shared_index.rs        the index every order looks through, and the news that it changed
-index/keep_index.rs          the loop that keeps it: when to walk, check the latest, read hot ads again
-index/look_through_index.rs  an order against the whole index, and what passes handed over: the counterparty's look
-index/walk_site.rs           the daily walk, into a fresh index
-index/check_latest.rs        the latest listings against the index: new ads added
-index/refresh_hot_ads.rs     the hot ads that are due, read again
-deliveries/deliver_ad.rs     its page read, the index told, and its three files handed over if it still passes
-catalogue/read_catalogue.rs  the landing sitemap and the search page's own body types, read into a catalogue
+domain/heat.rs                       which ads are hot, and when each is due
+domain/listing.rs                    a listing read, and what it changes in the index
+actions/index/keep_index.rs          the loop that keeps the index: when to walk, check the latest, read hot ads again
+actions/index/walk_site.rs           the daily walk, into a fresh index
+actions/index/check_latest.rs        the latest listings against the index: new ads added
+actions/index/refresh_hot_ads.rs     the hot ads that are due, read again
+actions/catalogue/read_catalogue.rs  the landing sitemap and the search page's own body types, read into a catalogue
 ```
 
 A refresh that adds or changes an ad is news, and every active order looks through the index again.

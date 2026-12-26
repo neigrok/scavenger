@@ -1,9 +1,5 @@
 pub mod catalogue;
-pub mod deliveries;
 pub mod index;
-pub mod orders;
-pub mod reader;
 pub mod site;
-
 #[cfg(test)]
 mod testing;

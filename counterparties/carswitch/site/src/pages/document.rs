@@ -14,9 +14,3 @@ pub fn schema(page: &Html, id: &str, what: &str, url: &str) -> Result<String, Mi
 pub fn selector(css: &str, url: &str) -> Result<Selector, Mismatch> {
     Selector::parse(css).map_err(|error| Mismatch::new(url, format!("{css}: {error}")))
 }
-
-pub fn scripts(page: &Html, url: &str) -> Result<Vec<String>, Mismatch> {
-    let selector = selector("script", url)?;
-
-    Ok(page.select(&selector).map(|script| script.text().collect::<String>()).collect())
-}
