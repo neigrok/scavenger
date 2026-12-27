@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
 use broker_actions::store::AsOf;
+use broker_domain::blob::Fingerprint;
 use broker_domain::event::Seq;
 use broker_domain::order::{Reservation, ReservationId, SlotNumber};
-use broker_domain::slot::{Envelope, FileRole, Slot, SlotEnd, SlotFile, SlotState};
+use broker_domain::slot::{Contents, Envelope, FileRole, Slot, SlotEnd, SlotFile, SlotState};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::api_error::{ApiError, ErrorCode};
@@ -19,14 +21,7 @@ pub struct ReservationIn {
 
 impl ReservationIn {
     pub fn id(&self) -> Result<ReservationId, ApiError> {
-        let Ok(id) = Uuid::parse_str(&self.id) else {
-            return Err(ApiError::new(
-                ErrorCode::Invalid,
-                format!("id must be a UUID, not {:?}", self.id),
-            ));
-        };
-
-        Ok(ReservationId::new(id))
+        parsed_reservation_id(&self.id)
     }
 
     pub fn count(&self) -> u32 {
@@ -89,33 +84,125 @@ pub struct EnvelopeIn {
     reference: Option<TextIn>,
     #[serde(default)]
     roles: BTreeMap<String, TextIn>,
+    #[serde(default)]
+    fingerprint: Option<String>,
+    #[serde(default)]
+    fingerprints: BTreeMap<String, String>,
 }
 
 impl EnvelopeIn {
     pub fn envelope(&self) -> Result<Envelope, ApiError> {
-        let Some(observed_at) = parsed_time(&self.observed_at) else {
-            return Err(ApiError::new(
-                ErrorCode::Invalid,
-                format!(
-                    "observed_at must be an RFC 3339 time, like 2026-12-11T14:07:00Z, not {:?}",
-                    self.observed_at
-                ),
-            ));
-        };
+        let observed_at = parsed_observed_at(&self.observed_at)?;
+        let fingerprint = self.fingerprint.as_deref().map(parsed_fingerprint).transpose()?;
 
         Ok(Envelope::new(
             observed_at,
             self.title.clone().into_string(),
             self.url.clone().map(TextIn::into_string),
             self.reference.clone().map(TextIn::into_string),
-        ))
+        )
+        .with_fingerprint(fingerprint))
     }
 
-    pub fn roles(&self) -> BTreeMap<String, FileRole> {
-        self.roles
+    pub fn contents(&self) -> Result<Contents, ApiError> {
+        let roles = self
+            .roles
             .iter()
             .map(|(name, role)| (name.clone(), FileRole::new(role.clone().into_string())))
-            .collect()
+            .collect();
+
+        let mut fingerprints = BTreeMap::new();
+        for (name, text) in &self.fingerprints {
+            fingerprints.insert(name.clone(), parsed_fingerprint(text)?);
+        }
+
+        Ok(Contents::new(roles, fingerprints))
+    }
+}
+
+pub fn parsed_reservation_id(text: &str) -> Result<ReservationId, ApiError> {
+    let Ok(id) = Uuid::parse_str(text) else {
+        return Err(ApiError::new(
+            ErrorCode::Invalid,
+            format!("id must be a UUID, not {text:?}"),
+        ));
+    };
+
+    Ok(ReservationId::new(id))
+}
+
+pub fn parsed_observed_at(text: &str) -> Result<OffsetDateTime, ApiError> {
+    parsed_time(text).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::Invalid,
+            format!(
+                "observed_at must be an RFC 3339 time, like 2026-12-11T14:07:00Z, not {text:?}"
+            ),
+        )
+    })
+}
+
+pub fn parsed_fingerprint(text: &str) -> Result<Fingerprint, ApiError> {
+    Fingerprint::parse(text).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::Invalid,
+            format!("a fingerprint is 64 lowercase hex characters, not {text:?}"),
+        )
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnownFilesIn {
+    fingerprints: Vec<String>,
+}
+
+impl KnownFilesIn {
+    pub fn fingerprints(&self) -> Result<Vec<Fingerprint>, ApiError> {
+        if self.fingerprints.len() > 1000 {
+            return Err(ApiError::new(
+                ErrorCode::Invalid,
+                format!(
+                    "fingerprints are asked 1000 at a time at most, not {}",
+                    self.fingerprints.len()
+                ),
+            ));
+        }
+
+        self.fingerprints.iter().map(|text| parsed_fingerprint(text)).collect()
+    }
+}
+
+#[derive(Serialize)]
+struct KnownFileOut {
+    fingerprint: String,
+    media_type: String,
+    size: u64,
+}
+
+#[derive(Serialize)]
+pub struct KnownFilesAsOfOut {
+    known: Vec<KnownFileOut>,
+    events_seq: u64,
+}
+
+impl From<AsOf<Vec<SlotFile>>> for KnownFilesAsOfOut {
+    fn from(files: AsOf<Vec<SlotFile>>) -> Self {
+        let mut known = Vec::new();
+        for file in files.value() {
+            if let Some(fingerprint) = file.fingerprint() {
+                known.push(KnownFileOut {
+                    fingerprint: fingerprint.as_str().to_string(),
+                    media_type: file.media_type().to_string(),
+                    size: file.size(),
+                });
+            }
+        }
+
+        Self {
+            known,
+            events_seq: files.events_seq().value(),
+        }
     }
 }
 
@@ -154,7 +241,7 @@ impl From<&SlotFile> for FileOut {
             name: file.name().as_str().to_string(),
             media_type: file.media_type().to_string(),
             size: file.size(),
-            sha256: file.sha256().to_string(),
+            sha256: file.sha256().as_str().to_string(),
             role: file.role().map(|role| role.as_str().to_string()),
         }
     }

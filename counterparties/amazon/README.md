@@ -101,6 +101,10 @@ search, is let go. A delivery is a slot with:
   ([offers.md](../../docs/offers.md));
 - the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
 
+Its page is opened only when a search shows it for the first time or shows it changed: title and price. A product
+shown as before is delivered again from what the broker has, and of one that changed only the photos not sent before are
+fetched ([how](../../libs/counterparty/README.md#nothing-twice)).
+
 Its envelope's title is the product's title and price, the title cut to the broker's 300 bytes and the price never;
 its url is `https://www.amazon.ae/dp/<asin>`, and its reference the ASIN. The item reserved is the product at the
 price its page states (`amazon:<asin>:<price>`).

@@ -27,7 +27,8 @@ pub enum Delivered {
     Moot,
 }
 
-// hands an order an ad of the index as its own page shows it now, and tells the index what the page said
+// hands an order an ad of the index as its own page shows it now, and tells the index what the page said. An ad listed as
+// it was before is handed over as it was, its page unopened
 pub struct DeliverAd<'a> {
     site: &'a dyn AdPages,
     index: &'a SharedIndex,
@@ -49,6 +50,13 @@ impl<'a> DeliverAd<'a> {
 
         if courier.holds(DeliveryKey::new(market, listed).value()) {
             return Ok(Delivered::Held);
+        }
+
+        let fingerprint = listed.fingerprint(market);
+        let repeated =
+            courier.repeat(DeliveryKey::new(market, listed).value(), &fingerprint, now).await?;
+        if let Some(repeated) = repeated {
+            return Ok(self.settled(repeated, listed, now));
         }
 
         let page = self.site.ad_page(listed).await?;
@@ -99,13 +107,31 @@ impl<'a> DeliverAd<'a> {
         };
         let parcel = parcel.with_file(record, "record").with_file(offer, OfferSheet::ROLE);
 
-        match courier.deliver(DeliveryKey::new(market, page.ad()).value(), &parcel).await? {
+        // an order is asked by what the list shows, so only an ad its page shows alike is known by that
+        let parcel = match page.ad() == listed {
+            true => parcel.with_fingerprint(fingerprint),
+            false => parcel,
+        };
+
+        let delivered =
+            courier.deliver(DeliveryKey::new(market, page.ad()).value(), &parcel).await?;
+
+        Ok(self.settled(delivered, listed, now))
+    }
+
+    fn settled(
+        &self,
+        delivered: courier::Delivered,
+        listed: &Ad,
+        now: OffsetDateTime,
+    ) -> Delivered {
+        match delivered {
             courier::Delivered::Sent(slot) => {
                 self.index.delivered(listed.listing(), now);
 
-                Ok(Delivered::Sent(slot))
+                Delivered::Sent(slot)
             }
-            courier::Delivered::Held => Ok(Delivered::Held),
+            courier::Delivered::Held => Delivered::Held,
         }
     }
 }
@@ -116,7 +142,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::testing::{FakePages, ad, camry, order_id, page};
+    use crate::testing::{FakePages, ad, camry, market, order_id, page};
 
     #[tokio::test]
     async fn an_ad_is_delivered_once_at_a_price_and_again_when_it_drops() {
@@ -172,13 +198,14 @@ mod tests {
             ]
         );
 
-        let envelope = |title: &str| {
+        let envelope = |title: &str, listed: &Ad| {
             Envelope::new(now, title)
                 .with_url("https://carswitch.com/dubai/used-car/toyota/camry/2020/1")
                 .with_reference("1")
                 .with_role("car.jsonld", "body")
                 .with_role("record.json", "record")
                 .with_role("offer.json", "offer")
+                .with_fingerprint(listed.fingerprint(market()))
         };
 
         assert_eq!(
@@ -187,14 +214,47 @@ mod tests {
                 (
                     order_id(1),
                     SlotNumber::new(1),
-                    envelope("Toyota Camry 2020, 55,000 AED")
+                    envelope("Toyota Camry 2020, 55,000 AED", &listed)
                 ),
                 (
                     order_id(1),
                     SlotNumber::new(2),
-                    envelope("Toyota Camry 2020, 54,000 AED")
+                    envelope("Toyota Camry 2020, 54,000 AED", &cheaper)
                 ),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ad_listed_as_before_goes_to_the_next_order_unopened_if_its_page_agreed_with_the_list()
+     {
+        let site = FakePages::new();
+        let broker = FakeBroker::new();
+        let index = SharedIndex::new();
+        let now = datetime!(2026-12-13 09:00 +04:00);
+        let query = camry(60000);
+        let action = DeliverAd::new(&site, &index);
+
+        let agreed = ad(1, 55000);
+        let unlike = ad(2, 55000);
+        site.put(page(agreed.clone()));
+        site.put(page(unlike.clone().with_body(None)));
+
+        let first_order = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        action.run(&query, &agreed, &first_order, now).await.unwrap();
+        action.run(&query, &unlike, &first_order, now).await.unwrap();
+
+        // no page opens any more, so what is delivered now is what was read before
+        site.pages.lock().unwrap().clear();
+        let next_order = Courier::assigned(&broker, order_id(2)).await.unwrap();
+        let delivered = [
+            action.run(&query, &agreed, &next_order, now).await.unwrap(),
+            action.run(&query, &unlike, &next_order, now).await.unwrap(),
+        ];
+
+        assert_eq!(
+            delivered,
+            [Delivered::Sent(SlotNumber::new(1)), Delivered::Moot]
         );
     }
 

@@ -1,9 +1,10 @@
+use counterparty_domain::fingerprint::Fingerprint;
 use time::OffsetDateTime;
 
 use crate::ad::{Ad, Item};
 use crate::chat::Chat;
 use crate::money::Price;
-use crate::post::PostId;
+use crate::post::{Post, PostId};
 
 // one post handed to an order: delivered once for what it asks, again only when an edit changes a price
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +52,27 @@ impl Delivery {
                 [] | [_, _, ..] => None,
             },
         }
+    }
+
+    // all that is said of it, and each photo by its post and when that was last edited: while this stays the same the
+    // photos needn't be fetched again
+    pub fn fingerprint(&self, text: &str, photos: &[&Post]) -> Fingerprint {
+        let photos = photos
+            .iter()
+            .map(|photo| {
+                format!(
+                    "{} {}",
+                    photo.id().number(),
+                    photo.revision().unix_timestamp()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        Fingerprint::new(
+            "telegram post 1",
+            &[&self.key, &self.title, &self.url, text, &photos],
+        )
     }
 
     pub fn post(&self) -> PostId {

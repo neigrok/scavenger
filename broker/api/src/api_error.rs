@@ -15,6 +15,7 @@ pub enum ErrorCode {
     NotInAudience,
     NotHolder,
     NotFound,
+    FingerprintUnknown,
     IdConflict,
     OrderNotActive,
     AnswerFinal,
@@ -40,7 +41,7 @@ impl ErrorCode {
             ErrorCode::NotOwner | ErrorCode::NotInAudience | ErrorCode::NotHolder => {
                 StatusCode::FORBIDDEN
             }
-            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ErrorCode::NotFound | ErrorCode::FingerprintUnknown => StatusCode::NOT_FOUND,
             ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
             | ErrorCode::AnswerFinal
@@ -141,6 +142,7 @@ impl IntoResponse for ApiError {
             | ErrorCode::NotInAudience
             | ErrorCode::NotHolder
             | ErrorCode::NotFound
+            | ErrorCode::FingerprintUnknown
             | ErrorCode::IdConflict
             | ErrorCode::OrderNotActive
             | ErrorCode::AnswerFinal

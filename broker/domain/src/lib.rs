@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod blob;
 pub mod client;
 pub mod counterparty;
 pub mod cron;

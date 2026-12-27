@@ -149,6 +149,9 @@ delivered once, and again only when an edit changes its price. It carries:
 | `offer.json` | `offer`: the price of the one thing it offers, and when it was posted ([offers.md](../../docs/offers.md)) |
 | `photo-1.jpg` … | `photo`: the photos of its album |
 
+A post that wasn't edited since it was delivered is delivered to the next order from what the broker has, its photos not
+fetched again ([how](../../libs/counterparty/README.md#nothing-twice)).
+
 and the envelope's title (`Grey corner sofa, 500 AED`), its link (`https://t.me/baraholkadubae/20`) and its
 reference (`baraholkadubae/20`). A deleted post, or an order that ended meanwhile, is not delivered.
 

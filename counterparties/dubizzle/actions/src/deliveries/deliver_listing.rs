@@ -1,5 +1,5 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
-use counterparty::taking::courier::{self, Courier, Parcel};
+use counterparty::taking::courier::{self, Courier, Parcel, Photo};
 use dubizzle_domain::listing::{Aed, Listing};
 use dubizzle_domain::search::Search;
 use futures_util::future::join_all;
@@ -32,7 +32,17 @@ pub enum Delivered {
     Moot,
 }
 
-// hands a listing to an order as its page shows it now: its record, the offer it makes, and its first photos
+impl From<courier::Delivered> for Delivered {
+    fn from(delivered: courier::Delivered) -> Self {
+        match delivered {
+            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
+            courier::Delivered::Held => Delivered::Held,
+        }
+    }
+}
+
+// hands a listing to an order as its page shows it now: its record, the offer it makes, and its first photos. One that
+// a search shows as it did before is handed over as it was, its page unopened
 pub struct DeliverListing<'a> {
     site: &'a dyn Site,
 }
@@ -51,6 +61,11 @@ impl<'a> DeliverListing<'a> {
     ) -> Result<Delivered, DeliverListingError> {
         if courier.holds(&listing.item()) {
             return Ok(Delivered::Held);
+        }
+
+        let fingerprint = listing.fingerprint(search.section());
+        if let Some(repeated) = courier.repeat(&listing.item(), &fingerprint, now).await? {
+            return Ok(Delivered::from(repeated));
         }
 
         let Some(page) = self.site.listing(search.section(), listing).await? else {
@@ -101,14 +116,23 @@ impl<'a> DeliverListing<'a> {
         let mut parcel =
             Parcel::new(envelope).with_file(record, "record").with_file(offer, OfferSheet::ROLE);
 
-        let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
-        let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
+        let urls = page.photos().iter().take(PHOTOS).map(String::as_str).collect::<Vec<_>>();
+        let known = courier.known_photos(&urls).await?;
+        let photos = join_all(urls.iter().map(async |url| {
+            if let Some(photo) = known.photo(url) {
+                return Ok(photo);
+            }
+
+            let photo = self.site.photo(url).await?;
+
+            Ok::<_, SiteError>(Photo::new(photo.media_type(), photo.bytes().to_vec()).with_url(url))
+        }))
+        .await;
+        let is_whole = photos.iter().all(Result::is_ok);
 
         for (url, photo) in urls.iter().zip(photos) {
             match photo {
-                Ok(photo) => {
-                    parcel = parcel.with_photo(photo.media_type(), photo.bytes().to_vec());
-                }
+                Ok(photo) => parcel = parcel.with_photo(photo),
                 // a listing is worth telling without one of its photos
                 Err(error) => {
                     warn!(%error, url, "the photo can't be read, so the listing goes without it");
@@ -116,10 +140,14 @@ impl<'a> DeliverListing<'a> {
             }
         }
 
-        Ok(match courier.deliver(&listing.item(), &parcel).await? {
-            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
-            courier::Delivered::Held => Delivered::Held,
-        })
+        // short of a photo, or priced on its page as the search doesn't show it, it is read again at the next look
+        if is_whole && shown.price() == listing.price() {
+            parcel = parcel.with_fingerprint(fingerprint);
+        }
+
+        Ok(Delivered::from(
+            courier.deliver(&listing.item(), &parcel).await?,
+        ))
     }
 }
 
@@ -128,6 +156,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use counterparty::taking::testing::FakeBroker;
+    use counterparty_domain::fingerprint::Fingerprint;
     use dubizzle_domain::listing::{Listing, ListingId, ListingPage};
     use dubizzle_domain::search::Section;
     use serde_json::Value;
@@ -189,7 +218,19 @@ mod tests {
             .with_role("offer.json", "offer")
             .with_role("photo-1.jpg", "photo")
             .with_role("photo-2.jpg", "photo")
-            .with_role("photo-3.jpg", "photo");
+            .with_role("photo-3.jpg", "photo")
+            .with_file_fingerprint(
+                "photo-1.jpg",
+                Fingerprint::photo("https://images.example.com/1.jpg"),
+            )
+            .with_file_fingerprint(
+                "photo-2.jpg",
+                Fingerprint::photo("https://images.example.com/3.jpg"),
+            )
+            .with_file_fingerprint(
+                "photo-3.jpg",
+                Fingerprint::photo("https://images.example.com/4.jpg"),
+            );
 
         assert_eq!(first, Delivered::Sent(SlotNumber::new(1)));
         assert_eq!(second, Delivered::Held);
@@ -245,7 +286,8 @@ mod tests {
             .with_url("https://uae.dubizzle.com/motors/rental-cars/303")
             .with_reference("303")
             .with_role("listing.json", "record")
-            .with_role("offer.json", "offer");
+            .with_role("offer.json", "offer")
+            .with_fingerprint(rental.fingerprint(Section::RentalCars));
 
         assert_eq!(
             record,
@@ -265,6 +307,56 @@ mod tests {
         assert_eq!(
             *broker.readies.lock().await,
             [(order_id(1), SlotNumber::new(1), envelope)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listing_listed_as_before_goes_again_unopened_and_a_cheaper_one_brings_only_new_photos()
+     {
+        let broker = FakeBroker::new();
+        let site = FakeSite::new();
+        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
+        let sofa = listing("101", 900);
+        let cheaper_sofa = listing("101", 800);
+        let now = datetime!(2026-12-13 12:00 UTC);
+        let show = async |listing: &Listing, photos: &[&str]| {
+            let photos = photos.iter().map(|&photo| photo.to_owned()).collect();
+            let page = ListingPage::new(listing.clone(), "Barely used.", BTreeMap::new(), photos);
+
+            site.pages_of_listings.lock().await.insert(listing.id().clone(), page);
+        };
+        let deliver = async |order: u128, listing: &Listing| {
+            let courier = Courier::assigned(&broker, order_id(order)).await.unwrap();
+
+            DeliverListing::new(&site).run(&sofas, listing, &courier, now).await.unwrap()
+        };
+
+        show(&sofa, &["front.jpg"]).await;
+        let found = deliver(1, &sofa).await;
+        let found_the_same = deliver(2, &sofa).await;
+        let opened_by_then = *site.opened.lock().await;
+
+        show(&cheaper_sofa, &["front.jpg", "back.jpg"]).await;
+        let found_cheaper = deliver(3, &cheaper_sofa).await;
+
+        let readies = broker.readies.lock().await;
+        let told = readies
+            .iter()
+            .map(|(_, _, envelope)| (envelope.title(), envelope.roles().len()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            [found, found_the_same, found_cheaper],
+            [Delivered::Sent(SlotNumber::new(1)); 3]
+        );
+        assert_eq!((opened_by_then, *site.opened.lock().await), (1, 2));
+        assert_eq!(*site.fetched.lock().await, ["front.jpg", "back.jpg"]);
+        assert_eq!(
+            told,
+            [
+                ("Grey corner sofa, 900 AED", 3),
+                ("Grey corner sofa, 900 AED", 3),
+                ("Grey corner sofa, 800 AED", 4),
+            ]
         );
     }
 

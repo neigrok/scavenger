@@ -56,7 +56,7 @@ impl<'a> ReadFile<'a> {
         let file = slot.served_file(&order, name, snapshot.now())?.clone();
         drop(snapshot);
 
-        let bytes = self.files.open(file.key()).await?;
+        let bytes = self.files.open(file.blob().id()).await?;
 
         Ok(OpenedFile { file, bytes })
     }

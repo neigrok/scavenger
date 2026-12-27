@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
+use broker_domain::blob::{Blob, BlobId, Fingerprint, Sha256};
 use broker_domain::client::ClientId;
 use broker_domain::counterparty::{Counterparty, CounterpartyState};
 use broker_domain::event::{EventKind, Seq};
 use broker_domain::order::{Order, OrderId, OrderState, Reservation, ReservationId, SlotNumber};
 use broker_domain::schedule::{Schedule, ScheduleId, ScheduleState};
-use broker_domain::slot::{FileKey, Slot, SlotState};
+use broker_domain::slot::{Slot, SlotFile, SlotState};
 use time::OffsetDateTime;
 
 use crate::store::StoreError;
@@ -67,13 +68,33 @@ pub trait SlotRepository: Send + Sync {
         filter: &FindingFilter,
         page: Page,
     ) -> Result<Listed<Slot>, StoreError>;
+
+    // the counterparty's newest finding with the fingerprint
+    async fn find_known(
+        &self,
+        counterparty: &ClientId,
+        fingerprint: &Fingerprint,
+    ) -> Result<Option<Slot>, StoreError>;
 }
 
 #[async_trait]
 pub trait SlotFileRepository: Send + Sync {
-    async fn list_discarded(&self, limit: u64) -> Result<Vec<FileKey>, StoreError>;
+    // a file for each of the fingerprints some finding of the counterparty has
+    async fn list_known(
+        &self,
+        counterparty: &ClientId,
+        fingerprints: &[Fingerprint],
+    ) -> Result<Vec<SlotFile>, StoreError>;
+}
 
-    async fn keys(&self) -> Result<HashSet<FileKey>, StoreError>;
+#[async_trait]
+pub trait BlobRepository: Send + Sync {
+    async fn find(&self, sha256: &Sha256) -> Result<Option<Blob>, StoreError>;
+
+    // the blobs no file holds any more
+    async fn list_let_go(&self, limit: u64) -> Result<Vec<BlobId>, StoreError>;
+
+    async fn ids(&self) -> Result<HashSet<BlobId>, StoreError>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use async_trait::async_trait;
+use counterparty_domain::fingerprint::Fingerprint;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -384,6 +385,8 @@ pub struct Envelope {
     url: Option<String>,
     reference: Option<String>,
     roles: BTreeMap<String, String>,
+    fingerprint: Option<Fingerprint>,
+    fingerprints: BTreeMap<String, Fingerprint>,
 }
 
 impl Envelope {
@@ -411,6 +414,15 @@ impl Envelope {
             url: None,
             reference: None,
             roles: BTreeMap::new(),
+            fingerprint: None,
+            fingerprints: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_observed_at(self, observed_at: OffsetDateTime) -> Self {
+        Self {
+            observed_at,
+            ..self
         }
     }
 
@@ -434,6 +446,21 @@ impl Envelope {
         self
     }
 
+    // what the whole finding is known by, so it can be repeated when it is found the same again
+    pub fn with_fingerprint(self, fingerprint: Fingerprint) -> Self {
+        Self {
+            fingerprint: Some(fingerprint),
+            ..self
+        }
+    }
+
+    // a file the slot isn't sent is one posted before with the same fingerprint
+    pub fn with_file_fingerprint(mut self, file: &str, fingerprint: Fingerprint) -> Self {
+        self.fingerprints.insert(file.to_owned(), fingerprint);
+
+        self
+    }
+
     pub fn observed_at(&self) -> OffsetDateTime {
         self.observed_at
     }
@@ -453,6 +480,23 @@ impl Envelope {
     pub fn roles(&self) -> &BTreeMap<String, String> {
         &self.roles
     }
+
+    pub fn fingerprint(&self) -> Option<&Fingerprint> {
+        self.fingerprint.as_ref()
+    }
+
+    pub fn fingerprints(&self) -> &BTreeMap<String, Fingerprint> {
+        &self.fingerprints
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeated {
+    Posted(SlotNumber),
+    // its slot was closed before
+    Closed,
+    // the counterparty posted no finding with the fingerprint
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -535,6 +579,21 @@ pub trait Broker: Send + Sync {
         slot: SlotNumber,
         envelope: &Envelope,
     ) -> Result<(), BrokerError>;
+
+    // the media type of each file the counterparty posted before, of those asked about
+    async fn known(
+        &self,
+        files: &[Fingerprint],
+    ) -> Result<BTreeMap<Fingerprint, String>, BrokerError>;
+
+    // posts the counterparty's newest finding with the fingerprint again, files and all, as seen now
+    async fn repeat(
+        &self,
+        order: OrderId,
+        reservation: ReservationId,
+        fingerprint: &Fingerprint,
+        observed_at: OffsetDateTime,
+    ) -> Result<Repeated, BrokerError>;
 
     async fn findings_since(&self, since: OffsetDateTime) -> Result<Vec<Finding>, BrokerError>;
 

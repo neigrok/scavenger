@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
-
 use broker_domain::client::ClientId;
 use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::{Envelope, FileRole, Slot, SlotError};
+use broker_domain::slot::{Contents, Envelope, Slot, SlotError};
 
 use crate::store::{AsOf, Snapshot, Store, StoreError};
 use crate::write_turn::WriteTurn;
@@ -32,7 +30,7 @@ impl<'a> MarkReady<'a> {
         order_id: OrderId,
         n: SlotNumber,
         envelope: Envelope,
-        roles: &BTreeMap<String, FileRole>,
+        contents: &Contents,
     ) -> Result<AsOf<Slot>, MarkReadyError> {
         let turn = WriteTurn::begin(self.store).await?;
 
@@ -43,8 +41,17 @@ impl<'a> MarkReady<'a> {
             return Err(MarkReadyError::UnknownSlot { order_id, n });
         };
 
+        let known = turn.slot_files().list_known(counterparty, &contents.fingerprints()).await?;
         let posted_seq = turn.events_seq().next();
-        let ready = slot.ready(&order, counterparty, envelope, roles, posted_seq, now)?;
+        let ready = slot.ready(
+            &order,
+            counterparty,
+            envelope,
+            contents,
+            &known,
+            posted_seq,
+            now,
+        )?;
 
         let (ready, batch) = ready.into_parts();
         let events_seq = turn.commit(batch).await?;

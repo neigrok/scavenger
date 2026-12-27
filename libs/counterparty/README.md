@@ -71,6 +71,22 @@ a slot, uploads the parcel's files and makes it ready, once for each name. A loo
   own slot, and another counterparty's thing of the same name, a report say, has a slot of its own;
 - one made, though the broker's answer was lost, is found made.
 
+### Nothing twice
+
+Most of what a look finds was found before. A **fingerprint** (`counterparty_domain::fingerprint`) is a hash of what is seen
+without fetching the thing: an ad's is made of all a list shows of it, a photo's of its address. A look goes from the top
+down and stops where nothing changed:
+
+1. `repeat(name, &fingerprint, now)` delivers the thing as it was delivered before, from what the broker has. Nothing is
+   opened, downloaded or uploaded. `None` means it is new, or something the list shows changed, such as its price.
+2. `known_photos(&urls)` says which photos the broker has. `known.photo(url)` goes into the parcel in place of one
+   fetched, and `Photo::new(…).with_url(url)` is one fetched that will be known next time.
+
+A parcel is given its fingerprint (`with_fingerprint`) only when it is whole and its page agrees with the list, on the
+price at least: orders are matched against what the list shows. Without one, it is read again at the next look. What only
+a page says, such as an edited description, waits until something the list shows changes too. The kind a fingerprint is
+made with has a number: raise it when what the parcel holds changes, so nothing made the old way is repeated.
+
 A slot whose thing is gone by then stays open, and the broker expires it when the order ends.
 
 ## A roll

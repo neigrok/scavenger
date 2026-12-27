@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use broker_actions::repositories::{FindingFilter, Listed, Page, SlotFilter, SlotRepository};
 use broker_actions::store::StoreError;
+use broker_domain::blob::{Fingerprint, Sha256};
 use broker_domain::client::ClientId;
 use broker_domain::event::Seq;
 use broker_domain::order::{OrderId, Reservation, ReservationId, SlotNumber};
@@ -34,6 +35,7 @@ struct SlotRow {
     url: Option<String>,
     #[sqlx(rename = "ref")]
     reference: Option<String>,
+    fingerprint: Option<String>,
     posted_seq: Option<i64>,
     series: Option<Uuid>,
 }
@@ -70,7 +72,8 @@ impl SlotRow {
                 Some(Ok(posted_seq)),
             ) => Some(SlotEnd::Ready {
                 at,
-                envelope: Envelope::new(observed_at, title, self.url, self.reference),
+                envelope: Envelope::new(observed_at, title, self.url, self.reference)
+                    .with_fingerprint(self.fingerprint.map(Sha256::new).map(Fingerprint::new)),
                 posted_seq: Seq::new(posted_seq),
                 series: self.series.map(ScheduleId::new),
             }),
@@ -148,7 +151,7 @@ impl PgSlotRepository {
         let envelope = slot.envelope();
         sqlx::query(
             "UPDATE slots SET state = $3, closed_at = $4, observed_at = $5, title = $6, url = $7, \
-             ref = $8, posted_seq = $9, series = $10 WHERE order_id = $1 AND n = $2",
+             ref = $8, posted_seq = $9, series = $10, fingerprint = $11 WHERE order_id = $1 AND n = $2",
         )
         .bind(slot.order_id().value())
         .bind(slot.n().value() as i64)
@@ -160,12 +163,13 @@ impl PgSlotRepository {
         .bind(envelope.and_then(Envelope::reference))
         .bind(slot.posted_seq().map(|seq| seq.value() as i64))
         .bind(slot.posted_series().map(|series| series.value()))
+        .bind(envelope.and_then(Envelope::fingerprint).map(Fingerprint::as_str))
         .execute(&mut **transaction)
         .await
         .map_err(|error| StoreError::Database(error.into()))?;
         drop(transaction);
 
-        self.files.update_roles(slot.files()).await
+        self.files.update_contents(slot.files()).await
     }
 
     pub async fn expire_open(
@@ -228,7 +232,7 @@ impl PgSlotRepository {
 }
 
 const SLOT_COLUMNS: &str = "SELECT order_id, n, holder, reservation, state, reserved_at, closed_at, \
-     observed_at, title, url, ref, posted_seq, series FROM slots";
+     observed_at, title, url, ref, fingerprint, posted_seq, series FROM slots";
 
 pub(crate) fn findings_query(filter: &FindingFilter, page: Page) -> QueryBuilder<Postgres> {
     let mut query = matching_findings(SLOT_COLUMNS, filter);
@@ -352,5 +356,27 @@ impl SlotRepository for PgSlotRepository {
         let counted = matching_findings("SELECT count(*) FROM slots", filter);
 
         self.listed(listed, counted).await
+    }
+
+    async fn find_known(
+        &self,
+        counterparty: &ClientId,
+        fingerprint: &Fingerprint,
+    ) -> Result<Option<Slot>, StoreError> {
+        let rows: Vec<SlotRow> = {
+            let mut transaction = self.transaction.lock().await?;
+            QueryBuilder::new(SLOT_COLUMNS)
+                .push(" WHERE holder = ")
+                .push_bind(counterparty.as_str().to_string())
+                .push(" AND fingerprint = ")
+                .push_bind(fingerprint.as_str().to_string())
+                .push(" ORDER BY posted_seq DESC LIMIT 1")
+                .build_query_as()
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| StoreError::Database(error.into()))?
+        };
+
+        Ok(self.with_files(rows).await?.pop())
     }
 }

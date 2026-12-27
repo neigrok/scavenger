@@ -96,6 +96,10 @@ slot with:
   What the page lists a car has is a flag for each thing, and a business that sells is named, a person isn't;
 - the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
 
+Its page is opened only when a search shows it for the first time or shows it changed: title, price, address, place, date and particulars. A listing
+shown as before is delivered again from what the broker has, and of one that changed only the photos not sent before are
+fetched ([how](../../libs/counterparty/README.md#nothing-twice)).
+
 Its envelope's title is the listing's title and price, with its period for a rent, its url the listing's page, its reference the
 listing's id. The item reserved is the listing at its price (`dubizzle:<id>:<price>`): a price drop is
 delivered again. The order is owed a listing whose delivery failed, and gets it at the next read, within seconds at

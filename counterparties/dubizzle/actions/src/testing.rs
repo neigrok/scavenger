@@ -44,6 +44,8 @@ pub struct FakeSite {
     pub searched: Mutex<Vec<u32>>,
     pub pages_of_listings: Mutex<BTreeMap<ListingId, ListingPage>>,
     pub a_page_takes: Duration,
+    pub opened: Mutex<u32>,
+    pub fetched: Mutex<Vec<String>>,
 }
 
 impl FakeSite {
@@ -77,6 +79,7 @@ impl Site for FakeSite {
         _section: Section,
         listing: &Listing,
     ) -> Result<Option<ListingPage>, SiteError> {
+        *self.opened.lock().await += 1;
         tokio::time::sleep(self.a_page_takes).await;
 
         Ok(self.pages_of_listings.lock().await.get(listing.id()).cloned())
@@ -89,6 +92,8 @@ impl Site for FakeSite {
                 reason: format!("{url} answered with 404"),
             });
         }
+
+        self.fetched.lock().await.push(url.to_owned());
 
         Ok(Photo::new("image/jpeg", url.as_bytes().to_vec()))
     }

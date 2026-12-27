@@ -1,5 +1,5 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
-use counterparty::taking::courier::{self, Courier, Parcel};
+use counterparty::taking::courier::{self, Courier, Parcel, Photo};
 use futures_util::future::join_all;
 use noon_domain::product::Product;
 use noon_domain::search::Search;
@@ -63,6 +63,14 @@ impl<'a> DeliverProduct<'a> {
             return Ok(Delivered::Held(listed.clone()));
         }
 
+        let fingerprint = listed.fingerprint();
+        if let Some(repeated) = courier.repeat(&listed.item(), &fingerprint, now).await? {
+            return Ok(match repeated {
+                courier::Delivered::Sent(slot) => Delivered::Sent(slot, listed.clone()),
+                courier::Delivered::Held => Delivered::Held(listed.clone()),
+            });
+        }
+
         let Some(page) = self.site.product(listed.sku()).await? else {
             return Ok(Delivered::NotOffered);
         };
@@ -122,19 +130,33 @@ impl<'a> DeliverProduct<'a> {
         let mut parcel =
             Parcel::new(envelope).with_file(record, "record").with_file(offer, OfferSheet::ROLE);
 
-        let urls = page.photos().iter().take(PHOTOS).collect::<Vec<_>>();
-        let photos = join_all(urls.iter().map(|url| self.site.photo(url))).await;
+        let urls = page.photos().iter().take(PHOTOS).map(String::as_str).collect::<Vec<_>>();
+        let known = courier.known_photos(&urls).await?;
+        let photos = join_all(urls.iter().map(async |url| {
+            if let Some(photo) = known.photo(url) {
+                return Ok(photo);
+            }
+
+            let photo = self.site.photo(url).await?;
+
+            Ok::<_, SiteError>(Photo::new(photo.media_type(), photo.bytes().to_vec()).with_url(url))
+        }))
+        .await;
+        let is_whole = photos.iter().all(Result::is_ok);
 
         for (url, photo) in urls.iter().zip(photos) {
             match photo {
-                Ok(photo) => {
-                    parcel = parcel.with_photo(photo.media_type(), photo.bytes().to_vec());
-                }
+                Ok(photo) => parcel = parcel.with_photo(photo),
                 // a product is worth telling without one of its photos
                 Err(error) => {
                     warn!(%error, url, "the photo can't be read, so the product goes without it");
                 }
             }
+        }
+
+        // short of a photo, or priced on its page as the search doesn't show it, it is read again at the next look
+        if is_whole && shown.price() == listed.price() {
+            parcel = parcel.with_fingerprint(fingerprint);
         }
 
         Ok(match courier.deliver(&shown.item(), &parcel).await? {
@@ -149,6 +171,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use counterparty::taking::testing::FakeBroker;
+    use counterparty_domain::fingerprint::Fingerprint;
     use noon_domain::price::Aed;
     use noon_domain::product::{Offer, OfferCode, ProductPage};
     use serde_json::Value;
@@ -209,7 +232,19 @@ mod tests {
             .with_role("offer.json", "offer")
             .with_role("photo-1.jpg", "photo")
             .with_role("photo-2.jpg", "photo")
-            .with_role("photo-3.jpg", "photo");
+            .with_role("photo-3.jpg", "photo")
+            .with_file_fingerprint(
+                "photo-1.jpg",
+                Fingerprint::photo("https://f.nooncdn.com/p/pzsku/1.jpg"),
+            )
+            .with_file_fingerprint(
+                "photo-2.jpg",
+                Fingerprint::photo("https://f.nooncdn.com/p/pzsku/3.jpg"),
+            )
+            .with_file_fingerprint(
+                "photo-3.jpg",
+                Fingerprint::photo("https://f.nooncdn.com/p/pzsku/4.jpg"),
+            );
 
         let shown = Product::new(
             listed.sku().clone(),

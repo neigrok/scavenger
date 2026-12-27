@@ -1,7 +1,9 @@
+use broker_domain::batch::{Batch, Write};
+use broker_domain::blob::{Blob, BlobId, Sha256};
 use broker_domain::client::ClientId;
 use broker_domain::order::{OrderId, SlotNumber};
 use broker_domain::slot::{FileId, FileKey, SlotError, SlotFile};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256 as Hasher};
 use uuid::Uuid;
 
 use crate::files::{ByteSource, ByteSourceError, FileStore, FileStoreError};
@@ -50,9 +52,9 @@ impl<'a> UploadFile<'a> {
         let name = slot.check_upload(&order, counterparty, name, snapshot.now())?;
         drop(snapshot);
 
-        let key = FileKey::new(order_id, n, FileId::new(Uuid::new_v4()));
-        let mut file = self.files.create(key).await?;
-        let mut sha256 = Sha256::new();
+        let sent = BlobId::new(Uuid::new_v4());
+        let mut file = self.files.create(sent).await?;
+        let mut sha256 = Hasher::new();
         let mut size = 0;
         while let Some(chunk) = body.next_chunk().await? {
             sha256.update(&chunk);
@@ -69,19 +71,38 @@ impl<'a> UploadFile<'a> {
             unreachable!("orders and slots are never deleted");
         };
 
+        // bytes the broker has already are kept as they are, and the ones just sent go
         let sha256: String = sha256.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        let uploaded = SlotFile::new(key, name, media_type, size, sha256, now, None);
+        let sha256 = Sha256::new(sha256);
+        let kept = turn.blobs().find(&sha256).await?;
+        let mut batch = Batch::new();
+        let blob = match kept {
+            Some(blob) => blob,
+            None => {
+                let blob = Blob::new(sent, sha256, size);
+                batch.write(Write::NewBlob(blob.clone()));
+
+                blob
+            }
+        };
+
+        let key = FileKey::new(order_id, n, FileId::new(Uuid::new_v4()));
+        let uploaded = SlotFile::new(key, name, media_type, blob.clone(), now, None, None);
         let added = match slot.add_file(&order, counterparty, uploaded.clone(), now) {
             Ok(added) => added,
             Err(refused) => {
                 drop(turn);
-                self.files.delete(key).await?;
+                self.files.delete(sent).await?;
                 return Err(refused.into());
             }
         };
 
-        let (_, batch) = added.into_parts();
+        let (_, adding) = added.into_parts();
+        batch.merge(adding);
         let events_seq = turn.commit(batch).await?;
+        if blob.id() != sent {
+            self.files.delete(sent).await?;
+        }
 
         Ok(AsOf::new(uploaded, events_seq, now))
     }

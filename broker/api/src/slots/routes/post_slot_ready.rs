@@ -17,6 +17,7 @@ pub async fn post_slot_ready(
 ) -> Result<Json<SlotAsOfOut>, ApiError> {
     let sent: EnvelopeIn = body.read()?;
     let envelope = sent.envelope()?;
+    let contents = sent.contents()?;
     let (Some(order_id), Some(n)) = (parsed_order_id(&id), parsed_slot_number(&n)) else {
         return Err(ApiError::new(
             ErrorCode::NotFound,
@@ -24,9 +25,8 @@ pub async fn post_slot_ready(
         ));
     };
 
-    let ready = MarkReady::new(state.store())
-        .run(caller.id(), order_id, n, envelope, &sent.roles())
-        .await?;
+    let ready =
+        MarkReady::new(state.store()).run(caller.id(), order_id, n, envelope, &contents).await?;
 
     Ok(Json(SlotAsOfOut::from(ready)))
 }

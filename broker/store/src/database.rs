@@ -1061,4 +1061,53 @@ mod tests {
             ]
         );
     }
+
+    #[sqlx::test(migrations = false)]
+    async fn files_with_the_same_bytes_share_the_first_ones_blob_once_upgraded(pool: PgPool) {
+        let mut before = Vec::new();
+        let mut blobs = Vec::new();
+        for migration in MIGRATOR.iter() {
+            match migration.version {
+                ..18 => before.push(migration.clone()),
+                _ => blobs.push(migration.clone()),
+            }
+        }
+        for migration in &before {
+            sqlx::raw_sql(migration.sql.clone()).execute(&pool).await.unwrap();
+        }
+
+        // two photos the same, one replaced by another since
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "SET session_replication_role = replica; \
+             INSERT INTO slot_files (file_id, order_id, n, name, folded_name, media_type, size, sha256, \
+             uploaded_at, discarded_at) VALUES \
+             ('{first}', '{order}', 1, 'a.jpg', 'a.jpg', 'image/jpeg', 5, '{same}', '2026-01-01', NULL), \
+             ('{second}', '{order}', 2, 'a.jpg', 'a.jpg', 'image/jpeg', 5, '{same}', '2026-01-02', NULL), \
+             ('{gone}', '{order}', 1, 'b.jpg', 'b.jpg', 'image/jpeg', 7, '{other}', '2026-01-01', '2026-01-02'); \
+             SET session_replication_role = DEFAULT;",
+            first = Uuid::from_u128(1),
+            second = Uuid::from_u128(2),
+            gone = Uuid::from_u128(3),
+            order = Uuid::from_u128(9),
+            same = "a".repeat(64),
+            other = "b".repeat(64),
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        for migration in &blobs {
+            sqlx::raw_sql(migration.sql.clone()).execute(&pool).await.unwrap();
+        }
+
+        let files: Vec<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT file_id, blob_id FROM slot_files ORDER BY n")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let kept: Vec<(Uuid, i64)> =
+            sqlx::query_as("SELECT id, size FROM blobs").fetch_all(&pool).await.unwrap();
+        let first = Uuid::from_u128(1);
+        assert_eq!(files, [(first, first), (Uuid::from_u128(2), first)]);
+        assert_eq!(kept, [(first, 5)]);
+    }
 }

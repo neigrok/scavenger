@@ -233,6 +233,6 @@ mod tests {
             .await;
 
         assert!(looked.is_err());
-        assert_eq!(*site.opened.lock().await, 1);
+        assert_eq!(*site.opened.lock().await, 0);
     }
 }

@@ -1026,6 +1026,7 @@ dependencies = [
 name = "counterparty-domain"
 version = "0.1.0"
 dependencies = [
+ "sha2",
  "thiserror",
  "time",
 ]

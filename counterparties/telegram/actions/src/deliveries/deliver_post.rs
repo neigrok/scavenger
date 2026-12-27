@@ -1,5 +1,5 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
-use counterparty::taking::courier::{self, Courier, Parcel};
+use counterparty::taking::courier::{self, Courier, Parcel, Photo};
 use order_content::offer::{OfferPrice, OfferSheet};
 use telegram_domain::delivery::Delivery;
 
@@ -23,6 +23,15 @@ pub enum Delivered {
     Held,
     // the post was deleted
     Moot,
+}
+
+impl From<courier::Delivered> for Delivered {
+    fn from(delivered: courier::Delivered) -> Self {
+        match delivered {
+            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
+            courier::Delivered::Held => Delivered::Held,
+        }
+    }
 }
 
 // hands a post to an order as it was written: its text, the price it asks, and its album's photos, fetched from Telegram
@@ -70,11 +79,18 @@ impl<'a> DeliverPost<'a> {
             Some(album) => self.posts.album(chat.id(), album).await?,
             None => vec![post.clone()],
         };
-        let numbers = album
+        let shown = album
             .iter()
             .filter(|photo| photo.has_photo() && photo.deleted_at().is_none())
-            .map(|photo| photo.id().number())
             .collect::<Vec<_>>();
+
+        let fingerprint = delivery.fingerprint(post.text(), &shown);
+        let repeated = courier.repeat(delivery.key(), &fingerprint, delivery.observed_at()).await?;
+        if let Some(repeated) = repeated {
+            return Ok(Delivered::from(repeated));
+        }
+
+        let numbers = shown.iter().map(|photo| photo.id().number()).collect::<Vec<_>>();
         let photos = self.telegram.photos(&chat, &numbers).await?;
 
         let message = File::new(
@@ -99,14 +115,17 @@ impl<'a> DeliverPost<'a> {
         let mut parcel =
             Parcel::new(envelope).with_file(message, "message").with_file(offer, OfferSheet::ROLE);
 
+        // short of a photo, the post is fetched again at the next look
+        if photos.len() == shown.len() {
+            parcel = parcel.with_fingerprint(fingerprint);
+        }
         for photo in photos {
-            parcel = parcel.with_photo("image/jpeg", photo.jpeg().to_vec());
+            parcel = parcel.with_photo(Photo::new("image/jpeg", photo.jpeg().to_vec()));
         }
 
-        Ok(match courier.deliver(delivery.key(), &parcel).await? {
-            courier::Delivered::Sent(slot) => Delivered::Sent(slot),
-            courier::Delivered::Held => Delivered::Held,
-        })
+        Ok(Delivered::from(
+            courier.deliver(delivery.key(), &parcel).await?,
+        ))
     }
 }
 

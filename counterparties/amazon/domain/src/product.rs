@@ -1,3 +1,4 @@
+use counterparty_domain::fingerprint::Fingerprint;
 use std::collections::BTreeMap;
 
 use crate::price::Aed;
@@ -51,6 +52,14 @@ impl Product {
 
     pub fn price(&self) -> Aed {
         self.price
+    }
+
+    // all a search shows of it: while this stays the same its page needn't be opened again
+    pub fn fingerprint(&self) -> Fingerprint {
+        Fingerprint::new(
+            "amazon product 1",
+            &[&self.item(), &self.title, &self.price.amount()],
+        )
     }
 
     // a product at one price is one item to deliver: a price drop is delivered again, as another item

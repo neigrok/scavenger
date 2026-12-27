@@ -692,3 +692,144 @@ async fn a_listing_page_becomes_a_finding_once_read_by_everyone_and_never_change
         }])
     );
 }
+
+#[sqlx::test(migrator = "broker_store::MIGRATOR")]
+async fn a_counterparty_sends_only_what_it_never_posted_and_repeats_a_finding_by_its_fingerprint(
+    pool: PgPool,
+) {
+    let broker = TestBroker::new(pool).await;
+    let order = "/orders/a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
+    let ad = "a".repeat(64);
+    let front = "1".repeat(64);
+    let back = "2".repeat(64);
+
+    let camry = json!({
+        "id": "a2b9c3d4-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+        "active_until": "2026-01-01T10:00:00Z",
+        "content": { "want": "Camry" }
+    });
+    for client in ["jane", "joe"] {
+        let profile = json!({ "title": "Cars in Dubai" });
+        broker.send(Method::PUT, "/counterparties/me", client, Some(profile)).await;
+    }
+    broker.send(Method::POST, "/orders", "john", Some(camry)).await;
+    for client in ["jane", "joe"] {
+        let yes = json!({ "answer": "yes" });
+        broker.send(Method::PUT, &format!("{order}/answer"), client, Some(yes)).await;
+    }
+    let reservation = json!({ "id": "00000000-0000-4000-8000-0000000000aa", "count": 2 });
+    let slots = format!("{order}/slots");
+    broker.send(Method::POST, &slots, "jane", Some(reservation)).await;
+
+    // the first finding sends its photo, and the second only one more
+    let front_path = format!("{order}/slots/1/files/photo-1.jpg");
+    let back_path = format!("{order}/slots/2/files/photo-2.jpg");
+    broker
+        .upload(
+            &front_path,
+            "jane",
+            Some("image/jpeg"),
+            Body::from("the front"),
+        )
+        .await;
+    let first = json!({
+        "observed_at": "2026-01-01T09:00:00Z",
+        "title": "Toyota Camry 2020, 52,000 AED",
+        "ref": "123",
+        "roles": { "photo-1.jpg": "photo" },
+        "fingerprint": ad,
+        "fingerprints": { "photo-1.jpg": front }
+    });
+    broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots/1/ready"),
+            "jane",
+            Some(first),
+        )
+        .await;
+
+    let asked = json!({ "fingerprints": [front, back] });
+    let known = broker.send(Method::POST, "/files/known", "jane", Some(asked.clone())).await;
+    let known_to_another = broker.send(Method::POST, "/files/known", "joe", Some(asked)).await;
+
+    broker
+        .upload(
+            &back_path,
+            "jane",
+            Some("image/jpeg"),
+            Body::from("the back"),
+        )
+        .await;
+    let second = json!({
+        "observed_at": "2026-01-01T09:00:00Z",
+        "title": "Toyota Camry 2020, 50,000 AED",
+        "ref": "123",
+        "roles": { "photo-1.jpg": "photo", "photo-2.jpg": "photo" },
+        "fingerprints": { "photo-1.jpg": front, "photo-2.jpg": back }
+    });
+    let cheaper = broker
+        .send(
+            Method::POST,
+            &format!("{order}/slots/2/ready"),
+            "jane",
+            Some(second),
+        )
+        .await;
+
+    // the third is the first again, and says so twice
+    let repeat = json!({
+        "id": "00000000-0000-4000-8000-0000000000bb",
+        "fingerprint": ad,
+        "observed_at": "2026-01-01T09:30:00Z"
+    });
+    let findings = format!("{order}/findings");
+    let repeated = broker.send(Method::POST, &findings, "jane", Some(repeat.clone())).await;
+    let again = broker.send(Method::POST, &findings, "jane", Some(repeat.clone())).await;
+    let by_another = broker.send(Method::POST, &findings, "joe", Some(repeat)).await;
+    let (_, _, copied) =
+        broker.download(&format!("{order}/slots/3/files/photo-1.jpg"), "john").await;
+
+    let names = |slot: &Value| {
+        let files = slot["slot"]["files"].as_array().unwrap().iter();
+        let files = files.map(|file| (file["name"].clone(), file["role"].clone()));
+
+        files.collect::<Vec<_>>()
+    };
+    let photo = |name: &str| (json!(name), json!("photo"));
+    assert_eq!(
+        known.1["known"],
+        json!([{ "fingerprint": front, "media_type": "image/jpeg", "size": 9 }])
+    );
+    assert_eq!(known_to_another.1["known"], json!([]));
+    assert_eq!(
+        (cheaper.0, names(&cheaper.1)),
+        (
+            StatusCode::OK,
+            vec![photo("photo-2.jpg"), photo("photo-1.jpg")]
+        )
+    );
+    assert_eq!(
+        (repeated.0, names(&repeated.1)),
+        (StatusCode::CREATED, vec![photo("photo-1.jpg")])
+    );
+    assert_eq!(
+        repeated.1["slot"]["envelope"],
+        json!({
+            "observed_at": "2026-01-01T09:30:00.000Z",
+            "title": "Toyota Camry 2020, 52,000 AED",
+            "url": null,
+            "ref": "123"
+        })
+    );
+    assert_eq!(copied, "the front");
+    assert_eq!(
+        (again.0, &again.1["error"]),
+        (StatusCode::CONFLICT, &json!("slot_ready"))
+    );
+    assert_eq!(
+        (by_another.0, &by_another.1["error"]),
+        (StatusCode::NOT_FOUND, &json!("fingerprint_unknown"))
+    );
+    assert_eq!(broker.stored_blobs(), 2);
+}

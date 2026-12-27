@@ -1,5 +1,6 @@
 use time::OffsetDateTime;
 
+use crate::blob::{Blob, BlobId};
 use crate::counterparty::Counterparty;
 use crate::event::Event;
 use crate::order::{Offer, Order, OrderId, Reservation};
@@ -20,12 +21,13 @@ pub enum Write {
         at: OffsetDateTime,
     },
     ChangedSlot(Slot),
+    NewBlob(Blob),
     NewSlotFile(SlotFile),
     DiscardedFile {
         key: FileKey,
         at: OffsetDateTime,
     },
-    DeletedFile(FileKey),
+    DeletedBlob(BlobId),
     NewSchedule(Schedule),
     ChangedSchedule(Schedule),
 }

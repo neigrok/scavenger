@@ -25,6 +25,7 @@ impl From<SlotError> for ApiError {
             | SlotError::Full { .. }
             | SlotError::NoFiles { .. }
             | SlotError::RoleForMissingFile { .. }
+            | SlotError::UnknownFile { .. }
             | SlotError::RoleTwice { .. }
             | SlotError::Envelope(_) => ApiError::new(ErrorCode::Invalid, message),
         }

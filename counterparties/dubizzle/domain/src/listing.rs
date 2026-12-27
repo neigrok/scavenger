@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use counterparty_domain::fingerprint::Fingerprint;
 use time::{Date, Month, OffsetDateTime};
+
+use crate::search::Section;
 
 // Dubizzle's own id for a listing, as its pages show it
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -169,6 +172,28 @@ impl Listing {
 
     pub fn particulars(&self) -> &[String] {
         &self.particulars
+    }
+
+    // all a search shows of it: while this stays the same its page needn't be opened again. What only the page says, such
+    // as its description, may change unseen until something here does
+    pub fn fingerprint(&self, section: Section) -> Fingerprint {
+        let price = self.price.map(|price| price.value().to_string()).unwrap_or_default();
+        let posted_at = self.posted_at.map(|at| at.unix_timestamp().to_string());
+        let particulars = self.particulars.join("\n");
+
+        Fingerprint::new(
+            "dubizzle listing 1",
+            &[
+                section.name(),
+                self.id.as_str(),
+                &self.title,
+                &price,
+                &self.url,
+                self.location().unwrap_or_default(),
+                &posted_at.unwrap_or_default(),
+                &particulars,
+            ],
+        )
     }
 
     // a listing at one price is one item to deliver: a price drop is delivered again, as another item

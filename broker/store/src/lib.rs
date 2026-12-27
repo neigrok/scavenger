@@ -1,3 +1,4 @@
+mod blob_repository;
 mod counterparty_repository;
 mod database;
 mod event_log;

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::Router;
 use broker_actions::files::FileStore;
-use broker_actions::slots::delete_stray_files::DeleteStrayFiles;
+use broker_actions::slots::delete_stray_blobs::DeleteStrayBlobs;
 use broker_api::{ApiState, Clients, router};
 use broker_store::Database;
 use tokio::net::TcpListener;
@@ -48,7 +48,7 @@ impl Broker {
     }
 
     pub async fn serve(self, address: SocketAddr) -> Result<(), StartupError> {
-        let stray = DeleteStrayFiles::new(&*self.database, &*self.files).run().await?;
+        let stray = DeleteStrayBlobs::new(&*self.database, &*self.files).run().await?;
         if !stray.is_empty() {
             tracing::info!(
                 count = stray.len(),

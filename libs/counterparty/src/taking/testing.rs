@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use async_trait::async_trait;
 use counterparty_domain::answer::Answer;
+use counterparty_domain::fingerprint::Fingerprint;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio::sync::Mutex;
@@ -9,8 +10,8 @@ use uuid::Uuid;
 
 use crate::taking::answers::{Answers, AnswersError};
 use crate::taking::broker::{
-    Broker, BrokerError, Envelope, Feed, File, Finding, Order, OrderId, Registered, ReservationId,
-    Seq, Serving, Slot, SlotNumber, SlotState, Verdict, Wanted,
+    Broker, BrokerError, Envelope, Feed, File, Finding, Order, OrderId, Registered, Repeated,
+    ReservationId, Seq, Serving, Slot, SlotNumber, SlotState, Verdict, Wanted,
 };
 use crate::taking::judge::{Judge, JudgeError};
 
@@ -182,6 +183,65 @@ impl Broker for FakeBroker {
         }
 
         Ok(())
+    }
+
+    async fn known(
+        &self,
+        files: &[Fingerprint],
+    ) -> Result<BTreeMap<Fingerprint, String>, BrokerError> {
+        self.refused().await?;
+
+        let readies = self.readies.lock().await;
+        let uploads = self.uploads.lock().await;
+        let mut known = BTreeMap::new();
+
+        for (order, slot, envelope) in readies.iter() {
+            for (name, fingerprint) in envelope.fingerprints() {
+                let uploaded = uploads
+                    .iter()
+                    .find(|(to, at, file)| to == order && at == slot && file.name() == name);
+
+                if let Some((_, _, file)) = uploaded
+                    && files.contains(fingerprint)
+                {
+                    known.insert(fingerprint.clone(), file.media_type().to_owned());
+                }
+            }
+        }
+
+        Ok(known)
+    }
+
+    async fn repeat(
+        &self,
+        order: OrderId,
+        reservation: ReservationId,
+        fingerprint: &Fingerprint,
+        observed_at: OffsetDateTime,
+    ) -> Result<Repeated, BrokerError> {
+        self.refused().await?;
+
+        let earlier = {
+            let readies = self.readies.lock().await;
+            let same = |envelope: &Envelope| envelope.fingerprint() == Some(fingerprint);
+
+            readies.iter().rev().map(|(_, _, envelope)| envelope).find(|given| same(given)).cloned()
+        };
+        let Some(earlier) = earlier else {
+            return Ok(Repeated::Unknown);
+        };
+
+        let slot = self.reserve(order, reservation).await?;
+        let is_closed = self.slots.lock().await.iter().any(|(held, kept)| {
+            *held == order && kept.number() == slot && kept.state().is_closed()
+        });
+        if is_closed {
+            return Ok(Repeated::Closed);
+        }
+
+        self.ready(order, slot, &earlier.with_observed_at(observed_at)).await?;
+
+        Ok(Repeated::Posted(slot))
     }
 
     async fn findings_since(&self, since: OffsetDateTime) -> Result<Vec<Finding>, BrokerError> {

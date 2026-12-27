@@ -80,6 +80,10 @@ impl TestBroker {
         *self.clock.0.lock().unwrap() = now;
     }
 
+    pub fn stored_blobs(&self) -> usize {
+        std::fs::read_dir(self.files.path().join("blobs")).unwrap().count()
+    }
+
     pub async fn run_due_schedules(&self) {
         RunDueSchedules::new(&*self.database).run().await.unwrap();
     }

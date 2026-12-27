@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::iter;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use counterparty_domain::fingerprint::Fingerprint;
 use reqwest::{Client, Method};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -11,11 +13,11 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::taking::broker::{
     Broker, BrokerError, Envelope, Event, Feed, File, Finding, Order, OrderId, Registered,
-    ReservationId, Seq, Serving, Slot, SlotNumber, Verdict,
+    Repeated, ReservationId, Seq, Serving, Slot, SlotNumber, Verdict,
 };
 use crate::taking::wire::{
-    CounterpartyIn, EndedIn, ErrorIn, EventsIn, FindingIn, NumbersIn, OrderReadIn, PageIn,
-    PublishedIn, ServingIn, SlotIn,
+    CounterpartyIn, EndedIn, ErrorIn, EventsIn, FindingIn, KnownFilesIn, NumbersIn, OrderReadIn,
+    PageIn, PublishedIn, RepeatedIn, ServingIn, SlotIn,
 };
 
 const PAGE: u64 = 500;
@@ -313,6 +315,12 @@ impl Broker for Api {
             "url": envelope.url(),
             "ref": envelope.reference(),
             "roles": envelope.roles(),
+            "fingerprint": envelope.fingerprint().map(Fingerprint::as_str),
+            "fingerprints": envelope
+                .fingerprints()
+                .iter()
+                .map(|(file, fingerprint)| (file.as_str(), fingerprint.as_str()))
+                .collect::<BTreeMap<_, _>>(),
         });
 
         self.call::<Value>(Method::POST, &path, Body::Json(body))
@@ -320,6 +328,64 @@ impl Broker for Api {
             .map_err(|error| error.about(order, Some(slot)))?;
 
         Ok(())
+    }
+
+    async fn known(
+        &self,
+        files: &[Fingerprint],
+    ) -> Result<BTreeMap<Fingerprint, String>, BrokerError> {
+        let asked = files.iter().map(Fingerprint::as_str).collect::<Vec<_>>();
+        let body = json!({ "fingerprints": asked });
+
+        let read: KnownFilesIn = self.call(Method::POST, "/files/known", Body::Json(body)).await?;
+
+        let known = files.iter().filter_map(|asked| {
+            let file = read.known.iter().find(|file| file.fingerprint == asked.as_str())?;
+
+            Some((asked.clone(), file.media_type.clone()))
+        });
+
+        Ok(known.collect())
+    }
+
+    async fn repeat(
+        &self,
+        order: OrderId,
+        reservation: ReservationId,
+        fingerprint: &Fingerprint,
+        observed_at: OffsetDateTime,
+    ) -> Result<Repeated, BrokerError> {
+        let path = format!("/orders/{order}/findings");
+        let observed_at =
+            observed_at.format(&Rfc3339).map_err(|error| BrokerError::Unreadable {
+                call: format!("POST {path}"),
+                reason: format!("the time it was seen: {error}"),
+            })?;
+        let body = json!({
+            "id": reservation,
+            "fingerprint": fingerprint.as_str(),
+            "observed_at": observed_at,
+        });
+
+        let error = match self.call::<RepeatedIn>(Method::POST, &path, Body::Json(body)).await {
+            Ok(repeated) => return Ok(Repeated::Posted(repeated.slot.n)),
+            Err(error) => error,
+        };
+        let code = match &error {
+            BrokerError::Refused { code, .. } => code.as_str(),
+            BrokerError::Unreachable { .. }
+            | BrokerError::Unreadable { .. }
+            | BrokerError::CursorUnknown { .. }
+            | BrokerError::NotActive { .. }
+            | BrokerError::SlotClosed { .. }
+            | BrokerError::AnswerFinal { .. } => return Err(error),
+        };
+
+        match code {
+            "fingerprint_unknown" => Ok(Repeated::Unknown),
+            "slot_ready" | "slot_released" | "slot_expired" => Ok(Repeated::Closed),
+            _ => Err(error.about(order, None)),
+        }
     }
 
     async fn findings_since(&self, since: OffsetDateTime) -> Result<Vec<Finding>, BrokerError> {

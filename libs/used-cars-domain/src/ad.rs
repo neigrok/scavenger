@@ -1,6 +1,9 @@
 use std::fmt;
 
+use counterparty_domain::fingerprint::Fingerprint;
+
 use crate::catalogue::{BodySlug, CitySlug, MakeSlug, ModelSlug};
+use crate::market::Market;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ListingId(String);
@@ -184,6 +187,30 @@ impl Ad {
 
     pub fn city(&self) -> Option<&CitySlug> {
         self.city.as_ref()
+    }
+
+    // all a list shows of it: while this stays the same its page needn't be opened again
+    pub fn fingerprint(&self, market: Market) -> Fingerprint {
+        let km = self.km.value().to_string();
+        let price = self.price.amount().to_string();
+        let year = self.year().value().to_string();
+
+        Fingerprint::new(
+            "used car 1",
+            &[
+                &market.key(),
+                self.listing.as_str(),
+                &self.url,
+                self.city().map(CitySlug::as_str).unwrap_or_default(),
+                self.make().as_str(),
+                self.model().as_str(),
+                &year,
+                self.transmission().map(|gear| gear.named()).unwrap_or_default(),
+                self.body().map(BodySlug::as_str).unwrap_or_default(),
+                &km,
+                &price,
+            ],
+        )
     }
 
     pub fn car(&self) -> &Car {

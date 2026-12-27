@@ -1,3 +1,4 @@
+use counterparty_domain::fingerprint::Fingerprint;
 use std::collections::BTreeMap;
 
 use crate::price::Aed;
@@ -81,6 +82,14 @@ impl Product {
         format!(
             "https://www.noon.com/uae-en/{slug}/{}/p/",
             self.sku.as_str()
+        )
+    }
+
+    // all a search shows of it: while this stays the same its page needn't be opened again
+    pub fn fingerprint(&self) -> Fingerprint {
+        Fingerprint::new(
+            "noon product 1",
+            &[&self.item(), &self.title, &self.price.amount(), &self.url()],
         )
     }
 

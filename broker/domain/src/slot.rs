@@ -5,6 +5,7 @@ use unicode_normalization::is_nfc;
 use uuid::Uuid;
 
 use crate::batch::{Batch, Outcome, Write};
+use crate::blob::{Blob, Fingerprint, Sha256};
 use crate::client::ClientId;
 use crate::event::{Event, Seq};
 use crate::order::{Order, OrderId, OrderState, ReservationId, SlotNumber};
@@ -112,10 +113,10 @@ pub struct SlotFile {
     key: FileKey,
     name: FileName,
     media_type: String,
-    size: u64,
-    sha256: String,
+    blob: Blob,
     uploaded_at: OffsetDateTime,
     role: Option<FileRole>,
+    fingerprint: Option<Fingerprint>,
 }
 
 impl SlotFile {
@@ -123,19 +124,32 @@ impl SlotFile {
         key: FileKey,
         name: FileName,
         media_type: String,
-        size: u64,
-        sha256: String,
+        blob: Blob,
         uploaded_at: OffsetDateTime,
         role: Option<FileRole>,
+        fingerprint: Option<Fingerprint>,
     ) -> Self {
         Self {
             key,
             name,
             media_type,
-            size,
-            sha256,
+            blob,
             uploaded_at,
             role,
+            fingerprint,
+        }
+    }
+
+    // the same bytes in another slot. Its id comes from the reservation, so a slot is filled the same way every time
+    fn copied(&self, slot: &Slot, name: FileName, at: OffsetDateTime) -> Self {
+        let named = format!("{}/{}", slot.n.value(), name.as_str());
+        let id = Uuid::new_v5(&slot.reservation.value(), named.as_bytes());
+
+        Self {
+            key: FileKey::new(slot.order_id, slot.n, FileId::new(id)),
+            name,
+            uploaded_at: at,
+            ..self.clone()
         }
     }
 
@@ -151,12 +165,16 @@ impl SlotFile {
         &self.media_type
     }
 
-    pub fn size(&self) -> u64 {
-        self.size
+    pub fn blob(&self) -> &Blob {
+        &self.blob
     }
 
-    pub fn sha256(&self) -> &str {
-        &self.sha256
+    pub fn size(&self) -> u64 {
+        self.blob.size()
+    }
+
+    pub fn sha256(&self) -> &Sha256 {
+        self.blob.sha256()
     }
 
     pub fn uploaded_at(&self) -> OffsetDateTime {
@@ -165,6 +183,33 @@ impl SlotFile {
 
     pub fn role(&self) -> Option<&FileRole> {
         self.role.as_ref()
+    }
+
+    pub fn fingerprint(&self) -> Option<&Fingerprint> {
+        self.fingerprint.as_ref()
+    }
+}
+
+// what a finding's files are, each by its name: what it is for, and what its counterparty knows it by
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    roles: BTreeMap<String, FileRole>,
+    fingerprints: BTreeMap<String, Fingerprint>,
+}
+
+impl Contents {
+    pub fn new(
+        roles: BTreeMap<String, FileRole>,
+        fingerprints: BTreeMap<String, Fingerprint>,
+    ) -> Self {
+        Self {
+            roles,
+            fingerprints,
+        }
+    }
+
+    pub fn fingerprints(&self) -> Vec<Fingerprint> {
+        self.fingerprints.values().cloned().collect()
     }
 }
 
@@ -232,6 +277,7 @@ pub struct Envelope {
     title: String,
     url: Option<String>,
     reference: Option<String>,
+    fingerprint: Option<Fingerprint>,
 }
 
 impl Envelope {
@@ -246,6 +292,14 @@ impl Envelope {
             title,
             url,
             reference,
+            fingerprint: None,
+        }
+    }
+
+    pub fn with_fingerprint(self, fingerprint: Option<Fingerprint>) -> Self {
+        Self {
+            fingerprint,
+            ..self
         }
     }
 
@@ -263,6 +317,11 @@ impl Envelope {
 
     pub fn reference(&self) -> Option<&str> {
         self.reference.as_deref()
+    }
+
+    // what its counterparty knows the whole finding by
+    pub fn fingerprint(&self) -> Option<&Fingerprint> {
+        self.fingerprint.as_ref()
     }
 
     fn check(&self) -> Result<(), EnvelopeError> {
@@ -542,43 +601,102 @@ impl Slot {
         Ok(Outcome::new(released, batch))
     }
 
+    // a file it names by a fingerprint and doesn't hold is one its counterparty posted before: `known` has it
+    #[allow(clippy::too_many_arguments)]
     pub fn ready(
         self,
         order: &Order,
         by: &ClientId,
         envelope: Envelope,
-        roles: &BTreeMap<String, FileRole>,
+        contents: &Contents,
+        known: &[SlotFile],
         posted_seq: Seq,
         now: OffsetDateTime,
     ) -> Result<Outcome<Slot>, SlotError> {
         if &self.holder == by && self.envelope() == Some(&envelope) {
-            let same_roles = self.files_with_roles(roles).is_ok_and(|files| files == self.files);
-            if same_roles {
+            let same_files = self.described_files(contents).is_ok_and(|files| files == self.files);
+            if same_files {
                 return Ok(Outcome::new(self, Batch::new()));
             }
         }
         self.check_writable(order, by, now)?;
         envelope.check()?;
 
-        if self.files.is_empty() {
+        let (filled, mut batch) = self.with_known_files(order, contents, known, now)?.into_parts();
+        if filled.files.is_empty() {
             return Err(SlotError::NoFiles {
-                order_id: self.order_id,
-                n: self.n,
+                order_id: filled.order_id,
+                n: filled.n,
             });
         }
-        let files = self.files_with_roles(roles)?;
+        let files = filled.described_files(contents)?;
 
-        let end = SlotEnd::Ready {
-            at: now,
-            envelope,
-            posted_seq,
-            series: order.series(),
+        let ready = Slot { files, ..filled };
+        let (ready, posted) = ready.posted(order, envelope, posted_seq, now).into_parts();
+        batch.merge(posted);
+
+        Ok(Outcome::new(ready, batch))
+    }
+
+    // the finding `earlier` seen again as it was: the same files, none of them sent
+    pub fn repeat(
+        self,
+        order: &Order,
+        by: &ClientId,
+        earlier: &Slot,
+        observed_at: OffsetDateTime,
+        posted_seq: Seq,
+        now: OffsetDateTime,
+    ) -> Result<Outcome<Slot>, SlotError> {
+        self.check_writable(order, by, now)?;
+        let Some(envelope) = earlier.envelope() else {
+            unreachable!("only a finding is repeated");
         };
+
+        // a delivery cut off halfway may have left files here
+        let mut batch = Batch::new();
+        for left in &self.files {
+            batch.write(Write::DiscardedFile {
+                key: left.key,
+                at: now,
+            });
+        }
+
+        let mut files = Vec::new();
+        for file in &earlier.files {
+            let file = file.copied(&self, file.name.clone(), now);
+            batch.write(Write::NewSlotFile(file.clone()));
+            files.push(file);
+        }
+
+        let envelope = Envelope {
+            observed_at,
+            ..envelope.clone()
+        };
+        let filled = Slot { files, ..self };
+        let (ready, posted) = filled.posted(order, envelope, posted_seq, now).into_parts();
+        batch.merge(posted);
+
+        Ok(Outcome::new(ready, batch))
+    }
+
+    fn posted(
+        self,
+        order: &Order,
+        envelope: Envelope,
+        posted_seq: Seq,
+        now: OffsetDateTime,
+    ) -> Outcome<Slot> {
         let ready = Slot {
-            end: Some(end),
-            files,
+            end: Some(SlotEnd::Ready {
+                at: now,
+                envelope,
+                posted_seq,
+                series: order.series(),
+            }),
             ..self
         };
+
         let mut batch = Batch::new();
         batch.write(Write::ChangedSlot(ready.clone()));
         batch.record(Event::FindingPosted {
@@ -586,7 +704,39 @@ impl Slot {
             owner: order.owner().clone(),
         });
 
-        Ok(Outcome::new(ready, batch))
+        Outcome::new(ready, batch)
+    }
+
+    fn with_known_files(
+        self,
+        order: &Order,
+        contents: &Contents,
+        known: &[SlotFile],
+        now: OffsetDateTime,
+    ) -> Result<Outcome<Slot>, SlotError> {
+        let mut batch = Batch::new();
+        let mut filled = self;
+
+        for (name, fingerprint) in &contents.fingerprints {
+            let folded = name.to_lowercase();
+            if filled.files.iter().any(|file| file.name.folded() == folded) {
+                continue;
+            }
+
+            let Some(known) =
+                known.iter().find(|file| file.fingerprint.as_ref() == Some(fingerprint))
+            else {
+                return Err(SlotError::UnknownFile { name: name.clone() });
+            };
+            let copied = known.copied(&filled, FileName::parse(name)?, now);
+
+            let holder = filled.holder.clone();
+            let (added, adding) = filled.add_file(order, &holder, copied, now)?.into_parts();
+            filled = added;
+            batch.merge(adding);
+        }
+
+        Ok(Outcome::new(filled, batch))
     }
 
     pub fn served_file(
@@ -633,16 +783,14 @@ impl Slot {
         }
     }
 
-    fn files_with_roles(
-        &self,
-        roles: &BTreeMap<String, FileRole>,
-    ) -> Result<Vec<SlotFile>, SlotError> {
+    fn described_files(&self, contents: &Contents) -> Result<Vec<SlotFile>, SlotError> {
         let mut files = self.files.clone();
         for file in &mut files {
             file.role = None;
+            file.fingerprint = None;
         }
 
-        for (name, role) in roles {
+        for (name, role) in &contents.roles {
             let folded = name.to_lowercase();
             let Some(file) = files.iter_mut().find(|file| file.name.folded() == folded) else {
                 return Err(SlotError::RoleForMissingFile { name: name.clone() });
@@ -654,6 +802,15 @@ impl Slot {
             }
 
             file.role = Some(role.clone());
+        }
+
+        for (name, fingerprint) in &contents.fingerprints {
+            let folded = name.to_lowercase();
+            let Some(file) = files.iter_mut().find(|file| file.name.folded() == folded) else {
+                return Err(SlotError::UnknownFile { name: name.clone() });
+            };
+
+            file.fingerprint = Some(fingerprint.clone());
         }
 
         Ok(files)
@@ -728,6 +885,10 @@ pub enum SlotError {
     NoFiles { order_id: OrderId, n: SlotNumber },
     #[error("roles name {name:?}, which isn't a file of the slot")]
     RoleForMissingFile { name: String },
+    #[error(
+        "the slot has no file {name:?}, and nothing the counterparty posted before has its fingerprint"
+    )]
+    UnknownFile { name: String },
     #[error("roles name the file {name:?} twice, ignoring case")]
     RoleTwice { name: String },
     #[error(transparent)]
@@ -773,10 +934,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        Envelope, EnvelopeError, FileId, FileKey, FileName, FileNameError, FileRole, Slot, SlotEnd,
-        SlotError, SlotFile, SlotState,
+        Contents, Envelope, EnvelopeError, FileId, FileKey, FileName, FileNameError, FileRole,
+        Slot, SlotEnd, SlotError, SlotFile, SlotState,
     };
     use crate::batch::{Batch, Write};
+    use crate::blob::{Blob, BlobId, Fingerprint, Sha256};
     use crate::client::ClientId;
     use crate::event::{Event, Seq};
     use crate::order::{
@@ -815,9 +977,13 @@ mod tests {
             key,
             FileName::new(name.to_string()),
             "image/jpeg".to_string(),
-            100,
-            "0".repeat(64),
+            Blob::new(
+                BlobId::new(Uuid::from_u128(id)),
+                Sha256::new("0".repeat(64)),
+                100,
+            ),
             at,
+            None,
             None,
         )
     }
@@ -1113,11 +1279,12 @@ mod tests {
         };
         let photo = file(10, "photo.jpg", quarter_past);
         let page = file(11, "page.html", quarter_past);
-        let roles = |pairs: &[(&str, &str)]| -> BTreeMap<String, FileRole> {
-            pairs
-                .iter()
-                .map(|(name, role)| (name.to_string(), FileRole::new(role.to_string())))
-                .collect()
+        let roles = |pairs: &[(&str, &str)]| {
+            let roles = pairs.iter();
+            let roles =
+                roles.map(|(name, role)| (name.to_string(), FileRole::new(role.to_string())));
+
+            Contents::new(roles.collect(), BTreeMap::new())
         };
         let page_and_photo = roles(&[("PAGE.HTML", "page"), ("photo.jpg", "photo")]);
 
@@ -1127,6 +1294,7 @@ mod tests {
                 &jane,
                 camry_envelope(),
                 &page_and_photo,
+                &[],
                 Seq::new(9),
                 half_past,
             )
@@ -1139,6 +1307,7 @@ mod tests {
                 &jane,
                 camry_envelope(),
                 &page_and_photo,
+                &[],
                 Seq::new(12),
                 eleven,
             )
@@ -1187,10 +1356,9 @@ mod tests {
         );
         let long_title = Envelope::new(datetime!(2026-01-01 9:20 UTC), "a".repeat(301), None, None);
         let open = slot(vec![photo.clone(), page.clone()]);
-        let ready_now =
-            |slot: Slot, envelope: Envelope, roles: &BTreeMap<String, FileRole>, now| {
-                slot.ready(&order, &jane, envelope, roles, Seq::new(9), now).err()
-            };
+        let ready_now = |slot: Slot, envelope: Envelope, roles: &Contents, now| {
+            slot.ready(&order, &jane, envelope, roles, &[], Seq::new(9), now).err()
+        };
         let refusals = [
             ready_now(ready.clone(), cheaper, &page_and_photo, half_past),
             ready_now(ready, camry_envelope(), &roles(&[]), half_past),
@@ -1231,6 +1399,127 @@ mod tests {
                     name: "photo.jpg".to_string()
                 }),
             ]
+        );
+    }
+
+    #[test]
+    fn a_finding_takes_the_files_its_counterparty_posted_before_by_their_fingerprints() {
+        let quarter_past = datetime!(2026-01-01 9:15 UTC);
+        let half_past = datetime!(2026-01-01 9:30 UTC);
+        let jane = client("jane");
+        let order = camry_order();
+        let slot = |n: u64, files: Vec<SlotFile>| {
+            Slot::new(
+                OrderId::new(Uuid::from_u128(1)),
+                SlotNumber::new(n),
+                jane.clone(),
+                ReservationId::new(Uuid::from_u128(u128::from(n))),
+                datetime!(2026-01-01 9:10 UTC),
+                None,
+                files,
+            )
+        };
+        let print = |digit: &str| Fingerprint::parse(&digit.repeat(64)).unwrap();
+        let contents = |files: &[(&str, &str)]| {
+            let roles = files.iter().map(|(name, _)| {
+                let role = FileRole::new("photo".to_string());
+
+                (name.to_string(), role)
+            });
+            let prints = files.iter().map(|(name, digit)| (name.to_string(), print(digit)));
+
+            Contents::new(roles.collect(), prints.collect())
+        };
+        let ad = camry_envelope().with_fingerprint(Some(print("a")));
+
+        let front = slot(1, vec![file(10, "front.jpg", quarter_past)]);
+        let (first, _) = front
+            .ready(
+                &order,
+                &jane,
+                ad.clone(),
+                &contents(&[("front.jpg", "1")]),
+                &[],
+                Seq::new(9),
+                quarter_past,
+            )
+            .unwrap()
+            .into_parts();
+
+        // the second look brings one photo more, and sends that one alone
+        let back = slot(2, vec![file(11, "2.jpg", half_past)]);
+        let both = contents(&[("1.jpg", "1"), ("2.jpg", "2")]);
+        let (second, batch) = back
+            .clone()
+            .ready(
+                &order,
+                &jane,
+                camry_envelope(),
+                &both,
+                first.files(),
+                Seq::new(12),
+                half_past,
+            )
+            .unwrap()
+            .into_parts();
+        let refused = back
+            .ready(
+                &order,
+                &jane,
+                camry_envelope(),
+                &both,
+                &[],
+                Seq::new(12),
+                half_past,
+            )
+            .unwrap_err();
+
+        // the third finds the ad as it was at first
+        let (third, _) = slot(3, vec![])
+            .repeat(&order, &jane, &first, half_past, Seq::new(15), half_past)
+            .unwrap()
+            .into_parts();
+
+        let kept = |slot: &Slot| {
+            let files = slot.files().iter();
+            let files = files.map(|file| {
+                let blob = file.blob().id().value().as_u128();
+
+                (
+                    file.name().as_str().to_string(),
+                    blob,
+                    file.fingerprint().cloned(),
+                )
+            });
+
+            files.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kept(&second),
+            [
+                ("2.jpg".to_string(), 11, Some(print("2"))),
+                ("1.jpg".to_string(), 10, Some(print("1"))),
+            ]
+        );
+        assert_eq!(batch.writes().len(), 2);
+        assert_eq!(
+            refused,
+            SlotError::UnknownFile {
+                name: "1.jpg".to_string()
+            }
+        );
+        assert_eq!(
+            kept(&third),
+            [("front.jpg".to_string(), 10, Some(print("1")))]
+        );
+        assert_eq!(third.files()[0].role(), first.files()[0].role());
+        assert_ne!(third.files()[0].key(), first.files()[0].key());
+        assert_eq!(
+            third.envelope(),
+            Some(&Envelope {
+                observed_at: half_past,
+                ..ad
+            })
         );
     }
 

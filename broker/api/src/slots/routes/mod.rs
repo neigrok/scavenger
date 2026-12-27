@@ -2,6 +2,7 @@ mod delete_slot_file;
 mod get_order_slots;
 mod get_slot;
 mod get_slot_file;
+mod post_known_files;
 mod post_order_slots;
 mod post_slot_ready;
 mod post_slot_release;
@@ -33,4 +34,5 @@ pub fn routes() -> Router<ApiState> {
                 .put(put_slot_file::put_slot_file)
                 .delete(delete_slot_file::delete_slot_file),
         )
+        .route("/files/known", post(post_known_files::post_known_files))
 }

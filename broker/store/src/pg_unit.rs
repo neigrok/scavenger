@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use broker_actions::repositories::{
-    CounterpartyRepository, EventRepository, OrderRepository, ReservationRepository,
-    ScheduleRepository, SlotFileRepository, SlotRepository,
+    BlobRepository, CounterpartyRepository, EventRepository, OrderRepository,
+    ReservationRepository, ScheduleRepository, SlotFileRepository, SlotRepository,
 };
 use broker_actions::store::{Clock, EventEncoder, Snapshot, StoreError, UnitOfWork};
 use broker_domain::batch::{Batch, Write};
@@ -11,6 +11,7 @@ use broker_domain::event::{Event, LogId, Seq};
 use time::OffsetDateTime;
 use tokio::sync::OwnedSemaphorePermit;
 
+use crate::blob_repository::PgBlobRepository;
 use crate::counterparty_repository::PgCounterpartyRepository;
 use crate::event_log::{LogEnd, PgEventLog};
 use crate::event_repository::PgEventRepository;
@@ -42,6 +43,7 @@ struct PgRepositories {
     reservations: PgReservationRepository,
     slots: PgSlotRepository,
     slot_files: PgSlotFileRepository,
+    blobs: PgBlobRepository,
     schedules: PgScheduleRepository,
 }
 
@@ -63,6 +65,7 @@ impl PgRepositories {
             reservations: PgReservationRepository::new(transaction.clone()),
             slots: slots(),
             slot_files: PgSlotFileRepository::new(transaction.clone()),
+            blobs: PgBlobRepository::new(transaction.clone()),
             schedules: PgScheduleRepository::new(transaction.clone()),
         }
     }
@@ -150,6 +153,10 @@ impl Snapshot for PgUnit {
         &self.repositories.slot_files
     }
 
+    fn blobs(&self) -> &dyn BlobRepository {
+        &self.repositories.blobs
+    }
+
     fn schedules(&self) -> &dyn ScheduleRepository {
         &self.repositories.schedules
     }
@@ -183,11 +190,12 @@ impl UnitOfWork for PgUnit {
                     repositories.slots.expire_open(*order_id, *at).await?;
                 }
                 Write::ChangedSlot(slot) => repositories.slots.update(slot).await?,
+                Write::NewBlob(blob) => repositories.blobs.insert(blob).await?,
                 Write::NewSlotFile(file) => repositories.slot_files.insert(file).await?,
                 Write::DiscardedFile { key, at } => {
                     repositories.slot_files.discard(*key, *at).await?
                 }
-                Write::DeletedFile(key) => repositories.slot_files.delete_discarded(*key).await?,
+                Write::DeletedBlob(id) => repositories.blobs.delete(*id).await?,
                 Write::NewSchedule(schedule) => repositories.schedules.insert(schedule).await?,
                 Write::ChangedSchedule(schedule) => repositories.schedules.update(schedule).await?,
             }

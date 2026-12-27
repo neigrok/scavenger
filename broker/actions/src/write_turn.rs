@@ -3,8 +3,8 @@ use broker_domain::event::{LogId, Seq};
 use time::OffsetDateTime;
 
 use crate::repositories::{
-    CounterpartyRepository, EventRepository, OrderRepository, ReservationRepository,
-    ScheduleRepository, SlotFileRepository, SlotRepository,
+    BlobRepository, CounterpartyRepository, EventRepository, OrderRepository,
+    ReservationRepository, ScheduleRepository, SlotFileRepository, SlotRepository,
 };
 use crate::store::{Snapshot, Store, StoreError, UnitOfWork};
 
@@ -66,6 +66,10 @@ impl Snapshot for WriteTurn {
 
     fn slot_files(&self) -> &dyn SlotFileRepository {
         self.unit.slot_files()
+    }
+
+    fn blobs(&self) -> &dyn BlobRepository {
+        self.unit.blobs()
     }
 
     fn schedules(&self) -> &dyn ScheduleRepository {

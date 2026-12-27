@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use broker_actions::files::{ByteSource, ByteSourceError, FileStore, FileStoreError, NewFile};
-use broker_domain::order::{OrderId, SlotNumber};
-use broker_domain::slot::{FileId, FileKey};
+use broker_domain::blob::BlobId;
 use bytes::{Bytes, BytesMut};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -58,27 +57,52 @@ impl LocalFiles {
         }
 
         fs::create_dir_all(&incoming).await?;
-        fs::create_dir_all(root.join("files")).await?;
+        fs::create_dir_all(root.join("blobs")).await?;
 
-        Ok(Self {
+        let files = Self {
             root,
             floor,
             free_space,
-        })
+        };
+        files.adopt_slot_folders().await?;
+
+        Ok(files)
     }
 
-    fn destination(&self, key: FileKey) -> PathBuf {
-        self.root
-            .join("files")
-            .join(key.order_id().value().to_string())
-            .join(key.n().value().to_string())
-            .join(key.file_id().value().to_string())
+    // a file used to sit in a folder of its slot's, files/<order>/<n>/<file>: each moves to where a blob of that id sits
+    async fn adopt_slot_folders(&self) -> Result<(), FileStoreError> {
+        let folder = self.root.join("files");
+
+        for order in names_in(&folder).await? {
+            for slot in names_in(&folder.join(&order)).await? {
+                let slot_folder = folder.join(&order).join(&slot);
+
+                for file in names_in(&slot_folder).await? {
+                    if let Ok(id) = Uuid::parse_str(&file) {
+                        let destination = self.destination(BlobId::new(id));
+                        fs::rename(slot_folder.join(&file), destination).await?;
+                    }
+                }
+                fs::remove_dir(&slot_folder).await?;
+            }
+            fs::remove_dir(folder.join(&order)).await?;
+        }
+
+        match fs::remove_dir(&folder).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn destination(&self, id: BlobId) -> PathBuf {
+        self.root.join("blobs").join(id.value().to_string())
     }
 }
 
 #[async_trait]
 impl FileStore for LocalFiles {
-    async fn create(&self, key: FileKey) -> Result<Box<dyn NewFile>, FileStoreError> {
+    async fn create(&self, id: BlobId) -> Result<Box<dyn NewFile>, FileStoreError> {
         let free = self.free_space.bytes_free(&self.root)?;
         if free < self.floor {
             return Err(FileStoreError::Full {
@@ -93,21 +117,21 @@ impl FileStore for LocalFiles {
         Ok(Box::new(LocalNewFile {
             file,
             incoming,
-            destination: self.destination(key),
+            destination: self.destination(id),
             root: self.root.clone(),
             floor: self.floor,
             free_space: self.free_space.clone(),
         }))
     }
 
-    async fn open(&self, key: FileKey) -> Result<Box<dyn ByteSource>, FileStoreError> {
-        let file = File::open(self.destination(key)).await?;
+    async fn open(&self, id: BlobId) -> Result<Box<dyn ByteSource>, FileStoreError> {
+        let file = File::open(self.destination(id)).await?;
 
         Ok(Box::new(LocalStoredFile { file }))
     }
 
-    async fn delete(&self, key: FileKey) -> Result<(), FileStoreError> {
-        let destination = self.destination(key);
+    async fn delete(&self, id: BlobId) -> Result<(), FileStoreError> {
+        let destination = self.destination(id);
 
         match fs::remove_file(&destination).await {
             Ok(()) => {}
@@ -115,47 +139,14 @@ impl FileStore for LocalFiles {
             Err(error) => return Err(error.into()),
         }
 
-        let slot_folder = destination.parent();
-        let order_folder = slot_folder.and_then(Path::parent);
-        for folder in [slot_folder, order_folder].into_iter().flatten() {
-            if fs::remove_dir(folder).await.is_err() {
-                break;
-            }
-        }
-
         Ok(())
     }
 
-    async fn keys(&self) -> Result<Vec<FileKey>, FileStoreError> {
-        let files = self.root.join("files");
-        let mut keys = Vec::new();
+    async fn ids(&self) -> Result<Vec<BlobId>, FileStoreError> {
+        let names = names_in(&self.root.join("blobs")).await?;
+        let ids = names.iter().filter_map(|name| Uuid::parse_str(name).ok());
 
-        for order in names_in(&files).await? {
-            let Ok(order_id) = Uuid::parse_str(&order) else {
-                continue;
-            };
-
-            for slot in names_in(&files.join(&order)).await? {
-                let Ok(n) = slot.parse::<u64>() else {
-                    continue;
-                };
-
-                for file in names_in(&files.join(&order).join(&slot)).await? {
-                    let Ok(file_id) = Uuid::parse_str(&file) else {
-                        continue;
-                    };
-
-                    let key = FileKey::new(
-                        OrderId::new(order_id),
-                        SlotNumber::new(n),
-                        FileId::new(file_id),
-                    );
-                    keys.push(key);
-                }
-            }
-        }
-
-        Ok(keys)
+        Ok(ids.map(BlobId::new).collect())
     }
 }
 
@@ -192,12 +183,8 @@ impl NewFile for LocalNewFile {
     async fn finish(self: Box<Self>) -> Result<(), FileStoreError> {
         self.file.sync_all().await?;
 
-        let Some(slot_folder) = self.destination.parent() else {
-            unreachable!("a file's destination sits in its slot's folder");
-        };
-        fs::create_dir_all(slot_folder).await?;
         fs::rename(&self.incoming, &self.destination).await?;
-        File::open(slot_folder).await?.sync_all().await?;
+        File::open(self.root.join("blobs")).await?.sync_all().await?;
 
         Ok(())
     }
@@ -226,8 +213,7 @@ async fn names_in(folder: &Path) -> Result<Vec<String>, FileStoreError> {
 #[cfg(test)]
 mod tests {
     use broker_actions::files::{FileStore, FileStoreError};
-    use broker_domain::order::{OrderId, SlotNumber};
-    use broker_domain::slot::{FileId, FileKey};
+    use broker_domain::blob::BlobId;
     use uuid::Uuid;
 
     use std::path::Path;
@@ -243,12 +229,8 @@ mod tests {
         }
     }
 
-    fn key(file: u128) -> FileKey {
-        FileKey::new(
-            OrderId::new(Uuid::from_u128(1)),
-            SlotNumber::new(7),
-            FileId::new(Uuid::from_u128(file)),
-        )
+    fn blob(id: u128) -> BlobId {
+        BlobId::new(Uuid::from_u128(id))
     }
 
     #[tokio::test]
@@ -257,36 +239,34 @@ mod tests {
         let files =
             LocalFiles::new(root.path().to_path_buf(), 0, Arc::new(VolumeFreeSpace)).await.unwrap();
 
-        let mut page = files.create(key(1)).await.unwrap();
+        let mut page = files.create(blob(1)).await.unwrap();
         page.write(b"Big ").await.unwrap();
         page.write(b"task").await.unwrap();
         page.finish().await.unwrap();
 
-        let mut photo = files.create(key(2)).await.unwrap();
+        let mut photo = files.create(blob(2)).await.unwrap();
         photo.write(b"half a photo").await.unwrap();
         drop(photo);
 
-        let mut opened = files.open(key(1)).await.unwrap();
+        let mut opened = files.open(blob(1)).await.unwrap();
         let mut read = Vec::new();
         while let Some(chunk) = opened.next_chunk().await.unwrap() {
             read.extend_from_slice(&chunk);
         }
 
-        let kept = files.keys().await.unwrap();
-        let page_path = root.path().join(
-            "files/00000000-0000-0000-0000-000000000001/7/00000000-0000-0000-0000-000000000001",
-        );
+        let kept = files.ids().await.unwrap();
+        let page_path = root.path().join("blobs/00000000-0000-0000-0000-000000000001");
         let incoming = std::fs::read_dir(root.path().join("incoming")).unwrap().count();
-        assert_eq!(kept, [key(1)]);
+        assert_eq!(kept, [blob(1)]);
         assert_eq!(std::fs::read_to_string(page_path).unwrap(), "Big task");
         assert_eq!(read, b"Big task");
         assert_eq!(incoming, 0);
 
-        files.delete(key(1)).await.unwrap();
-        files.delete(key(1)).await.unwrap();
+        files.delete(blob(1)).await.unwrap();
+        files.delete(blob(1)).await.unwrap();
 
-        let left = std::fs::read_dir(root.path().join("files")).unwrap().count();
-        assert_eq!(files.keys().await.unwrap(), []);
+        let left = std::fs::read_dir(root.path().join("blobs")).unwrap().count();
+        assert_eq!(files.ids().await.unwrap(), []);
         assert_eq!(left, 0);
     }
 
@@ -301,12 +281,12 @@ mod tests {
         )
         .await
         .unwrap();
-        let refused_at_start = floor_above_free.create(key(1)).await.err();
+        let refused_at_start = floor_above_free.create(blob(1)).await.err();
 
         let near_floor = LocalFiles::new(root.path().to_path_buf(), 9 * 1024 * 1024, ten_mib_free)
             .await
             .unwrap();
-        let mut file = near_floor.create(key(2)).await.unwrap();
+        let mut file = near_floor.create(blob(2)).await.unwrap();
         let refused_while_streaming = file.write(&vec![0; 2 * 1024 * 1024]).await.err();
         drop(file);
 
@@ -318,6 +298,23 @@ mod tests {
             refused_while_streaming,
             Some(FileStoreError::Full { .. })
         ));
-        assert_eq!(near_floor.keys().await.unwrap(), []);
+        assert_eq!(near_floor.ids().await.unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn files_kept_in_folders_of_their_slots_are_moved_to_where_blobs_are_as_it_starts() {
+        let root = tempfile::tempdir().unwrap();
+        let slot = root.path().join("files/00000000-0000-0000-0000-000000000009/7");
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::write(slot.join(Uuid::from_u128(1).to_string()), "Big task").unwrap();
+
+        let open = || LocalFiles::new(root.path().to_path_buf(), 0, Arc::new(VolumeFreeSpace));
+        open().await.unwrap();
+        let files = open().await.unwrap();
+
+        let chunk = files.open(blob(1)).await.unwrap().next_chunk().await.unwrap();
+        assert_eq!(files.ids().await.unwrap(), [blob(1)]);
+        assert_eq!(chunk.as_deref(), Some(b"Big task".as_slice()));
+        assert!(!root.path().join("files").exists());
     }
 }

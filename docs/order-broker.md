@@ -242,6 +242,29 @@ clock too: an open slot of a closed order reads as `expired`.
 | `url` | string | no | where it was found, if it has an address |
 | `ref` | string | no | the counterparty's own id for the item, if it has one |
 | `roles` | object | no | file name → role, free form: `page`, `record`, `message`, `photo`, `body` …; each role goes onto its file, so the stored envelope holds the other fields |
+| `fingerprint` | string | no | what the counterparty knows the whole finding by: 64 lowercase hex characters (below) |
+| `fingerprints` | object | no | file name → what the counterparty knows that file by. A name the slot has no file of is filled with the file posted before under that fingerprint |
+
+**Fingerprints.** A counterparty mostly finds what it found before. A fingerprint is a hash it makes of what it can see
+without fetching the thing, so it can tell the broker, and itself, that nothing has to be fetched or sent again:
+
+```
+the finding     hash of what a list shows of it: title, price, place …
+└─ its files
+   └─ a photo   hash of its address
+```
+
+It asks from the top, and stops where the broker knows the answer:
+
+1. **The finding is as it was**: `POST /orders/{id}/findings` posts the newest finding it posted under that fingerprint
+   again, files and all, with a new `observed_at`. Owners get a finding like any other, in a slot of its own. When there
+   is none, `404 fingerprint_unknown`.
+2. **It changed**: `POST /files/known` says which of its files the broker has, with their media types. Those are named
+   in `fingerprints` at ready, and only the others are uploaded.
+
+A counterparty's fingerprints are compared with those of its own findings alone. The broker doesn't know what they are
+made of, and never shows them. What a list doesn't show, such as an edited description, is found once something it does
+show changes: what goes into the hash is the counterparty's choice.
 
 **File names.** UTF-8 in NFC, made of segments separated by `/`. A segment is 1–255 bytes and a name at most
 1024. No empty, `.` or `..` segment, no leading or trailing `/`, no backslash and no control character.
@@ -622,6 +645,8 @@ A write answers in the shape of the matching read (§8.2), with `events_seq`: `{
 | `DELETE` | `/orders/{id}/slots/{n}/files/{name}` | none | remove a file, until ready | `204` |
 | `POST` | `/orders/{id}/slots/{n}/ready` | envelope | seal the slot: it becomes a finding | `200` slot |
 | `POST` | `/orders/{id}/slots/{n}/release` | none | give up a slot that isn't ready | `200` slot |
+| `POST` | `/orders/{id}/findings` | `{"id": <reservation>, "fingerprint": …, "observed_at": …}` | post a finding of its own again as it was (§4.5): reserves one slot, fills it and seals it | `201` slot |
+| `POST` | `/files/known` | `{"fingerprints": […]}`, 1000 at most | say which files it needn't upload; changes nothing | `200` `{"known": [{"fingerprint", "media_type", "size"}]}` |
 
 ### 8.4 Repeats
 
@@ -636,6 +661,7 @@ A request that would change nothing writes no event and answers as a success, wi
 | `POST /orders/{id}/looked` | said before, or `missed` after it has looked through all: `200` | |
 | `POST /orders/{id}/cancel` | already cancelled: `200` | expired: `409 order_not_active` |
 | `POST …/slots/{n}/ready` | ready with an identical envelope: `200` | another envelope: `409 slot_ready`; released or expired: `409 slot_released` / `slot_expired` |
+| `POST /orders/{id}/findings` | | the reservation's slot is closed, by this very call or another: `409 slot_ready` / `slot_released` / `slot_expired` |
 | `POST …/slots/{n}/release` | already released: `200` | ready or expired: `409 slot_ready` / `slot_expired` |
 | `PUT …/files/{name}` | it replaces the file: `200` | the slot isn't open: `409 slot_ready` / `slot_released` / `slot_expired` |
 | `DELETE …/files/{name}` | no such file in an open slot: `204` | the slot isn't open, file or no file: as above |
@@ -690,13 +716,16 @@ made when the body is complete (§4.4).
 ## 9. Implementation
 
 - Rust, one binary (`broker`), one PostgreSQL database, migrated at start. Tables: `event_log`, `counterparties`,
-  `orders`, `offers`, `reservations`, `slots`, `slot_files`, `events`, `schedules`. A finding is a ready
+  `orders`, `offers`, `reservations`, `slots`, `slot_files`, `blobs`, `events`, `schedules`. A finding is a ready
   slot: `slots` keeps the envelope in columns, indexed for the finding filters, with the `seq` of its
   `finding.posted`. Each order holds its next slot number, and its `content` as the JSON text it arrived
   as (`json`, which keeps the text, not `jsonb`). A repeat is compared with what is stored (§4.1).
-- Files sit behind a file store keyed by (order, slot number, file id); slots share no bytes. Names live
-  only in `slot_files` and never reach the store, so a disk's own rules about case don't matter. The
-  store in use keeps files on local disk, in `files/<order>/<n>/<file id>` under the folder it is given:
+- Bytes are kept once. A file in `slot_files` points at its blob, and `blobs` holds each blob's SHA-256 and size:
+  bytes sent again are matched by that hash, and the copy just sent is dropped. A blob its last file let go of loses its
+  row, then its bytes, within a second or so.
+- Blobs sit behind a file store keyed by their plain ids. Names and hashes live only in the database
+  and never reach the store, so a disk's own rules about case don't matter. The
+  store in use keeps files on local disk, in `blobs/<id>` under the folder it is given:
   an upload is streamed to a temporary file, fsynced, and renamed into place before its row is written,
   and the free-disk floor is its own check. Another store, such as S3, can replace it without touching
   the rest of the broker.

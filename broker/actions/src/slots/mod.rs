@@ -1,11 +1,13 @@
-pub mod delete_discarded_files;
-pub mod delete_stray_files;
+pub mod delete_let_go_blobs;
+pub mod delete_stray_blobs;
 pub mod get_slot;
 pub mod list_findings;
+pub mod list_known_files;
 pub mod list_slots;
 pub mod mark_ready;
 pub mod read_file;
 pub mod release_slot;
 pub mod remove_file;
+pub mod repeat_finding;
 pub mod reserve_slots;
 pub mod upload_file;

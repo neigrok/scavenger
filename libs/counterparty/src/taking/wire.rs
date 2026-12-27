@@ -177,6 +177,27 @@ pub struct ErrorIn {
     pub message: String,
 }
 
+#[derive(Deserialize)]
+pub struct KnownFilesIn {
+    pub known: Vec<KnownFileIn>,
+}
+
+#[derive(Deserialize)]
+pub struct KnownFileIn {
+    pub fingerprint: String,
+    pub media_type: String,
+}
+
+#[derive(Deserialize)]
+pub struct RepeatedIn {
+    pub slot: NumberedIn,
+}
+
+#[derive(Deserialize)]
+pub struct NumberedIn {
+    pub n: SlotNumber,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

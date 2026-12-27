@@ -4,7 +4,7 @@ use std::time::Duration;
 use broker_actions::files::FileStore;
 use broker_actions::orders::end_due_orders::EndDueOrders;
 use broker_actions::schedules::run_due_schedules::RunDueSchedules;
-use broker_actions::slots::delete_discarded_files::DeleteDiscardedFiles;
+use broker_actions::slots::delete_let_go_blobs::DeleteLetGoBlobs;
 use broker_actions::store::Store;
 use tokio::time::{MissedTickBehavior, interval};
 use tokio_util::sync::CancellationToken;
@@ -49,8 +49,8 @@ impl Tick {
                 tracing::error!(%error, "the tick couldn't run due schedules");
             }
 
-            if let Err(error) = DeleteDiscardedFiles::new(&*self.store, &*self.files).run().await {
-                tracing::error!(%error, "the tick couldn't delete discarded files");
+            if let Err(error) = DeleteLetGoBlobs::new(&*self.store, &*self.files).run().await {
+                tracing::error!(%error, "the tick couldn't delete the blobs let go of");
             }
         }
     }
@@ -140,7 +140,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let kept_while_open = files.keys().await.unwrap().len();
+        let kept_while_open = files.ids().await.unwrap().len();
 
         let shutdown = CancellationToken::new();
         let tick = Tick::new(
@@ -152,7 +152,7 @@ mod tests {
         let ticking = tokio::spawn(tick.run());
         *clock.0.lock().unwrap() = datetime!(2026-01-01 9:30 UTC);
         let deleted = timeout(Duration::from_secs(5), async {
-            while !files.keys().await.unwrap().is_empty() {
+            while !files.ids().await.unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -164,10 +164,10 @@ mod tests {
         let listed = snapshot.events().list_after(Seq::new(4), &[], 10).await.unwrap();
         let events = listed.events();
         let kinds: Vec<&str> = events.iter().map(|event| event.kind().name()).collect();
-        let discarded = snapshot.slot_files().list_discarded(10).await.unwrap();
+        let recorded = snapshot.blobs().ids().await.unwrap();
         assert_eq!(kept_while_open, 1);
         assert!(deleted.is_ok());
         assert_eq!(kinds, ["order.ended"]);
-        assert_eq!(discarded, []);
+        assert!(recorded.is_empty());
     }
 }
