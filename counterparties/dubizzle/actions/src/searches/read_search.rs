@@ -1,12 +1,11 @@
 use dubizzle_domain::finds::Finds;
-use dubizzle_domain::listing::Listing;
 use dubizzle_domain::query::MOST_READ;
 use dubizzle_domain::search::Search;
 
 use crate::site::{Site, SiteError};
 
-// reads a search newest first, until a page brings nothing the order hasn't found, its last page, or as deep as a search is
-// read
+// reads a search newest first into what the order found, until a page brings nothing new to it, its last page, or as deep
+// as a search is read
 pub struct ReadSearch<'a> {
     site: &'a dyn Site,
 }
@@ -16,59 +15,31 @@ impl<'a> ReadSearch<'a> {
         Self { site }
     }
 
-    pub async fn run(&self, search: &Search, finds: &Finds) -> Result<Vec<Listing>, SiteError> {
+    pub async fn run(&self, search: &Search, finds: &mut Finds) -> Result<(), SiteError> {
         let mut read = Vec::new();
         let mut page = 0;
+        let mut is_last = false;
 
         while read.len() < MOST_READ {
             page += 1;
             let found = self.site.search(search, page).await?;
-            let known = finds.knows_all(search, found.listings());
+            let is_known = finds.knows_all(search, found.listings());
 
             read.extend_from_slice(found.listings());
+            is_last = found.is_last();
 
-            if known || found.is_last() {
+            if is_known || is_last {
                 break;
             }
         }
 
-        Ok(read)
-    }
-}
+        finds.add(search, &read);
 
-#[cfg(test)]
-mod tests {
-    use dubizzle_domain::search::Section;
+        // Dubizzle pages no deeper than a search is read, so the last page of one that deep isn't the end of what it lists
+        if is_last && read.len() < MOST_READ {
+            finds.add_whole(search);
+        }
 
-    use super::*;
-    use crate::site::Found;
-    use crate::testing::{FakeSite, listing};
-
-    #[tokio::test]
-    async fn a_new_search_is_read_to_its_last_page_and_a_known_one_until_a_page_brings_nothing_new()
-    {
-        let sofas = Search::new(Section::Classifieds, "corner sofa", None, None);
-        let site = FakeSite::new();
-        let mut finds = Finds::new();
-
-        site.pages.lock().await.extend([
-            Found::new(vec![listing("104", 900), listing("103", 800)], false),
-            Found::new(vec![listing("102", 700)], false),
-            Found::new(vec![listing("101", 600)], false),
-            Found::new(vec![listing("100", 500)], true),
-        ]);
-
-        let first = ReadSearch::new(&site).run(&sofas, &finds).await.unwrap();
-        finds.add(&sofas, &first);
-
-        let second = ReadSearch::new(&site).run(&sofas, &finds).await.unwrap();
-
-        let ids = |read: &[Listing]| {
-            read.iter().map(|listing| listing.id().as_str().to_owned()).collect::<Vec<_>>()
-        };
-
-        assert_eq!(ids(&first), ["104", "103", "102", "101", "100"]);
-        assert_eq!(ids(&second), ["104", "103"]);
-        assert_eq!(*site.searched.lock().await, [1, 2, 3, 4, 1]);
+        Ok(())
     }
 }

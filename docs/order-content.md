@@ -39,3 +39,4 @@ rules an item out; a soft one is a preference.
 ```
 
 A finding of a thing on offer tells it in typed values, in a file of its own: see [offers.md](offers.md).
+All a place lists for an order asked again and again is told in another: see [rolls.md](rolls.md).

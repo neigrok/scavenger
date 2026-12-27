@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use counterparty::taking::broker::OrderId;
+use counterparty::taking::broker::Order;
 use counterparty::taking::courier::Courier;
 use counterparty::taking::look::{Again, LookError};
 use dubizzle_domain::finds::Finds;
@@ -17,8 +17,8 @@ use crate::site::{Site, SiteError};
 // together, is the site's to say
 const AT_ONCE: usize = 6;
 
-// looks for an order on Dubizzle: reads each of its searches, and brings it what they found that's new, then again and
-// again while they are hot. No open order, no search
+// looks for an order on Dubizzle: reads each of its searches, tells an order that is asked again and again all they list,
+// and brings what they found that's new, then again and again while they are hot. No open order, no search
 pub struct RunSearches<'a> {
     site: &'a dyn Site,
     every: Duration,
@@ -31,25 +31,31 @@ impl<'a> RunSearches<'a> {
 
     pub async fn run(
         &self,
-        order: OrderId,
+        order: &Order,
         searches: &[Search],
         hot_until: OffsetDateTime,
         finds: &mut Finds,
         courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
+        let is_recurring = order.is_recurring();
+        let order = order.id();
         let deliver = DeliverListing::new(self.site);
         let mut searches_missed = 0;
         let mut listings_missed = 0;
 
         for search in searches {
-            match ReadSearch::new(self.site).run(search, finds).await {
-                Ok(read) => finds.add(search, &read),
-                Err(error) => {
-                    warn!(%error, %order, search = search.describe(), "the search can't be read");
-                    searches_missed += 1;
-                }
+            if let Err(error) = ReadSearch::new(self.site).run(search, finds).await {
+                warn!(%error, %order, search = search.describe(), "the search can't be read");
+                searches_missed += 1;
             }
+        }
 
+        // told before the listings' own pages are read, which takes longer than an order may last
+        if is_recurring && let Some(roll) = finds.roll(searches) {
+            courier.deliver_roll(&roll, OffsetDateTime::now_utc()).await?;
+        }
+
+        for search in searches {
             let owed = finds.take_owed(search);
 
             if !owed.is_empty() {
@@ -113,7 +119,7 @@ mod tests {
 
     use super::*;
     use crate::site::Found;
-    use crate::testing::{FakeSite, listing, order_id};
+    use crate::testing::{FakeSite, listing, order, order_id};
 
     #[tokio::test]
     async fn an_order_gets_what_is_new_to_it_at_each_look_and_what_failed_at_the_next() {
@@ -134,15 +140,15 @@ mod tests {
         }
 
         *site.pages.lock().await = vec![Found::new(vec![listing("101", 900)], true)];
-        let refused = look.run(order_id(1), &sofas, long_past, &mut finds, &courier).await;
+        let refused = look.run(&order(1, "900"), &sofas, long_past, &mut finds, &courier).await;
 
         *broker.refusal.lock().await = None;
         *site.pages.lock().await = vec![Found::new(
             vec![listing("102", 800), listing("101", 900)],
             true,
         )];
-        let whole = look.run(order_id(1), &sofas, long_past, &mut finds, &courier).await;
-        look.run(order_id(1), &sofas, long_past, &mut finds, &courier).await.unwrap();
+        let whole = look.run(&order(1, "900"), &sofas, long_past, &mut finds, &courier).await;
+        look.run(&order(1, "900"), &sofas, long_past, &mut finds, &courier).await.unwrap();
 
         let readies = broker.readies.lock().await;
         let references =
@@ -176,12 +182,42 @@ mod tests {
 
         let started = tokio::time::Instant::now();
         RunSearches::new(&site, Duration::from_secs(600))
-            .run(order_id(1), &sofas, long_past, &mut Finds::new(), &courier)
+            .run(
+                &order(1, "900"),
+                &sofas,
+                long_past,
+                &mut Finds::new(),
+                &courier,
+            )
             .await
             .unwrap();
 
         // twelve pages, a second each
         assert_eq!(broker.readies.lock().await.len(), 12);
         assert_eq!(started.elapsed(), Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn an_order_asked_again_and_again_is_told_all_its_searches_list_before_any_of_it() {
+        let broker = FakeBroker::new();
+        let site = FakeSite::new();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+
+        let sofas = [Search::new(Section::Classifieds, "corner sofa", None, None)];
+        let long_past = datetime!(2026-01-01 12:00 UTC);
+        let sofa = listing("101", 900);
+        let page = ListingPage::new(sofa.clone(), "", BTreeMap::new(), Vec::new());
+        site.pages_of_listings.lock().await.insert(sofa.id().clone(), page);
+        *site.pages.lock().await = vec![Found::new(vec![sofa], true)];
+
+        let recurring = order(1, "900").recurring();
+        RunSearches::new(&site, Duration::from_secs(600))
+            .run(&recurring, &sofas, long_past, &mut Finds::new(), &courier)
+            .await
+            .unwrap();
+
+        let readies = broker.readies.lock().await;
+        let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
+        assert_eq!(titles, ["Roll: 1 listing", "Grey corner sofa, 900 AED"]);
     }
 }

@@ -5,11 +5,12 @@ use shopper_domain::batch::Batch;
 use shopper_domain::choosing::choice::Choice;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber};
+use shopper_domain::market::shelf::Shelf;
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId};
 use shopper_domain::notice::Notice;
 use shopper_domain::people::{Person, TelegramId};
-use shopper_domain::search::OrderId;
+use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage};
 use shopper_domain::task_report::{ReportNumber, TaskReport};
@@ -125,6 +126,16 @@ pub trait ListingRepository: Send + Sync {
     ) -> Result<Option<Listing>, StoreError>;
     async fn find_item(&self, task: TaskId, item: ItemId) -> Result<Option<Listing>, StoreError>;
     async fn next_number(&self, task: TaskId) -> Result<ListingNumber, StoreError>;
+}
+
+#[async_trait]
+pub trait ShelfRepository: Send + Sync {
+    async fn find(
+        &self,
+        watch: WatchId,
+        counterparty: &CounterpartyId,
+    ) -> Result<Option<Shelf>, StoreError>;
+    async fn by_task(&self, task: TaskId) -> Result<Vec<Shelf>, StoreError>;
 }
 
 #[async_trait]

@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 
 use counterparty_domain::market::Market;
 use counterparty_domain::report::{Answered, Claim, Report};
+use counterparty_domain::roll::Roll;
 use serde::Serialize;
 use time::OffsetDateTime;
 
@@ -94,6 +95,17 @@ impl Parcel {
         Parcel::new(envelope).with_file(file, "report")
     }
 
+    // a roll as its finding holds it: roll.json, the ref of each thing listed (docs/rolls.md)
+    pub fn roll(roll: &Roll, looked_at: OffsetDateTime) -> Self {
+        let envelope = Envelope::new(looked_at, &roll.title());
+
+        // plain strings, which always serialize
+        let written = serde_json::to_vec(&RollOut::from(roll)).unwrap_or_default();
+        let file = File::new("roll.json", "application/json", written);
+
+        Parcel::new(envelope).with_file(file, "roll")
+    }
+
     pub fn envelope(&self) -> &Envelope {
         &self.envelope
     }
@@ -173,6 +185,22 @@ impl<'a> From<&'a Claim> for ClaimOut<'a> {
     }
 }
 
+// roll.json
+#[derive(Serialize)]
+struct RollOut<'a> {
+    whole: bool,
+    refs: &'a BTreeSet<String>,
+}
+
+impl<'a> From<&'a Roll> for RollOut<'a> {
+    fn from(roll: &'a Roll) -> Self {
+        Self {
+            whole: roll.is_whole(),
+            refs: roll.refs(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivered {
     Sent(SlotNumber),
@@ -215,6 +243,15 @@ impl<'a> Courier<'a> {
             self.broker.counterparty(),
             item,
         ))
+    }
+
+    // an order has one roll: what its place listed as it was first read through
+    pub async fn deliver_roll(
+        &self,
+        roll: &Roll,
+        looked_at: OffsetDateTime,
+    ) -> Result<Delivered, BrokerError> {
+        self.deliver("roll", &Parcel::roll(roll, looked_at)).await
     }
 
     pub async fn deliver(&self, item: &str, parcel: &Parcel) -> Result<Delivered, BrokerError> {
@@ -439,6 +476,37 @@ mod tests {
                     { "question": "What breaks?", "in_short": null, "claims": [] },
                 ],
             })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_order_is_told_one_roll_with_the_ref_of_each_thing_listed() {
+        let order = OrderId::new(Uuid::from_u128(1));
+        let broker = FakeBroker::new();
+        let courier = Courier::assigned(&broker, order).await.unwrap();
+        let looked_at = datetime!(2026-01-01 10:00 UTC);
+        let roll = |refs: &[&str], is_whole| {
+            Roll::new(
+                refs.iter().map(|&named| named.to_owned()).collect(),
+                is_whole,
+            )
+        };
+
+        let first = courier.deliver_roll(&roll(&["sofa", "lamp"], false), looked_at).await.unwrap();
+        let second = courier.deliver_roll(&roll(&["sofa"], true), looked_at).await.unwrap();
+
+        let uploads = broker.uploads.lock().await;
+        let written = uploads.iter().map(|(_, _, file)| String::from_utf8_lossy(file.bytes()));
+        assert_eq!(first, Delivered::Sent(SlotNumber::new(1)));
+        assert_eq!(second, Delivered::Held);
+        assert_eq!(
+            written.collect::<Vec<_>>(),
+            [r#"{"whole":false,"refs":["lamp","sofa"]}"#]
+        );
+        assert_eq!(
+            broker.readies.lock().await[0].2,
+            Envelope::new(looked_at, "Roll: 2 listings, and there are more")
+                .with_role("roll.json", "roll")
         );
     }
 }

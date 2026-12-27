@@ -101,6 +101,10 @@ listing's id. The item reserved is the listing at its price (`dubizzle:<id>:<pri
 delivered again. The order is owed a listing whose delivery failed, and gets it at the next read, within seconds at
 first and then less and less often.
 
+An order of a schedule is told first all its searches list within their price ([rolls.md](../../docs/rolls.md)), once each
+of them was read. The roll is whole when each was read to its last page, and isn't when one lists a thousand or more,
+past which Dubizzle doesn't page.
+
 ---
 
 ## 5. A market

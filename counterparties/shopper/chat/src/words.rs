@@ -1,11 +1,9 @@
 use shopper_actions::chat::{Progress, TaskLive};
 use shopper_domain::listing::Listing;
+use shopper_domain::people::LOCAL_TIME;
 use shopper_domain::task::Task;
-use time::macros::offset;
 
 use crate::phrases::Phrases;
-
-pub const LOCAL_TIME: time::UtcOffset = offset!(+4);
 
 // how a task goes, in the one line its person sees while it does
 pub fn progress_words(live: &TaskLive) -> String {

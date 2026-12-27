@@ -13,6 +13,7 @@ pub mod notices;
 pub mod offer_sheets;
 pub mod people;
 pub mod sessions;
+pub mod shelves;
 pub mod task_live_messages;
 pub mod task_reports;
 pub mod task_searches;
@@ -39,6 +40,7 @@ use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
 use crate::sessions::SessionStore;
+use crate::shelves::ShelfStore;
 use crate::task_live_messages::TaskLiveMessageStore;
 use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
@@ -129,6 +131,10 @@ impl Database {
 
     pub fn listings(&self) -> ListingStore {
         ListingStore::new(self.pool.clone())
+    }
+
+    pub fn shelves(&self) -> ShelfStore {
+        ShelfStore::new(self.pool.clone())
     }
 
     pub fn task_reports(&self) -> TaskReportStore {

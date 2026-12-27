@@ -11,6 +11,8 @@ docs/                 the contracts every part builds against
   order-content.md      what owners put in an order, for counterparties to read
   market-orders.md      an order for a market: what such things are offered for, a line each
   report-orders.md      an order for a report: what is said of a thing, by whom and where
+  offers.md             a thing on offer in typed values, as its finding tells it
+  rolls.md              all a place lists for an order that is asked again and again
   ui.md                 the UI: a console that places orders, its pages, how it stays live
 broker/               the order broker, in Rust
   domain/               the rules, pure: orders, offers, slots, schedules
@@ -49,7 +51,7 @@ libs/                 what every bot shares
   counterparty/         the broker from a counterparty's side: placing orders (its log, orders, schedules and their
                         runs, findings and their files, who takes orders), and taking them (every order answered
                         and looked for on its own)
-  counterparty-domain/  pure: the answer a counterparty gives an order, and the market and the report it writes
+  counterparty-domain/  pure: the answer a counterparty gives an order, and the market, the report and the roll it writes
   order-content/        an order content's terms and segment as a model writes them, read the same way by all
   telegram-bot/         Telegram's Bot API in plain words: updates, messages with buttons, photos, albums,
                         presses

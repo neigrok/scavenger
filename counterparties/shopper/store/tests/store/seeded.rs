@@ -10,6 +10,7 @@ use shopper_domain::task::{Task, TaskId};
 use shopper_store::Database;
 use shopper_store::choices::ChoiceStore;
 use shopper_store::listings::ListingStore;
+use shopper_store::shelves::ShelfStore;
 use shopper_store::task_reports::TaskReportStore;
 use shopper_store::task_searches::TaskSearchStore;
 use shopper_store::tasks::TaskStore;
@@ -26,6 +27,7 @@ pub struct TaskStores {
     pub reports: TaskReportStore,
     pub schedules: WatchScheduleStore,
     pub choices: ChoiceStore,
+    pub shelves: ShelfStore,
 }
 
 impl TaskStores {
@@ -37,6 +39,7 @@ impl TaskStores {
             reports: database.task_reports(),
             schedules: database.watch_schedules(),
             choices: database.choices(),
+            shelves: database.shelves(),
         }
     }
 
@@ -48,6 +51,7 @@ impl TaskStores {
             &self.reports,
             &self.schedules,
             &self.choices,
+            &self.shelves,
         )
     }
 }

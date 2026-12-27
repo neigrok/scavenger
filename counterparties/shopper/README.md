@@ -73,6 +73,16 @@ own words says why.
   read together, the task's own query is asked again with no model, and the task is woken only by what that finds and didn't
   before. Stopping, expiring or
   failing a task ends its schedules and cancels their open runs.
+- **The market, every morning.** At nine in Dubai each person's chat agent gets one notice of all they watch, and tells
+  it in its own words: how many ads were seen since the last one, how many of them are new, and how many are gone. It comes on days
+  nothing changed too. The count is of what the sources list ([rolls.md](../../docs/rolls.md)), not of what they delivered:
+  - an ad is counted once, however many of a task's searches list it;
+  - **new** is what came to a search after a source first told all it lists for it, so neither a watch just begun nor a
+    source just added is all news;
+  - **gone** is what two whole rolls in a row come without: sold, taken down, or no longer within the search, at a higher
+    price say. Of the ads missing once, about one in ten was back at the next look;
+  - a source that lists more than it can read adds to what is seen alone, one that tells no rolls (Telegram, noon,
+    Amazon) isn't counted, and the notice says so of both.
 - **Chapters** are append-only transcripts. A new chapter starts, with a recap from the store, when the model,
   instructions or tools change, when a chapter passes 100K tokens, or when a chapter was left in a state the API refuses. Turn-scoped system messages use the API's
   `clear_at` beta; server web search and fetch blocks are kept byte for byte.
@@ -103,6 +113,9 @@ own words says why.
 - **Brief**: what the chat agent tells a task when it starts it: what is wanted and all that bears on it, nothing else.
 - **Search**: one order at the broker: listings, or a report on what owners and testers say.
 - **Listing**: one thing on offer a task found, numbered within the task; its **offer** is what it says in typed values.
+- **Roll**: all a source lists for a search at one look, or as much as it can read.
+- **Shelf**: what one source lists for one watched search, as its rolls tell it: each ad, when it came, and whether it is
+  missed or gone.
 - **Choice**: what is kept of a purchase between turns: the ads it read whole, and the query that wakes it.
 - **Pick**: what a task tells its person to buy.
 - **Variable**: what is measured or said of an offer, by one name wherever it comes from.
@@ -127,9 +140,10 @@ Its own SQLite file, `data/shopper.db`:
 | `sessions` | a chat or task session: chapter, edition, state, version |
 | `entries` | a session's transcript, append-only by number, blocks as the API had them |
 | `notices` | what waits for a session, whether it wakes it, and the turn that took it |
-| `tasks` | title, brief, state, plan, watch, the message that asked, tries, when its report is due, version |
+| `tasks` | title, brief, state, plan, watch, up to when its market was told, the message that asked, tries, when its report is due, version |
 | `searches` | a task's orders: what was sought, sources, when placed, when over, the watch it belongs to |
 | `watch_schedules` | a watched listing search: its cadence, broker schedule state and current run |
+| `shelves` | what a source lists for a watched search: its ads, when each came and went, and whether its last roll was whole |
 | `listings` | a task's things found, numbered within the task, with their offers |
 | `choices` | the ads a buying task read whole, and the query that wakes it with what it finds already, version |
 | `reports` | a task's reports: words or a pick, as JSON |
@@ -169,6 +183,7 @@ counterparties/shopper/
              coverage, listings, reports; facts; pure
              buying/  an offer and its typed values
              choosing/  the sheet of offers, an agent's choice and its pick
+             market/  a source's shelf, roll by roll, and the day's count of ads
   actions/   one file per action: messages/hear; sessions/take_turn, chapter and journal; tasks/*; searches/*;
              choosing/*; watches/*; memory/*;
              log/follow_tasks; answers/send_answers; live/paint_tasks; people/*

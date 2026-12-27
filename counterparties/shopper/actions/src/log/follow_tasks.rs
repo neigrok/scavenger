@@ -5,6 +5,7 @@ use counterparty::placing::orders::Answer;
 use counterparty::placing::port::{Broker, BrokerError};
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::listing::{FindingPlace, ItemId, Listing};
+use shopper_domain::market::shelf::Shelf;
 use shopper_domain::search::{CounterpartyId, OrderId, SourceState};
 use shopper_domain::task::TaskState;
 use shopper_domain::task_search::{Sought, TaskSearch};
@@ -186,7 +187,9 @@ impl<'a> FollowTasks<'a> {
                         }
                     }
                     Sought::Listings { .. } => {
-                        if !Findings::is_report(&finding) {
+                        if Findings::is_roll(&finding) {
+                            self.take_roll(&search, &finding).await?;
+                        } else if !Findings::is_report(&finding) {
                             self.take_offer(search, &finding, now).await?;
                         }
                     }
@@ -307,6 +310,30 @@ impl<'a> FollowTasks<'a> {
         Ok(self.batches.commit(&batch).await?)
     }
 
+    // only a search that runs again and again has a shelf to compare a roll with
+    async fn take_roll(
+        &self,
+        search: &TaskSearch,
+        finding: &Finding,
+    ) -> Result<(), FollowTasksError> {
+        let Some(watch) = search.schedule() else {
+            return Ok(());
+        };
+        let Some(roll) = Findings::new(self.broker).roll(finding).await? else {
+            return Ok(());
+        };
+
+        let counterparty = CounterpartyId::new(finding.holder().as_str());
+        let shelf = match self.tables.shelves.find(watch, &counterparty).await? {
+            Some(shelf) => shelf.with_roll(&roll),
+            None => Shelf::new(watch, search.task(), counterparty, &roll),
+        };
+
+        let mut batch = Batch::new();
+        batch.write(Write::Shelf(shelf));
+        Ok(self.batches.commit(&batch).await?)
+    }
+
     async fn keep(&self, search: TaskSearch) -> Result<(), CommitError> {
         let mut batch = Batch::new();
         batch.write(Write::ChangedSearch(search));
@@ -399,5 +426,56 @@ mod tests {
             store.tasks().await[0].watch_wakes_at(),
             Some(now + Duration::minutes(5))
         );
+    }
+
+    #[tokio::test]
+    async fn a_roll_of_a_watched_search_fills_its_shelf_and_is_no_listing_to_read() {
+        let store = FakeErrands::new();
+        let john = TelegramId::new(100);
+        let asked = MessageId::new(TelegramId::new(1), john, MessageNumber::new(1));
+        let now = datetime!(2026-01-01 10:00 UTC);
+
+        let id = TaskId::new(Uuid::from_u128(5));
+        let watching = Task::new(id, john, "A sofa", "Grey", asked)
+            .reported(false, 0)
+            .unwrap()
+            .watched(WatchCadence::Daily, now + Duration::days(30), 0)
+            .unwrap();
+        let watch = WatchId::new(Uuid::from_u128(7));
+        let order = Uuid::from_u128(6);
+        let search = TaskSearch::scheduled(OrderId::new(order), id, "Grey sofa", "{}", watch, now);
+        let mut batch = Batch::new();
+        batch.write(Write::NewTask(watching));
+        batch.write(Write::NewSearch(search));
+        store.commit(&batch).await.unwrap();
+
+        let connection = Connection::new(
+            "http://broker.test/".parse().unwrap(),
+            ClientId::new("shopper".to_owned()),
+        );
+        let broker = FakeBroker::new(connection, Vec::new());
+        store.put(&broker.log_end().await.unwrap()).await.unwrap();
+
+        let order = BrokerOrder::new(order);
+        let roll = FakeFinding::new("big-shop", order, 1, "Roll: 2 listings").with_file(
+            "roll.json",
+            "roll",
+            r#"{"whole":true,"refs":["lamp","sofa"]}"#,
+        );
+        let sofa = FakeFinding::new("big-shop", order, 2, "Grey sofa").with_reference("sofa");
+        broker.post(&roll).await;
+        broker.post(&sofa).await;
+        FollowTasks::new(&broker, &store, store.tables(), &store, &store).run(now).await.unwrap();
+
+        let listings = store.tables().listings.by_task(id).await.unwrap();
+        let shelves = store.shelves().await;
+        let listed = shelves[0].ads().iter().map(|ad| ad.item()).collect::<Vec<_>>();
+        assert_eq!(
+            listings.iter().map(|listing| listing.title()).collect::<Vec<_>>(),
+            ["Grey sofa"]
+        );
+        assert_eq!((shelves.len(), shelves[0].watch()), (1, watch));
+        assert_eq!((listed.len(), shelves[0].is_whole()), (2, true));
+        assert!(listed.contains(&listings[0].item()));
     }
 }

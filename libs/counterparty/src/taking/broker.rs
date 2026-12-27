@@ -141,6 +141,7 @@ pub struct Order {
     budget: Option<Budget>,
     published_at: OffsetDateTime,
     active_until: OffsetDateTime,
+    is_recurring: bool,
 }
 
 impl Order {
@@ -158,11 +159,20 @@ impl Order {
             budget,
             published_at,
             active_until,
+            is_recurring: false,
         }
     }
 
     pub fn with_wanted(self, wanted: Wanted) -> Self {
         Self { wanted, ..self }
+    }
+
+    // one of a schedule's: the same was asked before, and is to be asked again
+    pub fn recurring(self) -> Self {
+        Self {
+            is_recurring: true,
+            ..self
+        }
     }
 
     pub fn id(&self) -> OrderId {
@@ -187,6 +197,10 @@ impl Order {
 
     pub fn active_until(&self) -> OffsetDateTime {
         self.active_until
+    }
+
+    pub fn is_recurring(&self) -> bool {
+        self.is_recurring
     }
 }
 

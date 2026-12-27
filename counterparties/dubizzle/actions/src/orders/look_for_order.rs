@@ -38,7 +38,7 @@ impl Look<Query, Finds> for LookForOrder<'_> {
                 hot_until,
             } => {
                 RunSearches::new(self.site, self.every)
-                    .run(order.id(), searches, *hot_until, finds, courier)
+                    .run(order.order(), searches, *hot_until, finds, courier)
                     .await
             }
             Query::Market {

@@ -17,6 +17,7 @@ use shopper_actions::tasks::due::DueTasks;
 use shopper_actions::tasks::end_watches::EndWatches;
 use shopper_actions::tasks::take_turn::{TakeTaskTurn, TaskTurnOutcome};
 use shopper_actions::tasks::task_agent::TaskAgent;
+use shopper_actions::tasks::tell_market::TellMarket;
 use shopper_actions::tasks::wake_watches::WakeWatches;
 use shopper_actions::watches::settle::SettleWatches;
 use shopper_domain::task::TaskId;
@@ -74,6 +75,7 @@ impl<'a> TaskScheduler<'a> {
         let close = CloseSearches::new(self.tables, self.people, self.batches);
         let wake = WakeWatches::new(self.tables, self.queries, self.people, self.batches);
         let end = EndWatches::new(self.tables, self.batches);
+        let tell = TellMarket::new(self.tables, self.batches);
         while !bell.is_stopping() {
             if let Err(error) = close.run(bell.now()).await {
                 warn!(%error, "the searches can't be closed yet");
@@ -83,6 +85,9 @@ impl<'a> TaskScheduler<'a> {
             }
             if let Err(error) = end.run(bell.now()).await {
                 warn!(%error, "a watch can't be ended yet");
+            }
+            if let Err(error) = tell.run(bell.now()).await {
+                warn!(%error, "the market can't be told yet");
             }
             bell.pause(Duration::from_secs(1)).await;
         }

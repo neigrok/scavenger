@@ -5,6 +5,7 @@ pub mod choosing;
 pub mod coverage;
 pub mod entry;
 pub mod listing;
+pub mod market;
 pub mod memory;
 pub mod message;
 pub mod notice;

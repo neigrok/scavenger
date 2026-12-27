@@ -12,6 +12,7 @@ use crate::messages::MessageStore;
 use crate::notices::NoticeStore;
 use crate::people::PersonStore;
 use crate::sessions::SessionStore;
+use crate::shelves::ShelfStore;
 use crate::task_reports::TaskReportStore;
 use crate::task_searches::TaskSearchStore;
 use crate::tasks::TaskStore;
@@ -65,6 +66,7 @@ impl Batches for BatchStore {
                     TaskSearchStore::replace(&mut transaction, search).await?
                 }
                 Write::Listing(listing) => ListingStore::put(&mut transaction, listing).await?,
+                Write::Shelf(shelf) => ShelfStore::put(&mut transaction, shelf).await?,
                 Write::NewChoice(choice) => ChoiceStore::insert(&mut transaction, choice).await?,
                 Write::ChangedChoice(choice) => {
                     ChoiceStore::replace(&mut transaction, choice).await?

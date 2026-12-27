@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use counterparty::placing::findings::Finding;
 use counterparty::placing::ids::OrderId;
 use counterparty::placing::port::{Broker, BrokerError};
@@ -5,8 +7,10 @@ use order_content::offer::{OfferSheet, OfferValue};
 use serde::Deserialize;
 use shopper_domain::buying::offer::{Currency, Money, Offer};
 use shopper_domain::buying::value::{Number, Value, Variable};
-use shopper_domain::listing::FindingPlace;
+use shopper_domain::listing::{FindingPlace, ItemId};
+use shopper_domain::market::shelf::Roll;
 use shopper_domain::report::{Answered, Claim, Report};
+use shopper_domain::search::{self, CounterpartyId};
 use tracing::warn;
 
 use crate::chat::Photo;
@@ -54,6 +58,12 @@ impl From<ReportIn> for Report {
     }
 }
 
+#[derive(Deserialize)]
+struct RollIn {
+    whole: bool,
+    refs: Vec<String>,
+}
+
 #[derive(Clone, Copy)]
 pub struct Findings<'a> {
     broker: &'a dyn Broker,
@@ -63,6 +73,7 @@ impl<'a> Findings<'a> {
     const LARGEST_TEXT: u64 = 1_000_000;
     const LARGEST_PHOTO: u64 = 10_000_000;
     const REPORT: &str = "report";
+    const ROLL: &str = "roll";
 
     pub fn new(broker: &'a dyn Broker) -> Self {
         Self { broker }
@@ -70,6 +81,10 @@ impl<'a> Findings<'a> {
     pub fn is_report(finding: &Finding) -> bool {
         finding.files().iter().any(|f| f.role() == Some(Self::REPORT))
     }
+    pub fn is_roll(finding: &Finding) -> bool {
+        finding.files().iter().any(|file| file.role() == Some(Self::ROLL))
+    }
+
     // what the finding's counterparty tells of it in typed values (docs/offers.md); nothing when it tells none
     pub async fn offer(&self, finding: &Finding) -> Result<Offer, BrokerError> {
         let sheet = finding
@@ -132,6 +147,41 @@ impl<'a> Findings<'a> {
                 Ok(None)
             }
         }
+    }
+
+    // all its counterparty listed as it looked (docs/rolls.md), each thing known as a finding of it would be
+    pub async fn roll(&self, finding: &Finding) -> Result<Option<Roll>, BrokerError> {
+        let roll = finding
+            .files()
+            .iter()
+            .find(|file| file.role() == Some(Self::ROLL) && file.size() <= Self::LARGEST_TEXT);
+        let Some(roll) = roll else {
+            return Ok(None);
+        };
+
+        let download = self.broker.file(finding.order_id(), finding.n(), roll.name()).await?;
+        let bytes = download.read_whole().await?;
+        let roll = match serde_json::from_slice::<RollIn>(&bytes) {
+            Ok(roll) => roll,
+            Err(error) => {
+                warn!(order = %finding.order_id().uuid(), %error, "a roll doesn't read");
+                return Ok(None);
+            }
+        };
+
+        let counterparty = CounterpartyId::new(finding.holder().as_str());
+        let place = FindingPlace::new(search::OrderId::new(finding.order_id().uuid()), finding.n());
+        let items = roll
+            .refs
+            .iter()
+            .map(|reference| ItemId::found(&counterparty, Some(reference.trim()), place))
+            .collect::<BTreeSet<_>>();
+
+        Ok(Some(Roll::new(
+            items,
+            roll.whole,
+            finding.envelope().observed_at(),
+        )))
     }
 
     pub async fn text(&self, place: FindingPlace) -> Result<String, BrokerError> {

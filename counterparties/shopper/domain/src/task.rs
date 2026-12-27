@@ -176,6 +176,7 @@ pub struct Task {
     watch_cadence: Option<WatchCadence>,
     watch_wakes_at: Option<OffsetDateTime>,
     watch_from: u32,
+    market_told_at: Option<OffsetDateTime>,
     version: u32,
 }
 
@@ -199,6 +200,7 @@ impl Task {
             watch_cadence: None,
             watch_wakes_at: None,
             watch_from: 0,
+            market_told_at: None,
             version: 1,
         }
     }
@@ -218,6 +220,7 @@ impl Task {
         watch_cadence: Option<WatchCadence>,
         watch_wakes_at: Option<OffsetDateTime>,
         watch_from: u32,
+        market_told_at: Option<OffsetDateTime>,
         version: u32,
     ) -> Self {
         Self {
@@ -234,6 +237,7 @@ impl Task {
             watch_cadence,
             watch_wakes_at,
             watch_from,
+            market_told_at,
             version,
         }
     }
@@ -293,6 +297,11 @@ impl Task {
 
     pub fn watch_from(&self) -> u32 {
         self.watch_from
+    }
+
+    // since when the market is counted that its person is told next; none until its watch is first counted
+    pub fn market_told_at(&self) -> Option<OffsetDateTime> {
+        self.market_told_at
     }
 
     // how it is listed to an agent
@@ -408,6 +417,7 @@ impl Task {
                 watch_cadence: None,
                 watch_wakes_at: None,
                 watch_from: 0,
+                market_told_at: None,
                 ..reported
             }),
         }
@@ -463,6 +473,7 @@ impl Task {
             watch_cadence: None,
             watch_wakes_at: None,
             watch_from: 0,
+            market_told_at: None,
             version: self.version + 1,
             ..self
         }
@@ -472,6 +483,15 @@ impl Task {
     pub fn waking_at(self, at: OffsetDateTime) -> Self {
         Self {
             watch_wakes_at: Some(at),
+            version: self.version + 1,
+            ..self
+        }
+    }
+
+    // its person is told of the market up to now, and it is counted anew from here
+    pub fn market_told(self, now: OffsetDateTime) -> Self {
+        Self {
+            market_told_at: Some(now),
             version: self.version + 1,
             ..self
         }

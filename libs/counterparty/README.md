@@ -73,6 +73,12 @@ a slot, uploads the parcel's files and makes it ready, once for each name. A loo
 
 A slot whose thing is gone by then stays open, and the broker expires it when the order ends.
 
+## A roll
+
+An order of a schedule (`Order::is_recurring`) is told all its place lists for it before the things themselves:
+`deliver_roll(&roll, looked_at)`, once for each order ([rolls.md](../../docs/rolls.md)). The refs in it are those the
+things' own envelopes carry.
+
 ## A market
 
 A counterparty that tells markets ([market-orders.md](../../docs/market-orders.md)) brings `Wanted::Market` beside things on

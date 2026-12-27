@@ -85,6 +85,7 @@ struct TaskRow {
     watch_cadence: Option<String>,
     watch_wakes_at: Option<i64>,
     watch_from: u32,
+    market_told_at: Option<i64>,
     version: u32,
 }
 
@@ -109,6 +110,7 @@ impl TaskRow {
             watch_cadence: task.watch_cadence().map(|cadence| cadence.name().to_owned()),
             watch_wakes_at: task.watch_wakes_at().map(milliseconds),
             watch_from: task.watch_from(),
+            market_told_at: task.market_told_at().map(milliseconds),
             version: task.version(),
         })
     }
@@ -148,6 +150,7 @@ impl TaskRow {
             watch_cadence,
             self.watch_wakes_at.map(time).transpose()?,
             self.watch_from,
+            self.market_told_at.map(time).transpose()?,
             self.version,
         ))
     }
@@ -158,8 +161,8 @@ impl TaskStore {
         let row = TaskRow::new(task)?;
         sqlx::query(
             "INSERT INTO tasks (id, person, title, brief, state, plan, asked_bot, asked_person, \
-             asked_number, tries, report_by, watch_until, watch_cadence, watch_wakes_at, watch_from, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+             asked_number, tries, report_by, watch_until, watch_cadence, watch_wakes_at, watch_from, \
+             market_told_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
         )
         .bind(row.id)
         .bind(row.person)
@@ -176,6 +179,7 @@ impl TaskStore {
         .bind(row.watch_cadence)
         .bind(row.watch_wakes_at)
         .bind(row.watch_from)
+        .bind(row.market_told_at)
         .bind(row.version)
         .execute(connection)
         .await
@@ -190,7 +194,7 @@ impl TaskStore {
         let row = TaskRow::new(task)?;
         let updated = sqlx::query(
             "UPDATE tasks SET title = ?, brief = ?, state = ?, plan = ?, tries = ?, report_by = ?, watch_until = ?, \
-             watch_cadence = ?, watch_wakes_at = ?, watch_from = ?, version = ? WHERE id = ? AND version = ?",
+             watch_cadence = ?, watch_wakes_at = ?, watch_from = ?, market_told_at = ?, version = ? WHERE id = ? AND version = ?",
         )
         .bind(row.title)
         .bind(row.brief)
@@ -202,6 +206,7 @@ impl TaskStore {
         .bind(row.watch_cadence)
         .bind(row.watch_wakes_at)
         .bind(row.watch_from)
+        .bind(row.market_told_at)
         .bind(row.version)
         .bind(&row.id)
         .bind(i64::from(task.version() - 1))

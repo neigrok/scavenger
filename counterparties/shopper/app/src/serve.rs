@@ -83,6 +83,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
     let task_live_messages = database.task_live_messages();
     let schedules = database.watch_schedules();
     let choices = database.choices();
+    let shelves = database.shelves();
     let cursor = database.cursor();
 
     let stopping = CancellationToken::new();
@@ -112,6 +113,7 @@ pub async fn run(settings: &Settings, operator: &MaintenanceOperator) -> Result<
         &task_reports,
         &schedules,
         &choices,
+        &shelves,
     );
 
     let task_talk = Talk::new(

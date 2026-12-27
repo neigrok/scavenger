@@ -1,5 +1,11 @@
 use std::fmt;
 
+use time::UtcOffset;
+use time::macros::offset;
+
+// the people are in Dubai
+pub const LOCAL_TIME: UtcOffset = offset!(+4);
+
 // a Telegram account's id, which is also the id of its private chat with the bot
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TelegramId(i64);

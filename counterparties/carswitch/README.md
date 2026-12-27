@@ -280,7 +280,8 @@ that filters by body is checked on the ad's body, which the walk and its own pag
 
 ## 7. Delivering
 
-Each ad that passes an order is delivered to it:
+An order of a schedule is told first every ad in the index that passes it ([rolls.md](../../docs/rolls.md)): the index holds
+all of the site, so the roll is whole. Then each ad that passes an order is delivered to it:
 
 1. **Read its page.** If the ad is gone, it leaves the index and is skipped. Otherwise its page replaces what
    the index knew, and the order is checked again on it: an ad whose price went up since it was indexed may

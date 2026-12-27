@@ -2,6 +2,7 @@ use crate::answer::Answer;
 use crate::choosing::choice::Choice;
 use crate::entry::Entry;
 use crate::listing::Listing;
+use crate::market::shelf::Shelf;
 use crate::memory::Fact;
 use crate::message::Message;
 use crate::notice::{NewNotice, Notice};
@@ -33,6 +34,8 @@ pub enum Write {
     ChangedWatch(WatchSchedule),
     // as it is now, whether it was found before or not
     Listing(Listing),
+    // as its newest roll left it
+    Shelf(Shelf),
     NewChoice(Choice),
     ChangedChoice(Choice),
     TaskReport(TaskReport),

@@ -11,11 +11,12 @@ use shopper_domain::choosing::choice::Choice;
 use shopper_domain::choosing::sheet::Sheet;
 use shopper_domain::entry::{Entry, EntryNumber};
 use shopper_domain::listing::{ItemId, Listing, ListingNumber};
+use shopper_domain::market::shelf::Shelf;
 use shopper_domain::memory::Fact;
 use shopper_domain::message::{Message, MessageId, MessageNumber};
 use shopper_domain::notice::{Notice, NoticeId, NoticeKind};
 use shopper_domain::people::{Access, Person, TelegramId};
-use shopper_domain::search::OrderId;
+use shopper_domain::search::{CounterpartyId, OrderId};
 use shopper_domain::session::{Session, SessionId, SessionState};
 use shopper_domain::task::{Task, TaskId, TaskLiveMessage, TaskState};
 use shopper_domain::task_report::{ReportNumber, TaskReport};
@@ -43,6 +44,7 @@ struct Kept {
     tasks: Vec<Task>,
     searches: Vec<TaskSearch>,
     listings: Vec<Listing>,
+    shelves: Vec<Shelf>,
     reports: Vec<TaskReport>,
     task_live_messages: Vec<TaskLiveMessage>,
     settled: Vec<TaskId>,
@@ -62,7 +64,7 @@ impl FakeErrands {
     }
 
     pub fn tables(&self) -> TaskTables<'_> {
-        TaskTables::new(self, self, self, self, self, self)
+        TaskTables::new(self, self, self, self, self, self, self)
     }
 
     // another's batch that is kept right before the next one of these
@@ -96,6 +98,10 @@ impl FakeErrands {
 
     pub async fn listings(&self) -> Vec<Listing> {
         self.kept.lock().unwrap().listings.clone()
+    }
+
+    pub async fn shelves(&self) -> Vec<Shelf> {
+        self.kept.lock().unwrap().shelves.clone()
     }
 
     pub async fn reports(&self) -> Vec<TaskReport> {
@@ -179,6 +185,7 @@ impl Kept {
                 | Write::NewSearch(_)
                 | Write::NewWatch(_)
                 | Write::Listing(_)
+                | Write::Shelf(_)
                 | Write::NewChoice(_)
                 | Write::TaskReport(_) => {}
             }
@@ -286,6 +293,15 @@ impl Kept {
                     match self.listings.iter_mut().find(|l| is_same(l)) {
                         Some(kept) => *kept = listing.clone(),
                         None => self.listings.push(listing.clone()),
+                    }
+                }
+                Write::Shelf(shelf) => {
+                    let is_same = |kept: &Shelf| {
+                        kept.watch() == shelf.watch() && kept.counterparty() == shelf.counterparty()
+                    };
+                    match self.shelves.iter_mut().find(|kept| is_same(kept)) {
+                        Some(kept) => *kept = shelf.clone(),
+                        None => self.shelves.push(shelf.clone()),
                     }
                 }
                 Write::TaskReport(report) => {
@@ -664,6 +680,28 @@ impl ListingRepository for FakeErrands {
             .max()
             .unwrap_or(0);
         Ok(ListingNumber::new(last + 1))
+    }
+}
+
+#[async_trait]
+impl ShelfRepository for FakeErrands {
+    async fn find(
+        &self,
+        watch: WatchId,
+        counterparty: &CounterpartyId,
+    ) -> Result<Option<Shelf>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+        let mut shelves = kept.shelves.iter();
+
+        Ok(shelves
+            .find(|shelf| shelf.watch() == watch && shelf.counterparty() == counterparty)
+            .cloned())
+    }
+
+    async fn by_task(&self, task: TaskId) -> Result<Vec<Shelf>, StoreError> {
+        let kept = self.kept.lock().unwrap();
+
+        Ok(kept.shelves.iter().filter(|shelf| shelf.task() == task).cloned().collect())
     }
 }
 

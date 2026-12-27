@@ -1,7 +1,10 @@
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use counterparty::taking::courier::Courier;
 use counterparty::taking::look::{Again, Look, LookError};
 use counterparty::taking::open_orders::OpenOrder;
+use counterparty_domain::roll::Roll;
 use time::OffsetDateTime;
 use tracing::{info, warn};
 use used_cars_domain::query::CarQuery;
@@ -38,7 +41,17 @@ impl Look<CarQuery, ()> for LookThroughIndex<'_> {
         let news = self.index.news();
         let index = self.index.snapshot();
 
-        for ad in index.ads().filter(|ad| order.query().admits(ad)) {
+        let ads = index.ads().filter(|ad| order.query().admits(ad)).collect::<Vec<_>>();
+
+        // the index holds all the site has for sale, so what it has for the order is all there is
+        if order.order().is_recurring() {
+            let refs = ads.iter().map(|ad| ad.listing().to_string()).collect::<BTreeSet<_>>();
+            let roll = Roll::new(refs, true);
+
+            courier.deliver_roll(&roll, OffsetDateTime::now_utc()).await?;
+        }
+
+        for ad in ads {
             let listing = ad.listing();
             let delivered =
                 deliver.run(order.query(), ad, courier, OffsetDateTime::now_utc()).await;
@@ -120,5 +133,31 @@ mod tests {
                 "Toyota Camry 2020, 59,000 AED"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_order_asked_again_and_again_is_told_once_all_the_index_has_for_it() {
+        let site = FakePages::new();
+        let broker = FakeBroker::new();
+        let shared = SharedIndex::new();
+        let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
+        let now = datetime!(2026-12-13 09:00 +04:00);
+
+        let open = OpenOrder::new(order(1, "60000").recurring(), camry(60000));
+        let look = LookThroughIndex::new(&site, &shared);
+
+        // the second is too dear for the order
+        let listed = [ad(1, 55000), ad(2, 65000)];
+        for ad in &listed {
+            site.put(page(ad.clone()));
+        }
+        shared.apply(Refresh::Walked(&listed), now);
+
+        look.look(&open, &mut (), &courier).await.unwrap();
+        look.look(&open, &mut (), &courier).await.unwrap();
+
+        let readies = broker.readies.lock().await;
+        let titles = readies.iter().map(|(_, _, envelope)| envelope.title()).collect::<Vec<_>>();
+        assert_eq!(titles, ["Roll: 1 listing", "Toyota Camry 2020, 55,000 AED"]);
     }
 }

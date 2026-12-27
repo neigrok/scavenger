@@ -3,6 +3,7 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 use time::OffsetDateTime;
 use time::serde::rfc3339;
+use uuid::Uuid;
 
 use crate::taking::broker::{
     Budget, Finding, Order, OrderId, ReservationId, Seq, Slot, SlotNumber, SlotState, Wanted,
@@ -26,6 +27,7 @@ pub struct OrderIn {
     pub published_at: OffsetDateTime,
     #[serde(with = "rfc3339")]
     pub active_until: OffsetDateTime,
+    pub series: Option<Uuid>,
     pub content: Box<RawValue>,
 }
 
@@ -59,14 +61,19 @@ impl From<OrderIn> for Order {
             Some(Some(_) | None) => Wanted::Unknown,
         };
 
-        Order::new(
+        let read = Order::new(
             order.id,
             order.content.get(),
             budget,
             order.published_at,
             order.active_until,
         )
-        .with_wanted(wanted)
+        .with_wanted(wanted);
+
+        match order.series {
+            Some(_) => read.recurring(),
+            None => read,
+        }
     }
 }
 
@@ -209,5 +216,24 @@ mod tests {
                 Wanted::Unknown,
             ]
         );
+    }
+
+    #[test]
+    fn an_order_of_a_series_is_a_recurring_one() {
+        let recurring =
+            [json!("00000000-0000-0000-0000-000000000002"), json!(null)].map(|series| {
+                let order = json!({
+                    "id": "00000000-0000-0000-0000-000000000001",
+                    "published_at": "2026-12-16T10:00:00Z",
+                    "active_until": "2026-12-17T10:00:00Z",
+                    "series": series,
+                    "content": { "want": "a sofa" },
+                });
+                let read = serde_json::from_str::<OrderIn>(&order.to_string()).unwrap();
+
+                Order::from(read).is_recurring()
+            });
+
+        assert_eq!(recurring, [true, false]);
     }
 }

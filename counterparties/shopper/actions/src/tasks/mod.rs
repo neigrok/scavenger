@@ -9,12 +9,13 @@ pub mod start_task;
 pub mod stop_task;
 pub mod take_turn;
 pub mod task_agent;
+pub mod tell_market;
 pub mod tell_task;
 pub mod wake_watches;
 pub mod watch_task;
 
 use crate::repositories::{
-    ChoiceRepository, ListingRepository, TaskReportRepository, TaskRepository,
+    ChoiceRepository, ListingRepository, ShelfRepository, TaskReportRepository, TaskRepository,
     TaskSearchRepository, WatchScheduleRepository,
 };
 
@@ -26,6 +27,7 @@ pub struct TaskTables<'a> {
     pub reports: &'a dyn TaskReportRepository,
     pub schedules: &'a dyn WatchScheduleRepository,
     pub choices: &'a dyn ChoiceRepository,
+    pub shelves: &'a dyn ShelfRepository,
 }
 
 impl<'a> TaskTables<'a> {
@@ -36,6 +38,7 @@ impl<'a> TaskTables<'a> {
         reports: &'a dyn TaskReportRepository,
         schedules: &'a dyn WatchScheduleRepository,
         choices: &'a dyn ChoiceRepository,
+        shelves: &'a dyn ShelfRepository,
     ) -> Self {
         Self {
             tasks,
@@ -44,6 +47,7 @@ impl<'a> TaskTables<'a> {
             reports,
             schedules,
             choices,
+            shelves,
         }
     }
 }
