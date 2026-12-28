@@ -66,6 +66,9 @@ const DETAILS: [&str; 25] = [
     "classifiedWebLink",
 ];
 
+// where carswitch.com keeps the pictures its pages name by id alone
+const PHOTOS: &str = "https://d1esl34bhh6pms.cloudfront.net/cars/used/images/original";
+
 const FAIR_VALUE: [&str; 3] = ["fairValue", "minFairValue", "maxFairValue"];
 
 pub fn read(
@@ -82,9 +85,14 @@ pub fn read(
 
     let venue = Venue::of(url)?;
 
-    let Some(record) = record(html, &venue.listing, url)? else {
+    let rows = Rows::new(html);
+    let Some(shown) = rows.resolved().find_map(|value| container(&value, &venue.listing)) else {
         return Ok(None);
     };
+    let Some(record) = record(&shown, url)? else {
+        return Ok(None);
+    };
+    let photos = photos(&shown, &embedded);
 
     let price = price(&embedded).ok_or_else(|| Mismatch::new(url, "a price for the car"))?;
     let km = km(&embedded).ok_or_else(|| Mismatch::new(url, "a mileage for the car"))?;
@@ -121,17 +129,37 @@ pub fn read(
     let offer = offer_sheet(&ad, &record, now);
 
     Ok(Some(
-        AdPage::new(ad, name, record, offer).with_schema(car_schema),
+        AdPage::new(ad, name, record, offer).with_schema(car_schema).with_photos(photos),
     ))
 }
 
-fn record(html: &str, listing: &ListingId, url: &str) -> Result<Option<String>, Mismatch> {
-    let rows = Rows::new(html);
-    let Some(embedded) = rows.resolved().find_map(|value| container(&value, listing)) else {
-        return Ok(None);
-    };
+// every picture of the ad's gallery, its cover first. What else may be attached to a car, such as a document, is left out.
+// The schema names only the first ten, so it speaks for a page that shows no gallery
+fn photos(shown: &Value, schema: &Value) -> Vec<String> {
+    let attached = shown.get("carAttachments").and_then(Value::as_array);
+    let gallery = attached
+        .into_iter()
+        .flatten()
+        .filter(|attached| {
+            let kind = attached.get("attachmentType").and_then(Value::as_str);
+            let is_document = attached.get("documentKind").is_some_and(|kind| !kind.is_null());
 
-    let car = embedded.get("car").ok_or_else(|| Mismatch::new(url, "the car in the record"))?;
+            matches!(kind, Some("cover_image" | "gallery")) && !is_document
+        })
+        .filter_map(|attached| attached.get("url")?.as_str())
+        .map(|id| format!("{PHOTOS}/{id}"))
+        .collect::<Vec<_>>();
+    if !gallery.is_empty() {
+        return gallery;
+    }
+
+    let named = schema.get("image").and_then(Value::as_array);
+
+    named.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+fn record(shown: &Value, url: &str) -> Result<Option<String>, Mismatch> {
+    let car = shown.get("car").ok_or_else(|| Mismatch::new(url, "the car in the record"))?;
 
     let status = car.get("status").and_then(Value::as_str);
 
@@ -139,7 +167,7 @@ fn record(html: &str, listing: &ListingId, url: &str) -> Result<Option<String>, 
         return Ok(None);
     }
 
-    let details = embedded
+    let details = shown
         .get("carDetails")
         .filter(|details| details.is_object())
         .ok_or_else(|| Mismatch::new(url, "the car's details"))?;
@@ -148,7 +176,7 @@ fn record(html: &str, listing: &ListingId, url: &str) -> Result<Option<String>, 
     record.insert("car".to_owned(), cut(car, &CAR));
     record.insert("details".to_owned(), cut(details, &DETAILS));
 
-    if let Some(features) = embedded.get("carFeatures") {
+    if let Some(features) = shown.get("carFeatures") {
         let flags = flags(features);
 
         if !flags.is_empty() {
@@ -396,6 +424,33 @@ mod tests {
             field(record, "fairValue"),
             json!({ "fairValue": 85000, "minFairValue": 76500, "maxFairValue": 93500 })
         );
+    }
+
+    #[test]
+    fn a_car_s_photos_are_its_gallery_without_documents_or_else_those_its_schema_names() {
+        let attached = |kind: &str, url: &str, document: Value| json!({ "attachmentType": kind, "url": url, "documentKind": document });
+        let mut car = car();
+        car["image"] = json!(["https://images.example.com/cover"]);
+        let bare = record("published", "$2");
+        let mut full = bare.clone();
+        full["carAttachments"] = json!([
+            attached("cover_image", "cover", Value::Null),
+            attached("gallery", "seats", Value::Null),
+            attached("gallery", "papers", json!("registration")),
+            attached("report", "inspection", Value::Null),
+        ]);
+
+        let photos = |record: &Value| {
+            let page = read(&page(&car, record), URL, &Names::default(), now()).unwrap().unwrap();
+
+            page.photos().to_vec()
+        };
+
+        assert_eq!(
+            photos(&full),
+            [format!("{PHOTOS}/cover"), format!("{PHOTOS}/seats")]
+        );
+        assert_eq!(photos(&bare), ["https://images.example.com/cover"]);
     }
 
     #[test]

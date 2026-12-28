@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dubizzle_actions::site::{Found, Photo, Site as Port, SiteError as PortError};
+use counterparty::taking::photos::{Photo, PhotoSource, PhotoUnread};
+use dubizzle_actions::site::{Found, Site as Port, SiteError as PortError};
 use dubizzle_domain::listing::{Listing, ListingPage};
 use dubizzle_domain::search::{Search, Section};
 use web::Mismatch;
@@ -178,9 +179,12 @@ impl Port for DubizzleSite {
     ) -> Result<Option<ListingPage>, PortError> {
         Ok(DubizzleSite::listing(self, section, listing).await?)
     }
+}
 
-    async fn photo(&self, url: &str) -> Result<Photo, PortError> {
-        Ok(DubizzleSite::photo(self, url).await?)
+#[async_trait]
+impl PhotoSource for DubizzleSite {
+    async fn photo(&self, url: &str) -> Result<Photo, PhotoUnread> {
+        DubizzleSite::photo(self, url).await.map_err(|error| PhotoUnread::new(&error.to_string()))
     }
 }
 

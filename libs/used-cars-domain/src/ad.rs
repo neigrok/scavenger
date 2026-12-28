@@ -196,7 +196,7 @@ impl Ad {
         let year = self.year().value().to_string();
 
         Fingerprint::new(
-            "used car 1",
+            "used car 2",
             &[
                 &market.key(),
                 self.listing.as_str(),

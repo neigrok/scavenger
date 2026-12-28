@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 
 use counterparty_domain::fingerprint::Fingerprint;
@@ -11,51 +11,7 @@ use time::OffsetDateTime;
 use crate::taking::broker::{
     Broker, BrokerError, Envelope, File, OrderId, Repeated, ReservationId, SlotNumber,
 };
-
-// a photo of a thing found: its bytes, or none for one the broker has from before
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Photo {
-    media_type: String,
-    bytes: Option<Vec<u8>>,
-    fingerprint: Option<Fingerprint>,
-}
-
-impl Photo {
-    pub fn new(media_type: &str, bytes: Vec<u8>) -> Self {
-        Self {
-            media_type: media_type.to_owned(),
-            bytes: Some(bytes),
-            fingerprint: None,
-        }
-    }
-
-    // a site gives a photo that changed another address, so the address is what the photo is known by
-    pub fn with_url(self, url: &str) -> Self {
-        Self {
-            fingerprint: Some(Fingerprint::photo(url)),
-            ..self
-        }
-    }
-}
-
-// which photos the broker has from before, so they needn't be fetched
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KnownPhotos {
-    media_types: BTreeMap<Fingerprint, String>,
-}
-
-impl KnownPhotos {
-    pub fn photo(&self, url: &str) -> Option<Photo> {
-        let fingerprint = Fingerprint::photo(url);
-        let media_type = self.media_types.get(&fingerprint)?;
-
-        Some(Photo {
-            media_type: media_type.clone(),
-            bytes: None,
-            fingerprint: Some(fingerprint),
-        })
-    }
-}
+use crate::taking::photos::{PhotoSource, Photos};
 
 // a thing found, as the owner gets it: what is said of it, and its files, each in its role
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,22 +35,23 @@ impl Parcel {
     }
 
     // photos are numbered from 1, in the order they are put in
-    pub fn with_photo(mut self, photo: Photo) -> Self {
-        let extension = match photo.media_type.as_str() {
-            "image/png" => "png",
-            "image/webp" => "webp",
-            "image/avif" => "avif",
-            _ => "jpg",
-        };
-        let photos = self.envelope.roles().values().filter(|role| *role == "photo").count();
-        let name = format!("photo-{}.{extension}", photos + 1);
+    pub fn with_photos(mut self, photos: &Photos) -> Self {
+        for (index, photo) in photos.sent().iter().enumerate() {
+            let extension = match photo.media_type() {
+                "image/png" => "png",
+                "image/webp" => "webp",
+                "image/avif" => "avif",
+                _ => "jpg",
+            };
+            let name = format!("photo-{}.{extension}", index + 1);
 
-        self.envelope = self.envelope.with_role(&name, "photo");
-        if let Some(fingerprint) = photo.fingerprint {
-            self.envelope = self.envelope.with_file_fingerprint(&name, fingerprint);
-        }
-        if let Some(bytes) = photo.bytes {
-            self.files.push(File::new(&name, &photo.media_type, bytes));
+            self.envelope = self.envelope.with_role(&name, "photo");
+            if let Some(fingerprint) = photo.fingerprint() {
+                self.envelope = self.envelope.with_file_fingerprint(&name, fingerprint.clone());
+            }
+            if let Some(bytes) = photo.bytes() {
+                self.files.push(File::new(&name, photo.media_type(), bytes.to_vec()));
+            }
         }
 
         self
@@ -317,17 +274,20 @@ impl<'a> Courier<'a> {
         self.deliver("roll", &Parcel::roll(roll, looked_at)).await
     }
 
-    pub async fn known_photos(&self, urls: &[&str]) -> Result<KnownPhotos, BrokerError> {
+    // a thing's photos by their addresses, those the broker has from before not read again
+    pub async fn photos(
+        &self,
+        urls: &[&str],
+        source: &dyn PhotoSource,
+    ) -> Result<Photos, BrokerError> {
         if urls.is_empty() {
-            return Ok(KnownPhotos {
-                media_types: BTreeMap::new(),
-            });
+            return Ok(Photos::new(Vec::new()));
         }
 
         let fingerprints = urls.iter().map(|url| Fingerprint::photo(url)).collect::<Vec<_>>();
-        let media_types = self.broker.known(&fingerprints).await?;
+        let had = self.broker.known(&fingerprints).await?;
 
-        Ok(KnownPhotos { media_types })
+        Ok(Photos::read(urls, &had, source).await)
     }
 
     // delivers a thing found as it was before, without fetching any of it; none when it wasn't found like this yet
@@ -399,7 +359,8 @@ mod tests {
 
     use super::*;
     use crate::taking::broker::{Slot, SlotState};
-    use crate::taking::testing::FakeBroker;
+    use crate::taking::photos::Photo;
+    use crate::taking::testing::{Album, FakeBroker};
 
     #[tokio::test]
     async fn a_thing_is_delivered_once_whatever_was_lost_or_left_halfway_on_the_way() {
@@ -426,8 +387,10 @@ mod tests {
                 File::new("record.json", "application/json", b"{}".to_vec()),
                 "record",
             )
-            .with_photo(Photo::new("image/webp", b"front".to_vec()))
-            .with_photo(Photo::new("image/jpeg", b"back".to_vec()));
+            .with_photos(&Photos::new(vec![
+                Photo::new("image/webp", b"front".to_vec()),
+                Photo::new("image/jpeg", b"back".to_vec()),
+            ]));
         let courier = Courier::assigned(&broker, order).await.unwrap();
 
         let held_before = courier.deliver("Big sofa", &parcel).await.unwrap();
@@ -465,7 +428,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_thing_found_the_same_is_repeated_and_a_changed_one_brings_only_its_new_photos() {
+    async fn a_thing_found_the_same_is_repeated_and_a_changed_one_brings_only_its_new_photos_that_read()
+     {
         let broker = FakeBroker::new();
         let first_order = OrderId::new(Uuid::from_u128(1));
         let second_order = OrderId::new(Uuid::from_u128(2));
@@ -473,26 +437,29 @@ mod tests {
         let noon = datetime!(2026-01-01 12:00 UTC);
         let front = "https://example.com/front.webp";
         let back = "https://example.com/back.jpg";
+        let gone = "https://example.com/gone.jpg";
         let sofa = Fingerprint::new("ad", &["Big sofa", "900"]);
         let cheaper_sofa = Fingerprint::new("ad", &["Big sofa", "800"]);
 
+        let album = Album::new();
+
         let first = Courier::assigned(&broker, first_order).await.unwrap();
         let unknown = first.repeat("sofa:900", &sofa, ten).await.unwrap();
+        let photos = first.photos(&[front], &album).await.unwrap();
         let parcel = Parcel::new(Envelope::new(ten, "Big sofa, 900 AED"))
-            .with_photo(Photo::new("image/webp", b"front".to_vec()).with_url(front))
+            .with_photos(&photos)
             .with_fingerprint(sofa.clone());
         first.deliver("sofa:900", &parcel).await.unwrap();
 
-        // the next order finds the sofa as it was, then cheaper and with one more photo
+        // the next order finds the sofa as it was, then cheaper and with two more photos, one of them gone
         let second = Courier::assigned(&broker, second_order).await.unwrap();
         let repeated = second.repeat("sofa:900", &sofa, noon).await.unwrap();
         let repeated_twice = second.repeat("sofa:900", &sofa, noon).await.unwrap();
         let changed = second.repeat("sofa:800", &cheaper_sofa, noon).await.unwrap();
 
-        let known = second.known_photos(&[front, back]).await.unwrap();
+        let photos = second.photos(&[front, gone, back], &album).await.unwrap();
         let parcel = Parcel::new(Envelope::new(noon, "Big sofa, 800 AED"))
-            .with_photo(known.photo(front).unwrap())
-            .with_photo(Photo::new("image/jpeg", b"back".to_vec()).with_url(back))
+            .with_photos(&photos)
             .with_fingerprint(cheaper_sofa);
         second.deliver("sofa:800", &parcel).await.unwrap();
 
@@ -502,7 +469,8 @@ mod tests {
         assert_eq!((unknown, changed), (None, None));
         assert_eq!(repeated, Some(Delivered::Sent(SlotNumber::new(1))));
         assert_eq!(repeated_twice, Some(Delivered::Held));
-        assert_eq!(known.photo(back), None);
+        assert!(!photos.is_whole());
+        assert_eq!(*album.asked.lock().await, [front, gone, back]);
         assert_eq!(uploads, ["photo-1.webp", "photo-2.jpg"]);
         assert_eq!(
             readies[1].2,

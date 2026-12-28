@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use amazon_actions::site::{Photo, Site as Port, SiteError as PortError};
+use amazon_actions::site::{Site as Port, SiteError as PortError};
 use amazon_domain::product::{Asin, Product, ProductPage};
 use amazon_domain::search::Search;
 use async_trait::async_trait;
+use counterparty::taking::photos::{Photo, PhotoSource, PhotoUnread};
 use serde_json::json;
 use time::OffsetDateTime;
 use tracing::warn;
@@ -314,9 +315,12 @@ impl Port for AmazonSite {
     async fn product(&self, asin: &Asin) -> Result<Option<ProductPage>, PortError> {
         Ok(AmazonSite::product(self, asin).await?)
     }
+}
 
-    async fn photo(&self, url: &str) -> Result<Photo, PortError> {
-        Ok(AmazonSite::photo(self, url).await?)
+#[async_trait]
+impl PhotoSource for AmazonSite {
+    async fn photo(&self, url: &str) -> Result<Photo, PhotoUnread> {
+        AmazonSite::photo(self, url).await.map_err(|error| PhotoUnread::new(&error.to_string()))
     }
 }
 

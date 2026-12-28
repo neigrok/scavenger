@@ -23,6 +23,7 @@ tracing-subscriber.workspace = true
 used-cars-actions.workspace = true
 used-cars-domain.workspace = true
 uuid.workspace = true
+web.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

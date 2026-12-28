@@ -1,19 +1,14 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
-use counterparty::taking::courier::{self, Courier, Parcel, Photo};
+use counterparty::taking::courier::{self, Courier, Parcel};
 use dubizzle_domain::listing::{Aed, Listing};
 use dubizzle_domain::search::Search;
-use futures_util::future::join_all;
 use order_content::offer::OfferSheet;
 use serde_json::json;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use tracing::warn;
 
 use crate::deliveries::offer_sheet::offer_sheet;
 use crate::site::{Site, SiteError};
-
-// a delivery carries this many photos at most: the listing's page holds the rest
-const PHOTOS: usize = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeliverListingError {
@@ -41,7 +36,7 @@ impl From<courier::Delivered> for Delivered {
     }
 }
 
-// hands a listing to an order as its page shows it now: its record, the offer it makes, and its first photos. One that
+// hands a listing to an order as its page shows it now: its record, the offer it makes, and its photos. One that
 // a search shows as it did before is handed over as it was, its page unopened
 pub struct DeliverListing<'a> {
     site: &'a dyn Site,
@@ -113,37 +108,18 @@ impl<'a> DeliverListing<'a> {
         );
         let envelope =
             Envelope::new(now, &title).with_url(shown.url()).with_reference(shown.id().as_str());
-        let mut parcel =
-            Parcel::new(envelope).with_file(record, "record").with_file(offer, OfferSheet::ROLE);
-
-        let urls = page.photos().iter().take(PHOTOS).map(String::as_str).collect::<Vec<_>>();
-        let known = courier.known_photos(&urls).await?;
-        let photos = join_all(urls.iter().map(async |url| {
-            if let Some(photo) = known.photo(url) {
-                return Ok(photo);
-            }
-
-            let photo = self.site.photo(url).await?;
-
-            Ok::<_, SiteError>(Photo::new(photo.media_type(), photo.bytes().to_vec()).with_url(url))
-        }))
-        .await;
-        let is_whole = photos.iter().all(Result::is_ok);
-
-        for (url, photo) in urls.iter().zip(photos) {
-            match photo {
-                Ok(photo) => parcel = parcel.with_photo(photo),
-                // a listing is worth telling without one of its photos
-                Err(error) => {
-                    warn!(%error, url, "the photo can't be read, so the listing goes without it");
-                }
-            }
-        }
+        let urls = page.photos().iter().map(String::as_str).collect::<Vec<_>>();
+        let photos = courier.photos(&urls, self.site).await?;
+        let parcel = Parcel::new(envelope)
+            .with_file(record, "record")
+            .with_file(offer, OfferSheet::ROLE)
+            .with_photos(&photos);
 
         // short of a photo, or priced on its page as the search doesn't show it, it is read again at the next look
-        if is_whole && shown.price() == listing.price() {
-            parcel = parcel.with_fingerprint(fingerprint);
-        }
+        let parcel = match photos.is_whole() && shown.price() == listing.price() {
+            true => parcel.with_fingerprint(fingerprint),
+            false => parcel,
+        };
 
         Ok(Delivered::from(
             courier.deliver(&listing.item(), &parcel).await?,
@@ -166,7 +142,7 @@ mod tests {
     use crate::testing::{FakeSite, listing, order_id};
 
     #[tokio::test]
-    async fn a_listing_goes_once_with_its_record_and_those_of_its_first_four_photos_that_read() {
+    async fn a_listing_goes_once_with_its_record_and_those_of_its_photos_that_read() {
         let broker = FakeBroker::new();
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let site = FakeSite::new();
@@ -219,6 +195,7 @@ mod tests {
             .with_role("photo-1.jpg", "photo")
             .with_role("photo-2.jpg", "photo")
             .with_role("photo-3.jpg", "photo")
+            .with_role("photo-4.jpg", "photo")
             .with_file_fingerprint(
                 "photo-1.jpg",
                 Fingerprint::photo("https://images.example.com/1.jpg"),
@@ -230,6 +207,10 @@ mod tests {
             .with_file_fingerprint(
                 "photo-3.jpg",
                 Fingerprint::photo("https://images.example.com/4.jpg"),
+            )
+            .with_file_fingerprint(
+                "photo-4.jpg",
+                Fingerprint::photo("https://images.example.com/5.jpg"),
             );
 
         assert_eq!(first, Delivered::Sent(SlotNumber::new(1)));
@@ -240,6 +221,7 @@ mod tests {
                 ("photo-1.jpg", "https://images.example.com/1.jpg"),
                 ("photo-2.jpg", "https://images.example.com/3.jpg"),
                 ("photo-3.jpg", "https://images.example.com/4.jpg"),
+                ("photo-4.jpg", "https://images.example.com/5.jpg"),
             ]
             .map(|(name, bytes)| (name.to_owned(), bytes.to_owned()))
         );

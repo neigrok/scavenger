@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use counterparty::taking::courier::Courier;
 use counterparty::taking::look::{Again, Look, LookError};
 use counterparty::taking::open_orders::OpenOrder;
+use counterparty::taking::photos::PhotoSource;
 use counterparty_domain::roll::Roll;
 use time::OffsetDateTime;
 use tracing::{info, warn};
@@ -16,12 +17,17 @@ use crate::site::{AdPages, SiteError};
 // looks for an order in what the index has of the site, and again once the index has news
 pub struct LookThroughIndex<'a> {
     site: &'a dyn AdPages,
+    photos: &'a dyn PhotoSource,
     index: &'a SharedIndex,
 }
 
 impl<'a> LookThroughIndex<'a> {
-    pub fn new(site: &'a dyn AdPages, index: &'a SharedIndex) -> Self {
-        Self { site, index }
+    pub fn new(site: &'a dyn AdPages, photos: &'a dyn PhotoSource, index: &'a SharedIndex) -> Self {
+        Self {
+            site,
+            photos,
+            index,
+        }
     }
 }
 
@@ -34,7 +40,7 @@ impl Look<CarQuery, ()> for LookThroughIndex<'_> {
         courier: &Courier<'_>,
     ) -> Result<Again, LookError> {
         let id = order.id();
-        let deliver = DeliverAd::new(self.site, self.index);
+        let deliver = DeliverAd::new(self.site, self.photos, self.index);
         let mut ads_missed = 0;
 
         // listened to before the index is read, so what changes meanwhile is looked at next
@@ -83,7 +89,7 @@ impl Look<CarQuery, ()> for LookThroughIndex<'_> {
 
 #[cfg(test)]
 mod tests {
-    use counterparty::taking::testing::FakeBroker;
+    use counterparty::taking::testing::{Album, FakeBroker};
     use time::macros::datetime;
     use used_cars_domain::index::Refresh;
 
@@ -93,13 +99,14 @@ mod tests {
     #[tokio::test]
     async fn an_order_gets_what_fits_it_once_and_waits_for_what_is_added_or_gets_cheaper() {
         let site = FakePages::new();
+        let album = Album::new();
         let broker = FakeBroker::new();
         let shared = SharedIndex::new();
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let now = datetime!(2026-12-13 09:00 +04:00);
 
         let open = OpenOrder::new(order(1, "60000"), camry(60000));
-        let look = LookThroughIndex::new(&site, &shared);
+        let look = LookThroughIndex::new(&site, &album, &shared);
         let mut had_news = Vec::new();
 
         // one fits and one is too dear, then nothing changed, then the dear one drops, then the first one sells
@@ -138,13 +145,14 @@ mod tests {
     #[tokio::test]
     async fn an_order_asked_again_and_again_is_told_once_all_the_index_has_for_it() {
         let site = FakePages::new();
+        let album = Album::new();
         let broker = FakeBroker::new();
         let shared = SharedIndex::new();
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let now = datetime!(2026-12-13 09:00 +04:00);
 
         let open = OpenOrder::new(order(1, "60000").recurring(), camry(60000));
-        let look = LookThroughIndex::new(&site, &shared);
+        let look = LookThroughIndex::new(&site, &album, &shared);
 
         // the second is too dear for the order
         let listed = [ad(1, 55000), ad(2, 65000)];

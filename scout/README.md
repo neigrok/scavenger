@@ -40,7 +40,8 @@ folder. Each folder has its own `.scout/`, so agents in different folders don't 
 - **What isn't known is null**, and a price of 0 counts as none.
 - **What doesn't fit is marked, not hidden.** Dubizzle, say, can't search by year or mileage, and brings all it has. An
   item whose own listed number breaks a hard `--min`, `--max` or the budget comes last, with the reason.
-- **The seller's words stand apart**, each line marked: the description in the source's record, or the message itself.
+- **The seller's words stand apart**, each line marked: the description or the seller's notes in the source's record, or the message
+  itself.
   CarSwitch, Automall and Cars24 give none, so theirs are null.
 
 ## 3. How it is built

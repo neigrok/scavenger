@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use noon_actions::site::{Photo, Site as Port, SiteError as PortError};
+use counterparty::taking::photos::{Photo, PhotoSource, PhotoUnread};
+use noon_actions::site::{Site as Port, SiteError as PortError};
 use noon_domain::product::{Product, ProductPage, Sku};
 use noon_domain::search::Search;
 use time::OffsetDateTime;
@@ -370,9 +371,12 @@ impl Port for NoonSite {
     async fn product(&self, sku: &Sku) -> Result<Option<ProductPage>, PortError> {
         Ok(NoonSite::product(self, sku).await?)
     }
+}
 
-    async fn photo(&self, url: &str) -> Result<Photo, PortError> {
-        Ok(NoonSite::photo(self, url).await?)
+#[async_trait]
+impl PhotoSource for NoonSite {
+    async fn photo(&self, url: &str) -> Result<Photo, PhotoUnread> {
+        NoonSite::photo(self, url).await.map_err(|error| PhotoUnread::new(&error.to_string()))
     }
 }
 

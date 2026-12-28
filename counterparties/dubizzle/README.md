@@ -106,7 +106,8 @@ slot with:
   every photo's address;
 - `offer.json`, role `offer`: the same in typed values, by the names every owner knows ([offers.md](../../docs/offers.md)).
   What the page lists a car has is a flag for each thing, and a business that sells is named, a person isn't;
-- the first of its photos, four at most, `photo-1.jpg` and on, role `photo`. One that can't be read is left out.
+- all its photos, `photo-1.jpg` and on, role `photo`. One that can't be read is left out, and the listing is read again at
+  the next look.
 
 Its page is opened only when a search shows it for the first time or shows it changed: title, price, address, place, date and particulars. A listing
 shown as before is delivered again from what the broker has, and of one that changed only the photos not sent before are

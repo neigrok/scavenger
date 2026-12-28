@@ -79,8 +79,8 @@ down and stops where nothing changed:
 
 1. `repeat(name, &fingerprint, now)` delivers the thing as it was delivered before, from what the broker has. Nothing is
    opened, downloaded or uploaded. `None` means it is new, or something the list shows changed, such as its price.
-2. `known_photos(&urls)` says which photos the broker has. `known.photo(url)` goes into the parcel in place of one
-   fetched, and `Photo::new(…).with_url(url)` is one fetched that will be known next time.
+2. `photos(&urls, source)` gives a thing's photos for its parcel (`with_photos`): one the broker has isn't fetched, the
+   rest are read from the `PhotoSource`, and one that can't be read is left out (`is_whole` says whether any was).
 
 A parcel is given its fingerprint (`with_fingerprint`) only when it is whole and its page agrees with the list, on the
 price at least: orders are matched against what the list shows. Without one, it is read again at the next look. What only

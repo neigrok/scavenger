@@ -296,12 +296,13 @@ all of the site, so the roll is whole. Then each ad that passes an order is deli
    reservations an order already has are its slots' `reservation`s
    (`GET /orders/{id}/slots?holder=carswitch`), read once per order and then kept in memory while it is active.
 3. **Reserve** one slot under that id.
-4. **Upload** three files into it, about 5 KB together:
+4. **Upload** its files into it: about 5 KB of data, and some 20 photos of 100 KB each that the broker doesn't have yet:
    | File | Role | Holds |
    |---|---|---|
-   | `car.jsonld` | `body` | the page's schema.org `Car`, exactly as embedded, its photos' addresses included |
+   | `car.jsonld` | `body` | the page's schema.org `Car`, exactly as embedded, the addresses of its first ten photos included |
    | `record.json` | `record` | the ad's record, below |
    | `offer.json` | `offer` | what the record says in typed values, by the names every owner knows ([offers.md](../../docs/offers.md)) |
+   | `photo-1.jpg` and on | `photo` | the ad's whole gallery, its cover first. One that can't be read is left out, and the ad is read again at the next look |
 5. **Ready**, with the envelope: `observed_at` when the page was read, `title` the listing's name and price
    ("Toyota Corolla 2020 1.6, 45,000 AED"), `url` its address, `ref` its listing number.
 
@@ -324,8 +325,9 @@ as found, under the object's name:
 - CarSwitch's own business: fees and promo codes, finance and instalment offers, ranks and paid placement,
   expiry dates, CRM ids, the inspector, video tokens, similar cars and the fair value's comparables.
 
-A key CarSwitch adds later is kept only once it is put on the list. No photo and no page text is uploaded: the
-fields say what the page says, and the photos stay at their addresses while the ad is live.
+A key CarSwitch adds later is kept only once it is put on the list. No page text is uploaded: the fields say
+what the page says. The photos are, since they go when the ad does: every picture of its gallery (`carAttachments`), and
+no document attached to the car.
 
 **Reading the Next.js data.** It is a stream of rows, each named by a hex id. A long string is a row of its own,
 and the object holds a reference to it: `"specialAboutCar": "$3a"` points at the row `3a:T55a,…`, text whose
@@ -551,7 +553,7 @@ A refresh that adds or changes an ad is news, and every active order looks throu
   delivered recently and near misses are read every few hours, the rest once a day.
 - An ad is delivered on an order once per price: a drop is a new slot and a new finding.
 - A finding is fields, not pages: the schema.org `Car` and CarSwitch's own record, cut to a list of keys. No
-  HTML, no page text, no photos.
+  HTML, no page text. Its photos go with it, all of them, as they are gone once the ad is.
 - The schema.org `Car` is uploaded exactly as CarSwitch embeds it, not reshaped into the `Offer` that
   order-broker.md §4.4.1 suggests: a counterparty doesn't map what it already has.
 - The record keeps facts about the car and its ad, never the seller as a person, the VIN, or CarSwitch's own

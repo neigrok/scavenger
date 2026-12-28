@@ -14,6 +14,37 @@ use crate::taking::broker::{
     ReservationId, Seq, Serving, Slot, SlotNumber, SlotState, Verdict, Wanted,
 };
 use crate::taking::judge::{Judge, JudgeError};
+use crate::taking::photos::{Photo, PhotoSource, PhotoUnread};
+
+// a place's photos: each reads as its own address, but one named gone
+#[derive(Default)]
+pub struct Album {
+    pub asked: Mutex<Vec<String>>,
+}
+
+impl Album {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl PhotoSource for Album {
+    async fn photo(&self, url: &str) -> Result<Photo, PhotoUnread> {
+        self.asked.lock().await.push(url.to_owned());
+
+        if url.contains("gone.") {
+            return Err(PhotoUnread::new(&format!("{url} answered with 404")));
+        }
+
+        let media_type = match url.ends_with(".webp") {
+            true => "image/webp",
+            false => "image/jpeg",
+        };
+
+        Ok(Photo::new(media_type, url.as_bytes().to_vec()))
+    }
+}
 
 // a broker in memory, keeping every call a counterparty makes; a repeat answers as the broker would
 #[derive(Default)]

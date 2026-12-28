@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use counterparty::taking::photos::PhotoSource;
 use dubizzle_domain::listing::{Listing, ListingPage};
 use dubizzle_domain::search::{Search, Section};
 
@@ -49,33 +50,10 @@ impl Found {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Photo {
-    media_type: String,
-    bytes: Vec<u8>,
-}
-
-impl Photo {
-    pub fn new(media_type: &str, bytes: Vec<u8>) -> Self {
-        Self {
-            media_type: media_type.to_owned(),
-            bytes,
-        }
-    }
-
-    pub fn media_type(&self) -> &str {
-        &self.media_type
-    }
-
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-}
-
 // dubizzle.com, as the counterparty reads it. The counterparty decides what to search and when; the site only fetches
 // and reads pages, and keeps its own pace
 #[async_trait]
-pub trait Site: Send + Sync {
+pub trait Site: PhotoSource {
     // a page of what the search lists, newest first: pages count from 1, and the last one says so
     async fn search(&self, search: &Search, page: u32) -> Result<Found, SiteError>;
 
@@ -89,7 +67,4 @@ pub trait Site: Send + Sync {
         section: Section,
         listing: &Listing,
     ) -> Result<Option<ListingPage>, SiteError>;
-
-    // a photo that a listing's page links to
-    async fn photo(&self, url: &str) -> Result<Photo, SiteError>;
 }

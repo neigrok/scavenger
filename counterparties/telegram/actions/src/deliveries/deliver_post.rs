@@ -1,5 +1,6 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
-use counterparty::taking::courier::{self, Courier, Parcel, Photo};
+use counterparty::taking::courier::{self, Courier, Parcel};
+use counterparty::taking::photos::{Photo, Photos};
 use order_content::offer::{OfferPrice, OfferSheet};
 use telegram_domain::delivery::Delivery;
 
@@ -112,16 +113,21 @@ impl<'a> DeliverPost<'a> {
             "application/json",
             sheet.json().into_bytes(),
         );
-        let mut parcel =
-            Parcel::new(envelope).with_file(message, "message").with_file(offer, OfferSheet::ROLE);
+        let is_whole = photos.len() == shown.len();
+        let photos = photos
+            .into_iter()
+            .map(|photo| Photo::new("image/jpeg", photo.jpeg().to_vec()))
+            .collect::<Vec<_>>();
+        let parcel = Parcel::new(envelope)
+            .with_file(message, "message")
+            .with_file(offer, OfferSheet::ROLE)
+            .with_photos(&Photos::new(photos));
 
         // short of a photo, the post is fetched again at the next look
-        if photos.len() == shown.len() {
-            parcel = parcel.with_fingerprint(fingerprint);
-        }
-        for photo in photos {
-            parcel = parcel.with_photo(Photo::new("image/jpeg", photo.jpeg().to_vec()));
-        }
+        let parcel = match is_whole {
+            true => parcel.with_fingerprint(fingerprint),
+            false => parcel,
+        };
 
         Ok(Delivered::from(
             courier.deliver(delivery.key(), &parcel).await?,

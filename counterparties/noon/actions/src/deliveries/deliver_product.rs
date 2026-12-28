@@ -1,13 +1,11 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
-use counterparty::taking::courier::{self, Courier, Parcel, Photo};
-use futures_util::future::join_all;
+use counterparty::taking::courier::{self, Courier, Parcel};
 use noon_domain::product::Product;
 use noon_domain::search::Search;
 use noon_domain::told::Told;
 use order_content::offer::{OfferPrice, OfferSheet};
 use serde_json::json;
 use time::OffsetDateTime;
-use tracing::warn;
 
 use crate::site::{Site, SiteError};
 
@@ -127,37 +125,18 @@ impl<'a> DeliverProduct<'a> {
         let envelope = Envelope::new(now, &shown.headline())
             .with_url(&url)
             .with_reference(shown.sku().as_str());
-        let mut parcel =
-            Parcel::new(envelope).with_file(record, "record").with_file(offer, OfferSheet::ROLE);
-
         let urls = page.photos().iter().take(PHOTOS).map(String::as_str).collect::<Vec<_>>();
-        let known = courier.known_photos(&urls).await?;
-        let photos = join_all(urls.iter().map(async |url| {
-            if let Some(photo) = known.photo(url) {
-                return Ok(photo);
-            }
-
-            let photo = self.site.photo(url).await?;
-
-            Ok::<_, SiteError>(Photo::new(photo.media_type(), photo.bytes().to_vec()).with_url(url))
-        }))
-        .await;
-        let is_whole = photos.iter().all(Result::is_ok);
-
-        for (url, photo) in urls.iter().zip(photos) {
-            match photo {
-                Ok(photo) => parcel = parcel.with_photo(photo),
-                // a product is worth telling without one of its photos
-                Err(error) => {
-                    warn!(%error, url, "the photo can't be read, so the product goes without it");
-                }
-            }
-        }
+        let photos = courier.photos(&urls, self.site).await?;
+        let parcel = Parcel::new(envelope)
+            .with_file(record, "record")
+            .with_file(offer, OfferSheet::ROLE)
+            .with_photos(&photos);
 
         // short of a photo, or priced on its page as the search doesn't show it, it is read again at the next look
-        if is_whole && shown.price() == listed.price() {
-            parcel = parcel.with_fingerprint(fingerprint);
-        }
+        let parcel = match photos.is_whole() && shown.price() == listed.price() {
+            true => parcel.with_fingerprint(fingerprint),
+            false => parcel,
+        };
 
         Ok(match courier.deliver(&shown.item(), &parcel).await? {
             courier::Delivered::Sent(slot) => Delivered::Sent(slot, shown),

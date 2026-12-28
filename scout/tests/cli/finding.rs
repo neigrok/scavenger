@@ -132,6 +132,27 @@ async fn an_item_is_shown_whole_with_the_seller_s_words_apart_and_the_unknown_as
 }
 
 #[tokio::test]
+async fn the_seller_s_words_are_found_where_a_car_s_record_keeps_them() {
+    let scout = Harness::new();
+    scout.run("search Bicycle", 1).await.unwrap();
+    let record = json!({ "details": { "specialAboutCar": "One owner" } });
+    scout
+        .broker
+        .post(
+            &FakeFinding::new("car-shop", Harness::order(1), 1, "Red car")
+                .with_reference("car-1")
+                .with_file("record.json", "record", &record.to_string()),
+        )
+        .await;
+    scout.run("new", 0).await.unwrap();
+
+    let told = scout.run("show i1 --json", 0).await.unwrap();
+    let told = serde_json::from_str::<Value>(&told).unwrap();
+
+    assert_eq!(told["seller_claims"], json!("One owner"));
+}
+
+#[tokio::test]
 async fn what_breaks_a_condition_comes_last_and_says_why() {
     let scout = Harness::new();
     scout.run("search Bicycle --budget 450", 1).await.unwrap();

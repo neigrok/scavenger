@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+counterparty.workspace = true
 amazon-actions.workspace = true
 amazon-domain.workspace = true
 web.workspace = true

@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use counterparty::taking::broker::{Budget, Order, OrderId};
+use counterparty::taking::photos::{Photo, PhotoSource, PhotoUnread};
 use dubizzle_domain::listing::{Aed, Listing, ListingId, ListingPage};
 use dubizzle_domain::reading::OrderReading;
 use dubizzle_domain::search::{Emirate, Search, Section};
@@ -11,7 +12,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::reader::{OrderReader, ReaderError};
-use crate::site::{Found, Photo, Site, SiteError};
+use crate::site::{Found, Site, SiteError};
 
 pub fn order_id(id: u128) -> OrderId {
     OrderId::new(Uuid::from_u128(id))
@@ -84,13 +85,14 @@ impl Site for FakeSite {
 
         Ok(self.pages_of_listings.lock().await.get(listing.id()).cloned())
     }
+}
 
+#[async_trait]
+impl PhotoSource for FakeSite {
     // every photo reads but one that is gone
-    async fn photo(&self, url: &str) -> Result<Photo, SiteError> {
+    async fn photo(&self, url: &str) -> Result<Photo, PhotoUnread> {
         if url.ends_with("gone.jpg") {
-            return Err(SiteError::Unread {
-                reason: format!("{url} answered with 404"),
-            });
+            return Err(PhotoUnread::new(&format!("{url} answered with 404")));
         }
 
         self.fetched.lock().await.push(url.to_owned());

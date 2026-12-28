@@ -197,7 +197,7 @@ impl Listing {
         let particulars = self.particulars.join("\n");
 
         Fingerprint::new(
-            "dubizzle listing 1",
+            "dubizzle listing 2",
             &[
                 section.name(),
                 self.id.as_str(),

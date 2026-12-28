@@ -16,6 +16,7 @@ use used_cars_domain::catalogue::Catalogue;
 use crate::reader::LlmOrderReader;
 use crate::serving::{Error, Settings};
 use crate::store::Store;
+use crate::web_photos::WebPhotos;
 
 // runs the counterparty of a site that is read whole each time, until it is asked to stop
 pub async fn serve(settings: &Settings, site: &dyn Stock) -> Result<(), Error> {
@@ -64,7 +65,8 @@ pub async fn serve(settings: &Settings, site: &dyn Stock) -> Result<(), Error> {
     let catalogue = Catalogue::from_stock(market, &stock);
 
     let judge = JudgeOrder::new(&reader, &catalogue);
-    let look = LookThroughIndex::new(site, &index);
+    let photos = WebPhotos::new();
+    let look = LookThroughIndex::new(site, &photos, &index);
     let orders = OpenOrders::new();
     let desk = Desk::new(&broker, &judge, &store, &look, &orders);
 

@@ -116,10 +116,15 @@ impl<'a> ShowItem<'a> {
         };
         let record = self.text(finding, record).await?;
         let record = serde_json::from_str::<Value>(&record).unwrap_or_default();
-        let description = record.get("description").and_then(Value::as_str).map(str::trim);
-        let description = description.filter(|description| !description.is_empty());
 
-        Ok(Words::Seller(description.map(str::to_owned)))
+        // each source keeps the seller's words by a name of its own: CarSwitch's are among the car's details
+        let words = ["/description", "/details/specialAboutCar"]
+            .iter()
+            .filter_map(|place| record.pointer(place)?.as_str())
+            .map(str::trim)
+            .find(|words| !words.is_empty());
+
+        Ok(Words::Seller(words.map(str::to_owned)))
     }
 
     async fn text(&self, finding: &Finding, file: &StoredFile) -> Result<String, BrokerError> {

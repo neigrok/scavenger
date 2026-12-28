@@ -10,6 +10,7 @@ pub struct AdPage {
     record: String,
     offer: OfferSheet,
     schema: Option<String>,
+    photos: Vec<String>,
 }
 
 impl AdPage {
@@ -20,6 +21,7 @@ impl AdPage {
             record,
             offer,
             schema: None,
+            photos: Vec::new(),
         }
     }
 
@@ -29,6 +31,11 @@ impl AdPage {
             schema: Some(schema),
             ..self
         }
+    }
+
+    // the addresses of all its photos, where the page tells them
+    pub fn with_photos(self, photos: Vec<String>) -> Self {
+        Self { photos, ..self }
     }
 
     pub fn ad(&self) -> &Ad {
@@ -49,6 +56,10 @@ impl AdPage {
 
     pub fn schema(&self) -> Option<&str> {
         self.schema.as_deref()
+    }
+
+    pub fn photos(&self) -> &[String] {
+        &self.photos
     }
 }
 

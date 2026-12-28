@@ -10,6 +10,7 @@ use llm::claude::{Claude, Config as LlmConfig};
 use llm::remembering::Remembering;
 use used_cars::reader::LlmOrderReader;
 use used_cars::store::Store;
+use used_cars::web_photos::WebPhotos;
 use used_cars_actions::index::{LookThroughIndex, SharedIndex};
 use used_cars_actions::orders::JudgeOrder;
 
@@ -53,7 +54,8 @@ pub async fn run(settings: &Settings) -> Result<(), Error> {
 
     let judge = JudgeOrder::new(&reader, &catalogue);
     let index = SharedIndex::new();
-    let look = LookThroughIndex::new(&site, &index);
+    let photos = WebPhotos::new();
+    let look = LookThroughIndex::new(&site, &photos, &index);
     let orders = OpenOrders::new();
     let desk = Desk::new(&broker, &judge, &store, &look, &orders);
 

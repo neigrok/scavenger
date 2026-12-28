@@ -6,12 +6,13 @@ use amazon_domain::reading::OrderReading;
 use amazon_domain::search::Search;
 use async_trait::async_trait;
 use counterparty::taking::broker::{Budget, Order, OrderId};
+use counterparty::taking::photos::{Photo, PhotoSource, PhotoUnread};
 use time::macros::datetime;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::reader::{OrderReader, ReaderError};
-use crate::site::{Photo, Site, SiteError};
+use crate::site::{Site, SiteError};
 
 pub fn order_id(id: u128) -> OrderId {
     OrderId::new(Uuid::from_u128(id))
@@ -94,13 +95,14 @@ impl Site for FakeSite {
 
         Ok(self.pages.lock().await.get(asin).cloned())
     }
+}
 
+#[async_trait]
+impl PhotoSource for FakeSite {
     // every photo reads but one that is gone
-    async fn photo(&self, url: &str) -> Result<Photo, SiteError> {
+    async fn photo(&self, url: &str) -> Result<Photo, PhotoUnread> {
         if url.ends_with("gone.jpg") {
-            return Err(SiteError::Unread {
-                reason: format!("{url} answered with 404"),
-            });
+            return Err(PhotoUnread::new(&format!("{url} answered with 404")));
         }
 
         Ok(Photo::new("image/jpeg", url.as_bytes().to_vec()))

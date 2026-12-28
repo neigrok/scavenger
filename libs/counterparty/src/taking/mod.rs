@@ -9,6 +9,7 @@ pub mod judge_report_order;
 pub mod look;
 pub mod open_orders;
 pub mod orders;
+pub mod photos;
 pub mod stop;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

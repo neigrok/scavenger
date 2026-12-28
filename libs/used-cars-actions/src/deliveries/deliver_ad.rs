@@ -1,5 +1,6 @@
 use counterparty::taking::broker::{BrokerError, Envelope, File, SlotNumber};
 use counterparty::taking::courier::{self, Courier, Parcel};
+use counterparty::taking::photos::PhotoSource;
 use order_content::offer::OfferSheet;
 use time::OffsetDateTime;
 use used_cars_domain::ad::Ad;
@@ -31,12 +32,17 @@ pub enum Delivered {
 // it was before is handed over as it was, its page unopened
 pub struct DeliverAd<'a> {
     site: &'a dyn AdPages,
+    photos: &'a dyn PhotoSource,
     index: &'a SharedIndex,
 }
 
 impl<'a> DeliverAd<'a> {
-    pub fn new(site: &'a dyn AdPages, index: &'a SharedIndex) -> Self {
-        Self { site, index }
+    pub fn new(site: &'a dyn AdPages, photos: &'a dyn PhotoSource, index: &'a SharedIndex) -> Self {
+        Self {
+            site,
+            photos,
+            index,
+        }
     }
 
     pub async fn run(
@@ -100,15 +106,22 @@ impl<'a> DeliverAd<'a> {
             )
         });
 
+        let urls = page.photos().iter().map(String::as_str).collect::<Vec<_>>();
+        let photos = courier.photos(&urls, self.photos).await?;
+
         let parcel = Parcel::new(envelope);
         let parcel = match schema {
             Some(schema) => parcel.with_file(schema, "body"),
             None => parcel,
         };
-        let parcel = parcel.with_file(record, "record").with_file(offer, OfferSheet::ROLE);
+        let parcel = parcel
+            .with_file(record, "record")
+            .with_file(offer, OfferSheet::ROLE)
+            .with_photos(&photos);
 
-        // an order is asked by what the list shows, so only an ad its page shows alike is known by that
-        let parcel = match page.ad() == listed {
+        // an order is asked by what the list shows, so only an ad its page shows alike is known by that. Short of a
+        // photo, it is read again too
+        let parcel = match photos.is_whole() && page.ad() == listed {
             true => parcel.with_fingerprint(fingerprint),
             false => parcel,
         };
@@ -138,7 +151,8 @@ impl<'a> DeliverAd<'a> {
 
 #[cfg(test)]
 mod tests {
-    use counterparty::taking::testing::FakeBroker;
+    use counterparty::taking::testing::{Album, FakeBroker};
+    use counterparty_domain::fingerprint::Fingerprint;
     use time::macros::datetime;
 
     use super::*;
@@ -147,12 +161,13 @@ mod tests {
     #[tokio::test]
     async fn an_ad_is_delivered_once_at_a_price_and_again_when_it_drops() {
         let site = FakePages::new();
+        let album = Album::new();
         let broker = FakeBroker::new();
         let index = SharedIndex::new();
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
         let now = datetime!(2026-12-13 09:00 +04:00);
         let query = camry(60000);
-        let action = DeliverAd::new(&site, &index);
+        let action = DeliverAd::new(&site, &album, &index);
 
         let listed = ad(1, 55000);
         site.put(page(listed.clone()));
@@ -229,11 +244,12 @@ mod tests {
     async fn an_ad_listed_as_before_goes_to_the_next_order_unopened_if_its_page_agreed_with_the_list()
      {
         let site = FakePages::new();
+        let album = Album::new();
         let broker = FakeBroker::new();
         let index = SharedIndex::new();
         let now = datetime!(2026-12-13 09:00 +04:00);
         let query = camry(60000);
-        let action = DeliverAd::new(&site, &index);
+        let action = DeliverAd::new(&site, &album, &index);
 
         let agreed = ad(1, 55000);
         let unlike = ad(2, 55000);
@@ -259,8 +275,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_ad_goes_with_all_its_photos_and_is_read_again_while_one_is_missing() {
+        let site = FakePages::new();
+        let album = Album::new();
+        let broker = FakeBroker::new();
+        let index = SharedIndex::new();
+        let now = datetime!(2026-12-13 09:00 +04:00);
+        let action = DeliverAd::new(&site, &album, &index);
+
+        let listed = ad(1, 55000);
+        let photos = ["front.jpg", "gone.jpg", "back.jpg"].map(str::to_owned).to_vec();
+        site.put(page(listed.clone()).with_photos(photos));
+
+        for order in [1, 2] {
+            let courier = Courier::assigned(&broker, order_id(order)).await.unwrap();
+            action.run(&camry(60000), &listed, &courier, now).await.unwrap();
+        }
+
+        let readies = broker.readies.lock().await;
+        let sent = readies
+            .iter()
+            .map(|(_, _, envelope)| (envelope.fingerprints(), envelope.fingerprint()))
+            .collect::<Vec<_>>();
+        let photos = [("photo-1.jpg", "front.jpg"), ("photo-2.jpg", "back.jpg")]
+            .map(|(name, url)| (name.to_owned(), Fingerprint::photo(url)))
+            .into();
+
+        // the photos that read the first time aren't asked for again
+        assert_eq!(sent, [(&photos, None), (&photos, None)]);
+        assert_eq!(
+            *album.asked.lock().await,
+            ["front.jpg", "gone.jpg", "back.jpg", "gone.jpg"]
+        );
+    }
+
+    #[tokio::test]
     async fn an_ad_gone_or_raised_past_the_order_since_is_not_delivered_and_the_index_learns_it() {
         let site = FakePages::new();
+        let album = Album::new();
         let broker = FakeBroker::new();
         let index = SharedIndex::new();
         let courier = Courier::assigned(&broker, order_id(1)).await.unwrap();
@@ -272,7 +324,7 @@ mod tests {
         index.apply(Refresh::Walked(&[gone.clone(), raised.clone()]), now);
         site.put(page(ad(2, 65000)));
 
-        let action = DeliverAd::new(&site, &index);
+        let action = DeliverAd::new(&site, &album, &index);
         let delivered = [
             action.run(&query, &gone, &courier, now).await.unwrap(),
             action.run(&query, &raised, &courier, now).await.unwrap(),
