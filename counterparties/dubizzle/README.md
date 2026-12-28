@@ -39,18 +39,27 @@ prices in AED, and the counterparty doesn't convert). Judging the listings it de
 order ─► reader (Opus 5.6) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
 ```
 
-The reader proposes `search`, one or more searches, each a section, the words to type, what a car is held to, the most
+The reader proposes `search`, one or more searches, each a section, the words to type, that section's filters, the most
 it may cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a reason. The domain decides:
 
 - `unservable` is a no, in the reader's words.
-- No searches, or a search with no words (it would find everything in its section), is a no.
+- No searches, or a search that would find most of its section, is a no: one with no words, no body and no filter of a home.
 - The order's budget stands over a price read from its text, and caps every search for a thing to buy. It
   names no time, so a rent (Rental Cars by the month, Property for Rent by the year) keeps the price the reader
   made of the order's text for its section's period. A budget outside AED is a no that names its currency; one
   that can't be read is a no that quotes it, given before the order is read.
-- A car is held to what the order insists on: its years, kilometres, specs, transmission, fuel, seller and body, each a
-  filter of Dubizzle's own. What the order only prefers (`"hard": false`, "ideally") is a caveat, since a car that a filter
-  drops is never seen. A filter Dubizzle doesn't list, or one outside Motors, makes the reading unusable.
+- Things are held to what the order insists on, by Dubizzle's own filters. Each section has its own, one type each in
+  `domain/src/filters/`, and `Sought` ties a section to them, so a sofa can't be asked for by its bedrooms:
+
+  | Section | Filters |
+  |---|---|
+  | Motors (`car.rs`) | body, year, kilometres, specs, transmission, fuel, seats, colour, seller |
+  | Rental Cars (`rental_car.rs`) | body, year, transmission, fuel, seats, colour |
+  | Property for Rent, for Sale (`home.rs`) | kind, bedrooms, bathrooms, size, furnishing, completion, lister |
+  | Classifieds (`goods.rs`) | usage, age, condition |
+
+  What the order only prefers (`"hard": false`, "ideally") is a caveat, since what a filter drops is never seen. A filter
+  Dubizzle doesn't list makes the reading unusable.
 - Two searches spelled alike (case, spacing) are one.
 
 A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, from 2021, up to
@@ -74,8 +83,8 @@ broker says, so a restart doesn't make them hot again.
 - **Every 10 minutes** (`search_every_minutes`), while it is hot, they are read again. One read after its two days, as
   after a restart, is the last.
 
-A search is what Dubizzle's own box and filters take: a section, words, what a car is held to (`domain/src/car.rs`), the
-most it may cost, an emirate. A class of car is read as its bodies, since a seller picks "Sedan" from a list and seldom writes it.
+A search is what Dubizzle's own box and filters take: a section, words, the section's filters, the most it may cost, an
+emirate. A class of car is read as its bodies, since a seller picks "Sedan" from a list and seldom writes it.
 
 A read goes newest first and stops at the first page that brings nothing the order's search hasn't found before, or at
 its last page, or a thousand listings deep: the first read of a search takes what Dubizzle lists for it now, which is all
@@ -163,11 +172,13 @@ APIs that are not:
   `by_added_desc_classified.com`, `property-for-rent-residential.com` or
   `property-for-sale-residential.com`. The request carries the words, the section (Motors leaves out
   `motors/rental-cars`, which is all Rental Cars searches), the emirate (`site.id` for motors, rental cars and
-  classifieds, `city.id` for property), what a car is held to, the most it may cost and the page. A rental car's cap is
-  the counterparty's own, applied on delivery, as its price there is for a day. Every car states its year and
-  kilometres, a new one 0 km, and all but a few its specs, transmission and fuel, so a filter drops hardly any car for
-  not saying. A filter by a name the index doesn't know finds nothing rather than failing: the ignored live test in
-  `site/src/lib.rs` tells whether the names still hold. Algolia counts pages from 0 and the counterparty from
+  classifieds, `city.id` for property), the section's filters (`site/src/pages/filters.rs`), the most it may cost and
+  the page. A rental car is let through when its rent for a day, a week or a month could be within the most, and its rent
+  for a month is settled on delivery. Cars and homes state nearly all they are filtered by, so they are asked for by what
+  is wanted; about one rental car in six states no body, and a search for a class of them misses it. Goods differ by kind,
+  as a phone has no usage and a pet no condition, so what isn't wanted is left out instead, and a thing that doesn't say
+  stays in. A filter by a name the index doesn't know finds nothing rather than failing: the ignored live tests in
+  `site/src/lib.rs` tell whether the names still hold. Algolia counts pages from 0 and the counterparty from
   1; a page numbered other than the one asked for is `Changed`;
 - a listing's own page is Dubizzle's listing API, `/{section}/svc/buyer/api/v2/listings/{uuid}/`, for motors,
   rental cars and classifieds. A property's is the same Algolia hit, read by `uuid`, which carries its
@@ -210,8 +221,9 @@ there too, by model and prompt, so a schedule's next run of the same content cos
 ## 8. Layout
 
 ```
-domain/   pure: searches and their sections, emirates and car filters, listings and their pages, the reading, the query
+domain/   pure: searches, their sections, emirates and filters, listings and their pages, the reading, the query
           and its two days, the answer and its reason, what an order's searches found, what a market's listed
+json/     a search as JSON, as the model answers it and the store keeps it
 actions/  one file per action, over the ports: the site, the order reader
 site/     the client: Dubizzle's search and listing APIs, read into the domain
 reader/   Claude: the order reader, its instructions and schema
@@ -219,7 +231,7 @@ store/    sqlx SQLite: the answers
 app/      the binary: config, the daemon
 ```
 
-`domain` ← `actions` ← `site` / `reader` / `store` ← `app`; `libs/counterparty` (its `taking` half: every order
+`domain` ← `actions` ← `site` / `reader` / `store` ← `app`, with `json` between `domain` and `reader` / `store`; `libs/counterparty` (its `taking` half: every order
 answered and looked for on its own) and `libs/counterparty-domain` (the answer every counterparty gives) are shared.
 `scripts/check-architecture.sh` keeps the arrows pointing this way.
 
@@ -239,10 +251,11 @@ markets/tell_market.rs         all its searches list read, the cheapest opened, 
 ## 9. Limits
 
 - How well a listing fits is Dubizzle's search's to say: the counterparty checks only its price.
-- A car is held to what its seller picked from Dubizzle's lists: one listed with the wrong year or specs is missed, or
-  brought wrongly.
-- A search is read to its newest thousand listings; what Dubizzle lists past that isn't seen. A price cap narrows what is
-  read too, except for a rental car, whose price there is for a day.
+- Things are held to what their sellers picked from Dubizzle's lists: a car listed with the wrong year or specs is missed,
+  or brought wrongly.
+- Goods aren't filtered by what only their own kind has, such as a phone's storage or a sofa's shape: that is for the words.
+- A search is read to its newest thousand listings; what Dubizzle lists past that isn't seen. The filters and the
+  price cap narrow what is read.
 - Every listing's own page is read before it is handed over, four pages a second for all orders together: a thousand take
   over four minutes.
 - Dubizzle lists Al Ain apart from Abu Dhabi: a search in Abu Dhabi doesn't read it.

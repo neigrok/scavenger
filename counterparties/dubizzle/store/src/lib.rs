@@ -87,7 +87,7 @@ impl Answers<Query> for Store {
                     .map_err(|error| unread(error.to_string()))?;
 
                 Ok(Some(Answer::Yes {
-                    query: stored.into_query().map_err(unread)?,
+                    query: stored.into_query().map_err(|error| unread(error.to_string()))?,
                     reason,
                 }))
             }
@@ -142,11 +142,11 @@ impl Answers<Query> for Store {
 
 #[cfg(test)]
 mod tests {
-    use dubizzle_domain::car::{
-        Body, Bounds, CarFilters, Choices, Fuel, Seller, Specs, Transmission,
-    };
+    use dubizzle_domain::filters::car::{CarFilters, Specs};
+    use dubizzle_domain::filters::limits::{Bounds, Choices};
+    use dubizzle_domain::filters::vehicle::Body;
     use dubizzle_domain::listing::Aed;
-    use dubizzle_domain::search::{Emirate, Search, Section};
+    use dubizzle_domain::search::{Emirate, Search, Section, Sought};
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -167,16 +167,12 @@ mod tests {
                         Some(Aed::new(40000)),
                         Some(Emirate::Dubai),
                     ),
-                    Search::new(Section::Motors, "", None, None).with_car(
+                    Search::new(Section::Motors, "", None, None).with_sought(Sought::Motors(
                         CarFilters::any()
                             .with_bodies(Choices::new(&[Body::Sedan, Body::Hatchback]))
                             .with_years(Bounds::new(Some(2020), None).unwrap())
-                            .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
-                            .with_specs(Choices::new(&[Specs::Gcc]))
-                            .with_transmissions(Choices::new(&[Transmission::Manual]))
-                            .with_fuels(Choices::new(&[Fuel::PlugInHybrid]))
-                            .with_sellers(Choices::new(&[Seller::Owner])),
-                    ),
+                            .with_specs(Choices::new(&[Specs::Gcc])),
+                    )),
                 ],
                 hot_until: datetime!(2026-12-15 10:00 UTC),
             },

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 dubizzle-domain.workspace = true
+dubizzle-json.workspace = true
 counterparty.workspace = true
 counterparty-domain.workspace = true
 llm = { workspace = true, features = ["sqlite"] }

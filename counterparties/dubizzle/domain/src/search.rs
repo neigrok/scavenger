@@ -1,4 +1,7 @@
-use crate::car::CarFilters;
+use crate::filters::car::CarFilters;
+use crate::filters::goods::GoodsFilters;
+use crate::filters::home::HomeFilters;
+use crate::filters::rental_car::RentalCarFilters;
 use crate::listing::{Aed, Listing};
 
 // where on Dubizzle a search looks: each section lists its own kind of thing, under its own filters
@@ -130,14 +133,78 @@ impl Emirate {
     }
 }
 
-// one search on Dubizzle, as its own search box and filters run it: the words typed, what a car is held to, the most it
-// may cost, and the emirate it is in, or the whole UAE
+// where a search looks, and what it holds the things there to: each section has filters of its own. Only what the order
+// won't bend on is one, as what a filter drops is never seen
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Sought {
+    Motors(CarFilters),
+    RentalCars(RentalCarFilters),
+    PropertyForRent(HomeFilters),
+    PropertyForSale(HomeFilters),
+    Classifieds(GoodsFilters),
+}
+
+impl Sought {
+    pub fn anything(section: Section) -> Self {
+        match section {
+            Section::Motors => Sought::Motors(CarFilters::any()),
+            Section::RentalCars => Sought::RentalCars(RentalCarFilters::any()),
+            Section::PropertyForRent => Sought::PropertyForRent(HomeFilters::any()),
+            Section::PropertyForSale => Sought::PropertyForSale(HomeFilters::any()),
+            Section::Classifieds => Sought::Classifieds(GoodsFilters::any()),
+        }
+    }
+
+    pub fn section(&self) -> Section {
+        match self {
+            Sought::Motors(_) => Section::Motors,
+            Sought::RentalCars(_) => Section::RentalCars,
+            Sought::PropertyForRent(_) => Section::PropertyForRent,
+            Sought::PropertyForSale(_) => Section::PropertyForSale,
+            Sought::Classifieds(_) => Section::Classifieds,
+        }
+    }
+
+    // the class of thing it is after, which words needn't name: Sedan or Hatchback
+    fn class(&self) -> Option<String> {
+        match self {
+            Sought::Motors(car) => car.bodies().describe(),
+            Sought::RentalCars(car) => car.bodies().describe(),
+            Sought::PropertyForRent(home) | Sought::PropertyForSale(home) => {
+                home.kinds().describe()
+            }
+            Sought::Classifieds(_) => None,
+        }
+    }
+
+    // whether these filters alone leave most of the section in: a year does, and a number of bedrooms is a home one may want
+    fn is_open(&self) -> bool {
+        match self {
+            Sought::Motors(car) => car.bodies().is_any(),
+            Sought::RentalCars(car) => car.bodies().is_any(),
+            Sought::PropertyForRent(home) | Sought::PropertyForSale(home) => {
+                *home == HomeFilters::any()
+            }
+            Sought::Classifieds(_) => true,
+        }
+    }
+
+    fn narrowing(&self) -> Vec<String> {
+        match self {
+            Sought::Motors(car) => car.describe(),
+            Sought::RentalCars(car) => car.describe(),
+            Sought::PropertyForRent(home) | Sought::PropertyForSale(home) => home.describe(),
+            Sought::Classifieds(goods) => goods.describe(),
+        }
+    }
+}
+
+// one search on Dubizzle, as its own search box and filters run it: the words typed, the section and its filters, the
+// most it may cost, and the emirate it is in, or the whole UAE
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Search {
-    section: Section,
+    sought: Sought,
     words: String,
-    // nothing outside Motors
-    car: CarFilters,
     max_price: Option<Aed>,
     emirate: Option<Emirate>,
 }
@@ -151,24 +218,23 @@ impl Search {
         emirate: Option<Emirate>,
     ) -> Self {
         Self {
-            section,
+            sought: Sought::anything(section),
             words: words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase(),
-            car: CarFilters::any(),
             max_price,
             emirate,
         }
     }
 
     pub fn section(&self) -> Section {
-        self.section
+        self.sought.section()
     }
 
     pub fn words(&self) -> &str {
         &self.words
     }
 
-    pub fn car(&self) -> &CarFilters {
-        &self.car
+    pub fn sought(&self) -> &Sought {
+        &self.sought
     }
 
     pub fn max_price(&self) -> Option<Aed> {
@@ -179,13 +245,13 @@ impl Search {
         self.emirate
     }
 
-    pub fn with_car(self, car: CarFilters) -> Self {
-        Self { car, ..self }
+    pub fn with_sought(self, sought: Sought) -> Self {
+        Self { sought, ..self }
     }
 
-    // whether nothing tells what it looks for from the rest of its section: a year or a mileage only narrows it
+    // whether nothing tells what it looks for from the rest of its section: most filters only narrow it
     pub fn takes_all(&self) -> bool {
-        self.words.is_empty() && self.car.bodies().is_any()
+        self.words.is_empty() && self.sought.is_open()
     }
 
     pub fn with_max_price(self, max_price: Aed) -> Self {
@@ -214,19 +280,20 @@ impl Search {
 
     // "toyota corolla" in Motors, from 2021, GCC Specs, up to 40,000 AED, in Dubai; any Sedan or Hatchback in Motors, anywhere in the UAE
     pub fn describe(&self) -> String {
-        let sought = match (self.words.as_str(), self.car.bodies().describe()) {
+        let sought = match (self.words.as_str(), self.sought.class()) {
+            ("", None) => "anything".to_owned(),
             (words, None) => format!("\"{words}\""),
-            ("", Some(bodies)) => format!("any {bodies}"),
-            (words, Some(bodies)) => format!("\"{words}\", a {bodies},"),
+            ("", Some(class)) => format!("any {class}"),
+            (words, Some(class)) => format!("\"{words}\" ({class})"),
         };
-        let mut described = format!("{sought} in {}", self.section.name());
+        let mut described = format!("{sought} in {}", self.section().name());
 
-        for narrowed in self.car.describe_narrowing() {
+        for narrowed in self.sought.narrowing() {
             described.push_str(&format!(", {narrowed}"));
         }
 
         if let Some(max_price) = self.max_price {
-            let written = self.section.written_price(max_price);
+            let written = self.section().written_price(max_price);
 
             described.push_str(&format!(", up to {written}"));
         }
@@ -243,7 +310,11 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::car::{Body, Bounds, Choices, Fuel, Seller, Specs, Transmission};
+    use crate::filters::car::{Seller, Specs};
+    use crate::filters::goods::{Age, Condition, Usage};
+    use crate::filters::home::{Completion, Furnishing, HomeKind, Lister};
+    use crate::filters::limits::{Bounds, Choices};
+    use crate::filters::vehicle::{Body, Colour, Fuel, Seats, Transmission};
     use crate::listing::ListingId;
 
     #[test]
@@ -274,16 +345,10 @@ mod tests {
             Some(Emirate::Dubai),
         );
         let anywhere = Search::new(Section::Classifieds, "corner sofa", None, None);
-        let of_a_class = Search::new(Section::Motors, "", Some(Aed::new(40000)), None)
-            .with_car(CarFilters::any().with_bodies(Choices::new(&[Body::Hatchback, Body::Sedan])));
-        let narrowed = Search::new(Section::Motors, "toyota corolla", None, None).with_car(
-            CarFilters::any()
-                .with_years(Bounds::new(Some(2020), Some(2022)).unwrap())
-                .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
-                .with_specs(Choices::new(&[Specs::Gcc]))
-                .with_transmissions(Choices::new(&[Transmission::Automatic]))
-                .with_fuels(Choices::new(&[Fuel::Petrol, Fuel::Hybrid]))
-                .with_sellers(Choices::new(&[Seller::Owner])),
+        let of_a_class = Search::new(Section::Motors, "", Some(Aed::new(40000)), None).with_sought(
+            Sought::Motors(
+                CarFilters::any().with_bodies(Choices::new(&[Body::Hatchback, Body::Sedan])),
+            ),
         );
         let rented = Search::new(
             Section::RentalCars,
@@ -305,14 +370,79 @@ mod tests {
             "any Sedan or Hatchback in Motors, up to 40,000 AED, anywhere in the UAE"
         );
         assert_eq!(
-            narrowed.describe(),
-            "\"toyota corolla\" in Motors, 2020 to 2022, up to 90,000 km, GCC Specs, Automatic Transmission, \
-             Petrol or Hybrid, sold by Owner, anywhere in the UAE"
-        );
-        assert_eq!(
             rented.describe(),
             "\"toyota corolla\" in Rental Cars, up to 2,500 AED a month, in Dubai"
         );
+    }
+
+    #[test]
+    fn each_section_says_what_it_holds_things_to_in_its_own_terms() {
+        let car = CarFilters::any()
+            .with_years(Bounds::new(Some(2020), Some(2022)).unwrap())
+            .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
+            .with_specs(Choices::new(&[Specs::Gcc]))
+            .with_transmissions(Choices::new(&[Transmission::Automatic]))
+            .with_fuels(Choices::new(&[Fuel::Petrol, Fuel::Hybrid]))
+            .with_seats(Choices::new(&[Seats::Five]))
+            .with_colours(Choices::new(&[Colour::White]))
+            .with_sellers(Choices::new(&[Seller::Owner]));
+        let rental_car = RentalCarFilters::any()
+            .with_bodies(Choices::new(&[Body::Suv]))
+            .with_years(Bounds::new(Some(2024), None).unwrap())
+            .with_seats(Choices::new(&[Seats::Seven, Seats::Eight]));
+        let home = HomeFilters::any()
+            .with_kinds(Choices::new(&[HomeKind::Apartment]))
+            .with_bedrooms(Bounds::new(Some(0), Some(1)).unwrap())
+            .with_bathrooms(Bounds::new(Some(1), None).unwrap())
+            .with_size(Bounds::new(Some(1000), None).unwrap())
+            .with_furnishings(Choices::new(&[Furnishing::Furnished]))
+            .with_completions(Choices::new(&[Completion::Ready]))
+            .with_listers(Choices::new(&[Lister::Landlord]));
+        let goods = GoodsFilters::any()
+            .with_usages(Choices::new(&[Usage::Never, Usage::Once]))
+            .with_ages(Choices::new(&[Age::BrandNew]))
+            .with_conditions(Choices::new(&[Condition::Flawless]));
+
+        let described = [
+            ("toyota corolla", Sought::Motors(car)),
+            ("", Sought::RentalCars(rental_car)),
+            ("dubai marina", Sought::PropertyForSale(home)),
+            ("corner sofa", Sought::Classifieds(goods)),
+        ]
+        .map(|(words, sought)| {
+            Search::new(sought.section(), words, None, None).with_sought(sought).describe()
+        });
+
+        assert_eq!(
+            described,
+            [
+                "\"toyota corolla\" in Motors, 2020 to 2022, up to 90,000 km, GCC Specs, Automatic Transmission, \
+                 Petrol or Hybrid, 5 Seater, White, sold by Owner, anywhere in the UAE",
+                "any SUV in Rental Cars, from 2024, 7 Seater or 8 Seater, anywhere in the UAE",
+                "\"dubai marina\" (Apartment) in Property for Sale, studio to 1 bedroom, from 1 bathroom, from 1,000 \
+                 sq ft, Furnished, Ready, listed by Landlord, anywhere in the UAE",
+                "\"corner sofa\" in Classifieds, Never Used or Used Once, aged Brand New, Flawless condition, anywhere \
+                 in the UAE",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_search_without_words_is_for_something_only_by_the_filters_that_name_a_thing() {
+        let two_bedrooms = HomeFilters::any().with_bedrooms(Bounds::new(Some(2), Some(2)).unwrap());
+        let recent = CarFilters::any().with_years(Bounds::new(Some(2020), None).unwrap());
+        let unused = GoodsFilters::any().with_usages(Choices::new(&[Usage::Never]));
+
+        let takes_all = [
+            Sought::PropertyForRent(two_bedrooms),
+            Sought::Motors(recent),
+            Sought::Classifieds(unused),
+        ]
+        .map(|sought| {
+            Search::new(sought.section(), "", None, None).with_sought(sought).takes_all()
+        });
+
+        assert_eq!(takes_all, [false, true, true]);
     }
 
     #[test]

@@ -58,10 +58,11 @@ rules='{
   },
   "counterparties/dubizzle": {
     "dubizzle-domain": [],
+    "dubizzle-json": ["dubizzle-domain"],
     "dubizzle-actions": ["dubizzle-domain"],
     "dubizzle-site": ["dubizzle-domain", "dubizzle-actions"],
-    "dubizzle-reader": ["dubizzle-domain", "dubizzle-actions"],
-    "dubizzle-store": ["dubizzle-domain", "dubizzle-actions"],
+    "dubizzle-reader": ["dubizzle-domain", "dubizzle-json", "dubizzle-actions"],
+    "dubizzle-store": ["dubizzle-domain", "dubizzle-json", "dubizzle-actions"],
     "dubizzle": ["dubizzle-domain", "dubizzle-actions", "dubizzle-site", "dubizzle-reader", "dubizzle-store"]
   },
   "counterparties/noon": {

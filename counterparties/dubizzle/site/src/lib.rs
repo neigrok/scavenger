@@ -189,11 +189,14 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use dubizzle_domain::car::{
-        Body, Bounds, CarFilters, Choices, Fuel, Seller, Specs, Transmission,
-    };
+    use dubizzle_domain::filters::car::{CarFilters, Seller, Specs};
+    use dubizzle_domain::filters::goods::{Age, Condition, GoodsFilters, Usage};
+    use dubizzle_domain::filters::home::{Completion, Furnishing, HomeFilters, HomeKind, Lister};
+    use dubizzle_domain::filters::limits::{Bounds, Choice, Choices};
+    use dubizzle_domain::filters::rental_car::RentalCarFilters;
+    use dubizzle_domain::filters::vehicle::{Body, Colour, Fuel, Seats, Transmission};
     use dubizzle_domain::listing::{Aed, ListingId};
-    use dubizzle_domain::search::Emirate;
+    use dubizzle_domain::search::{Emirate, Sought};
     use futures_util::future::join_all;
     use serde_json::{Value, json};
     use tokio::sync::Mutex;
@@ -488,58 +491,13 @@ mod tests {
             Some(Aed::new(60000)),
             Some(Emirate::Dubai),
         )
-        .with_car(CarFilters::any().with_bodies(Choices::new(&[Body::Crossover, Body::Suv])));
+        .with_sought(Sought::Motors(
+            CarFilters::any().with_bodies(Choices::new(&[Body::Crossover, Body::Suv])),
+        ));
         let of_a_class = site.search(&small_suvs, 1).await.unwrap();
 
         assert_eq!(of_a_class.listings().len(), 100);
         assert!(of_a_class.listings().iter().all(|listing| small_suvs.admits(listing)));
-
-        // each filter by itself, as one Dubizzle no longer knows finds nothing
-        let any = CarFilters::any;
-        let held_to = [
-            (
-                any().with_years(Bounds::new(Some(2020), Some(2022)).unwrap()),
-                "Year",
-                vec!["2020", "2021", "2022"],
-            ),
-            (
-                any().with_specs(Choices::new(&[Specs::American])),
-                "Regional Specs",
-                vec!["American Specs"],
-            ),
-            (
-                any().with_transmissions(Choices::new(&[Transmission::Manual])),
-                "Transmission Type",
-                vec!["Manual Transmission"],
-            ),
-            (
-                any().with_fuels(Choices::new(&[Fuel::Diesel])),
-                "Fuel Type",
-                vec!["Diesel"],
-            ),
-            (
-                any().with_sellers(Choices::new(&[Seller::Owner])),
-                "Seller type",
-                vec!["Owner"],
-            ),
-        ];
-        for (car, detail, allowed) in held_to {
-            let search = Search::new(Section::Motors, "toyota", None, None).with_car(car);
-            let found = site.search(&search, 1).await.unwrap();
-            let newest = found.listings().first().expect("a listing");
-            let page = site.listing(Section::Motors, newest).await.unwrap().expect("its page");
-            let listed = page.details().get(detail).map(String::as_str).unwrap_or_default();
-
-            assert!(allowed.contains(&listed), "{}: {listed}", search.describe());
-        }
-
-        let little_driven = Search::new(Section::Motors, "toyota", None, None)
-            .with_car(any().with_kilometres(Bounds::new(Some(1000), Some(50000)).unwrap()));
-        let found = site.search(&little_driven, 1).await.unwrap();
-        let newest = found.listings().first().expect("a listing");
-        let page = site.listing(Section::Motors, newest).await.unwrap().expect("its page");
-        let km = page.details()["Kilometers"].replace(',', "").parse::<u32>().unwrap();
-        assert!((1000..=50000).contains(&km), "{km}");
 
         for search in &searches {
             let found = site.search(search, 1).await.unwrap();
@@ -577,5 +535,160 @@ mod tests {
 
         assert!(!second.listings().is_empty());
         assert!(!photo.bytes().is_empty());
+    }
+
+    // Dubizzle finds nothing by a name it doesn't know, so each is tried by itself
+    #[tokio::test]
+    #[ignore = "reads dubizzle.com's apis"]
+    async fn the_live_site_knows_every_name_the_filters_of_vehicles_and_homes_go_by() {
+        fn each<T: Choice, F>(
+            sought: fn(Choices<T>) -> F,
+            section: fn(F) -> Sought,
+        ) -> Vec<Sought> {
+            T::all().iter().map(|choice| section(sought(Choices::new(&[*choice])))).collect()
+        }
+
+        let site = DubizzleSite::new(Config::default());
+        let rental_car = RentalCarFilters::any;
+        let bounded_home = HomeFilters::any()
+            .with_bedrooms(Bounds::new(Some(2), Some(3)).unwrap())
+            .with_bathrooms(Bounds::new(Some(2), Some(3)).unwrap())
+            .with_size(Bounds::new(Some(1000), Some(2000)).unwrap());
+        let bounded_car = CarFilters::any()
+            .with_years(Bounds::new(Some(2020), Some(2022)).unwrap())
+            .with_kilometres(Bounds::new(Some(1000), Some(90000)).unwrap());
+
+        let sought = [
+            each::<Body, _>(
+                |bodies| CarFilters::any().with_bodies(bodies),
+                Sought::Motors,
+            ),
+            each::<Specs, _>(|specs| CarFilters::any().with_specs(specs), Sought::Motors),
+            each::<Transmission, _>(
+                |gears| CarFilters::any().with_transmissions(gears),
+                Sought::Motors,
+            ),
+            each::<Fuel, _>(|fuels| CarFilters::any().with_fuels(fuels), Sought::Motors),
+            each::<Seats, _>(|seats| CarFilters::any().with_seats(seats), Sought::Motors),
+            each::<Colour, _>(
+                |colours| CarFilters::any().with_colours(colours),
+                Sought::Motors,
+            ),
+            each::<Seller, _>(
+                |sellers| CarFilters::any().with_sellers(sellers),
+                Sought::Motors,
+            ),
+            each::<HomeKind, _>(
+                |kinds| HomeFilters::any().with_kinds(kinds),
+                Sought::PropertyForRent,
+            ),
+            each::<HomeKind, _>(
+                |kinds| HomeFilters::any().with_kinds(kinds),
+                Sought::PropertyForSale,
+            ),
+            each::<Furnishing, _>(
+                |furnishings| HomeFilters::any().with_furnishings(furnishings),
+                Sought::PropertyForRent,
+            ),
+            each::<Completion, _>(
+                |completions| HomeFilters::any().with_completions(completions),
+                Sought::PropertyForSale,
+            ),
+            each::<Lister, _>(
+                |listers| HomeFilters::any().with_listers(listers),
+                Sought::PropertyForRent,
+            ),
+            vec![
+                Sought::Motors(bounded_car),
+                Sought::PropertyForRent(bounded_home.clone()),
+                Sought::PropertyForSale(bounded_home),
+                Sought::RentalCars(rental_car().with_bodies(Choices::new(&[Body::Suv]))),
+                Sought::RentalCars(rental_car().with_years(Bounds::new(Some(2024), None).unwrap())),
+                Sought::RentalCars(
+                    rental_car().with_transmissions(Choices::new(&[Transmission::Automatic])),
+                ),
+                Sought::RentalCars(rental_car().with_fuels(Choices::new(&[Fuel::Petrol]))),
+                Sought::RentalCars(rental_car().with_seats(Choices::new(&[Seats::Seven]))),
+                Sought::RentalCars(rental_car().with_colours(Choices::new(&[Colour::White]))),
+            ],
+        ]
+        .concat();
+
+        let unknown = join_all(sought.into_iter().map(async |sought| {
+            let search = Search::new(sought.section(), "", None, None).with_sought(sought);
+            let found = site.search(&search, 1).await.unwrap();
+
+            found.listings().is_empty().then(|| search.describe())
+        }))
+        .await;
+
+        assert_eq!(
+            unknown.into_iter().flatten().collect::<Vec<_>>(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "reads dubizzle.com's apis"]
+    async fn the_live_site_leaves_out_what_goods_are_held_against_and_keeps_what_doesnt_say() {
+        let site = DubizzleSite::new(Config::default());
+        let goods = GoodsFilters::any;
+        let unused = || goods().with_usages(Choices::new(&[Usage::Never]));
+        let cases = [
+            ("corner sofa", unused(), "Usage"),
+            (
+                "corner sofa",
+                goods().with_ages(Choices::new(&[Age::UnderTwoYears])),
+                "Age",
+            ),
+            (
+                "corner sofa",
+                goods().with_conditions(Choices::new(&[Condition::Flawless])),
+                "Condition",
+            ),
+            ("iphone 15", unused(), "Condition"),
+            ("persian cat", unused(), "Usage"),
+        ];
+
+        let mut said = Vec::new();
+        for (words, goods, detail) in cases {
+            let search = Search::new(Section::Classifieds, words, None, None)
+                .with_sought(Sought::Classifieds(goods));
+            let found = site.search(&search, 1).await.unwrap();
+            let newest = found.listings().first().expect("a listing");
+            let page = site.listing(Section::Classifieds, newest).await.unwrap().expect("its page");
+
+            said.push(page.details().get(detail).cloned());
+        }
+
+        // a page words what the index calls "Never Used" and "Flawless" its own way
+        assert_eq!(
+            said,
+            [
+                Some("Still in original packaging".to_owned()),
+                Some("1-2 years".to_owned()),
+                Some("Perfect inside and out".to_owned()),
+                Some("New".to_owned()),
+                None,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "reads dubizzle.com's apis"]
+    async fn the_live_site_brings_rental_cars_within_the_most_by_any_of_their_rents() {
+        let site = DubizzleSite::new(Config::default());
+        let search = Search::new(
+            Section::RentalCars,
+            "",
+            Some(Aed::new(2000)),
+            Some(Emirate::Dubai),
+        );
+
+        let found = site.search(&search, 1).await.unwrap();
+
+        let within = found.listings().iter().filter(|listing| search.admits(listing)).count();
+        assert_eq!(found.listings().len(), 100);
+        assert!(within > 80, "{within} of 100");
     }
 }

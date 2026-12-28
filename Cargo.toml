@@ -24,6 +24,7 @@ members = [
     "counterparties/dubicars/app",
     "counterparties/dubicars/site",
     "counterparties/dubizzle/domain",
+    "counterparties/dubizzle/json",
     "counterparties/dubizzle/actions",
     "counterparties/dubizzle/site",
     "counterparties/dubizzle/reader",
@@ -113,6 +114,7 @@ carswitch-domain = { path = "counterparties/carswitch/domain" }
 carswitch-site = { path = "counterparties/carswitch/site" }
 dubizzle-actions = { path = "counterparties/dubizzle/actions" }
 dubizzle-domain = { path = "counterparties/dubizzle/domain" }
+dubizzle-json = { path = "counterparties/dubizzle/json" }
 dubizzle-reader = { path = "counterparties/dubizzle/reader" }
 dubizzle-site = { path = "counterparties/dubizzle/site" }
 dubizzle-store = { path = "counterparties/dubizzle/store" }

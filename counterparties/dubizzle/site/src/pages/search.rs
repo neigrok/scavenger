@@ -1,5 +1,4 @@
 use dubizzle_actions::site::Found;
-use dubizzle_domain::car::{CarFilters, Figure, Seller};
 use dubizzle_domain::listing::{Listing, ListingId, Rates};
 use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::Deserialize;
@@ -10,6 +9,7 @@ use web::client::{Request, Response};
 
 use crate::SITE;
 use crate::pages::algolia;
+use crate::pages::filters::NativeFilters;
 use crate::pages::payload::{
     Asking, City, Localized, Money, Neighborhoods, Places, RentalPeriod, Text, city_line, english,
     json, place_line,
@@ -50,82 +50,15 @@ pub fn all_listed_request(search: &Search, page: u32) -> Request {
 }
 
 fn filters(search: &Search) -> String {
-    let section = match search.section() {
-        Section::Motors => {
-            "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\""
+    let filters = NativeFilters::new(search.sought()).with_max_price(search);
+
+    match search.emirate() {
+        Some(emirate) => {
+            let attribute = city_attribute(search.section());
+
+            filters.with_condition(format!("{attribute}:{}", city(emirate))).written()
         }
-        Section::RentalCars => "category_v2.slug_paths:\"motors/rental-cars\"",
-        Section::Classifieds => "category_v2.slug_paths:\"classified\"",
-        Section::PropertyForRent => "categories_v2.slug_paths:\"property-for-rent/residential\"",
-        Section::PropertyForSale => "categories_v2.slug_paths:\"property-for-sale/residential\"",
-    };
-
-    let mut filters = vec![section.to_owned()];
-
-    if let Some(emirate) = search.emirate() {
-        let attribute = city_attribute(search.section());
-        filters.push(format!("{attribute}:{}", city(emirate)));
-    }
-
-    filters.extend(car_filters(search.car()));
-
-    if let Some(max_price) = search.max_price()
-        && is_priced_as_sought(search.section())
-    {
-        filters.push(format!("price<={}", max_price.value()));
-    }
-
-    filters.join(" AND ")
-}
-
-// by the names Dubizzle's index gives them: it answers a name it doesn't know with no listings rather than an error
-fn car_filters(car: &CarFilters) -> Vec<String> {
-    let mut filters = Vec::new();
-
-    let years = car.years();
-    filters.extend(years.min().map(|year| format!("year>={}", year.value())));
-    filters.extend(years.max().map(|year| format!("year<={}", year.value())));
-
-    // a new car lists 0 km, so it is within any most
-    let kilometres = car.kilometres();
-    filters.extend(kilometres.min().map(|km| format!("kilometers>={}", km.value())));
-    filters.extend(kilometres.max().map(|km| format!("kilometers<={}", km.value())));
-
-    let details = [
-        ("Body Type", car.bodies().names()),
-        ("Regional Specs", car.specs().names()),
-        ("Transmission Type", car.transmissions().names()),
-        ("Fuel Type", car.fuels().names()),
-    ];
-    for (detail, names) in details {
-        let any_of = names.iter().map(|name| format!("\"details.{detail}.en.value\":\"{name}\""));
-        let any_of = any_of.collect::<Vec<_>>();
-
-        if !any_of.is_empty() {
-            filters.push(format!("({})", any_of.join(" OR ")));
-        }
-    }
-
-    let sellers = car.sellers().chosen().iter().map(|seller| match seller {
-        Seller::Owner => "seller_type:OW",
-        Seller::Dealer => "seller_type:DL OR seller_type:DS",
-    });
-    let sellers = sellers.collect::<Vec<_>>();
-    if !sellers.is_empty() {
-        filters.push(format!("({})", sellers.join(" OR ")));
-    }
-
-    filters
-}
-
-// a rental car's `price` is its rent for a day, and what is sought is a rent for a month
-fn is_priced_as_sought(section: Section) -> bool {
-    match section {
-        Section::RentalCars => false,
-        Section::Motors
-        | Section::PropertyForRent
-        | Section::PropertyForSale
-        | Section::Classifieds => true,
+        None => filters.written(),
     }
 }
 
@@ -347,8 +280,11 @@ fn at_uae(address: &str) -> String {
 #[cfg(test)]
 mod tests {
 
-    use dubizzle_domain::car::{Body, Bounds, Choices, Fuel, Specs, Transmission};
+    use dubizzle_domain::filters::car::CarFilters;
+    use dubizzle_domain::filters::limits::Choices;
+    use dubizzle_domain::filters::vehicle::Body;
     use dubizzle_domain::listing::Aed;
+    use dubizzle_domain::search::Sought;
     use serde_json::{Value, json};
 
     use super::*;
@@ -358,23 +294,16 @@ mod tests {
     }
 
     #[test]
-    fn a_searchs_request_states_its_index_words_city_car_price_and_page() {
+    fn a_searchs_request_states_its_index_words_filters_price_city_and_page() {
         let search = Search::new(
             Section::Motors,
             "Toyota",
             Some(Aed::new(40000)),
             Some(Emirate::Dubai),
         )
-        .with_car(
-            CarFilters::any()
-                .with_bodies(Choices::new(&[Body::Sedan, Body::Hatchback]))
-                .with_years(Bounds::new(Some(2020), Some(2022)).unwrap())
-                .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
-                .with_specs(Choices::new(&[Specs::Gcc]))
-                .with_transmissions(Choices::new(&[Transmission::Automatic]))
-                .with_fuels(Choices::new(&[Fuel::Petrol]))
-                .with_sellers(Choices::new(&[Seller::Owner, Seller::Dealer])),
-        );
+        .with_sought(Sought::Motors(
+            CarFilters::any().with_bodies(Choices::new(&[Body::Sedan])),
+        ));
 
         let request = request(&search, 2);
         let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
@@ -387,7 +316,7 @@ mod tests {
             body,
             json!({
                 "query": "toyota",
-                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2 AND year>=2020 AND year<=2022 AND kilometers<=90000 AND (\"details.Body Type.en.value\":\"Sedan\" OR \"details.Body Type.en.value\":\"Hatchback\") AND (\"details.Regional Specs.en.value\":\"GCC Specs\") AND (\"details.Transmission Type.en.value\":\"Automatic Transmission\") AND (\"details.Fuel Type.en.value\":\"Petrol\") AND (seller_type:OW OR seller_type:DL OR seller_type:DS) AND price<=40000",
+                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND (\"details.Body Type.en.value\":\"Sedan\") AND price<=40000 AND site.id:2",
                 "page": 1,
                 "hitsPerPage": 100,
             })
@@ -477,7 +406,7 @@ mod tests {
             body,
             json!({
                 "query": "toyota corolla",
-                "filters": "category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2",
+                "filters": "category_v2.slug_paths:\"motors/rental-cars\" AND (monthly_rental_price<=2500 OR weekly_rental_price<=625 OR daily_rental_price<=84) AND site.id:2",
                 "page": 0,
                 "hitsPerPage": 100,
             })

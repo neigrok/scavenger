@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 dubizzle-actions.workspace = true
 dubizzle-domain.workspace = true
+dubizzle-json.workspace = true
 counterparty.workspace = true
 llm.workspace = true
 async-trait.workspace = true

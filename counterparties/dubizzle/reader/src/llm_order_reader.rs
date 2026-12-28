@@ -109,10 +109,11 @@ mod tests {
             match reader.read(&order).await.unwrap() {
                 OrderReading::Search { searches, caveats } => {
                     let described = searches.iter().map(|search| search.describe());
+                    let described = described.collect::<Vec<_>>().join("; or ");
 
-                    (described.collect::<Vec<_>>(), caveats.len())
+                    format!("{described}; {} caveats", caveats.len())
                 }
-                OrderReading::Unservable { reason } => (vec![reason], 0),
+                OrderReading::Unservable { reason } => reason,
             }
         };
 
@@ -126,45 +127,62 @@ mod tests {
             {"key":"km","op":"lte","value":90000,"hard":false}]}"#;
         let spoken = r#"{"answer":"items","want":"a 2020 to 2022 hybrid Toyota Camry from its owner, no American import, ideally white"}"#;
         let market = r#"{"answer":"market","want":"Toyota Corolla","constraints":[{"key":"year","op":"gte","value":2021}]}"#;
-        let furniture = r#"{"answer":"items","want":"corner sofa","location":"Dubai"}"#;
+        let rented_car = r#"{"answer":"items","want":"rent a 7-seat SUV by the month, 2024 or newer","location":"Dubai"}"#;
+        let rented_home = r#"{"answer":"items","want":"furnished 2 bedroom flat in Dubai Marina for rent, sea view"}"#;
+        let bought_home = r#"{"answer":"items","want":"buy a house with at least 4 bedrooms, not off-plan, straight from the owner","location":"Dubai"}"#;
+        let new_phone = r#"{"answer":"items","want":"new iPhone 15"}"#;
+        let used_sofa = r#"{"answer":"items","want":"corner sofa in excellent condition, under 2 years old","location":"Dubai"}"#;
+        let any_sofa = r#"{"answer":"items","want":"corner sofa","location":"Dubai"}"#;
+
+        let (
+            typed,
+            preferring,
+            spoken,
+            market,
+            rented_car,
+            rented_home,
+            bought_home,
+            new_phone,
+            used_sofa,
+            any_sofa,
+        ) = tokio::join!(
+            read(typed),
+            read(preferring),
+            read(spoken),
+            read(market),
+            read(rented_car),
+            read(rented_home),
+            read(bought_home),
+            read(new_phone),
+            read(used_sofa),
+            read(any_sofa),
+        );
 
         assert_eq!(
+            [typed, preferring, spoken, market],
             [
-                read(typed).await,
-                read(preferring).await,
-                read(spoken).await,
-                read(market).await,
-                read(furniture).await,
-            ],
+                "\"toyota corolla\" in Motors, from 2021, up to 90,000 km, GCC Specs, Automatic Transmission, in Dubai; 0 caveats",
+                "\"toyota corolla\" in Motors, from 2021, in Dubai; 1 caveats",
+                "\"toyota camry\" in Motors, 2020 to 2022, GCC Specs or European Specs or Chinese Specs or Japanese Specs or \
+                 Korean Specs or Canadian Specs or Other, Hybrid or Plug-in Hybrid, sold by Owner, anywhere in the UAE; 1 caveats",
+                "\"toyota corolla\" in Motors, from 2021, anywhere in the UAE; 0 caveats",
+            ]
+        );
+        assert_eq!(
+            [rented_car, rented_home, bought_home],
             [
-                (
-                    vec![
-                        "\"toyota corolla\" in Motors, from 2021, up to 90,000 km, GCC Specs, Automatic Transmission, in Dubai"
-                            .to_owned()
-                    ],
-                    0
-                ),
-                (
-                    vec!["\"toyota corolla\" in Motors, from 2021, in Dubai".to_owned()],
-                    1
-                ),
-                (
-                    vec![
-                        "\"toyota camry\" in Motors, 2020 to 2022, GCC Specs or European Specs or Chinese Specs or \
-                         Japanese Specs or Korean Specs or Canadian Specs or Other, Hybrid or Plug-in Hybrid, sold by \
-                         Owner, anywhere in the UAE"
-                            .to_owned()
-                    ],
-                    1
-                ),
-                (
-                    vec!["\"toyota corolla\" in Motors, from 2021, anywhere in the UAE".to_owned()],
-                    0
-                ),
-                (
-                    vec!["\"corner sofa\" in Classifieds, in Dubai".to_owned()],
-                    0
-                ),
+                "any SUV in Rental Cars, from 2024, 7 Seater, in Dubai; 0 caveats",
+                "\"dubai marina\" (Apartment) in Property for Rent, 2 bedrooms, Furnished, in Dubai; 1 caveats",
+                "any Villa or Townhouse in Property for Sale, from 4 bedrooms, Ready, listed by Landlord, in Dubai; 0 caveats",
+            ]
+        );
+        assert_eq!(
+            [new_phone, used_sofa, any_sofa],
+            [
+                "\"iphone 15\" in Classifieds, Never Used, anywhere in the UAE; 0 caveats",
+                "\"corner sofa\" in Classifieds, aged Brand New or 0-1 month or 1-6 months or 6-12 months or 1-2 years, \
+                 Flawless or Excellent condition, in Dubai; 0 caveats",
+                "\"corner sofa\" in Classifieds, in Dubai; 0 caveats",
             ]
         );
     }
