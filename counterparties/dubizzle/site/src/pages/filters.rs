@@ -103,13 +103,24 @@ impl NativeFilters {
     // what kinds of things say differs: a phone tells no usage, a pet nothing at all. So what isn't wanted is left out,
     // rather than what is wanted asked for, and a thing that doesn't say stays in
     fn for_goods(goods: &GoodsFilters) -> Self {
-        // a phone is new or pre-owned instead of used so much
-        let usages = unwanted(goods.usages(), |usage| match usage {
-            Usage::Never => vec![("Usage", "Never Used"), ("Condition", "New")],
-            Usage::Once => vec![("Usage", "Used Once"), ("Condition", "Pre Owned")],
-            Usage::Light => vec![("Usage", "Light Usage"), ("Condition", "Pre Owned")],
-            Usage::Normal => vec![("Usage", "Normal Usage"), ("Condition", "Pre Owned")],
-            Usage::Heavy => vec![("Usage", "Heavy Usage"), ("Condition", "Pre Owned")],
+        // a phone is new, pre-owned or refurbished instead of used so much, and one called new with a worn battery isn't
+        let usages = unwanted(goods.usages(), |usage| {
+            let used = |name: &'static str| {
+                vec![
+                    ("Usage", name),
+                    ("Condition", "Pre Owned"),
+                    ("Condition", "Refurbished"),
+                    ("Percentage Of Battery Health", "Below 85%"),
+                ]
+            };
+
+            match usage {
+                Usage::Never => vec![("Usage", "Never Used"), ("Condition", "New")],
+                Usage::Once => used("Used Once"),
+                Usage::Light => used("Light Usage"),
+                Usage::Normal => used("Normal Usage"),
+                Usage::Heavy => used("Heavy Usage"),
+            }
         });
         // a phone's age is told in whole years, each of which may fall into either of two of these
         let ages = unwanted(goods.ages(), |age| match age {
@@ -293,6 +304,8 @@ mod tests {
             NativeFilters::new(&Sought::Classifieds(goods)).written(),
             "category_v2.slug_paths:\"classified\" AND \
              NOT \"details.Condition.en.value\":\"Pre Owned\" AND \
+             NOT \"details.Condition.en.value\":\"Refurbished\" AND \
+             NOT \"details.Percentage Of Battery Health.en.value\":\"Below 85%\" AND \
              NOT \"details.Usage.en.value\":\"Heavy Usage\" AND \
              NOT \"details.Usage.en.value\":\"Light Usage\" AND \
              NOT \"details.Usage.en.value\":\"Normal Usage\" AND \

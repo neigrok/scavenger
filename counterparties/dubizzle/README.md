@@ -253,6 +253,7 @@ markets/tell_market.rs         all its searches list read, the cheapest opened, 
 - How well a listing fits is Dubizzle's search's to say: the counterparty checks only its price.
 - Things are held to what their sellers picked from Dubizzle's lists: a car listed with the wrong year or specs is missed,
   or brought wrongly.
+- "New" is what a seller calls a thing: a used phone listed as new is left out only when its battery says otherwise.
 - Goods aren't filtered by what only their own kind has, such as a phone's storage or a sofa's shape: that is for the words.
 - A search is read to its newest thousand listings; what Dubizzle lists past that isn't seen. The filters and the
   price cap narrow what is read.
