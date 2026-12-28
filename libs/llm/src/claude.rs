@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use tracing::{Span, info, warn};
 
 use crate::conversation::{
@@ -20,6 +21,9 @@ const VERSION: &str = "2023-06-01";
 const FALLBACKS: &str = "server-side-fallback-2026-07-01";
 const CLEAR_AT: &str = "mid-conversation-system-clear-at-2026-08-21";
 const TRIES: u32 = 3;
+// the account takes only so many calls at once from all its services together, and a bot may be given twenty orders in a
+// second: each bot has a few of its prompts answered at a time, and the rest wait their turn
+const ANSWERS_AT_ONCE: usize = 6;
 const OFF_SCHEMA: &str = "schema_enforcement_failed";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,11 +53,15 @@ impl Config {
 
 pub struct Claude {
     config: Config,
+    answers: Semaphore,
 }
 
 impl Claude {
     pub fn new(config: Config) -> Self {
-        Self { config }
+        Self {
+            config,
+            answers: Semaphore::new(ANSWERS_AT_ONCE),
+        }
     }
 
     pub fn model_and_effort(&self) -> String {
@@ -127,7 +135,7 @@ impl Claude {
             }
 
             let wait = Duration::from_secs(retry_after.unwrap_or(2_u64.pow(tried)).min(60));
-            warn!(%reason, ?wait, "the model is asked again");
+            info!(%reason, ?wait, "the model is asked again");
             std::thread::sleep(wait);
         }
 
@@ -172,6 +180,9 @@ impl Claude {
 #[async_trait]
 impl Llm for Claude {
     async fn answer(&self, prompt: &Prompt) -> Result<String, LlmError> {
+        let _turn = self.answers.acquire().await.map_err(|error| LlmError::Unavailable {
+            reason: error.to_string(),
+        })?;
         let reply = self.ask(prompt, Vec::new()).await?;
 
         read_answer(&reply)
