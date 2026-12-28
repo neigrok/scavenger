@@ -119,6 +119,9 @@ scripts/check-architecture.sh
 CI runs the same four on every push. The last one fails when a dependency points the wrong way: a bot on a
 broker crate, `domain` on anything that does IO, or a broker crate out of its order.
 
+Cargo never drops an old build, so `target/debug` grows with every edit. `scripts/clean-caches.sh` cleans it once it
+passes 15 GB (or the GB it is given) and keeps the dependencies built, so the next build takes a minute or two.
+
 `cargo run -p contract -- play` starts a broker of its own and plays five counterparties against it, two placing
 orders and three taking them, through the whole contract in about three minutes, restarting the broker once, then
 checks the event log and removes the broker ([infra/RUNBOOK.md](infra/RUNBOOK.md#contract-run)).
