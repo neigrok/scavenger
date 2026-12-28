@@ -186,11 +186,14 @@ impl Port for DubizzleSite {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeSet, VecDeque};
+    use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use dubizzle_domain::car::{
+        Body, Bounds, CarFilters, Choices, Fuel, Seller, Specs, Transmission,
+    };
     use dubizzle_domain::listing::{Aed, ListingId};
-    use dubizzle_domain::search::{Body, Emirate};
+    use dubizzle_domain::search::Emirate;
     use futures_util::future::join_all;
     use serde_json::{Value, json};
     use tokio::sync::Mutex;
@@ -485,11 +488,58 @@ mod tests {
             Some(Aed::new(60000)),
             Some(Emirate::Dubai),
         )
-        .with_bodies(BTreeSet::from([Body::Crossover, Body::Suv]));
+        .with_car(CarFilters::any().with_bodies(Choices::new(&[Body::Crossover, Body::Suv])));
         let of_a_class = site.search(&small_suvs, 1).await.unwrap();
 
         assert_eq!(of_a_class.listings().len(), 100);
         assert!(of_a_class.listings().iter().all(|listing| small_suvs.admits(listing)));
+
+        // each filter by itself, as one Dubizzle no longer knows finds nothing
+        let any = CarFilters::any;
+        let held_to = [
+            (
+                any().with_years(Bounds::new(Some(2020), Some(2022)).unwrap()),
+                "Year",
+                vec!["2020", "2021", "2022"],
+            ),
+            (
+                any().with_specs(Choices::new(&[Specs::American])),
+                "Regional Specs",
+                vec!["American Specs"],
+            ),
+            (
+                any().with_transmissions(Choices::new(&[Transmission::Manual])),
+                "Transmission Type",
+                vec!["Manual Transmission"],
+            ),
+            (
+                any().with_fuels(Choices::new(&[Fuel::Diesel])),
+                "Fuel Type",
+                vec!["Diesel"],
+            ),
+            (
+                any().with_sellers(Choices::new(&[Seller::Owner])),
+                "Seller type",
+                vec!["Owner"],
+            ),
+        ];
+        for (car, detail, allowed) in held_to {
+            let search = Search::new(Section::Motors, "toyota", None, None).with_car(car);
+            let found = site.search(&search, 1).await.unwrap();
+            let newest = found.listings().first().expect("a listing");
+            let page = site.listing(Section::Motors, newest).await.unwrap().expect("its page");
+            let listed = page.details().get(detail).map(String::as_str).unwrap_or_default();
+
+            assert!(allowed.contains(&listed), "{}: {listed}", search.describe());
+        }
+
+        let little_driven = Search::new(Section::Motors, "toyota", None, None)
+            .with_car(any().with_kilometres(Bounds::new(Some(1000), Some(50000)).unwrap()));
+        let found = site.search(&little_driven, 1).await.unwrap();
+        let newest = found.listings().first().expect("a listing");
+        let page = site.listing(Section::Motors, newest).await.unwrap().expect("its page");
+        let km = page.details()["Kilometers"].replace(',', "").parse::<u32>().unwrap();
+        assert!((1000..=50000).contains(&km), "{km}");
 
         for search in &searches {
             let found = site.search(search, 1).await.unwrap();

@@ -142,10 +142,11 @@ impl Answers<Query> for Store {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
+    use dubizzle_domain::car::{
+        Body, Bounds, CarFilters, Choices, Fuel, Seller, Specs, Transmission,
+    };
     use dubizzle_domain::listing::Aed;
-    use dubizzle_domain::search::{Body, Emirate, Search, Section};
+    use dubizzle_domain::search::{Emirate, Search, Section};
     use time::macros::datetime;
     use uuid::Uuid;
 
@@ -166,8 +167,16 @@ mod tests {
                         Some(Aed::new(40000)),
                         Some(Emirate::Dubai),
                     ),
-                    Search::new(Section::Motors, "", None, None)
-                        .with_bodies(BTreeSet::from([Body::Sedan, Body::Hatchback])),
+                    Search::new(Section::Motors, "", None, None).with_car(
+                        CarFilters::any()
+                            .with_bodies(Choices::new(&[Body::Sedan, Body::Hatchback]))
+                            .with_years(Bounds::new(Some(2020), None).unwrap())
+                            .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
+                            .with_specs(Choices::new(&[Specs::Gcc]))
+                            .with_transmissions(Choices::new(&[Transmission::Manual]))
+                            .with_fuels(Choices::new(&[Fuel::PlugInHybrid]))
+                            .with_sellers(Choices::new(&[Seller::Owner])),
+                    ),
                 ],
                 hot_until: datetime!(2026-12-15 10:00 UTC),
             },

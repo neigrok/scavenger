@@ -1,4 +1,5 @@
 use dubizzle_actions::site::Found;
+use dubizzle_domain::car::{CarFilters, Figure, Seller};
 use dubizzle_domain::listing::{Listing, ListingId, Rates};
 use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::Deserialize;
@@ -66,12 +67,7 @@ fn filters(search: &Search) -> String {
         filters.push(format!("{attribute}:{}", city(emirate)));
     }
 
-    if !search.bodies().is_empty() {
-        let bodies = search.bodies().iter();
-        let bodies =
-            bodies.map(|body| format!("\"details.Body Type.en.value\":\"{}\"", body.name()));
-        filters.push(format!("({})", bodies.collect::<Vec<_>>().join(" OR ")));
-    }
+    filters.extend(car_filters(search.car()));
 
     if let Some(max_price) = search.max_price()
         && is_priced_as_sought(search.section())
@@ -80,6 +76,46 @@ fn filters(search: &Search) -> String {
     }
 
     filters.join(" AND ")
+}
+
+// by the names Dubizzle's index gives them: it answers a name it doesn't know with no listings rather than an error
+fn car_filters(car: &CarFilters) -> Vec<String> {
+    let mut filters = Vec::new();
+
+    let years = car.years();
+    filters.extend(years.min().map(|year| format!("year>={}", year.value())));
+    filters.extend(years.max().map(|year| format!("year<={}", year.value())));
+
+    // a new car lists 0 km, so it is within any most
+    let kilometres = car.kilometres();
+    filters.extend(kilometres.min().map(|km| format!("kilometers>={}", km.value())));
+    filters.extend(kilometres.max().map(|km| format!("kilometers<={}", km.value())));
+
+    let details = [
+        ("Body Type", car.bodies().names()),
+        ("Regional Specs", car.specs().names()),
+        ("Transmission Type", car.transmissions().names()),
+        ("Fuel Type", car.fuels().names()),
+    ];
+    for (detail, names) in details {
+        let any_of = names.iter().map(|name| format!("\"details.{detail}.en.value\":\"{name}\""));
+        let any_of = any_of.collect::<Vec<_>>();
+
+        if !any_of.is_empty() {
+            filters.push(format!("({})", any_of.join(" OR ")));
+        }
+    }
+
+    let sellers = car.sellers().chosen().iter().map(|seller| match seller {
+        Seller::Owner => "seller_type:OW",
+        Seller::Dealer => "seller_type:DL OR seller_type:DS",
+    });
+    let sellers = sellers.collect::<Vec<_>>();
+    if !sellers.is_empty() {
+        filters.push(format!("({})", sellers.join(" OR ")));
+    }
+
+    filters
 }
 
 // a rental car's `price` is its rent for a day, and what is sought is a rent for a month
@@ -310,10 +346,9 @@ fn at_uae(address: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
 
+    use dubizzle_domain::car::{Body, Bounds, Choices, Fuel, Specs, Transmission};
     use dubizzle_domain::listing::Aed;
-    use dubizzle_domain::search::Body;
     use serde_json::{Value, json};
 
     use super::*;
@@ -323,14 +358,23 @@ mod tests {
     }
 
     #[test]
-    fn a_searchs_request_states_its_index_words_city_bodies_price_and_page() {
+    fn a_searchs_request_states_its_index_words_city_car_price_and_page() {
         let search = Search::new(
             Section::Motors,
             "Toyota",
             Some(Aed::new(40000)),
             Some(Emirate::Dubai),
         )
-        .with_bodies(BTreeSet::from([Body::Sedan, Body::Hatchback]));
+        .with_car(
+            CarFilters::any()
+                .with_bodies(Choices::new(&[Body::Sedan, Body::Hatchback]))
+                .with_years(Bounds::new(Some(2020), Some(2022)).unwrap())
+                .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
+                .with_specs(Choices::new(&[Specs::Gcc]))
+                .with_transmissions(Choices::new(&[Transmission::Automatic]))
+                .with_fuels(Choices::new(&[Fuel::Petrol]))
+                .with_sellers(Choices::new(&[Seller::Owner, Seller::Dealer])),
+        );
 
         let request = request(&search, 2);
         let body: Value = serde_json::from_str(request.body().unwrap()).unwrap();
@@ -343,7 +387,7 @@ mod tests {
             body,
             json!({
                 "query": "toyota",
-                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2 AND (\"details.Body Type.en.value\":\"Sedan\" OR \"details.Body Type.en.value\":\"Hatchback\") AND price<=40000",
+                "filters": "category_v2.slug_paths:\"motors\" AND NOT category_v2.slug_paths:\"motors/rental-cars\" AND site.id:2 AND year>=2020 AND year<=2022 AND kilometers<=90000 AND (\"details.Body Type.en.value\":\"Sedan\" OR \"details.Body Type.en.value\":\"Hatchback\") AND (\"details.Regional Specs.en.value\":\"GCC Specs\") AND (\"details.Transmission Type.en.value\":\"Automatic Transmission\") AND (\"details.Fuel Type.en.value\":\"Petrol\") AND (seller_type:OW OR seller_type:DL OR seller_type:DS) AND price<=40000",
                 "page": 1,
                 "hitsPerPage": 100,
             })

@@ -14,5 +14,10 @@ async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+time = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+uuid.workspace = true
+
 [lints]
 workspace = true

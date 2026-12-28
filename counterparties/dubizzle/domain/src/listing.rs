@@ -37,6 +37,21 @@ impl Aed {
 // 40,000 AED
 impl fmt::Display for Aed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} AED", Grouped::new(self.0))
+    }
+}
+
+// a number written by its thousands: 40,000
+pub struct Grouped(u64);
+
+impl Grouped {
+    pub fn new(number: u64) -> Self {
+        Self(number)
+    }
+}
+
+impl fmt::Display for Grouped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let digits = self.0.to_string();
         let grouped = digits
             .as_bytes()
@@ -45,7 +60,7 @@ impl fmt::Display for Aed {
             .map(|group| String::from_utf8_lossy(group).into_owned())
             .collect::<Vec<_>>();
 
-        write!(f, "{} AED", grouped.join(","))
+        write!(f, "{}", grouped.join(","))
     }
 }
 

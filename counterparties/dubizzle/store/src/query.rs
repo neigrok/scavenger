@@ -1,8 +1,7 @@
-use std::collections::BTreeSet;
-
+use dubizzle_domain::car::{Bounds, CarFilters, Choices, Figure, FilterError};
 use dubizzle_domain::listing::Aed;
 use dubizzle_domain::query::Query;
-use dubizzle_domain::search::{Body, Emirate, Search, Section};
+use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -23,6 +22,22 @@ struct StoredSearch {
     words: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    year_min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    year_max: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    km_min: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    km_max: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    specs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transmissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fuels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sellers: Vec<String>,
     max_price_aed: Option<u64>,
     emirate: Option<String>,
 }
@@ -32,12 +47,25 @@ impl StoredQuery {
         let searches = query
             .searches()
             .iter()
-            .map(|search| StoredSearch {
-                section: search.section().slug().to_owned(),
-                words: search.words().to_owned(),
-                bodies: search.bodies().iter().map(|body| body.name().to_owned()).collect(),
-                max_price_aed: search.max_price().map(Aed::value),
-                emirate: search.emirate().map(|emirate| emirate.slug().to_owned()),
+            .map(|search| {
+                let car = search.car();
+                let owned = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
+
+                StoredSearch {
+                    section: search.section().slug().to_owned(),
+                    words: search.words().to_owned(),
+                    bodies: owned(car.bodies().names()),
+                    year_min: car.years().min().map(Figure::value),
+                    year_max: car.years().max().map(Figure::value),
+                    km_min: car.kilometres().min().map(Figure::value),
+                    km_max: car.kilometres().max().map(Figure::value),
+                    specs: owned(car.specs().names()),
+                    transmissions: owned(car.transmissions().names()),
+                    fuels: owned(car.fuels().names()),
+                    sellers: owned(car.sellers().names()),
+                    max_price_aed: search.max_price().map(Aed::value),
+                    emirate: search.emirate().map(|emirate| emirate.slug().to_owned()),
+                }
             })
             .collect();
 
@@ -71,10 +99,15 @@ impl StoredQuery {
                 None => None,
             };
 
-            let bodies = stored.bodies.iter().map(|name| {
-                Body::parse(name).ok_or_else(|| format!("a search for a body of \"{name}\""))
-            });
-            let bodies = bodies.collect::<Result<BTreeSet<_>, _>>()?;
+            let unread = |error: FilterError| format!("a search for {error}");
+            let car = CarFilters::any()
+                .with_bodies(Choices::named(&stored.bodies).map_err(unread)?)
+                .with_years(Bounds::new(stored.year_min, stored.year_max).map_err(unread)?)
+                .with_kilometres(Bounds::new(stored.km_min, stored.km_max).map_err(unread)?)
+                .with_specs(Choices::named(&stored.specs).map_err(unread)?)
+                .with_transmissions(Choices::named(&stored.transmissions).map_err(unread)?)
+                .with_fuels(Choices::named(&stored.fuels).map_err(unread)?)
+                .with_sellers(Choices::named(&stored.sellers).map_err(unread)?);
 
             let search = Search::new(
                 section,
@@ -82,7 +115,7 @@ impl StoredQuery {
                 stored.max_price_aed.map(Aed::new),
                 emirate,
             );
-            searches.push(search.with_bodies(bodies));
+            searches.push(search.with_car(car));
         }
 
         match self.hot_until {

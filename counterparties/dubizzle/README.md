@@ -39,8 +39,8 @@ prices in AED, and the counterparty doesn't convert). Judging the listings it de
 order ─► reader (Opus 5.6) ─► searches ─► rules ─► answer (+ query) ─► kept ─► sent
 ```
 
-The reader proposes `search`, one or more searches, each a section, the words to type, the most it may
-cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a reason. The domain decides:
+The reader proposes `search`, one or more searches, each a section, the words to type, what a car is held to, the most
+it may cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a reason. The domain decides:
 
 - `unservable` is a no, in the reader's words.
 - No searches, or a search with no words (it would find everything in its section), is a no.
@@ -48,14 +48,17 @@ cost and an emirate (or the whole UAE), with caveats; or `unservable`, with a re
   names no time, so a rent (Rental Cars by the month, Property for Rent by the year) keeps the price the reader
   made of the order's text for its section's period. A budget outside AED is a no that names its currency; one
   that can't be read is a no that quotes it, given before the order is read.
+- A car is held to what the order insists on: its years, kilometres, specs, transmission, fuel, seller and body, each a
+  filter of Dubizzle's own. What the order only prefers (`"hard": false`, "ideally") is a caveat, since a car that a filter
+  drops is never seen. A filter Dubizzle doesn't list, or one outside Motors, makes the reading unusable.
 - Two searches spelled alike (case, spacing) are one.
 
-A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, up to 40,000
-AED, in Dubai, for two days. A listing may not say the service history: that's yours to judge.*
+A yes names what it watches, and for how long: *Watching Dubizzle for "toyota corolla" in Motors, from 2021, up to
+90,000 km, GCC Specs, up to 40,000 AED, in Dubai, for two days. A listing may not say the service history: that's yours to judge.*
 
 A market order is read by the same reader into the same searches, with no price: a market is of everything they list.
 Its caveats are what the searches can't check, and are told with the market: *Telling the market of "tesla model 3" in
-Motors, in Dubai. Not checked: 2019 or newer, which some listings don't say.*
+Motors, in Dubai. Not checked: no accidents, which some listings don't say.*
 
 Following the broker, keeping the answer and sending it, and looking for each order beside the others are
 [`libs/counterparty`](../../libs/counterparty/README.md)'s, shared with every counterparty.
@@ -71,8 +74,8 @@ broker says, so a restart doesn't make them hot again.
 - **Every 10 minutes** (`search_every_minutes`), while it is hot, they are read again. One read after its two days, as
   after a restart, is the last.
 
-A search is what Dubizzle's own box and filters take: a section, words, the bodies a car may have, the most it may cost,
-an emirate. A class of car is read as its bodies, since a seller picks "Sedan" from a list and seldom writes it.
+A search is what Dubizzle's own box and filters take: a section, words, what a car is held to (`domain/src/car.rs`), the
+most it may cost, an emirate. A class of car is read as its bodies, since a seller picks "Sedan" from a list and seldom writes it.
 
 A read goes newest first and stops at the first page that brings nothing the order's search hasn't found before, or at
 its last page, or a thousand listings deep: the first read of a search takes what Dubizzle lists for it now, which is all
@@ -160,8 +163,11 @@ APIs that are not:
   `by_added_desc_classified.com`, `property-for-rent-residential.com` or
   `property-for-sale-residential.com`. The request carries the words, the section (Motors leaves out
   `motors/rental-cars`, which is all Rental Cars searches), the emirate (`site.id` for motors, rental cars and
-  classifieds, `city.id` for property) and the page. It carries no price cap: Dubizzle's pages list every
-  price, so the cap is the counterparty's own, applied on delivery. Algolia counts pages from 0 and the counterparty from
+  classifieds, `city.id` for property), what a car is held to, the most it may cost and the page. A rental car's cap is
+  the counterparty's own, applied on delivery, as its price there is for a day. Every car states its year and
+  kilometres, a new one 0 km, and all but a few its specs, transmission and fuel, so a filter drops hardly any car for
+  not saying. A filter by a name the index doesn't know finds nothing rather than failing: the ignored live test in
+  `site/src/lib.rs` tells whether the names still hold. Algolia counts pages from 0 and the counterparty from
   1; a page numbered other than the one asked for is `Changed`;
 - a listing's own page is Dubizzle's listing API, `/{section}/svc/buyer/api/v2/listings/{uuid}/`, for motors,
   rental cars and classifieds. A property's is the same Algolia hit, read by `uuid`, which carries its
@@ -204,7 +210,7 @@ there too, by model and prompt, so a schedule's next run of the same content cos
 ## 8. Layout
 
 ```
-domain/   pure: searches and their sections and emirates, listings and their pages, the reading, the query
+domain/   pure: searches and their sections, emirates and car filters, listings and their pages, the reading, the query
           and its two days, the answer and its reason, what an order's searches found, what a market's listed
 actions/  one file per action, over the ports: the site, the order reader
 site/     the client: Dubizzle's search and listing APIs, read into the domain
@@ -233,6 +239,8 @@ markets/tell_market.rs         all its searches list read, the cheapest opened, 
 ## 9. Limits
 
 - How well a listing fits is Dubizzle's search's to say: the counterparty checks only its price.
+- A car is held to what its seller picked from Dubizzle's lists: one listed with the wrong year or specs is missed, or
+  brought wrongly.
 - A search is read to its newest thousand listings; what Dubizzle lists past that isn't seen. A price cap narrows what is
   read too, except for a rental car, whose price there is for a day.
 - Every listing's own page is read before it is handed over, four pages a second for all orders together: a thousand take

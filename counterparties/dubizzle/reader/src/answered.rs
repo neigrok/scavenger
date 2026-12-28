@@ -1,9 +1,8 @@
-use std::collections::BTreeSet;
-
 use dubizzle_actions::reader::ReaderError;
+use dubizzle_domain::car::{Bounds, CarFilters, Choices, FilterError};
 use dubizzle_domain::listing::Aed;
 use dubizzle_domain::reading::OrderReading;
-use dubizzle_domain::search::{Body, Emirate, Search, Section};
+use dubizzle_domain::search::{Emirate, Search, Section};
 use serde::Deserialize;
 
 // the model's answer, as the schema asks for it
@@ -24,6 +23,18 @@ struct Proposed {
     words: String,
     #[serde(default)]
     bodies: Vec<String>,
+    year_min: Option<u32>,
+    year_max: Option<u32>,
+    km_min: Option<u32>,
+    km_max: Option<u32>,
+    #[serde(default)]
+    specs: Vec<String>,
+    #[serde(default)]
+    transmissions: Vec<String>,
+    #[serde(default)]
+    fuels: Vec<String>,
+    #[serde(default)]
+    sellers: Vec<String>,
     max_price_aed: Option<u64>,
     emirate: Option<String>,
 }
@@ -54,13 +65,22 @@ impl Answered {
                         None => None,
                     };
 
-                    let bodies = proposed.bodies.iter().map(|name| {
-                        Body::parse(name).ok_or_else(|| unusable(format!("a body of \"{name}\"")))
-                    });
-                    let bodies = bodies.collect::<Result<BTreeSet<_>, _>>()?;
-                    if section != Section::Motors && !bodies.is_empty() {
+                    let unlisted = |error: FilterError| unusable(error.to_string());
+                    let years = Bounds::new(proposed.year_min, proposed.year_max);
+                    let kilometres = Bounds::new(proposed.km_min, proposed.km_max);
+                    let car = CarFilters::any()
+                        .with_bodies(Choices::named(&proposed.bodies).map_err(unlisted)?)
+                        .with_years(years.map_err(unlisted)?)
+                        .with_kilometres(kilometres.map_err(unlisted)?)
+                        .with_specs(Choices::named(&proposed.specs).map_err(unlisted)?)
+                        .with_transmissions(
+                            Choices::named(&proposed.transmissions).map_err(unlisted)?,
+                        )
+                        .with_fuels(Choices::named(&proposed.fuels).map_err(unlisted)?)
+                        .with_sellers(Choices::named(&proposed.sellers).map_err(unlisted)?);
+                    if section != Section::Motors && car != CarFilters::any() {
                         return Err(unusable(format!(
-                            "a car's body in the section \"{}\"",
+                            "a car's filters in the section \"{}\"",
                             proposed.section
                         )));
                     }
@@ -71,7 +91,7 @@ impl Answered {
                         proposed.max_price_aed.map(Aed::new),
                         emirate,
                     );
-                    searches.push(search.with_bodies(bodies));
+                    searches.push(search.with_car(car));
                 }
 
                 Ok(OrderReading::Search {
@@ -86,6 +106,8 @@ impl Answered {
 
 #[cfg(test)]
 mod tests {
+    use dubizzle_domain::car::{Body, Seller, Specs};
+
     use super::*;
 
     #[test]
@@ -95,7 +117,8 @@ mod tests {
             "reason": null,
             "searches": [
                 {"section": "motors", "words": "Toyota Corolla", "max_price_aed": 40000, "emirate": "dubai"},
-                {"section": "motors", "words": "", "bodies": ["Sedan"], "max_price_aed": 40000, "emirate": null}
+                {"section": "motors", "words": "", "bodies": ["Sedan"], "year_min": 2021,
+                 "km_max": 90000, "specs": ["GCC Specs"], "sellers": ["Owner"], "max_price_aed": 40000, "emirate": null}
             ],
             "caveats": ["the service history"]
         }"#;
@@ -112,8 +135,14 @@ mod tests {
                         Some(Aed::new(40000)),
                         Some(Emirate::Dubai)
                     ),
-                    Search::new(Section::Motors, "", Some(Aed::new(40000)), None)
-                        .with_bodies(BTreeSet::from([Body::Sedan])),
+                    Search::new(Section::Motors, "", Some(Aed::new(40000)), None).with_car(
+                        CarFilters::any()
+                            .with_bodies(Choices::new(&[Body::Sedan]))
+                            .with_years(Bounds::new(Some(2021), None).unwrap())
+                            .with_kilometres(Bounds::new(None, Some(90000)).unwrap())
+                            .with_specs(Choices::new(&[Specs::Gcc]))
+                            .with_sellers(Choices::new(&[Seller::Owner])),
+                    ),
                 ],
                 caveats: vec!["the service history".to_owned()],
             }
