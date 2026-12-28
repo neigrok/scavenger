@@ -83,6 +83,7 @@ members = [
     "libs/web",
     "coordinator",
     "contract",
+    "scout",
     "ui",
 ]
 

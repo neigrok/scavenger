@@ -138,6 +138,18 @@ and says which. After changing an entry, restart the broker and that app:
 docker compose -f infra/compose.yaml restart broker ui
 ```
 
+## Scout
+
+`scout` places orders from a command line, for an agent on this computer ([scout/README.md](../scout/README.md)). Add
+the client `scout` and restart the broker (see Clients), then build it and connect this computer, once:
+
+```
+cargo build --release -p scout
+target/release/scout connect --clients infra/clients.toml
+```
+
+From then on, copy `target/release/scout` into any folder where an agent works; `./scout --help` tells it the rest.
+
 ## Data
 
 The database lives in the volume `scavenger_postgres`, and the findings' files in `scavenger_data`,

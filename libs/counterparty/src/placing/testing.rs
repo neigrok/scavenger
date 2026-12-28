@@ -345,12 +345,8 @@ impl Broker for FakeBroker {
             0,
         );
 
-        Ok(OrderRead::new(
-            stored.clone(),
-            offers,
-            summary,
-            Seq::new(500),
-        ))
+        let read = OrderRead::new(stored.clone(), offers, summary, Seq::new(500));
+        self.answer("order", read).await
     }
 
     async fn threads(

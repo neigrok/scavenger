@@ -1,7 +1,7 @@
 use counterparty::placing::ids::OrderId as BrokerOrderId;
 use counterparty::placing::orders::{Content, NewOrder};
 use counterparty::placing::port::Broker;
-use serde_json::json;
+use order_content::content::OrderContent;
 use shopper_domain::batch::{Batch, Write};
 use shopper_domain::search::SearchState;
 use shopper_domain::task::TaskId;
@@ -69,12 +69,11 @@ impl<'a> PlaceSearch<'a> {
         questions: &[String],
         now: OffsetDateTime,
     ) -> Result<TaskSearch, PlaceError> {
-        let content = json!({
-            "answer": "report",
-            "want": about.trim(),
-            "extra": { "questions": questions },
-        })
-        .to_string();
+        let content = OrderContent::Report {
+            about: about.trim().to_owned(),
+            questions: questions.to_vec(),
+        };
+        let content = content.json().map_err(|error| PlaceError::Content(error.to_string()))?;
         let content =
             Content::typed(content).map_err(|error| PlaceError::Content(error.to_string()))?;
         let sought = Sought::Report {

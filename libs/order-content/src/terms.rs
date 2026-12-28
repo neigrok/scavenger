@@ -66,7 +66,7 @@ pub struct ConstraintIn {
     hard: Option<bool>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OpIn {
     Eq,
@@ -78,7 +78,78 @@ pub enum OpIn {
     Near,
 }
 
+impl BudgetIn {
+    pub fn new(amount: &str, currency: &str) -> Self {
+        Self {
+            amount: amount.to_owned(),
+            currency: currency.to_owned(),
+        }
+    }
+}
+
+impl ConstraintIn {
+    pub fn new(key: &str, op: OpIn, value: Value) -> Self {
+        Self {
+            key: key.to_owned(),
+            op,
+            value,
+            hard: None,
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    // a preference: what fails it is still wanted
+    pub fn softened(self) -> Self {
+        Self {
+            hard: Some(false),
+            ..self
+        }
+    }
+}
+
 impl TermsIn {
+    pub fn new(want: &str) -> Self {
+        Self {
+            want: want.to_owned(),
+            category: None,
+            location: None,
+            budget: None,
+            constraints: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn with_category(self, category: Option<&str>) -> Self {
+        Self {
+            category: category.map(str::to_owned),
+            ..self
+        }
+    }
+
+    pub fn with_location(self, location: Option<&str>) -> Self {
+        Self {
+            location: location.map(str::to_owned),
+            ..self
+        }
+    }
+
+    pub fn with_budget(self, budget: Option<BudgetIn>) -> Self {
+        Self { budget, ..self }
+    }
+
+    pub fn with_constraint(mut self, constraint: ConstraintIn) -> Self {
+        self.constraints.push(constraint);
+
+        self
+    }
+
+    pub fn want(&self) -> &str {
+        &self.want
+    }
+
     // the terms as a model writes them, held to the schema whole: each value has its types and no object takes keys of
     // its own, so `extra`, which is anything else, is left to the code that writes an order
     pub fn schema() -> Value {
@@ -143,13 +214,17 @@ impl TermsIn {
 
     // the terms as the text an order holds: the same terms are always the same text
     pub fn json(&self) -> Result<String, ContentError> {
+        self.refuse_wordy()?;
+
+        Ok(serde_json::to_string(self)?)
+    }
+
+    pub fn refuse_wordy(&self) -> Result<(), ContentError> {
         ContentError::refuse_wordy(&[
             ("want", Some(&self.want)),
             ("category", self.category.as_deref()),
             ("location", self.location.as_deref()),
-        ])?;
-
-        Ok(serde_json::to_string(self)?)
+        ])
     }
 }
 

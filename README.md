@@ -63,6 +63,8 @@ libs/                 what every bot shares
   used-cars/            orders read by the model, answers kept, and the runner of a site that is read whole each time
   web/                  a site read like a person reads it: a plain client, a client that presents a browser's
                         TLS and headers, a real Chromium for its challenges, one session and a polite pace
+scout/                the broker from a command line, for an agent on this computer: one executable to copy into its
+                      folder, which remembers there what it found and what was seen
 ui/                   the web UI: a console that places orders, rendered on its own small server
 infra/                starts everything, anywhere Docker runs
   compose.yaml          everything: the broker, its Postgres, the UI and every counterparty

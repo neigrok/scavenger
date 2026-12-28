@@ -98,6 +98,12 @@ token = "<64 hex characters from openssl rand -hex 32>"
 id = "shopper"
 token = "<64 hex characters from openssl rand -hex 32>"
 
+# scout, the command line an agent on this computer places orders with, is this client (scout/README.md).
+
+[[client]]
+id = "scout"
+token = "<64 hex characters from openssl rand -hex 32>"
+
 # `cargo run -p contract -- play` plays these five.
 
 [[client]]

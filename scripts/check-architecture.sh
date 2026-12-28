@@ -23,6 +23,9 @@ rules='{
   "coordinator": {
     "coordinator": []
   },
+  "scout": {
+    "scout": []
+  },
   "counterparties/amazon": {
     "amazon-domain": [],
     "amazon-actions": ["amazon-domain"],
